@@ -138,8 +138,9 @@ pub enum Commands {
         #[arg(long)]
         force: bool,
     },
-    /// Port a TypeScript or JavaScript file to Elysium
-    Port {
+    /// Port a TypeScript or JavaScript file to Elysium (.ely).
+    /// .jsx / .tsx files are automatically written as .elyx.
+    PortJs {
         /// Path to the .ts or .js source file
         file: PathBuf,
         /// Output file (default: stdout)

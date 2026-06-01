@@ -337,10 +337,29 @@ impl Parser {
     // ==================== TYPES ====================
 
     fn parse_type_expr(&mut self) -> Result<TypeExpr> {
+        let mut types = vec![self.parse_primary_type()?];
+        // Handle union types: T | U | V
+        while self.peek_is(&Token::Pipe) {
+            self.advance(); // "|"
+            types.push(self.parse_primary_type()?);
+        }
+        if types.len() == 1 {
+            Ok(types.into_iter().next().unwrap())
+        } else {
+            Ok(TypeExpr::Union(types))
+        }
+    }
+
+    fn parse_primary_type(&mut self) -> Result<TypeExpr> {
+        // Record type: { name: Type, name: Type, ... }
+        if self.peek_is(&Token::LBrace) {
+            return self.parse_record_type();
+        }
+        // Parenthesized types: (T) or (T1, T2, ...) tuples
         if self.peek_is(&Token::LParen) {
             self.advance(); // "("
             let mut types = Vec::new();
-            types.push(self.parse_type_expr()?);
+            types.push(self.parse_type_expr()?);  // use parse_type_expr for union inside parens
             while self.peek_is(&Token::Comma) {
                 self.advance(); // ","
                 types.push(self.parse_type_expr()?);
@@ -360,8 +379,25 @@ impl Parser {
             let name = self.expect_identifier()?;
             self.parse_named_type(name)
         } else {
-            Err(self.error("expected a type"))
+            return Err(self.error("expected a type"));
         }
+    }
+
+    fn parse_record_type(&mut self) -> Result<TypeExpr> {
+        self.advance(); // "{"
+        let mut fields = Vec::new();
+        while !self.peek_is(&Token::RBrace) && self.pos < self.tokens.len() {
+            let name = self.expect_identifier()?;
+            self.expect(&Token::Colon)?;
+            let type_expr = self.parse_type_expr()?;
+            fields.push((name, type_expr));
+            // Optional trailing comma
+            if self.peek_is(&Token::Comma) {
+                self.advance();
+            }
+        }
+        self.expect(&Token::RBrace)?;
+        Ok(TypeExpr::Record(fields))
     }
 
     fn parse_named_type(&mut self, name: String) -> Result<TypeExpr> {

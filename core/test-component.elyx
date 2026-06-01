@@ -1,0 +1,24 @@
+component App {
+    import "react" as React
+    func Welcome(props) {
+    }
+    func App() {
+      let items = [1, 2, 3]
+    }
+
+    render {
+        <h1 class="greeting">Hello, {props.name}!</h1>
+    }
+
+    render {
+        <div class="app">
+        <Welcome name="Alice" />
+        <Welcome name="Bob" />
+        <ul class="list">
+        {items.map(item => (
+        <li key={item}>{item}</li>
+        ))}
+        </ul>
+        </div>
+    }
+}

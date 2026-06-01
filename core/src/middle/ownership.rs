@@ -218,6 +218,10 @@ mod tests {
         assert!(check_src(src).is_ok(), "expected Ok, got error");
     }
 
+    fn assert_ownership_err(src: &str) {
+        assert!(check_src(src).is_err(), "expected Err, got Ok");
+    }
+
     #[test]
     fn test_ownership_todo() {
         assert_ownership_ok("func f() { todo }");
@@ -246,5 +250,163 @@ mod tests {
     #[test]
     fn test_ownership_spec() {
         assert_ownership_ok(r##"spec "tests" { feat "add" { expect 1 + 1 } }"##);
+    }
+
+    #[test]
+    fn test_ownership_let_ok() {
+        assert_ownership_ok("func f() { let x = 1 }");
+    }
+
+    #[test]
+    fn test_ownership_if_block() {
+        assert_ownership_ok("func f() { if true { let x = 1 } else { let y = 2 } }");
+    }
+
+    #[test]
+    fn test_ownership_for_block() {
+        assert_ownership_ok("func f() { for x in [1, 2, 3] { let y = x } }");
+    }
+
+    #[test]
+    fn test_ownership_while_block() {
+        assert_ownership_ok("func f() { while true { let x = 1 } }");
+    }
+
+    #[test]
+    fn test_ownership_return_expr() {
+        assert_ownership_ok("func f() { return 42 }");
+    }
+
+    #[test]
+    fn test_ownership_try_catch() {
+        assert_ownership_ok("func f() { try { let x = 1 } catch { let y = 2 } }");
+    }
+
+    #[test]
+    fn test_ownership_try_catch_finally() {
+        assert_ownership_ok("func f() { try { let x = 1 } catch { let y = 2 } finally { let z = 3 } }");
+    }
+
+    #[test]
+    fn test_ownership_unsafe_block() {
+        assert_ownership_ok("func f() { unsafe { let x = 1 } }");
+    }
+
+    #[test]
+    fn test_ownership_parallel_block() {
+        assert_ownership_ok("func f() { parallel { let x = 1 } }");
+    }
+
+    #[test]
+    fn test_ownership_match_block() {
+        assert_ownership_ok("func f() { switch 1 { case 1 then { let x = 1 } else { } } }");
+    }
+
+    #[test]
+    fn test_ownership_only_guard() {
+        assert_ownership_ok("func f() { only true do { let x = 1 } }");
+    }
+
+    #[test]
+    fn test_ownership_bc_assert() {
+        assert_ownership_ok(r##"func f() { bc x > 0, "must be positive" }"##);
+    }
+
+    #[test]
+    fn test_ownership_class_methods() {
+        assert_ownership_ok("class Foo { init(self) { let x = 1 } func bar(self) { let y = 2 } }");
+    }
+
+    #[test]
+    fn test_ownership_stub_skips_check() {
+        assert_ownership_ok("func f() stub [env1, env2]");
+    }
+
+    #[test]
+    fn test_ownership_expr_lambda() {
+        assert_ownership_ok("func f() { let g = fn (x) { x + 1 } }");
+    }
+
+    #[test]
+    fn test_ownership_expr_binary() {
+        assert_ownership_ok("func f() { let x = 1 + 2 * 3 }");
+    }
+
+    #[test]
+    fn test_ownership_expr_unary() {
+        assert_ownership_ok("func f() { let x = -42 }");
+    }
+
+    #[test]
+    fn test_ownership_expr_array() {
+        assert_ownership_ok("func f() { let xs = [1, 2, 3] }");
+    }
+
+    #[test]
+    fn test_ownership_expr_tuple() {
+        assert_ownership_ok("func f() { let t = (1, \"a\") }");
+    }
+
+    #[test]
+    fn test_ownership_expr_record() {
+        assert_ownership_ok(r##"func f() { let r = { "k": 42 } }"##);
+    }
+
+    #[test]
+    fn test_ownership_expr_member_access() {
+        assert_ownership_ok("func f() { let x = obj.field }");
+    }
+
+    #[test]
+    fn test_ownership_expr_index() {
+        assert_ownership_ok("func f() { let x = arr[0] }");
+    }
+
+    #[test]
+    fn test_ownership_expr_method_call() {
+        assert_ownership_ok("func f() { let x = obj.method() }");
+    }
+
+    #[test]
+    fn test_ownership_expr_await() {
+        assert_ownership_ok("func f() { let x = await task }");
+    }
+
+    #[test]
+    fn test_ownership_expr_spread() {
+        assert_ownership_ok("func f() { let x = [...arr] }");
+    }
+
+    #[test]
+    fn test_ownership_expr_error_prop() {
+        assert_ownership_ok("func f() { let x = mayFail? }");
+    }
+
+    #[test]
+    fn test_ownership_expr_range() {
+        assert_ownership_ok("func f() { for x in 0..10 { let y = x } }");
+    }
+
+    #[test]
+    fn test_ownership_expr_if_then_else() {
+        // if as expression requires `then` keyword: `if cond then expr else expr`
+        assert_ownership_ok("func f() { let x = if true then 1 else 2 }");
+    }
+
+    #[test]
+    fn test_ownership_expr_block() {
+        // Block expressions use bare braces, no semicolons
+        assert_ownership_ok("func f() { let x = { let y = 1 y + 1 } }");
+    }
+
+    #[test]
+    fn test_ownership_expr_is() {
+        assert_ownership_ok("func f() { let x = 42 is String }");
+    }
+
+    #[test]
+    fn test_ownership_assign() {
+        // No semicolons as statement separators in parser
+        assert_ownership_ok("func f() {\n let x = 1\n x = 2\n}");
     }
 }

@@ -4,6 +4,6 @@ pub mod install;
 pub mod manifest;
 pub mod migrate;
 pub mod module;
-pub mod port;
+pub mod port_js;
 pub mod publish;
 pub mod update;

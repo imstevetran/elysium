@@ -364,3 +364,148 @@ pub fn css() -> &'static str {
 .elys-id { color: #d4d4d4; }
 "#
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tokenize_identifies_keyword() {
+        let spans = tokenize("func f() {}");
+        let kw = spans.iter().find(|s| s.text == "func").unwrap();
+        assert_eq!(kw.kind, SpanKind::Keyword);
+    }
+
+    #[test]
+    fn test_tokenize_identifies_string() {
+        let spans = tokenize(r#"let x = "hello""#);
+        let s = spans.iter().find(|s| s.text == "\"hello\"").unwrap();
+        assert_eq!(s.kind, SpanKind::String);
+    }
+
+    #[test]
+    fn test_tokenize_identifies_number() {
+        let spans = tokenize("let x = 42");
+        let n = spans.iter().find(|s| s.text == "42").unwrap();
+        assert_eq!(n.kind, SpanKind::Number);
+    }
+
+    #[test]
+    fn test_tokenize_identifies_comment() {
+        let spans = tokenize("let x = 1 // inline comment");
+        let c = spans.iter().find(|s| s.text.contains("// inline comment")).unwrap();
+        assert_eq!(c.kind, SpanKind::Comment);
+    }
+
+    #[test]
+    fn test_tokenize_identifies_doc_comment() {
+        let spans = tokenize("/// doc comment\nlet x = 1");
+        let d = spans.iter().find(|s| s.text.contains("/// doc comment")).unwrap();
+        assert_eq!(d.kind, SpanKind::DocComment);
+    }
+
+    #[test]
+    fn test_tokenize_identifies_type_name() {
+        let spans = tokenize("let x: String");
+        let t = spans.iter().find(|s| s.text == "String").unwrap();
+        assert_eq!(t.kind, SpanKind::Type);
+    }
+
+    #[test]
+    fn test_tokenize_identifies_builtin() {
+        let spans = tokenize("print(1)");
+        let b = spans.iter().find(|s| s.text == "print").unwrap();
+        assert_eq!(b.kind, SpanKind::Builtin);
+    }
+
+    #[test]
+    fn test_extract_comments_line_comment() {
+        let comments = extract_comments("// line comment\ncode");
+        assert_eq!(comments.len(), 1);
+        assert_eq!(comments[0].kind, SpanKind::Comment);
+    }
+
+    #[test]
+    fn test_extract_comments_block_comment() {
+        let comments = extract_comments("/* block */ code");
+        assert_eq!(comments.len(), 1);
+        assert!(comments[0].text.contains("/* block */"));
+    }
+
+    #[test]
+    fn test_extract_comments_multi_line_block() {
+        let comments = extract_comments("/* start\nmiddle\nend */ code");
+        assert_eq!(comments.len(), 1);
+        assert!(comments[0].text.contains("/* start"));
+    }
+
+    #[test]
+    fn test_extract_comments_unclosed_block() {
+        let comments = extract_comments("/* unclosed");
+        assert_eq!(comments.len(), 1);
+        assert_eq!(comments[0].kind, SpanKind::Comment);
+    }
+
+    #[test]
+    fn test_html_output_escapes_html_chars() {
+        let html = to_html("let x = 1 < 2 && 3 > 1");
+        assert!(html.contains("&lt;"), "should escape <");
+        assert!(html.contains("&gt;"), "should escape >");
+        assert!(html.contains("&amp;&amp;"), "should escape && to &amp;&amp;");
+    }
+
+    #[test]
+    fn test_html_output_contains_span_classes() {
+        let html = to_html("func f()");
+        assert!(html.contains("elys-kw"));
+    }
+
+    #[test]
+    fn test_css_includes_expected_selectors() {
+        let css_content = css();
+        assert!(css_content.contains(".elys-kw"));
+        assert!(css_content.contains(".elys-ty"));
+        assert!(css_content.contains(".elys-str"));
+    }
+
+    #[test]
+    fn test_tokenize_fills_gaps_with_normal() {
+        let spans = tokenize("a   b");
+        let normal = spans.iter().find(|s| s.kind == SpanKind::Normal && s.text.contains("   "));
+        assert!(normal.is_some(), "should have a normal span for whitespace gap");
+    }
+
+    #[test]
+    fn test_token_kind_function() {
+        assert_eq!(token_kind(&Token::Func), Some(SpanKind::Keyword));
+    }
+
+    #[test]
+    fn test_token_kind_identifier() {
+        assert_eq!(token_kind(&Token::Identifier("foo".into())), Some(SpanKind::Identifier));
+    }
+
+    #[test]
+    fn test_token_kind_type() {
+        assert_eq!(token_kind(&Token::Identifier("Int".into())), Some(SpanKind::Type));
+    }
+
+    #[test]
+    fn test_token_kind_builtin() {
+        assert_eq!(token_kind(&Token::Identifier("print".into())), Some(SpanKind::Builtin));
+    }
+
+    #[test]
+    fn test_is_type_name() {
+        assert!(is_type_name("Int"));
+        assert!(is_type_name("String"));
+        assert!(!is_type_name("foo"));
+    }
+
+    #[test]
+    fn test_is_builtin_func() {
+        assert!(is_builtin_func("print"));
+        assert!(is_builtin_func("sum"));
+        assert!(!is_builtin_func("foo"));
+    }
+}

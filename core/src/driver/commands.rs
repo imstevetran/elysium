@@ -1,4 +1,4 @@
-//! CLI helpers: test, highlight, lint, doc, dep-graph, gen-test, port.
+//! CLI helpers: test, highlight, lint, doc, dep-graph, gen-test, port-js.
 
 use std::fs;
 use std::path::PathBuf;
@@ -9,7 +9,7 @@ use crate::error;
 use crate::highlighter;
 use crate::linter;
 use crate::parser;
-use crate::port;
+use crate::port_js;
 use crate::test_runner;
 
 use super::desugar::desugar_builtin_calls;
@@ -266,6 +266,6 @@ pub fn gen_test_file(file: &PathBuf, output: &Option<PathBuf>) -> error::Result<
     }
 }
 
-pub fn port_file(file: &PathBuf, output: &Option<PathBuf>, lang: &Option<String>) -> error::Result<()> {
-    port::port_file(file.as_path(), output.as_ref().map(|p| p.as_path()), lang)
+pub fn port_js_file(file: &PathBuf, output: &Option<PathBuf>, lang: &Option<String>) -> error::Result<()> {
+    port_js::port_js_file(file.as_path(), output.as_ref().map(|p| p.as_path()), lang)
 }

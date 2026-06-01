@@ -51,6 +51,7 @@ pub fn validate_slug(slug: &str, kind: &str) -> Result<(), String> {
 }
 
 /// Whether `login` owns the org.
+#[allow(dead_code)]
 pub fn is_org_owner(orgs: &HashMap<String, OrgEntry>, org: &str, login: &str) -> bool {
     orgs.get(org)
         .map(|o| o.owner.eq_ignore_ascii_case(login))

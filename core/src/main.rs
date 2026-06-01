@@ -76,7 +76,7 @@ fn main() {
         ),
         cli::Commands::Install { package } => install::cmd_install(package.as_deref()),
         cli::Commands::Publish { path } => publish::cmd_publish(path.as_deref()),
-        cli::Commands::Port { file, output, lang } => driver::port_file(file, output, lang),
+        cli::Commands::PortJs { file, output, lang } => driver::port_js_file(file, output, lang),
     };
 
     if let Err(e) = result {
@@ -87,11 +87,44 @@ fn main() {
 
 #[cfg(test)]
 mod integration_tests {
+    use std::path::PathBuf;
     use std::process::Command;
 
+    /// Returns the project root directory (where the workspace Cargo.toml lives).
+    fn project_root() -> PathBuf {
+        // The test binary runs from the package directory, which is core/ for -p elysium.
+        // Walk up to find the workspace Cargo.toml with [workspace] header.
+        let mut dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        loop {
+            let cargo_toml = dir.join("Cargo.toml");
+            if cargo_toml.exists() {
+                if let Ok(content) = std::fs::read_to_string(&cargo_toml) {
+                    if content.contains("[workspace]") {
+                        return dir;
+                    }
+                }
+            }
+            if !dir.pop() {
+                break;
+            }
+        }
+        // Fallback: assume we're in core/ and project root is parent
+        let mut dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        if dir.ends_with("core") {
+            dir.pop();
+        }
+        dir
+    }
+
+    fn abs_path(relative_path: &str) -> PathBuf {
+        project_root().join(relative_path)
+    }
+
     fn assert_check_ok(relative_path: &str) {
+        let path = abs_path(relative_path);
         let output = Command::new("cargo")
-            .args(["run", "--", "check", relative_path])
+            .args(["run", "--", "check"])
+            .arg(&path)
             .output()
             .expect("failed to run cargo check");
         assert!(
@@ -102,8 +135,11 @@ mod integration_tests {
     }
 
     fn assert_highlight_ok(relative_path: &str, format: &str) {
+        let path = abs_path(relative_path);
         let output = Command::new("cargo")
-            .args(["run", "--", "highlight", relative_path, "--format", format])
+            .args(["run", "--", "highlight"])
+            .arg(&path)
+            .args(["--format", format])
             .output()
             .expect("failed to run cargo highlight");
         assert!(
@@ -115,8 +151,11 @@ mod integration_tests {
     }
 
     fn assert_lint_ok(relative_path: &str) {
+        let path = abs_path(relative_path);
         let output = Command::new("cargo")
-            .args(["run", "--", "lint", relative_path, "--format", "text"])
+            .args(["run", "--", "lint"])
+            .arg(&path)
+            .args(["--format", "text"])
             .output()
             .expect("failed to run cargo lint");
         assert!(
@@ -127,8 +166,10 @@ mod integration_tests {
     }
 
     fn assert_doc_ok(relative_path: &str) {
+        let path = abs_path(relative_path);
         let output = Command::new("cargo")
-            .args(["run", "--", "doc", relative_path])
+            .args(["run", "--", "doc"])
+            .arg(&path)
             .output()
             .expect("failed to run cargo doc");
         assert!(
@@ -139,8 +180,11 @@ mod integration_tests {
     }
 
     fn assert_dep_graph_ok(relative_path: &str) {
+        let path = abs_path(relative_path);
         let output = Command::new("cargo")
-            .args(["run", "--", "dep-graph", relative_path, "--format", "dot"])
+            .args(["run", "--", "dep-graph"])
+            .arg(&path)
+            .args(["--format", "dot"])
             .output()
             .expect("failed to run cargo dep-graph");
         assert!(
@@ -151,8 +195,10 @@ mod integration_tests {
     }
 
     fn assert_gen_test_ok(relative_path: &str) {
+        let path = abs_path(relative_path);
         let output = Command::new("cargo")
-            .args(["run", "--", "gen-test", relative_path])
+            .args(["run", "--", "gen-test"])
+            .arg(&path)
             .output()
             .expect("failed to run cargo gen-test");
         assert!(
@@ -163,163 +209,136 @@ mod integration_tests {
     }
 
     #[test]
-    #[ignore]
     fn test_integration_hello_check() {
         assert_check_ok("core/examples/hello.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_counter_check() {
         assert_check_ok("core/examples/counter.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_discount_check() {
         assert_check_ok("core/examples/discount.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_todo_question_check() {
         assert_check_ok("core/examples/todo_question.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_bench_check() {
         assert_check_ok("core/examples/bench.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_use_math_alias_check() {
         assert_check_ok("core/examples/use_math_alias.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_counter_elyx_check() {
         assert_check_ok("core/examples/counter.elyx");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_async_parallel_check() {
         assert_check_ok("core/examples/async_parallel.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_highlight_ansi() {
         assert_highlight_ok("core/examples/hello.ely", "ansi");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_highlight_html() {
         assert_highlight_ok("core/examples/hello.ely", "html");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_highlight_todo_question() {
         assert_highlight_ok("core/examples/todo_question.ely", "ansi");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_highlight_bench() {
         assert_highlight_ok("core/examples/bench.ely", "ansi");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_lint_hello() {
         assert_lint_ok("core/examples/hello.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_lint_todo_question() {
         assert_lint_ok("core/examples/todo_question.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_lint_bench() {
         assert_lint_ok("core/examples/bench.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_doc_hello() {
         assert_doc_ok("core/examples/hello.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_doc_discount() {
         assert_doc_ok("core/examples/discount.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_doc_todo_question() {
         assert_doc_ok("core/examples/todo_question.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_doc_bench() {
         assert_doc_ok("core/examples/bench.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_dep_graph_hello() {
         assert_dep_graph_ok("core/examples/hello.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_dep_graph_discount() {
         assert_dep_graph_ok("core/examples/discount.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_dep_graph_bench() {
         assert_dep_graph_ok("core/examples/bench.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_gen_test_hello() {
         assert_gen_test_ok("core/examples/hello.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_gen_test_discount() {
         assert_gen_test_ok("core/examples/discount.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_gen_test_counter() {
         assert_gen_test_ok("core/examples/counter.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_spec_keywords_check() {
         assert_check_ok("core/examples/spec_keywords.ely");
     }
 
     #[test]
-    #[ignore]
     fn test_integration_import_alias_check() {
         assert_check_ok("core/examples/use_math_alias.ely");
     }

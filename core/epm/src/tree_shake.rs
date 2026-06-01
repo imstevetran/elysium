@@ -342,3 +342,87 @@ pub struct ShakeReport {
     pub removed_files: usize,
     pub files_removed: Vec<PathBuf>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_dep_node_basic() {
+        let node = DepNode {
+            name: "test".into(),
+            version: "1.0.0".into(),
+            dependencies: HashMap::new(),
+            children: vec![],
+        };
+        assert_eq!(node.name, "test");
+        assert_eq!(node.version, "1.0.0");
+    }
+
+    #[test]
+    fn test_find_imports_in_source_relative() {
+        let src = r#"import "./foo.ely" as foo"#;
+        let root = Path::new("/tmp");
+        let source_path = Path::new("/tmp/main.ely");
+        let result = find_imports_in_source(src, source_path, root);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_find_imports_in_source_skips_bare_imports() {
+        let src = r#"import "foo" as foo"#;
+        let root = Path::new("/tmp");
+        let source_path = Path::new("/tmp/main.ely");
+        let result = find_imports_in_source(src, source_path, root).unwrap();
+        // "foo" is a bare name (no ./ or ../), so it should be skipped
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn test_shake_report_default() {
+        let report = ShakeReport {
+            scanned_files: 0,
+            kept_files: 0,
+            removed_files: 0,
+            files_removed: vec![],
+        };
+        assert_eq!(report.scanned_files, 0);
+    }
+
+    #[test]
+    fn test_print_tree_does_not_panic() {
+        let node = DepNode {
+            name: "root".into(),
+            version: "1.0".into(),
+            dependencies: [("dep1".into(), "1.0".into())].into(),
+            children: vec![],
+        };
+        print_tree(&node, 0);
+        // If we reach here, no panic
+    }
+
+    #[test]
+    fn test_collect_ely_files_finds_nothing_in_empty_dir() {
+        // Create a temp dir and an empty subdir to avoid permission issues
+        let tmp = std::env::temp_dir().join("_ely_shake_test_empty");
+        let _ = std::fs::create_dir_all(&tmp);
+        let mut files = Vec::new();
+        let result = collect_ely_files(&tmp, &tmp, &mut files);
+        assert!(result.is_ok(), "collect should succeed: {:?}", result);
+        let _ = std::fs::remove_dir(&tmp);
+    }
+
+    #[test]
+    fn test_compute_reachable_single_file() {
+        let tmp = std::env::temp_dir();
+        let file_path = tmp.join("_ely_test_reachable.ely");
+        std::fs::write(&file_path, "func f() {}").unwrap();
+        let mut valid = HashSet::new();
+        valid.insert(file_path.clone());
+        let result = compute_reachable_from_entry(&file_path, &valid, &tmp);
+        assert!(result.is_ok());
+        let reachable = result.unwrap();
+        assert!(reachable.contains(&file_path));
+        let _ = std::fs::remove_file(&file_path);
+    }
+}

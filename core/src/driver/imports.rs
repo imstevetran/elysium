@@ -240,3 +240,59 @@ pub fn find_import_file(from_dir: &std::path::Path, import_path: &str) -> std::r
         with_elyx.display()
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn test_find_import_file_relative_exact() {
+        // Use project root for a known path
+        let project_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let dir = project_root.join("core").join("examples");
+        let result = find_import_file(&dir, "discount.ely");
+        assert!(result.is_ok(), "should find discount.ely: {:?}", result);
+    }
+
+    #[test]
+    fn test_find_import_file_relative_adds_ely_extension() {
+        let project_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let dir = project_root.join("core").join("examples");
+        let result = find_import_file(&dir, "discount");
+        assert!(result.is_ok(), "should find discount.ely by adding extension: {:?}", result);
+    }
+
+    #[test]
+    fn test_find_import_file_nonexistent_returns_err() {
+        let dir = Path::new("/tmp");
+        let result = find_import_file(dir, "nonexistent_file_abc123.ely");
+        assert!(result.is_err(), "should error for nonexistent file");
+    }
+
+    #[test]
+    fn test_legacy_package_alias_maps_known() {
+        assert_eq!(legacy_package_alias("langchain"), "@elysium/langchain");
+        assert_eq!(legacy_package_alias("auth"), "@elysium/auth");
+    }
+
+    #[test]
+    fn test_legacy_package_alias_passthrough_unknown() {
+        assert_eq!(legacy_package_alias("unknown"), "unknown");
+        assert_eq!(legacy_package_alias("react"), "react");
+    }
+
+    #[test]
+    fn test_load_with_imports_root_program_only() {
+        // A file with no imports should still parse and return empty module_aliases
+        let mut tmp = std::env::temp_dir();
+        tmp.push("_ely_test_noimports.ely");
+        std::fs::write(&tmp, "func f() {}").unwrap();
+        let result = load_with_imports(&tmp);
+        assert!(result.is_ok(), "should parse file without imports: {:?}", result);
+        let (_, program, aliases) = result.unwrap();
+        assert!(aliases.is_empty(), "no module aliases expected");
+        assert!(!program.items.is_empty(), "should have at least one item");
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
