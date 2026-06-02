@@ -44,6 +44,13 @@ pub fn is_jsx_file(file: &Path) -> bool {
 }
 
 pub fn port_source(source: &str, lang: &str) -> Result<String> {
+    // Detect @flow pragma — SWC parsers with no_early_errors can parse these but
+    // produce garbled AST spans. Force text fallback for Flow files.
+    if source.contains("@flow") || source.contains("@noflow") {
+        let text_result = port_source_text_fallback(source, lang);
+        return Ok(port_post_process(&apply_inline_conversions(&text_result)));
+    }
+
     let cm = Arc::new(SourceMap::default());
     let fm = cm.new_source_file(FileName::Anon.into(), source.to_string());
     let start_offset = fm.start_pos.0;
@@ -65,7 +72,8 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
             Ok(m) => m,
             Err(_) => {
                 // SWC parsing failed — likely Flow syntax. Fall back to text-based port.
-                return Ok(port_source_text_fallback(source, lang));
+                let text_result = port_source_text_fallback(source, lang);
+                return Ok(port_post_process(&apply_inline_conversions(&text_result)));
             }
         }
     };
@@ -216,6 +224,8 @@ fn port_source_text_fallback(source: &str, lang: &str) -> String {
 
         // Strip inline Flow type annotations (simplistic but works for many cases)
         let processed = translate_func_body(trimmed);
+        // Also strip param type annotations: `name: Type,` → `name,`
+        let processed = strip_param_type_annotations(&processed);
         let no_semi = processed.trim_end().strip_suffix(';').unwrap_or(&processed).to_string();
         out.push_str(&format!("{}{}\n", indent, no_semi));
     }
@@ -324,9 +334,22 @@ fn port_post_process(s: &str) -> String {
             || stripped.contains("= /") || stripped.contains("replace(/") || stripped.contains("match(/")
             || (!stripped.starts_with("import") && stripped.contains(" || "));
 
+        // Check for `let {` destructuring (Flow/JS pattern)
+        let has_let_destruct = stripped.starts_with("let {") || stripped.starts_with("const {") || stripped.starts_with("var {");
+
+        // Check for `|` pipe at start of line (Flow union type continuation)
+        let has_pipe_line = stripped.starts_with("| ");
+
+        // Check for standalone `: Type` annotation lines (Flow type annotation)
+        let has_colon_annotation = stripped.starts_with(": ") && !stripped.contains("://");
+
+        // Check for `case` keyword (JS switch statement)
+        let has_case_keyword = stripped.starts_with("case ") && stripped.ends_with(':');
+
         if has_eslint || has_increment || has_stack_trace || dangling_plus || has_arguments
             || has_object_dot || has_js_function || has_prototype || has_js_length || has_dangling_else
-            || has_regex_or_or || js_pat.is_some()
+            || has_regex_or_or || js_pat.is_some() || has_let_destruct || has_pipe_line
+            || has_colon_annotation || has_case_keyword
         {
             // Comment this line
             out.push(format!("{}// {}", indent, stripped));
@@ -449,6 +472,10 @@ fn port_post_process(s: &str) -> String {
 
     // ===== Handle broken function bodies =====
     let result = fix_broken_functions(&result);
+
+    // ===== Strip Flow/TS type annotations from `let`/`const`/`var` declarations =====
+    // e.g. `let x: boolean = true` → `let x = true`, `let x: boolean` → `let x`
+    let result = strip_decl_type_annotations(&result);
 
     // ===== Iterative depth sweep =====
     let result = fix_depth_sweep(&result);
@@ -692,6 +719,75 @@ fn fix_broken_functions(s: &str) -> String {
     out.join("\n")
 }
 
+/// Strip Flow/TS type annotations from `let`/`const`/`var` declarations.
+/// `let x: boolean = true` → `let x = true`
+/// `let cache: typeof noopCache = disableClientCache` → `let cache = disableClientCache`
+/// `const x: string = "hello"` → `const x = "hello"`
+/// Works line-by-line (simple text-based replacement).
+fn strip_decl_type_annotations(s: &str) -> String {
+    let mut out = Vec::new();
+    for line in s.lines() {
+        let trimmed = line.trim_start();
+        let indent = &line[..line.len().saturating_sub(trimmed.len())];
+        let stripped = trimmed.trim();
+        
+        // Skip already commented / empty lines
+        if stripped.is_empty() || stripped.starts_with("//") || stripped.starts_with("/*") || stripped.starts_with("*") {
+            out.push(line.to_string());
+            continue;
+        }
+        
+        // Match `let X: Type =` or `let X:` (no init) or `const X: Type`, `var X: Type`
+        if stripped.starts_with("let ") || stripped.starts_with("const ") || stripped.starts_with("var ") {
+            // Find the name (2nd word)
+            let after_decl = stripped.trim_start_matches("let ").trim_start_matches("const ").trim_start_matches("var ");
+            let space_after_name = after_decl.find(|c: char| c.is_whitespace() || c == ':');
+            if let Some(pos) = space_after_name {
+                let name = &after_decl[..pos];
+                let rest = &after_decl[pos..];
+                // Check if `: Type` follows
+                if let Some(type_start) = rest.find(':') {
+                    let before_type = &rest[..type_start];
+                    // Only parse if there's no `=` or other assignment before the `:`
+                    if !before_type.contains('=') {
+                        // Strip from `:` to the end of the type annotation
+                        // Scan from type_start (relative to rest) to find the end of type
+                        let after_colon = rest[type_start + 1..].trim_start();
+                        
+                        // Find where type ends: at `=` or end of line
+                        let type_end = after_colon.find(|c: char| c == '=' || c == ',' || c == ';' || c == '{' || c == '}')
+                            .unwrap_or(after_colon.len());
+                        
+                        // If there's a `=` after the type annotation, keep it
+                        let init_part = if type_end < after_colon.len() {
+                            &after_colon[type_end..]
+                        } else {
+                            ""
+                        };
+                        
+                        let prefix = if stripped.starts_with("let ") { "let " } 
+                                   else if stripped.starts_with("const ") { "const " }
+                                   else { "var " };
+                        
+                        let mut reconstructed = format!("{}{}{}{}", indent, prefix, name, init_part);
+                        // Normalize spacing around `=`
+                        if let Some(eq_pos) = reconstructed.find('=') {
+                            let before = &reconstructed[..eq_pos].trim_end();
+                            let after = &reconstructed[eq_pos + 1..].trim_start();
+                            reconstructed = format!("{} = {}", before, after);
+                        }
+                        out.push(reconstructed);
+                        continue;
+                    }
+                }
+            }
+        }
+        
+        out.push(line.to_string());
+    }
+    out.join("\n")
+}
+
 /// Iteratively comment out lines causing brace/paren imbalance
 fn fix_depth_sweep(s: &str) -> String {
     let mut lines: Vec<String> = s.lines().map(|l| l.to_string()).collect();
@@ -925,8 +1021,94 @@ fn convert_inline_array_objects(s: &str) -> String {
 }
 
 /// Convert JS object literals to Elysium
+/// Convert JS non-empty object literals to Elysium.
+/// Elysium only supports `{}` (empty) and `_dict()`, not `{key: val}`.
+/// Inline: `let x = {key: val}` → comment entire line
+/// Multi-line: `let x = {\n  key: val\n}` → comment the whole block
 fn convert_object_literals(s: &str) -> String {
-    s.to_string() // Placeholder
+    let lines: Vec<&str> = s.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    let n = lines.len();
+    
+    while i < n {
+        let line = lines[i];
+        let trimmed = line.trim();
+        let indent = &line[..line.len().saturating_sub(line.trim_start().len())];
+        
+        // Skip already-commented / empty lines
+        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with("*") {
+            out.push(line.to_string());
+            i += 1;
+            continue;
+        }
+        
+        // Inline non-empty dict on one line: `= {content}` where content isn't just `}`
+        if let Some(eq_brace) = trimmed.find("= {") {
+            let after = &trimmed[eq_brace + 3..].trim_start();
+            if !after.starts_with('}') && trimmed.trim_end().ends_with('}') {
+                // Verify it's not a func/if block start (no `) {`)
+                let before_eq = &trimmed[..eq_brace].trim();
+                if !before_eq.ends_with(')') {
+                    out.push(format!("{}// {}", indent, trimmed));
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+        
+        // Multi-line: line is `= {` or `let X = {` at end
+        let is_obj_start = {
+            // Must have `= {` or `: {` (for return type objects) at EOL
+            // and NOT be preceded by `)` (func/if block)
+            let after_eq = if let Some(pos) = trimmed.find("= {") {
+                let before = trimmed[..pos].trim();
+                if before.ends_with(')') { None }
+                else { Some(&trimmed[pos+3..].trim()) }
+            } else {
+                None
+            };
+            match after_eq {
+                Some(rest) => rest.is_empty() || rest.starts_with("//"),
+                None => false,
+            }
+        };
+        
+        if is_obj_start {
+            // Find matching `}`
+            let mut depth = 1i32;
+            let mut j = i + 1;
+            while j < n && depth > 0 {
+                let tj = lines[j].trim();
+                if !tj.starts_with("//") && !tj.starts_with("/*") && !tj.starts_with("*") {
+                    for b in lines[j].bytes() {
+                        if b == b'{' { depth += 1; }
+                        else if b == b'}' { depth -= 1; }
+                    }
+                }
+                j += 1;
+            }
+            // Comment out the header
+            out.push(format!("{}// {}", indent, trimmed));
+            // Comment out body lines (non-comment, non-empty)
+            for k in (i + 1)..j {
+                let sk = lines[k].trim();
+                if sk.is_empty() {
+                    out.push(lines[k].to_string());
+                } else if sk.starts_with("//") || sk.starts_with("/*") || sk.starts_with("*") {
+                    out.push(lines[k].to_string());
+                } else {
+                    let kindent = &lines[k][..lines[k].len().saturating_sub(lines[k].trim_start().len())];
+                    out.push(format!("{}// {}", kindent, sk));
+                }
+            }
+            i = j;
+        } else {
+            out.push(line.to_string());
+            i += 1;
+        }
+    }
+    out.join("\n")
 }
 
 
@@ -1122,7 +1304,7 @@ fn translate_export_line(rest: &str) -> String {
     let body = rest.strip_prefix("export ").unwrap_or(rest);
     let body = body.trim_end_matches(';');
 
-    // export { a, b } from 'module'  (inline single-line)
+    // export { a, b } from 'module'  (re-export as import)
     if let Some(block_body) = body.trim().strip_prefix('{') {
         if let Some((block, from_part)) = block_body.trim().split_once(" from ") {
             let block_clean = block.trim_end_matches('}').trim();
@@ -1139,10 +1321,22 @@ fn translate_export_line(rest: &str) -> String {
             result.push('\n');
             return result;
         }
+        // export { a, b } without 'from' — just a re-export bundle, comment out
         return format!("// export {}\n", body);
     }
 
-    // export default expr
+    // export function/class/const/let/var/interface — strip export keyword, keep valid body
+    if body.starts_with("function ")
+        || body.starts_with("async ")
+        || body.starts_with("class ")
+        || body.starts_with("const ")
+        || body.starts_with("let ")
+        || body.starts_with("var ")
+        || body.starts_with("interface ") {
+        return format!("{}\n", translate_func_body(body.trim_end()));
+    }
+
+    // export default expr — just keep the expr
     if let Some(default_body) = body.strip_prefix("default ") {
         let default_body = default_body.trim_end_matches(';');
         if default_body.starts_with("function ") {
@@ -1154,15 +1348,7 @@ fn translate_export_line(rest: &str) -> String {
         return format!("let __default = {}\n", default_body);
     }
 
-    // export function/class/const - strip export keyword
-    if body.starts_with("function ") || body.starts_with("async ") || body.starts_with("class ")
-        || body.starts_with("const ") || body.starts_with("let ") || body.starts_with("var ")
-        || body.starts_with("interface ") {
-        let result = translate_func_body(body);
-        return format!("{}\n", result.trim_end());
-    }
-
-    // Everything else: comment
+    // Everything else (type exports, bare exports): comment out
     format!("// export {}\n", body)
 }
 
@@ -1172,22 +1358,224 @@ fn translate_func_body(text: &str) -> String {
     } else {
         text.to_string()
     };
+
+    // Strip generic type params: `func name<Type1, Type2>(params)` → `func name(params)`
+    let result = strip_generic_type_params(&result);
+
+    // Strip Flow/TS parameter type annotations from within `(...)`
+    // `type: React$ElementType` → `type`, `compare?: (oldProps: Props, newProps: Props) => boolean` → `compare`
+    let result = {
+        let s = result;
+        let mut out = String::with_capacity(s.len());
+        let bytes = s.as_bytes();
+        let mut i = 0;
+        let mut paren_depth = 0i32;
+        let mut in_str = false;
+        let mut str_char = '"';
+
+        while i < bytes.len() {
+            let ch = bytes[i] as char;
+
+            // Handle string literals
+            if in_str {
+                out.push(ch);
+                if ch == str_char { in_str = false; }
+                i += 1;
+                continue;
+            }
+            if ch == '"' || ch == '\'' || ch == '`' {
+                out.push(ch);
+                in_str = true;
+                str_char = ch;
+                i += 1;
+                continue;
+            }
+
+            if ch == '(' {
+                paren_depth += 1;
+                out.push(ch);
+                i += 1;
+                continue;
+            }
+            if ch == ')' {
+                paren_depth -= 1;
+                out.push(ch);
+                i += 1;
+                continue;
+            }
+
+            // At depth 0 (outside any parens), pass through normally
+            if paren_depth == 0 {
+                out.push(ch);
+                i += 1;
+                continue;
+            }
+
+            // Inside param list: strip `: Type` annotations
+            // e.g. `type: React$ElementType` → `type`, `compare?: (oldProps, newProps) => boolean` → `compare`
+            if ch == ':' && i > 0 {
+                let prev = bytes[i - 1] as char;
+                if prev.is_alphanumeric() || prev == '_' || prev == '?' {
+                    // If prev is `?`, we need to back up and remove the `?` from output too
+                    if prev == '?' {
+                        // Remove the last character from out (the `?`)
+                        out.pop();
+                    }
+                    let mut j = i + 1;
+                    let mut np_depth = 0i32;
+                    let mut np_str = false;
+                    let mut np_strc = '"';
+                    while j < bytes.len() {
+                        if np_str {
+                            if (bytes[j] as char) == np_strc { np_str = false; }
+                            j += 1; continue;
+                        }
+                        match bytes[j] as char {
+                            '\'' | '"' | '`' => { np_str = true; np_strc = bytes[j] as char; j += 1; }
+                            '(' => { np_depth += 1; j += 1; }
+                            ')' if np_depth > 0 => { np_depth -= 1; j += 1; }
+                            ')' if np_depth == 0 => { break; }
+                            ',' if np_depth == 0 => { break; }
+                            _ => { j += 1; }
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+
+            // Inside param list, pass through normally
+            out.push(ch);
+            i += 1;
+        }
+        out
+    };
+
     // Strip Flow/TS return type annotations: `) : TypeName {` or `): TypeName {`
     // e.g. `func createRef(): RefObject {` → `func createRef() {`
-    // This handles multi-word types like `: SomeType {`, simple types like `: string {`,
-    // optional types like `: ?Type {`, and generic types like `: Type<Arg> {`
     if let Some(brace_pos) = result.find('{') {
         let header = &result[..brace_pos];
         if header.contains(')') {
             let after_paren = header.split(')').last().unwrap_or("");
             let trimmed_after = after_paren.trim();
             if trimmed_after.starts_with(':') {
-                // Strip the return type portion (from `:` to just before `{`)
                 let before_paren = header[..header.len().saturating_sub(after_paren.len())].to_string();
                 return format!("{}{}", before_paren, &result[brace_pos..]);
             }
         }
     }
+    result
+}
+
+/// Strip generic type params from function/type declarations.
+/// `func name<A, B>(params)` → `func name(params)`
+/// `type Foo<A> = A => void` → `type Foo = A => void`
+fn strip_generic_type_params(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    let mut best_start = None;
+    let mut best_end = None;
+
+    while i < bytes.len() {
+        let ch = bytes[i] as char;
+        if ch == '<' {
+            // Check if this `<` follows a name char (i.e. it's `funcName<`, not `a < b`)
+            if i > 0 {
+                let prev = bytes[i.saturating_sub(1)] as char;
+                if prev.is_alphanumeric() || prev == '_' || prev == '>' {
+                    // Scan forward for matching `>`, being careful not to count `=>`
+                    let mut j = i + 1;
+                    let mut gendepth = 1i32;
+                    let mut prev_was_eq = false;
+                    while j < bytes.len() && gendepth > 0 {
+                        match bytes[j] as char {
+                            '<' => { gendepth += 1; prev_was_eq = false; }
+                            '>' if !prev_was_eq => { gendepth -= 1; prev_was_eq = false; }
+                            '=' => prev_was_eq = true,
+                            _ => { prev_was_eq = false; }
+                        }
+                        j += 1;
+                    }
+                    if gendepth == 0 {
+                        // Found matching `>`. Check if followed by `(` or `{` or `=`
+                        let after = bytes.get(j).copied().unwrap_or(0) as char;
+                        if after == '(' || after == '{' || after == '=' {
+                            best_start = Some(i);
+                            best_end = Some(j - 1);
+                            i = j;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+
+    if let (Some(start), Some(end)) = (best_start, best_end) {
+        let mut result = String::with_capacity(s.len() - (end - start + 1));
+        result.push_str(&s[..start]);
+        result.push_str(&s[end + 1..]);
+        result
+    } else {
+        s.to_string()
+    }
+}
+
+/// Strip Flow type annotations from function parameter lines.
+/// `type: React$ElementType,` → `type,`
+/// `compare?: (oldProps: Props, newProps: Props) => boolean,` → `compare,`
+/// Only strips `: Type` patterns at the top level (not nested inside parens).
+fn strip_param_type_annotations(s: &str) -> String {
+    let trimmed = s.trim();
+    if !trimmed.ends_with(',') && !trimmed.ends_with(')') && !trimmed.starts_with("func ") {
+        return s.to_string();
+    }
+    if !trimmed.contains(':') {
+        return s.to_string();
+    }
+    
+    eprintln!("DEBUG strip_param_type_annotations IN: {:?}", s);
+    
+    // Simple approach: strip `name: Type` patterns at depth 0
+    let mut result = String::new();
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    let mut paren_depth = 0i32;
+    
+    while i < bytes.len() {
+        let ch = bytes[i] as char;
+        
+        if ch == '(' { paren_depth += 1; result.push(ch); i += 1; continue; }
+        if ch == ')' { paren_depth -= 1; result.push(ch); i += 1; continue; }
+        
+        if paren_depth == 0 && ch == ':' && i > 0 {
+            let prev = bytes[i - 1] as char;
+            if prev.is_alphanumeric() || prev == '_' || prev == '?' {
+                // Scan forward past the type to the next `,` or `)`
+                let mut j = i + 1;
+                let mut p_depth = 0i32;
+                while j < bytes.len() {
+                    match bytes[j] as char {
+                        '(' => p_depth += 1,
+                        ')' if p_depth > 0 => p_depth -= 1,
+                        ')' if p_depth == 0 => { break; }
+                        ',' if p_depth == 0 => { break; }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                // Skip the `: type` portion
+                i = j;
+                continue;
+            }
+        }
+        
+        result.push(ch);
+        i += 1;
+    }
+    
+    eprintln!("DEBUG strip_param_type_annotations OUT: {:?}", result);
     result
 }
 
@@ -1513,7 +1901,7 @@ fn apply_inline_conversions(s: &str) -> String {
     }
 
     // Symbol.for('name') → "@@name"
-    if r.contains("Symbol.for(") && !r.starts_with("//") && !r.starts_with("/*") {
+    if r.contains("Symbol.for(") {
         let mut buf = String::with_capacity(r.len());
         let chars2: Vec<char> = r.chars().collect();
         let mut i = 0;
@@ -1539,7 +1927,7 @@ fn apply_inline_conversions(s: &str) -> String {
     }
 
     // typeof X → "typeof-X" (but skip if inside a string literal)
-    if r.contains("typeof") && !r.starts_with("//") && !r.starts_with("/*") {
+    if r.contains("typeof") {
         let mut buf = String::with_capacity(r.len());
         let chars2: Vec<char> = r.chars().collect();
         let mut in_str = false;
@@ -1570,7 +1958,7 @@ fn apply_inline_conversions(s: &str) -> String {
     }
 
     // is(...) → _is(...) — standalone function call, not method call
-    if r.contains("is(") && !r.starts_with("//") && !r.starts_with("/*") {
+    if r.contains("is(") {
         let mut buf = String::with_capacity(r.len());
         let chars2: Vec<char> = r.chars().collect();
         let mut i = 0;
