@@ -1142,7 +1142,25 @@ fn map_js_type_to_elysium(ty: &str) -> String {
     result.trim().to_string()
 }
 
+/// Check whether a file is a type definition file (.d.ts / .d.js / .d.mts / .d.cts)
+/// that should be skipped during porting.
+fn is_definition_file(file_path: &Path) -> bool {
+    file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| {
+            name.ends_with(".d.ts")
+                || name.ends_with(".d.js")
+                || name.ends_with(".d.mts")
+                || name.ends_with(".d.cts")
+        })
+}
+
 pub fn port_js_file(file_path: &Path, output_path: Option<&std::path::Path>, lang_override: &Option<String>) -> Result<()> {
+    if is_definition_file(file_path) {
+        eprintln!("Skipping type definition file: {}", file_path.display());
+        return Ok(());
+    }
     let source = std::fs::read_to_string(file_path)
         .map_err(|e| CompileError::new(format!("Failed to read {}: {}", file_path.display(), e)))?;
     let lang = detect_lang(file_path, lang_override);
