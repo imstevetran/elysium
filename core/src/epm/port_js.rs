@@ -827,65 +827,66 @@ fn fix_broken_functions(s: &str) -> String {
     let mut to_comment: Vec<bool> = vec![false; n];
 
     // First pass: identify func/if blocks with mixed content or JS constructs
-    // This handles both:
-    //   - Normal: `func name() {\n  body\n}`
-    //   - Split:  `func name(\n  params\n): RetType {\n  body\n}` or
-    //             `func name(\n  params\n// ){\n  body\n// }`
     for i in 0..n {
         let cs = lines[i].trim();
-        let is_commented_func_header = cs.starts_with("//") && cs.contains("func ") && cs.ends_with('{');
-        let is_commented_if_header = cs.starts_with("//") && cs.starts_with("//} else if") || cs.starts_with("//if (");
-        let is_plain_header = !cs.starts_with("//") && cs.starts_with("//");
-
+        
+        // Normal func/if header: e.g. `func foo() {` or `// func foo() {`
         let is_func_or_if = (!cs.starts_with("//") && (cs.starts_with("func ") || cs.starts_with("if ("))) && cs.ends_with('{')
             || (cs.starts_with("//") && (cs.contains("func ") || cs.contains("if (")) && cs.ends_with('{'));
 
-        // Also detect split func headers: `func name(` on one line, `): RetType {` or `// ){` later
-        // Set split_func_begin to the func header line and split_func_end to the line with `{`.
-        let mut split_func_begin = -1i32;
-        let mut split_func_end = -1i32;
+        // Split func header: `func name(` on one line, `): RetType {` or `){` on another
+        let mut split_brace_line = n;
+        let mut is_split = false;
         if !cs.starts_with("//") && cs.starts_with("func ") && !cs.ends_with('{') {
             for j in (i + 1)..n {
                 let sj = lines[j].trim();
-                // Check if this line has `){` (possibly commented)
-                if sj.contains("){") {
-                    split_func_begin = i as i32;
-                    split_func_end = j as i32;
-                    break;
-                }
-                // Check for `):` followed later by `{` (return type)
-                if sj.starts_with("):") && sj.contains('{') {
-                    split_func_begin = i as i32;
-                    split_func_end = j as i32;
-                    break;
-                }
-                // Stop if we hit a non-param line that's not a continuation
-                if !sj.starts_with("//") && !sj.starts_with("func ") && (sj.contains('{') || sj.starts_with("let ") || sj.starts_with("const ") || sj.starts_with("return ")) {
+                if sj.contains("){") || (sj.starts_with("):") && sj.contains('{')) {
+                    split_brace_line = j;
+                    is_split = true;
                     break;
                 }
             }
         }
 
-        // Determine the effective header line and whether the header is active
-        let effective_header = if split_func_begin >= 0 {
-            split_func_begin as usize
-        } else {
-            i
-        };
-        let header_commented = lines[effective_header].trim().starts_with("//");
+        if !is_func_or_if && !is_split { continue; }
+
+        let block_start = if is_split { split_brace_line } else { i };
+        let header_commented = lines[i].trim().starts_with("//");
+
+        // For split funcs, also comment the intermediate parameter lines
+        if is_split {
+            for j in (i + 1)..split_brace_line {
+                let sj = lines[j].trim();
+                if !sj.is_empty() && !sj.starts_with("//") && !sj.starts_with("/*") && !sj.starts_with("*") {
+                    to_comment[j] = true;
+                }
+            }
+        }
+
+        // Find closing brace — start from block_start + 1
+        let mut depth = 1i32;
+        let mut end = -1i32;
+        for j in (block_start + 1)..n {
+            let sj = lines[j].trim();
+            for b in sj.bytes() {
+                if b == b'{' { depth += 1; }
+                else if b == b'}' { depth -= 1; }
+            }
+            if depth <= 0 { end = j as i32; break; }
+        }
+        if end < 0 { continue; }
 
         // Collect active and commented body lines
         let mut active_count = 0i32;
         let mut commented_count = 0i32;
         let mut has_js_constructs = false;
-        for j in (i + 1)..(end as usize) {
+        for j in (block_start + 1)..(end as usize) {
             let sj = lines[j].trim();
             if sj.is_empty() { continue; }
             if sj.starts_with("//") || sj.starts_with("/*") || sj.starts_with("*") {
                 commented_count += 1;
             } else {
                 active_count += 1;
-                // Check for JS-only constructs in active body
                 if sj.contains("function ") && !sj.contains("func ") { has_js_constructs = true; }
                 if sj.contains(".prototype") { has_js_constructs = true; }
                 if sj.contains(".length") { has_js_constructs = true; }
@@ -897,13 +898,12 @@ fn fix_broken_functions(s: &str) -> String {
             }
         }
 
-        // Comment entire block if:
-        // a) Has JS constructs in active body
-        // b) Has mixed active+commented content (broken by partial commenting)
-        // c) Header is commented and body is still active
         if has_js_constructs || (active_count > 0 && commented_count > 0) || (header_commented && active_count > 0) {
             if !header_commented { to_comment[i] = true; }
-            for j in (i + 1)..(end as usize) {
+            if is_split && split_brace_line != i && !lines[split_brace_line].trim().starts_with("//") {
+                to_comment[split_brace_line] = true;
+            }
+            for j in (block_start + 1)..(end as usize) {
                 let sj = lines[j].trim();
                 if !sj.is_empty() && !sj.starts_with("//") && !sj.starts_with("/*") && !sj.starts_with("*") {
                     to_comment[j] = true;
@@ -920,7 +920,7 @@ fn fix_broken_functions(s: &str) -> String {
         if to_comment[i] {
             let trimmed = lines[i].trim_start();
             let indent = &lines[i][..lines[i].len().saturating_sub(trimmed.len())];
-            out.push(format!("{}// {}", indent, trimmed.trim()));
+            out.push(format!("{}// {}", indent, lines[i].trim()));
         } else {
             out.push(lines[i].to_string());
         }
