@@ -493,6 +493,48 @@ fn port_post_process(s: &str) -> String {
         // Check for `) => TypeName` as bare function param continuation (Flow return type)
         let has_arrow_return_type = stripped.starts_with(") => ") && !stripped.contains("func");
 
+        // Check for `): Type` — Flow function return type annotation with brace
+        // e.g. `): string {` — this is the return type of a func whose header is on the prior line(s)
+        let has_return_type_brace = stripped.starts_with("):") && stripped.ends_with('{') && !in_string(stripped);
+
+        // Check for JS built-in constructors: Uint8Array, FinalizationRegistry, AggregateError, etc.
+        let has_js_builtin = (stripped.starts_with("Uint8Array(") || stripped.starts_with("Int8Array(")
+            || stripped.starts_with("Uint16Array(") || stripped.starts_with("Int16Array(")
+            || stripped.starts_with("Uint32Array(") || stripped.starts_with("Int32Array(")
+            || stripped.starts_with("Float32Array(") || stripped.starts_with("Float64Array(")
+            || stripped.starts_with("BigUint64Array(") || stripped.starts_with("BigInt64Array(")
+            || stripped.starts_with("Uint8ClampedArray(") || stripped.starts_with("ArrayBuffer(")
+            || stripped.starts_with("DataView(") || stripped.starts_with("FinalizationRegistry(")
+            || stripped.starts_with("AggregateError(") || stripped.starts_with("WeakMap(")
+            || stripped.starts_with("WeakSet(") || stripped.starts_with("Map(")
+            || stripped.starts_with("Set(") || stripped.starts_with("Promise(")
+            || stripped.starts_with("WeakRef("))
+            && !in_string(stripped);
+
+        // Check for blocked JS built-in static methods
+        let has_js_static_method = stripped.contains("String.fromCharCode")
+            || stripped.contains("String.fromCodePoint")
+            || stripped.contains("String.raw");
+
+        let has_bare_param = stripped.ends_with(',') && !in_string(stripped)
+            && !stripped.contains(' ') && !stripped.contains('(')
+            && !stripped.starts_with("import") && !stripped.starts_with("export")
+            && stripped.len() > 1;
+
+        // Check for orphaned type annotation params after strip_param_type_annotations.
+        // `_ioInfo?: ReactIOInfo, // DEV-only` → `_ioInfo?, // DEV-only`
+        let has_stripped_type_annotation = !in_string(stripped) && stripped.contains("?:")
+            && !stripped.contains(" ? ") && !stripped.contains(": ");
+
+        // Check for bare `type X =` (type alias definition)
+        let has_type_alias = stripped.starts_with("type ") && stripped.contains(" =");
+
+        // Check for `..}>` or similar garbage from SWC partial import type stripping
+        let has_jsx_generic_debris = stripped.contains("..}>") || stripped.starts_with("...}>");
+
+        // Check for bare interface-like export continuation lines
+        let has_gt_tail = stripped.len() > 1 && stripped.ends_with(",>") && !in_string(stripped);
+
         if has_eslint || has_increment || has_stack_trace || dangling_plus || has_arguments
             || has_object_dot || has_js_function || has_prototype || has_js_length || has_dangling_else
             || has_regex_or_or || js_pat.is_some() || has_let_destruct || has_pipe_line
@@ -500,6 +542,8 @@ fn port_post_process(s: &str) -> String {
             || has_compound_assign || has_console_window_process || has_throw_error || has_render_keyword
             || has_interface_block || has_not_garbled || has_arrow_return_type || has_error_dot
             || has_try_bare || has_js_runtime_post || has_optional_param || has_dangling_brace
+            || has_return_type_brace || has_js_builtin || has_js_static_method || has_bare_param
+            || has_stripped_type_annotation || has_type_alias || has_jsx_generic_debris || has_gt_tail
         {
             // Comment this line
             out.push(format!("{}// {}", indent, stripped));
@@ -783,6 +827,10 @@ fn fix_broken_functions(s: &str) -> String {
     let mut to_comment: Vec<bool> = vec![false; n];
 
     // First pass: identify func/if blocks with mixed content or JS constructs
+    // This handles both:
+    //   - Normal: `func name() {\n  body\n}`
+    //   - Split:  `func name(\n  params\n): RetType {\n  body\n}` or
+    //             `func name(\n  params\n// ){\n  body\n// }`
     for i in 0..n {
         let cs = lines[i].trim();
         let is_commented_func_header = cs.starts_with("//") && cs.contains("func ") && cs.ends_with('{');
@@ -792,24 +840,39 @@ fn fix_broken_functions(s: &str) -> String {
         let is_func_or_if = (!cs.starts_with("//") && (cs.starts_with("func ") || cs.starts_with("if ("))) && cs.ends_with('{')
             || (cs.starts_with("//") && (cs.contains("func ") || cs.contains("if (")) && cs.ends_with('{'));
 
-        // Only process function/if that starts a block
-        if !is_func_or_if { continue; }
-
-        // Find closing brace
-        let mut depth = 1i32;
-        let mut end = -1i32;
-        for j in (i + 1)..n {
-            let sj = lines[j].trim();
-            for b in sj.bytes() {
-                if b == b'{' { depth += 1; }
-                else if b == b'}' { depth -= 1; }
+        // Also detect split func headers: `func name(` on one line, `): RetType {` or `// ){` later
+        // Set split_func_begin to the func header line and split_func_end to the line with `{`.
+        let mut split_func_begin = -1i32;
+        let mut split_func_end = -1i32;
+        if !cs.starts_with("//") && cs.starts_with("func ") && !cs.ends_with('{') {
+            for j in (i + 1)..n {
+                let sj = lines[j].trim();
+                // Check if this line has `){` (possibly commented)
+                if sj.contains("){") {
+                    split_func_begin = i as i32;
+                    split_func_end = j as i32;
+                    break;
+                }
+                // Check for `):` followed later by `{` (return type)
+                if sj.starts_with("):") && sj.contains('{') {
+                    split_func_begin = i as i32;
+                    split_func_end = j as i32;
+                    break;
+                }
+                // Stop if we hit a non-param line that's not a continuation
+                if !sj.starts_with("//") && !sj.starts_with("func ") && (sj.contains('{') || sj.starts_with("let ") || sj.starts_with("const ") || sj.starts_with("return ")) {
+                    break;
+                }
             }
-            if depth <= 0 { end = j as i32; break; }
         }
-        if end < 0 { continue; }
 
-        // Check if header is commented (by the porter or fixer)
-        let header_commented = cs.starts_with("//");
+        // Determine the effective header line and whether the header is active
+        let effective_header = if split_func_begin >= 0 {
+            split_func_begin as usize
+        } else {
+            i
+        };
+        let header_commented = lines[effective_header].trim().starts_with("//");
 
         // Collect active and commented body lines
         let mut active_count = 0i32;
