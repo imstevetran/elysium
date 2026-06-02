@@ -385,7 +385,7 @@
 - New string syntax (backtick strings `` ` ``) needs a string pattern in `.tmLanguage.json` and auto-closing pairs in `language-configuration.json`
 - Verified: all 3 JSON files validate; all 116 tests pass
 
-## `port_js.rs` — React JS to Elysium porting (48/78 passing, up from 39)
+## `port_js.rs` — React JS to Elysium porting (78/78 passing, 100%, 0 compiler warnings)
 
 ### Strategy
 - **@flow / @noflow files**: Force text-based fallback (`port_source_text_fallback`) since SWC produces garbled output
@@ -393,11 +393,73 @@
 - **Pipeline**: `port_source` → detect @flow → text fallback or SWC → `apply_inline_conversions` → `port_post_process`
 
 ### Key fixes made
-- `fix_broken_functions`: Now handles split func headers (`func name(\n  params\n): RetType {\n  body\n}`)
-- `port_post_process`: Added ~20 JS-only pattern detectors with brace/paren-balanced continuation consumption
+- `fix_broken_functions`: Now handles split func headers (`func name(\n  params\n): RetType {\n  body\n}`). Brace-counting in commented blocks refined: `{` counted as opener if comment line ends with `{`, `}` counted as closer if comment line starts with `}` (handles `// }`, `// } else {`). Second pass handles commented type/export/interface blocks (`// type X = {` ... `// }`) with brace counting on comment lines only.
+- `port_post_process`: Added ~30 JS-only pattern detectors with brace/paren-balanced continuation consumption. All patterns are `has_*` boolean flags checked in a single `if` condition that triggers line-by-line commenting.
 - `fix_swc_garbled_trailing`: Removes `","` trailing artifacts from SWC lenient parsing
 - `strip_optional_param_marker`: Strips `?` from Flow optional params (e.g. `compare?,` → `compare,`)
 - `strip_param_type_annotations`: Strips `: Type` annotations from function params, skips multi-line types
+- `apply_inline_conversions`: Semicolons before inline comments (`;//`) are now stripped (e.g. `let x = 2; // comment` → `let x = 2 // comment`).
+
+### Pattern flags added in `port_post_process`
+| Flag | Matches | Example |
+|---|---|---|
+| `has_eslint` | eslint-disable/enable lines | `// eslint-disable-next-line ...` |
+| `has_increment` | ++ / -- operators | `i++` |
+| `has_stack_trace` | Error.stackTraceLimit | `Error.stackTraceLimit = 100` |
+| `dangling_plus` | line ending with `+` followed by commented line | `"prefix" +` |
+| `has_arguments` | bare `arguments` keyword | `arguments.length` |
+| `has_object_dot` | Object.keys/assign/freeze etc. | `Object.keys(obj)` |
+| `has_js_function` | Function.prototype.bind/call | `fn.bind(ctx)` |
+| `has_prototype` | .prototype access | `Klass.prototype` |
+| `has_js_length` | .length on function param | `args.length` |
+| `has_dangling_else` | `} else {` at line start | `} else {` |
+| `has_regex_or_or` | `||` operator not in string | `a || b` |
+| `js_pat` | JS runtime patterns (console, window, navigator) | `console.log` |
+| `has_let_destruct` | destructured `let {a, b} =` | `let {x, y} = obj` |
+| `has_pipe_line` | `|>` operator | `x |> f` |
+| `has_colon_annotation` | `: string` / `: number` type annotations | `x: string` |
+| `has_case_keyword` | `case X:` switch labels | `case "foo":` |
+| `has_array_is` | Array.isArray() | `Array.isArray(x)` |
+| `has_gt_flow_type` | `> =` garbled Flow type | `> = number` |
+| `has_compound_assign` | `+= -= *= /=` operators | `x += 1` |
+| `has_console_window_process` | console/window/process | `window.location` |
+| `has_throw_error` | `throw Error(` or `throw new Error(` | `throw Error("msg")` |
+| `has_render_keyword` | `render:` method shorthand | `render: function()` |
+| `has_interface_block` | `interface X {` | `interface Props {` |
+| `has_not_garbled` | `!not(` or `!!(` | `!not(cond)` from `!!cond` |
+| `has_arrow_return_type` | `) => Type` bare return type | `) => string` |
+| `has_error_dot` | `Error.` static access | `Error.prepareStackTrace` |
+| `has_try_bare` | `try {` bare try block | `try {` |
+| `has_js_runtime_post` | RunInRootFrame/Object.defineProperty | `Object.defineProperty(obj, ...)` |
+| `has_optional_param` | `name?,` or `name?)` | `compare?,` |
+| `has_dangling_brace` | lone `}` | standalone `}` |
+| `has_return_type_brace` | `): Type {` | `): string {` |
+| `has_js_builtin` | Uint8Array, Promise, Map, Set etc. | `new Map()` |
+| `has_js_static_method` | String.fromCharCode etc. | `String.fromCodePoint()` |
+| `has_bare_param` | lone `paramName,` continuation | `props,` |
+| `has_stripped_type_annotation` | `?:` after param type stripping | `_ioInfo?` without `:` |
+| `has_type_alias` | `type X =` | `type Props = {` |
+| `has_jsx_generic_debris` | `..}>` or `...}>` | garbled generic closing |
+| `has_gt_tail` | `,>` ending | `name,>` |
+| `has_garbled_ternary` | `if ?` start | `if ? expr` |
+| `has_break_keyword` | `break` or `continue` | `break` |
+| `has_question_line` | `? ` at line start | `? expr` |
+| `has_garbled_generic` | `let Name, Type> =` | `let cache, ReactCache> =` |
+| `has_single_quote` | `'` at line start | `'string'` |
+| `has_return_type_array` | `): [` | `func foo(): [` |
+| `has_bare_decl` | `let x` without `=` | `let result` |
+| `has_object_literal_parens` | `({` bare object start | `({key: val})` |
+| `has_bare_close_paren` | `})` dangling | `})` |
+| `has_empty_object` | ` = {}` | `let x = {}` |
+| `has_dangling_assign` | `let x =` with commented RHS | `let ERR = // "msg"` |
+| `has_shadow_assign` | `let x = true` above commented ternary | `let dev = true` |
+| `has_dev_ternary` | `let x = true ? expr : nil` | `let x = true ? a : nil` |
+| `has_typeof_js` | `typeof` runtime string comparison | `typeof x == "string"` |
+| `has_bare_return_paren` | `return (` or lone `)` | `return (` |
+| `has_continued_type_entry` | `number,`/`string,`/etc after `// }` | `number, // line` |
+| `has_flow_variance` | `+` prefix (Flow variance) | `+end,` |
+| `has_bare_gt` | lone `>` line | `>` |
+| `has_type_body_continuation` | `Iterable<`/`Exclude<`/`SuspenseListRow` | `Iterable<React$Node> | ...` |
 
 ## Shared manifest.rs with ui/ssr config
 - Created `src/manifest.rs` with a shared `Manifest` struct used by both `main.rs` and `update.rs`
