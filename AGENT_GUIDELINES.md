@@ -385,6 +385,20 @@
 - New string syntax (backtick strings `` ` ``) needs a string pattern in `.tmLanguage.json` and auto-closing pairs in `language-configuration.json`
 - Verified: all 3 JSON files validate; all 116 tests pass
 
+## `port_js.rs` — React JS to Elysium porting (48/78 passing, up from 39)
+
+### Strategy
+- **@flow / @noflow files**: Force text-based fallback (`port_source_text_fallback`) since SWC produces garbled output
+- **Non-flow files**: SWC parsing (Typescript/ES with `no_early_errors: true`), fall back to text if SWC fails
+- **Pipeline**: `port_source` → detect @flow → text fallback or SWC → `apply_inline_conversions` → `port_post_process`
+
+### Key fixes made
+- `fix_broken_functions`: Now handles split func headers (`func name(\n  params\n): RetType {\n  body\n}`)
+- `port_post_process`: Added ~20 JS-only pattern detectors with brace/paren-balanced continuation consumption
+- `fix_swc_garbled_trailing`: Removes `","` trailing artifacts from SWC lenient parsing
+- `strip_optional_param_marker`: Strips `?` from Flow optional params (e.g. `compare?,` → `compare,`)
+- `strip_param_type_annotations`: Strips `: Type` annotations from function params, skips multi-line types
+
 ## Shared manifest.rs with ui/ssr config
 - Created `src/manifest.rs` with a shared `Manifest` struct used by both `main.rs` and `update.rs`
 - Fields:

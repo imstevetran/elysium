@@ -348,10 +348,35 @@ fn find_closing_quote_after_eq(s: &str, q: char) -> Option<usize> {
     Some(abs_close)
 }
 
+/// Comment out bare module imports like `import "react" as React` or `import "react-dom" as ReactDOM`.
+/// These use Node module resolution which Elysium doesn't support.
+fn comment_bare_imports(s: &str) -> String {
+    let mut out = String::new();
+    for line in s.lines() {
+        let trimmed = line.trim();
+        // Comment out bare imports that use npm-style module names (not relative paths)
+        if trimmed.starts_with("import ") && !trimmed.starts_with("import \".") && !trimmed.starts_with("import \"../")
+            && (trimmed.contains("\"react\"") || trimmed.contains("\"react-dom\"")
+            || trimmed.contains("react-reconciler") || trimmed.contains("\"scheduler\""))
+        {
+            let indent = &line[..line.len().saturating_sub(trimmed.len())];
+            out.push_str(&format!("{}// {}\n", indent, trimmed));
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 fn port_post_process(s: &str) -> String {
     // Phase 1: Fix import paths - shared/ -> ../shared/ for Elysium module resolution
     let s = s.replace("import \"shared/", "import \"../shared/")
         .replace("import \"jsx/", "import \"./");
+
+    // Comment out bare module imports (e.g. `import "react" as React`, `import "react-dom" as ReactDOM`)
+    // These use Node module resolution which Elysium doesn't support.
+    let s = comment_bare_imports(&s);
 
     // Phase 1b: Fix garbled SWC output — trailing `","` after string literals
     // SWC with no_early_errors sometimes merges adjacent string literal assignments
@@ -464,8 +489,8 @@ fn port_post_process(s: &str) -> String {
         // Check for `render:` as keyword param (needs escape to `_render`)
         let has_render_keyword = stripped.starts_with("render:") && !stripped.starts_with("render://") && !in_string(stripped);
 
-        // Check for `interface X {` — Flow type interface definition (comment it out)
-        let has_interface_block = stripped.starts_with("interface ") && stripped.contains('{') && !stripped.contains("}");
+        // Check for `interface X {` or `interface X {}` — Flow type interface definition (comment it out)
+        let has_interface_block = stripped.starts_with("interface ") && (stripped.contains('{') || stripped.ends_with('}'));
 
         // Check for `!not(...)` garbled from `!!` — means `!!` was converted but breaks Elysium
         // Also check for raw `!!` (before not-operator conversion) to comment it out during line-by-line
@@ -535,6 +560,65 @@ fn port_post_process(s: &str) -> String {
         // Check for bare interface-like export continuation lines
         let has_gt_tail = stripped.len() > 1 && stripped.ends_with(",>") && !in_string(stripped);
 
+        // Check for `if ?` garbled ternary (from `__DEV__ ? ... : ...`)
+        let has_garbled_ternary = stripped.starts_with("if ?") || stripped.starts_with("  if ?");
+
+        // Check for bare `break` or `continue` keywords (JS switch/loop statements)
+        let has_break_keyword = (stripped.starts_with("break") || stripped.starts_with("continue")) && !in_string(stripped);
+
+        // Check for `? ` at line start (garbled JS ternary operator)
+        let has_question_line = stripped.starts_with("? ") && !stripped.contains("then") && !stripped.contains("else");
+
+        // Check for garbled Flow generics: `let Name, Type> = ...` or `Name, Type> =` anywhere
+        let has_garbled_generic = (stripped.starts_with(", ") && stripped.contains("> ="))
+            || ((stripped.starts_with("let ") || stripped.starts_with("const ") || stripped.starts_with("var "))
+                && stripped.contains(", ")
+                && stripped.contains("> =")
+                && !in_string(stripped));
+
+        // Check for single-quoted strings at line start (Elysium only uses double quotes)
+        let has_single_quote = stripped.starts_with("'") && !in_string(stripped);
+
+        // Check for `): [` — Flow return type array annotation (e.g. `func useTransition(): [`)
+        let has_return_type_array = stripped.starts_with("): [") || stripped.starts_with("):[")
+            || (stripped.starts_with("func ") && stripped.contains("): ["));
+
+        // Check for `let x` without `=` (uninitialized variable — Elysium requires `=`)
+        let has_bare_decl = !in_string(stripped) && !stripped.contains('=') && (
+            (stripped.starts_with("let ") && !stripped.starts_with("let {"))
+            || (stripped.starts_with("var ") && !stripped.starts_with("var {"))
+            || (stripped.starts_with("const ") && !stripped.starts_with("const {"))
+        );
+
+        // Check for `({` bare object literal or `({...})` pattern
+        let has_object_literal_parens = stripped.starts_with("({") || stripped == "({"
+            || stripped == "})" || stripped == "})";
+
+        // Check for `}(` / `})` dangling object closing
+        let has_bare_close_paren = (stripped == "})" || stripped.starts_with("})")) && !in_string(stripped);
+
+        // Check for empty object literal `{}` — not valid in Elysium
+        let has_empty_object = stripped.ends_with(" = {}");
+
+        // Check for `let x =` with no value — RHS is commented out on next line
+        // e.g. `let OMITTED_PROP_ERROR =` followed by `// 'string...`
+        let ends_with_equals = stripped.ends_with('=') && !stripped.starts_with("==") && !stripped.ends_with("==")
+            && !stripped.starts_with("import") && !stripped.contains("=>") && !in_string(stripped);
+        let has_dangling_assign = ends_with_equals && i + 1 < n && {
+            let nxt = lines[i + 1].trim();
+            nxt.starts_with("//") || nxt.is_empty()
+        };
+
+        // Check for `let jsx = true` or similar placeholder assignments that are really
+        // ternary expressions with the branches commented out on subsequent lines
+        // Only match when the value is `true` or `false` AND next lines are commented ternaries
+        let has_shadow_assign = (stripped.starts_with("let ") || stripped.starts_with("const ") || stripped.starts_with("var "))
+            && stripped.ends_with("= true") && i + 3 < n && {
+                let n1 = lines[i + 1].trim();
+                let n2 = lines[i + 2].trim();
+                (n1.starts_with("// ?") || n1.starts_with("// :"))
+            };
+
         if has_eslint || has_increment || has_stack_trace || dangling_plus || has_arguments
             || has_object_dot || has_js_function || has_prototype || has_js_length || has_dangling_else
             || has_regex_or_or || js_pat.is_some() || has_let_destruct || has_pipe_line
@@ -544,6 +628,9 @@ fn port_post_process(s: &str) -> String {
             || has_try_bare || has_js_runtime_post || has_optional_param || has_dangling_brace
             || has_return_type_brace || has_js_builtin || has_js_static_method || has_bare_param
             || has_stripped_type_annotation || has_type_alias || has_jsx_generic_debris || has_gt_tail
+            || has_garbled_ternary || has_break_keyword || has_question_line || has_garbled_generic
+            || has_single_quote || has_return_type_array || has_bare_decl || has_object_literal_parens
+            || has_bare_close_paren || has_empty_object || has_dangling_assign || has_shadow_assign
         {
             // Comment this line
             out.push(format!("{}// {}", indent, stripped));
@@ -832,15 +919,19 @@ fn fix_broken_functions(s: &str) -> String {
         
         // Normal func/if header: e.g. `func foo() {` or `// func foo() {`
         let is_func_or_if = (!cs.starts_with("//") && (cs.starts_with("func ") || cs.starts_with("if ("))) && cs.ends_with('{')
-            || (cs.starts_with("//") && (cs.contains("func ") || cs.contains("if (")) && cs.ends_with('{'));
+            || (cs.starts_with("//") && !cs.starts_with("//import") && !cs.starts_with("// import")
+                && !cs.contains("import type")
+                && (cs.contains("func ") || cs.contains("if ("))
+                && cs.ends_with('{'));
 
         // Split func header: `func name(` on one line, `): RetType {` or `){` on another
+        // Also handle commented split: `// func name(` with `// ){` or `// ): RetType {`
         let mut split_brace_line = n;
         let mut is_split = false;
-        if !cs.starts_with("//") && cs.starts_with("func ") && !cs.ends_with('{') {
+        if (cs.starts_with("func ") || (cs.starts_with("//") && cs.contains("func "))) && !cs.ends_with('{') {
             for j in (i + 1)..n {
                 let sj = lines[j].trim();
-                if sj.contains("){") || (sj.starts_with("):") && sj.contains('{')) {
+                if sj.contains("){") || (sj.starts_with("):") && sj.contains('{')) || (sj.starts_with("// ):") && sj.contains('{')) || sj.starts_with("// ){") {
                     split_brace_line = j;
                     is_split = true;
                     break;
@@ -848,7 +939,18 @@ fn fix_broken_functions(s: &str) -> String {
             }
         }
 
-        if !is_func_or_if && !is_split { continue; }
+        // Commented type/export blocks: `// type X = {`, `// export type X = {`, `// export let X = {`
+        let is_commented_block = cs.starts_with("//") && !cs.starts_with("//import") && !cs.starts_with("// import")
+            && !cs.contains("func ") && !cs.contains("if (")
+            && !cs.contains("import type") && !cs.contains("import {")
+            && (cs.contains(" type ") || cs.contains("export ") || cs.contains("interface "))
+            && cs.contains('{') && !cs.contains('}');
+
+        // Commented array type blocks: `// type X = [` or `// export type X = [`
+        let is_array_block = cs.starts_with("//") && (cs.contains(" type ") || cs.contains("export "))
+            && cs.ends_with("= [") && !cs.ends_with("import");
+
+        if !is_func_or_if && !is_split && !is_commented_block && !is_array_block { continue; }
 
         let block_start = if is_split { split_brace_line } else { i };
         let header_commented = lines[i].trim().starts_with("//");
@@ -863,14 +965,39 @@ fn fix_broken_functions(s: &str) -> String {
             }
         }
 
-        // Find closing brace — start from block_start + 1
+        // Find closing brace/bracket — start from block_start + 1
+        // For array type blocks (using `= [`), track `[` / `]` instead of `{` / `}`
+        let is_array = cs.contains("= [") || cs.ends_with("= [");
         let mut depth = 1i32;
         let mut end = -1i32;
         for j in (block_start + 1)..n {
             let sj = lines[j].trim();
+            // Skip comment lines for brace tracking BUT detect pure `// }` / `// ]` as closers
+            if sj.starts_with("//") {
+                let after_slash = sj[2..].trim();
+                let (opens, closes) = if is_array {
+                    (after_slash.matches('[').count() as i32, after_slash.matches(']').count() as i32)
+                } else {
+                    // Only count this as a closer if the entire line content is just `}`
+                    if after_slash == "}" {
+                        depth -= 1;
+                    }
+                    (0i32, 0i32)
+                };
+                if opens > 0 || closes > 0 {
+                    depth += opens - closes;
+                }
+                if depth <= 0 { end = j as i32; break; }
+                continue;
+            }
             for b in sj.bytes() {
-                if b == b'{' { depth += 1; }
-                else if b == b'}' { depth -= 1; }
+                if is_array {
+                    if b == b'[' { depth += 1; }
+                    else if b == b']' { depth -= 1; }
+                } else {
+                    if b == b'{' { depth += 1; }
+                    else if b == b'}' { depth -= 1; }
+                }
             }
             if depth <= 0 { end = j as i32; break; }
         }
@@ -911,6 +1038,63 @@ fn fix_broken_functions(s: &str) -> String {
             }
             if end >= 0 && !lines[end as usize].trim().starts_with("//") {
                 to_comment[end as usize] = true;
+            }
+        }
+    }
+
+    // Second pass: handle commented type/export/interface blocks
+    // These look like `// export type X = {` or `// type X = {` with body lines and `// }`
+    // Also handle `// export let X = {` and similar patterns
+    for i in 0..n {
+        let cs = lines[i].trim();
+        if to_comment[i] { continue; }
+
+        // Check for commented block openers that are NOT func/if (already handled above)
+        let is_commented_block = cs.starts_with("//") && !cs.starts_with("//import") && !cs.starts_with("// import")
+            && !cs.contains("func ") && !cs.contains("if (")
+            && !cs.contains("import type") && !cs.contains("import {")
+            && (cs.contains(" type ") || cs.contains("export ") || cs.contains("interface "))
+            && cs.contains('{') && !cs.contains('}');
+        if !is_commented_block { continue; }
+
+        // Find the matching `// }` by counting braces (only on comment lines)
+        let mut depth = 1i32;
+        let mut end = -1i32;
+        let cs_after = &cs[2..]; // strip // prefix
+        let init_braces = cs_after.bytes().filter(|&b| b == b'{').count() as i32;
+        depth = init_braces;
+        for j in (i + 1)..n {
+            let sj = lines[j].trim();
+            if sj.starts_with("//") {
+                let after_slash = &sj[2..];
+                let opens = after_slash.bytes().filter(|&b| b == b'{').count() as i32;
+                let closes = after_slash.bytes().filter(|&b| b == b'}').count() as i32;
+                depth += opens - closes;
+                if depth <= 0 { end = j as i32; break; }
+            }
+        }
+        if end < 0 { continue; }
+
+        // Count active and commented lines in body
+        let mut active_count = 0i32;
+        let mut commented_count = 0i32;
+        let header_commented = true; // already commented
+        for j in (i + 1)..(end as usize) {
+            let sj = lines[j].trim();
+            if sj.is_empty() { continue; }
+            if sj.starts_with("//") || sj.starts_with("/*") || sj.starts_with("*") {
+                commented_count += 1;
+            } else {
+                active_count += 1;
+            }
+        }
+
+        if (active_count > 0 && commented_count > 0) || (header_commented && active_count > 0) {
+            for j in (i + 1)..(end as usize) {
+                let sj = lines[j].trim();
+                if !sj.is_empty() && !sj.starts_with("//") && !sj.starts_with("/*") && !sj.starts_with("*") {
+                    to_comment[j] = true;
+                }
             }
         }
     }
