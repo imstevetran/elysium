@@ -44,22 +44,18 @@ pub fn is_jsx_file(file: &Path) -> bool {
 }
 
 pub fn port_source(source: &str, lang: &str) -> Result<String> {
-    // Detect @flow pragma — SWC parsers with no_early_errors can parse these but
-    // produce garbled AST spans. Force text fallback for Flow files.
-    if source.contains("@flow") || source.contains("@noflow") {
-        let text_result = port_source_text_fallback(source, lang);
-        return Ok(port_post_process(&apply_inline_conversions(&text_result)));
-    }
-
     let cm = Arc::new(SourceMap::default());
     let fm = cm.new_source_file(FileName::Anon.into(), source.to_string());
     let start_offset = fm.start_pos.0;
 
-    let module = match try_parse(&fm, Syntax::Typescript(TsSyntax {
+    // Strategy: try strict parsers first (no_early_errors: false), fall back to lenient (no_early_errors: true).
+    // Lenient parsers may produce garbled output for Flow files (e.g. trailing `","` in string assignments).
+    // We detect this and fall back to text-based fallback.
+    let (module, from_lenient) = match try_parse(&fm, Syntax::Typescript(TsSyntax {
         tsx: true, decorators: true, dts: false,
-        no_early_errors: true, disallow_ambiguous_jsx_like: false,
+        no_early_errors: false, disallow_ambiguous_jsx_like: false,
     })) {
-        Ok(m) => m,
+        Ok(m) => (m, false),
         Err(_) => match try_parse(&fm, Syntax::Es(EsSyntax {
             jsx: true, fn_bind: true, decorators: true,
             decorators_before_export: false, import_attributes: true,
@@ -69,11 +65,28 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
             explicit_resource_management: true,
             export_default_from: true,
         })) {
-            Ok(m) => m,
-            Err(_) => {
-                // SWC parsing failed — likely Flow syntax. Fall back to text-based port.
-                let text_result = port_source_text_fallback(source, lang);
-                return Ok(port_post_process(&apply_inline_conversions(&text_result)));
+            Ok(m) => (m, false),
+            Err(_) => match try_parse(&fm, Syntax::Typescript(TsSyntax {
+                tsx: true, decorators: true, dts: false,
+                no_early_errors: true, disallow_ambiguous_jsx_like: false,
+            })) {
+                Ok(m) => (m, true),
+                Err(_) => match try_parse(&fm, Syntax::Es(EsSyntax {
+                    jsx: true, fn_bind: true, decorators: true,
+                    decorators_before_export: false, import_attributes: true,
+                    allow_return_outside_function: true,
+                    allow_super_outside_method: true,
+                    auto_accessors: true,
+                    explicit_resource_management: true,
+                    export_default_from: true,
+                })) {
+                    Ok(m) => (m, true),
+                    Err(_) => {
+                        // SWC parsing failed completely. Fall back to text-based port.
+                        let text_result = port_source_text_fallback(source, lang);
+                        return Ok(port_post_process(&apply_inline_conversions(&text_result)));
+                    }
+                }
             }
         }
     };
@@ -98,7 +111,51 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
         }
     }
 
-    Ok(port_post_process(&apply_inline_conversions(&out)))
+    Ok(finish_port(source, lang, out, from_lenient))
+}
+
+/// Produce the ported output, with garbled detection for lenient parses.
+fn finish_port(source: &str, lang: &str, out: String, from_lenient: bool) -> Result<String> {
+    let result = port_post_process(&apply_inline_conversions(&out));
+
+    // When using lenient parsing, SWC may produce garbled output for Flow files.
+    // If garbled, fall back to text-based porting.
+    if from_lenient && output_has_swc_garble(&result) {
+        let text_result = port_source_text_fallback(source, lang);
+        return Ok(port_post_process(&apply_inline_conversions(&text_result)));
+    }
+
+    Ok(result)
+}
+
+/// Check if SWC output has garbled patterns that indicate text fallback is needed.
+fn output_has_swc_garble(s: &str) -> bool {
+    for line in s.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with("//") { continue; }
+        // Check for `= "value","` — closing `"` followed by `,` or extra `"`
+        if let Some(eq) = t.find("= \"") {
+            let after_eq = &t[eq + 1..];
+            if let Some(cl) = after_eq[1..].find('\"') {
+                let ac = eq + 1 + 1 + cl;
+                let after_close = &t[ac + 1..].trim_end_matches(')').trim();
+                if after_close.starts_with(',') || after_close.starts_with('\"') {
+                    return true;
+                }
+            }
+        }
+        if let Some(eq) = t.find("= '") {
+            let after_eq = &t[eq + 1..];
+            if let Some(cl) = after_eq[1..].find('\'') {
+                let ac = eq + 1 + 1 + cl;
+                let after_close = &t[ac + 1..].trim_end_matches(')').trim();
+                if after_close.starts_with(',') || after_close.starts_with('\'') {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Try to parse source with a given SWC syntax configuration.
@@ -121,6 +178,8 @@ fn port_source_text_fallback(source: &str, lang: &str) -> String {
     let mut pending_import: Vec<String> = Vec::new(); // multi-line import buffer
     let mut pending_import_depth: i32 = 0;            // { } depth to track when import ends
     let mut pending_is_type_import = false;            // whether the pending import is "import type"
+    let mut in_declare: bool = false;                 // inside multi-line declare block
+    let mut declare_paren_depth: i32 = 0;              // paren tracking for declare
 
     for line in source.lines() {
         let trimmed = line.trim();
@@ -141,6 +200,31 @@ fn port_source_text_fallback(source: &str, lang: &str) -> String {
             if trimmed.contains("*/") {
                 in_block_comment = false;
             }
+            continue;
+        }
+
+        // === Declare handling ===
+        if in_declare {
+            let indent = &line[..line.len().saturating_sub(trimmed.len())];
+            out.push_str(&format!("{}// {}\n", indent, trimmed));
+            for b in trimmed.bytes() {
+                if b == b'(' { declare_paren_depth += 1; }
+                if b == b')' { declare_paren_depth -= 1; }
+            }
+            if declare_paren_depth <= 0 { in_declare = false; }
+            continue;
+        }
+
+        // Detect start of declare block
+        if trimmed.starts_with("declare ") {
+            let indent = &line[..line.len().saturating_sub(trimmed.len())];
+            out.push_str(&format!("{}// {}\n", indent, trimmed));
+            declare_paren_depth = 0;
+            for b in trimmed.bytes() {
+                if b == b'(' { declare_paren_depth += 1; }
+                if b == b')' { declare_paren_depth -= 1; }
+            }
+            if declare_paren_depth > 0 { in_declare = true; }
             continue;
         }
 
@@ -255,10 +339,78 @@ fn port_source_text_fallback(source: &str, lang: &str) -> String {
 /// Post-process ported output:
 /// - Strip trailing semicolons
 /// - Comment JS-only runtime patterns with brace-balanced multi-line support
+/// Fix garbled SWC output where string literal assignments have trailing garbage.
+fn fix_swc_garbled_trailing(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for line in s.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with("*") || trimmed.is_empty() {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        
+        let mut fixed = line.to_string();
+        
+        // Check for garbled trailing after closing `"` for any string assignment.
+        // Pattern: `= "...","` or `= ("...",")` where after the closing `"` there's garbled `,` / `"`.
+        if let Some(cabs) = find_closing_quote_after_eq(&fixed, '"') {
+            let after = &fixed[cabs + 1..];
+            let at = after.trim_end_matches(')').trim();
+            if at.starts_with(',') || at.starts_with('\"') {
+                let base = &fixed[..cabs + 1];
+                fixed = if after.trim().ends_with(')') {
+                    format!("{})", base)
+                } else {
+                    base.to_string()
+                };
+            }
+        }
+        
+        // Check single-quoted
+        if let Some(cabs) = find_closing_quote_after_eq(&fixed, '\'') {
+            let after = &fixed[cabs + 1..];
+            let at = after.trim_end_matches(')').trim();
+            if at.starts_with(',') || at.starts_with('\'') {
+                let base = &fixed[..cabs + 1];
+                fixed = if after.trim().ends_with(')') {
+                    format!("{})", base)
+                } else {
+                    base.to_string()
+                };
+            }
+        }
+        
+        out.push_str(&fixed);
+        out.push('\n');
+    }
+    out
+}
+
+/// Find absolute position of the closing quote after `=` in a string assignment.
+/// Handles `= "..."`, `= ("...")`, `= ('...')` etc.
+fn find_closing_quote_after_eq(s: &str, q: char) -> Option<usize> {
+    // Find `=` followed by optional whitespace/parens then the quote
+    let eq_pos = s.find('=')?;
+    let after_eq = &s[eq_pos + 1..];
+    // Find the opening quote
+    let open_pos = after_eq.find(q)?;
+    // Find the closing quote after the opening
+    let rest = &after_eq[open_pos + 1..];
+    let close_local = rest.find(q)?;
+    let abs_close = eq_pos + 1 + open_pos + 1 + close_local;
+    Some(abs_close)
+}
+
 fn port_post_process(s: &str) -> String {
     // Phase 1: Fix import paths - shared/ -> ../shared/ for Elysium module resolution
     let s = s.replace("import \"shared/", "import \"../shared/")
         .replace("import \"jsx/", "import \"./");
+
+    // Phase 1b: Fix garbled SWC output — trailing `","` after string literals
+    // SWC with no_early_errors sometimes merges adjacent string literal assignments
+    // producing `let X = "value","` instead of `let X = "value"`
+    let s = fix_swc_garbled_trailing(&s);
 
     let mut out = Vec::new();
     let lines: Vec<&str> = s.lines().collect();
@@ -346,10 +498,51 @@ fn port_post_process(s: &str) -> String {
         // Check for `case` keyword (JS switch statement)
         let has_case_keyword = stripped.starts_with("case ") && stripped.ends_with(':');
 
+        // Check for `Array.isArray` (JS runtime pattern)
+        let has_array_is = stripped.contains("Array.isArray");
+
+        // Check for `= >` garbled Flow type (e.g. `let getCurrentTime = > number | DOMHighResTimeStamp`)
+        let has_gt_flow_type = stripped.contains("= >") && !stripped.contains("=>");
+
+        // Check for `+=` or `-=` compound assignment (JS only)
+        let has_compound_assign = !in_string(stripped) && (
+            stripped.contains("+=") || stripped.contains("-=") || stripped.contains("*=") || stripped.contains("/=")
+        ) && !stripped.starts_with("import") && !stripped.contains("//");
+
+        // Check for `console.`, `window.`, `process.` runtime patterns
+        let has_console_window_process = stripped.contains("console.") || stripped.contains("window.") || stripped.contains("process.");
+
+        // Check for `throw Error(` or `throw new Error(` (JS-only)
+        let has_throw_error = stripped.starts_with("throw Error(") || stripped.starts_with("throw new Error(");
+
+        // Check for `render:` as keyword param (needs escape to `_render`)
+        let has_render_keyword = stripped.starts_with("render:") && !stripped.starts_with("render://") && !in_string(stripped);
+
+        // Check for `interface X {` — Flow type interface definition (comment it out)
+        let has_interface_block = stripped.starts_with("interface ") && stripped.contains('{') && !stripped.contains("}");
+
+        // Check for `!not(...)` garbled from `!!` — means `!!` was converted but breaks Elysium
+        let has_not_garbled = stripped.contains("!not(");
+
+        // Check for `Error.` runtime patterns (Error.prepareStackTrace, Error.stackTraceLimit, etc.)
+        let has_error_dot = stripped.contains("Error.") && !stripped.contains("Error.stackTraceLimit") && !stripped.starts_with("import");
+
+        // Check for `try {` (JS try-catch — Elysium needs `try { ... } catch { ... }` which SWC doesn't produce)
+        let has_try_bare = stripped.starts_with("try ") && stripped.ends_with('{');
+
+        // Check for `RunInRootFrame.` or `Object.defineProperty(` as JS-only runtime
+        let has_js_runtime_post = stripped.starts_with("RunInRootFrame.") || stripped.starts_with("Object.defineProperty(") || stripped.starts_with("Object.defineProperties(");
+
+        // Check for `) => TypeName` as bare function param continuation (Flow return type)
+        let has_arrow_return_type = stripped.starts_with(") => ") && !stripped.contains("func");
+
         if has_eslint || has_increment || has_stack_trace || dangling_plus || has_arguments
             || has_object_dot || has_js_function || has_prototype || has_js_length || has_dangling_else
             || has_regex_or_or || js_pat.is_some() || has_let_destruct || has_pipe_line
-            || has_colon_annotation || has_case_keyword
+            || has_colon_annotation || has_case_keyword || has_array_is || has_gt_flow_type
+            || has_compound_assign || has_console_window_process || has_throw_error || has_render_keyword
+            || has_interface_block || has_not_garbled || has_arrow_return_type || has_error_dot
+            || has_try_bare || has_js_runtime_post
         {
             // Comment this line
             out.push(format!("{}// {}", indent, stripped));
@@ -1528,7 +1721,7 @@ fn strip_generic_type_params(s: &str) -> String {
 /// Only strips `: Type` patterns at the top level (not nested inside parens).
 fn strip_param_type_annotations(s: &str) -> String {
     let trimmed = s.trim();
-    if !trimmed.ends_with(',') && !trimmed.ends_with(')') && !trimmed.starts_with("func ") {
+    if !trimmed.ends_with(',') && !trimmed.ends_with(')') && !trimmed.ends_with('(') && !trimmed.starts_with("func ") {
         return s.to_string();
     }
     if !trimmed.contains(':') {
@@ -1552,7 +1745,7 @@ fn strip_param_type_annotations(s: &str) -> String {
         if paren_depth == 0 && ch == ':' && i > 0 {
             let prev = bytes[i - 1] as char;
             if prev.is_alphanumeric() || prev == '_' || prev == '?' {
-                // Scan forward past the type to the next `,` or `)`
+                // Scan forward past the type to the next `,` or `)` or end of line.
                 let mut j = i + 1;
                 let mut p_depth = 0i32;
                 while j < bytes.len() {
@@ -1564,6 +1757,14 @@ fn strip_param_type_annotations(s: &str) -> String {
                         _ => {}
                     }
                     j += 1;
+                }
+                // If p_depth > 0, the type annotation spans multiple lines (e.g. `render: (props, ref) => Node`
+                // and we shouldn't strip the colon here — it will be handled by port_post_process.
+                if p_depth > 0 {
+                    // Don't strip — leave the line as-is
+                    result.push(ch);
+                    i += 1;
+                    continue;
                 }
                 // Skip the `: type` portion
                 i = j;
