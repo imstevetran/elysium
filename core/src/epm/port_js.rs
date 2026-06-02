@@ -615,9 +615,34 @@ fn port_post_process(s: &str) -> String {
         let has_shadow_assign = (stripped.starts_with("let ") || stripped.starts_with("const ") || stripped.starts_with("var "))
             && stripped.ends_with("= true") && i + 3 < n && {
                 let n1 = lines[i + 1].trim();
-                let n2 = lines[i + 2].trim();
-                (n1.starts_with("// ?") || n1.starts_with("// :"))
+                n1.starts_with("// ?") || n1.starts_with("// :")
             };
+
+        // Check for `let x = true ? expr : nil` — DEV-only ternary referencing commented-out symbols
+        let has_dev_ternary = stripped.contains(" = true ? ") && stripped.contains(" : nil");
+
+        // Check for `typeof` operator with runtime string comparison (JS typeof pattern)
+        // In Elysium, `typeof-x` is used instead of `typeof x`.
+        let has_typeof_js = stripped.contains("typeof ") && !stripped.contains("\"typeof-") && !in_string(stripped)
+            && !stripped.starts_with("import");
+
+        // Check for stray `return (` from inside commented func body
+        let has_bare_return_paren = stripped == "return (" || stripped == ")";
+
+        // Check for stray identifier-pattern continuation after `// }` in commented type/export blocks
+        // e.g. `number, // line number` inside `// type X = [...]`
+        let has_continued_type_entry = stripped.starts_with("number,") || stripped.starts_with("string,") || stripped.starts_with("boolean,")
+            || stripped.starts_with("void,") || stripped.starts_with("mixed,") || stripped.starts_with("any,");
+
+        // Check for Flow variance `+` prefix (e.g. `+end,`, `+byteSize,`, `+value?:`)
+        let has_flow_variance = stripped.starts_with('+') && !in_string(stripped);
+
+        // Check for bare `>` line (remnant of commented generic type closing)
+        let has_bare_gt = stripped == ">";
+
+        // Check for stray commented type body lines like `Iterable<React$Node> | AsyncIterable<React$Node>,`
+        let has_type_body_continuation = (stripped.contains("Iterable<") || stripped.contains("Exclude<") || stripped.contains("SuspenseListRow"))
+            && !stripped.starts_with("import") && !in_string(stripped);
 
         if has_eslint || has_increment || has_stack_trace || dangling_plus || has_arguments
             || has_object_dot || has_js_function || has_prototype || has_js_length || has_dangling_else
@@ -631,6 +656,8 @@ fn port_post_process(s: &str) -> String {
             || has_garbled_ternary || has_break_keyword || has_question_line || has_garbled_generic
             || has_single_quote || has_return_type_array || has_bare_decl || has_object_literal_parens
             || has_bare_close_paren || has_empty_object || has_dangling_assign || has_shadow_assign
+            || has_dev_ternary || has_typeof_js || has_bare_return_paren || has_continued_type_entry
+            || has_flow_variance || has_bare_gt || has_type_body_continuation
         {
             // Comment this line
             out.push(format!("{}// {}", indent, stripped));
@@ -683,7 +710,9 @@ fn port_post_process(s: &str) -> String {
         // Strip trailing semicolons
         let rtrimmed = line.trim_end();
         let stripped_line = rtrimmed.strip_suffix(';').unwrap_or(rtrimmed);
-        out.push(stripped_line.to_string());
+        // Also strip ; before // inline comments (e.g. `let x = 2; // comment`)
+        let stripped_line = stripped_line.replacen("; //", " //", 1);
+        out.push(stripped_line);
         i += 1;
     }
 
@@ -978,10 +1007,12 @@ fn fix_broken_functions(s: &str) -> String {
                 let (opens, closes) = if is_array {
                     (after_slash.matches('[').count() as i32, after_slash.matches(']').count() as i32)
                 } else {
-                    // Only count this as a closer if the entire line content is just `}`
-                    if after_slash == "}" {
-                        depth -= 1;
-                    }
+                    // For commented blocks: count `}` (starts with) and `{` (ends with).
+                    // `// } else {` → close + open = net-zero (close inner, open outer else).
+                    // For uncommented blocks: only count `}` if exact match `// }`.
+                    if header_commented && after_slash.starts_with('}') { depth -= 1; }
+                    if !header_commented && after_slash == "}" { depth -= 1; }
+                    if header_commented && after_slash.ends_with('{') { depth += 1; }
                     (0i32, 0i32)
                 };
                 if opens > 0 || closes > 0 {
@@ -1058,11 +1089,9 @@ fn fix_broken_functions(s: &str) -> String {
         if !is_commented_block { continue; }
 
         // Find the matching `// }` by counting braces (only on comment lines)
-        let mut depth = 1i32;
         let mut end = -1i32;
         let cs_after = &cs[2..]; // strip // prefix
-        let init_braces = cs_after.bytes().filter(|&b| b == b'{').count() as i32;
-        depth = init_braces;
+        let mut depth = cs_after.bytes().filter(|&b| b == b'{').count() as i32;
         for j in (i + 1)..n {
             let sj = lines[j].trim();
             if sj.starts_with("//") {
