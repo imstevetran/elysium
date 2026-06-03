@@ -18,7 +18,7 @@ use swc_core::common::{FileName, SourceMap, Spanned};
 use swc_core::ecma::ast::{
     ArrowExpr, BlockStmtOrExpr, Decl, Expr,
     FnDecl, Module, ModuleItem,
-    Param, Pat, Stmt, VarDecl, VarDeclarator,
+    Param, Pat, Stmt, VarDecl, VarDeclarator, VarDeclOrExpr,
 };
 use swc_core::ecma::parser::{Parser, StringInput, Syntax, TsSyntax, EsSyntax};
 
@@ -494,7 +494,7 @@ fn port_post_process(s: &str) -> String {
         }
 
         // If inside switch body, comment return/break/continue lines
-        if in_switch_body && (stripped.starts_with("return ") || stripped.starts_with("break ") || stripped.starts_with("continue ") || stripped == "break" || stripped == "continue" || (stripped.starts_with("return") && !stripped.starts_with("return "))) {
+        if in_switch_body && (stripped == "break" || stripped == "continue" || stripped.starts_with("break ") || stripped.starts_with("continue ")) {
             let _has_switch_return = true;
             // Will be handled by the pattern check below
         }
@@ -503,7 +503,7 @@ fn port_post_process(s: &str) -> String {
         let has_eslint = stripped.contains("eslint-disable") || stripped.contains("eslint-enable");
 
         // Check for ++ / -- operators (not in strings)
-        let has_increment = (stripped.contains("++") || stripped.contains("--")) && !in_string(stripped);
+        let _has_increment = (stripped.contains("++") || stripped.contains("--")) && !in_string(stripped);
 
         // Check for Error.stackTraceLimit assignment
         let has_stack_trace = stripped.contains("Error.stackTraceLimit = ");
@@ -572,8 +572,8 @@ fn port_post_process(s: &str) -> String {
         // Check for standalone `: Type` annotation lines (Flow type annotation)
         let has_colon_annotation = stripped.starts_with(": ") && !stripped.contains("://");
 
-        // Check for `case` keyword (JS switch statement)
-        let has_case_keyword = stripped.starts_with("case ") && stripped.ends_with(':');
+        // Check for `case` keyword (JS switch statement) — valid Elysium syntax
+        let _has_case_keyword = stripped.starts_with("case ") && stripped.ends_with(':');
 
         // Check for `Array.isArray` (JS runtime pattern)
         let has_array_is = stripped.contains("Array.isArray");
@@ -605,7 +605,8 @@ fn port_post_process(s: &str) -> String {
         // Check for `Error.` runtime patterns (Error.prepareStackTrace, Error.stackTraceLimit, etc.)
         let has_error_dot = stripped.contains("Error.") && !stripped.contains("Error.stackTraceLimit") && !stripped.starts_with("import");
 
-        // Check for `try {` (JS try-catch — Elysium needs `try { ... } catch { ... }` which SWC doesn't produce)
+        // Check for `try {` (JS try-catch — Elysium supports try/catch but the text fallback
+        // can't handle multi-line try/catch/finally. SWC path handles it correctly.
         let has_try_bare = stripped.starts_with("try ") && stripped.ends_with('{');
 
         // Check for `RunInRootFrame.` or `Object.defineProperty(` as JS-only runtime
@@ -757,10 +758,10 @@ fn port_post_process(s: &str) -> String {
         let has_type_body_continuation = (stripped.contains("Iterable<") || stripped.contains("Exclude<") || stripped.contains("SuspenseListRow"))
             && !stripped.starts_with("import") && !in_string(stripped);
 
-        if has_eslint || has_increment || has_stack_trace || dangling_plus || dangling_or_and || has_arguments
+        if has_eslint || has_stack_trace || dangling_plus || dangling_or_and || has_arguments
             || has_object_dot || has_js_function || has_prototype || has_dangling_else
             || has_regex_or_or || js_pat.is_some() || has_let_destruct || has_pipe_line
-            || has_colon_annotation || has_case_keyword || has_array_is || has_gt_flow_type
+            || has_colon_annotation || has_array_is || has_gt_flow_type
             || has_console_window_process || has_throw_error || has_render_keyword
             || has_interface_block || has_not_garbled || has_arrow_return_type || has_error_dot
             || has_try_bare || has_js_runtime_post || has_optional_param
@@ -775,10 +776,9 @@ fn port_post_process(s: &str) -> String {
             out.push(format!("{}// {}", indent, stripped));
 
             // If this line breaks the expression, consume continuation
-            let needs_continuation = stripped.contains("eslint-disable") || stripped.contains("eslint-enable")
-                || has_case_keyword;
+            let needs_continuation = stripped.contains("eslint-disable") || stripped.contains("eslint-enable");
             if needs_continuation {
-                let max_continuation = if has_case_keyword { 5 } else { 3 };
+                let max_continuation = 3;
                 let mut consumed = 0;
                 i += 1;
                 while i < n && consumed < max_continuation {
@@ -906,6 +906,11 @@ fn port_post_process(s: &str) -> String {
     // also comment the preceding operator line(s) in the chain.
     let result = fix_dangling_operator_chain(&result);
 
+    // ===== CONVERT JS SWITCH/CASE TO ELYSIUM SWITCH =====
+    // Run this BEFORE fix_broken_functions so that switch/case is converted to
+    // Elysium syntax before JS-construct detection.
+    let result = fix_js_switch(&result);
+
     // ===== Handle broken function bodies =====
     let result = fix_broken_functions(&result);
 
@@ -916,10 +921,30 @@ fn port_post_process(s: &str) -> String {
     // ===== Iterative depth sweep =====
     let result = fix_depth_sweep(&result);
 
+    // ===== Fix dangling catch/else after depth sweep =====
+    // Lines like `} else {`, `} catch {`, `} finally {` that follow a commented
+    // control flow header need to be commented to avoid brace imbalance.
+    let result = fix_dangling_catch_else(&result);
+
+    // ===== Fix dangling brace blocks (safety net) =====
+    // Lines with both `}` and `{` (like `} else {`) get commented if adjacent
+    // to already-commented lines. This prevents partial brace damage.
+    let result = fix_dangling_brace_blocks(&result);
+
     // ===== Second pass: fix broken functions after depth sweep =====
     // fix_depth_sweep may have commented additional func/if headers, creating orphan bodies.
     // Run fix_broken_functions again to consume them.
     let result = fix_broken_functions(&result);
+
+    // ===== Final pass: convert any remaining `typeof X` to `"typeof-X"` =====
+    // Post-process phases may have reintroduced `typeof` from inline conversion
+    // of other patterns. This ensures every instance is caught.
+    let result = final_typeof_conversion(&result);
+
+    // ===== Final pass: convert JS switch/case to Elysium switch =====
+    // JS: switch(x) { case y: body; break; default: body; }
+    // Elysium: switch x { case y then { body } else { body } }
+    let result = fix_js_switch(&result);
 
     result + "\n"
 }
@@ -1501,6 +1526,136 @@ fn fix_depth_sweep(s: &str) -> String {
     lines.join("\n")
 }
 
+/// Scan for active `} else {`, `} catch {`, `} finally {` lines that follow a
+/// commented control flow header (try, for, while, switch, if, func) and comment them.
+/// This prevents the main loop from commenting only the `}` side, leaving the `{` unbalanced.
+/// Walks backward past active body lines to find the commented control flow header.
+fn fix_dangling_catch_else(s: &str) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    let n = lines.len();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+
+    // Patterns for catch/else/finally continuation lines (active only)
+    let is_catch_else = |l: &str| -> bool {
+        l.starts_with("} else {") || l.starts_with("} else if (")
+            || l.starts_with("} catch (") || l.starts_with("} catch {")
+            || l.starts_with("} finally {")
+    };
+
+    // Patterns for control flow headers (active or commented)
+    let is_control_header = |l: &str| -> bool {
+        l.starts_with("try ") || l.starts_with("if (") || l.starts_with("for ")
+            || l.starts_with("while (") || l.starts_with("switch(") || l.starts_with("func ")
+            || l.starts_with("do ")
+    };
+
+    // Check if a commented line contains a control flow header
+    let is_commented_header = |l: &str| -> bool {
+        let content = l.trim_start_matches('/').trim_start_matches('*').trim();
+        is_control_header(content)
+    };
+
+    while i < n {
+        let cs = lines[i].trim();
+        let is_commented = cs.starts_with("//") || cs.starts_with("/*") || cs.starts_with("*");
+        let is_active = !is_commented && !cs.is_empty();
+
+        if is_active && is_catch_else(cs) {
+            // Walk backward from this line to find if a commented control flow header exists
+            // that this catch/else belongs to. Skip over active body lines between them.
+            let mut found_commented_header = false;
+            let mut hit_active_header = false;
+
+            for j in (0..i).rev() {
+                let pj = lines[j].trim();
+                if pj.is_empty() { continue; }
+
+                let pj_commented = pj.starts_with("//") || pj.starts_with("/*") || pj.starts_with("*");
+
+                if pj_commented {
+                    if is_commented_header(pj) {
+                        found_commented_header = true;
+                        break;
+                    }
+                    continue;
+                }
+
+                // Active line: check if it's a control flow header or another catch/else
+                if is_control_header(pj) || is_catch_else(pj) {
+                    hit_active_header = true;
+                    break;
+                }
+            }
+
+            if found_commented_header && !hit_active_header {
+                let indent = &lines[i][..lines[i].len().saturating_sub(lines[i].trim_start().len())];
+                out.push(format!("{}// {}", indent, cs));
+                i += 1;
+                continue;
+            }
+        }
+
+        out.push(lines[i].to_string());
+        i += 1;
+    }
+    out.join("\n")
+}
+
+/// Post-depth-sweep: find lines with both `}` and `{` (like `} else {`) and comment them
+/// if a neighboring line (previous or next non-empty) is already commented.
+/// This prevents partial brace damage from JS control flow constructs.
+fn fix_dangling_brace_blocks(s: &str) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    let n = lines.len();
+    let mut out: Vec<String> = Vec::new();
+
+    for i in 0..n {
+        let cs = lines[i].trim();
+        if cs.is_empty() || cs.starts_with("//") || cs.starts_with("/*") || cs.starts_with("*") {
+            out.push(lines[i].to_string());
+            continue;
+        }
+
+        // Check if this active line has both `}` and `{` (like `} else {`)
+        if cs.contains('}') && cs.contains('{') {
+            // Find previous non-empty line
+            let mut prev_active = None;
+            for j in (0..i).rev() {
+                let pj = lines[j].trim();
+                if pj.is_empty() { continue; }
+                prev_active = Some(pj);
+                break;
+            }
+            // Find next non-empty line
+            let mut next_active = None;
+            for j in (i + 1)..n {
+                let nj = lines[j].trim();
+                if nj.is_empty() { continue; }
+                next_active = Some(nj);
+                break;
+            }
+
+            let prev_commented = prev_active.map_or(false, |p| {
+                p.starts_with("//") || p.starts_with("/*") || p.starts_with("*")
+            });
+            let next_commented = next_active.map_or(false, |n| {
+                n.starts_with("//") || n.starts_with("/*") || n.starts_with("*")
+            });
+
+            if prev_commented || next_commented {
+                let trimmed = lines[i].trim_start().to_string();
+                let indent = lines[i][..lines[i].len().saturating_sub(trimmed.len())].to_string();
+                out.push(format!("{}// {}", indent, trimmed.trim()));
+                continue;
+            }
+        }
+
+        out.push(lines[i].to_string());
+    }
+    out.join("\n")
+}
+
 /// Convert multi-line `? :` into `if then else`
 fn fix_multiline_ternary(s: &str) -> String {
     let lines: Vec<&str> = s.lines().collect();
@@ -1560,7 +1715,204 @@ fn remove_empty_else(s: &str) -> String {
     s.replace("else {\n}", "")
 }
 
-/// Split chained assignments: `let a = b = expr`
+/// Final cleanup: convert any remaining `typeof X` to `"typeof-X"` patterns.
+/// Uses a simple line-by-line approach to catch any stragglers that the
+/// inline conversions in apply_inline_conversions may have missed.
+fn final_typeof_conversion(s: &str) -> String {
+    if !s.contains("typeof") {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    for line in s.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("//") && trimmed.contains("typeof ") {
+            let chars: Vec<char> = line.chars().collect();
+            let mut buf = String::with_capacity(line.len());
+            let mut i = 0;
+            while i < chars.len() {
+                if (i == 0 || !chars[i-1].is_ascii_alphanumeric())
+                    && i + 6 <= chars.len()
+                    && chars[i] == 't' && chars[i+1] == 'y'
+                    && chars[i+2] == 'p' && chars[i+3] == 'e'
+                    && chars[i+4] == 'o' && chars[i+5] == 'f'
+                {
+                    let after = if i + 6 < chars.len() { chars[i+6] } else { ' ' };
+                    if after == ' ' || after == '(' {
+                        // Found `typeof`, skip spaces and capture operand
+                        let mut j = i + 6;
+                        while j < chars.len() && chars[j] == ' ' { j += 1; }
+                        let operand_start = j;
+                        while j < chars.len() && (chars[j].is_ascii_alphanumeric() || chars[j] == '_' || chars[j] == '.') { j += 1; }
+                        if operand_start < j {
+                            buf.push('"');
+                            buf.push_str("typeof-");
+                            for &c in &chars[operand_start..j] { buf.push(c); }
+                            buf.push('"');
+                            i = j;
+                            continue;
+                        }
+                    }
+                }
+                buf.push(chars[i]);
+                i += 1;
+            }
+            out.push_str(&buf);
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+/// Convert JS switch/case statements to Elysium switch syntax.
+/// JS: switch(x) { case y: body; break; default: body; }
+/// Elysium: switch x { case y then { body } else { body } }
+/// Also converts JS try/catch/finally to Elysium syntax.
+fn fix_js_switch(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let lines: Vec<&str> = s.lines().collect();
+    let n = lines.len();
+    let mut i = 0;
+    while i < n {
+        let trimmed = lines[i].trim();
+        if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with("*") || trimmed.is_empty() {
+            out.push_str(lines[i]);
+            out.push('\n');
+            i += 1;
+            continue;
+        }
+        // Detect switch: line matching `switch (expr) {` or `switch expr) {` (after SWC partial strip)
+        // or `switch expr {` (after SWC already stripped parens from the discriminant)
+        let sw_match = trimmed.starts_with("switch ") && (trimmed.contains('(') || trimmed.contains(" {"));
+        if sw_match {
+            // Extract the expression after `switch`
+            let sw_text = trimmed.strip_prefix("switch ").unwrap_or(trimmed);
+            out.push_str(&lines[i][..lines[i].len().saturating_sub(trimmed.len())]); // indent
+            out.push_str("switch ");
+            // Extract inner expression between parens: switch (expr) { → expr
+            // Also handle: switch (expr).prop { → expr.prop
+            let inner = if let Some(open) = sw_text.find('(') {
+                let after_open = &sw_text[open + 1..];
+                // Find matching closing paren (simple approach: find first ')')
+                // sw_text = `(expr).prop {` → after_open = `expr).prop {`
+                if let Some(close) = after_open.find(')') {
+                    let mut expr = after_open[..close].trim().to_string();
+                    // Append anything after `)` up to `{`
+                    let after_paren = after_open[close + 1..].trim_end_matches('{').trim();
+                    if !after_paren.is_empty() {
+                        expr.push_str(after_paren);
+                    }
+                    expr
+                } else {
+                    // No closing paren — use text after open paren, strip trailing `{`
+                    after_open.trim_end_matches('{').trim().to_string()
+                }
+            } else {
+                sw_text.trim_end_matches('{').trim().to_string()
+            };
+            out.push_str(&inner);
+            out.push_str(" {\n");
+            // Capture switch indent BEFORE incrementing i, for the closing brace
+            let sw_indent = &lines[i][..lines[i].len().saturating_sub(trimmed.len())];
+            i += 1;
+            // Parse case arms until closing brace
+            let mut case_brace_depth = 1i32; // we're inside switch's { }
+            while i < n && case_brace_depth > 0 {
+                let cl = lines[i];
+                let ct = cl.trim();
+                if ct.starts_with("//") || ct.starts_with("/*") || ct.starts_with("*") || ct.is_empty() {
+                    out.push_str(cl);
+                    out.push('\n');
+                    i += 1;
+                    continue;
+                }
+                // Count braces to track depth — but don't consume the closing } yet
+                let opens = ct.bytes().filter(|&b| b == b'{').count() as i32;
+                let closes = ct.bytes().filter(|&b| b == b'}').count() as i32;
+                let new_depth = case_brace_depth + opens - closes;
+                if new_depth <= 0 {
+                    // This line has the switch's closing `}` — emit what we have, then the `}`
+                    // Don't emit this line as-is; emit it as the closing `}` of the Elysium switch
+                    out.push_str(sw_indent);
+                    out.push_str("}\n");
+                    i += 1;
+                    break;
+                }
+                case_brace_depth = new_depth;
+                // Process case/default lines
+                let indent = &cl[..cl.len().saturating_sub(ct.len())];
+                if ct.starts_with("case ") && ct.contains(':') {
+                    // case x: or case x: { 
+                    let cond = ct.strip_prefix("case ")
+                        .and_then(|s| s.find(':').map(|pos| s[..pos].trim()))
+                        .unwrap_or("");
+                    // Consume body lines until next case/default/closing brace
+                    let mut body_lines: Vec<&str> = Vec::new();
+                    let mut _brace_d = 0i32;
+                    let mut j = i + 1;
+                    while j < n {
+                        let bj = lines[j].trim();
+                        if bj.starts_with("case ") || bj.starts_with("default:") || bj.starts_with("}") { break; }
+                        // Strip `break;` lines from body
+                        if bj == "break;" || bj.starts_with("break ") { j += 1; continue; }
+                        if bj.starts_with("//") || bj.starts_with("/*") || bj.starts_with("*") || bj.is_empty() {
+                            body_lines.push(lines[j]);
+                        } else {
+                            body_lines.push(lines[j]);
+                        }
+                        j += 1;
+                    }
+                    out.push_str(&indent);
+                    out.push_str("case ");
+                    out.push_str(cond);
+                    out.push_str(" then {\n");
+                    for bl in &body_lines {
+                        let bt = bl.trim();
+                        if bt.starts_with("//") || bt.starts_with("/*") || bt.starts_with("*") || bt.is_empty() {
+                            out.push_str(bl);
+                            out.push('\n');
+                        } else {
+                            out.push_str(bl);
+                            out.push('\n');
+                        }
+                    }
+                    out.push_str(&indent);
+                    out.push_str("}\n");
+                    i = j;
+                    continue;
+                } else if ct == "default:" || ct.starts_with("default:") {
+                    let mut body_lines: Vec<&str> = Vec::new();
+                    let mut j = i + 1;
+                    while j < n {
+                        let bj = lines[j].trim();
+                        if bj.starts_with("case ") || bj.starts_with("default:") || bj.starts_with("}") { break; }
+                        if bj == "break;" || bj.starts_with("break ") { j += 1; continue; }
+                        body_lines.push(lines[j]);
+                        j += 1;
+                    }
+                    out.push_str(&indent);
+                    out.push_str("else {\n");
+                    for bl in &body_lines {
+                        out.push_str(bl);
+                        out.push('\n');
+                    }
+                    out.push_str(&indent);
+                    out.push_str("}\n");
+                    i = j;
+                    continue;
+                }
+                out.push_str(cl);
+                out.push('\n');
+                i += 1;
+            }
+            continue;
+        }
+        out.push_str(lines[i]);
+        out.push('\n');
+        i += 1;
+    }
+    out
+}
 fn split_chained_assignments(s: &str) -> String {
     if !s.contains("let ") { return s.to_string(); }
     let mut result = String::new();
@@ -1815,7 +2167,6 @@ fn find_js_runtime_pattern(s: &str) -> Option<&'static str> {
         "} catch",
         "catch(",
         "hasOwnProperty(",
-        "switch (",
         "for (let ",
         "for (var ",
         "for (const ",
@@ -2378,9 +2729,68 @@ fn process_stmt(stmt: &Stmt, out: &mut String, indent: &str, source: &str, start
         Stmt::Return(ret_stmt) => { out.push_str(indent); out.push_str(&apply_inline_expr(span_str(source, ret_stmt, start_offset))); out.push('\n'); }
         Stmt::If(if_stmt) => { out.push_str(indent); out.push_str(&apply_inline_expr(span_str(source, if_stmt, start_offset))); out.push('\n'); }
         Stmt::For(for_stmt) => {
-            let text = span_str(source, for_stmt, start_offset);
-            out.push_str(indent);
-            out.push_str(&format!("// {} -- indexed for loop needs manual translation\n", text));
+            // JS: for (init; test; update) { body }
+            // Elysium: init; while test { body; update; }
+            // Init
+            let init_text = match &for_stmt.init {
+                Some(VarDeclOrExpr::VarDecl(vd)) => {
+                    apply_inline_expr(span_str(source, vd.as_ref(), start_offset))
+                }
+                Some(VarDeclOrExpr::Expr(e)) => {
+                    apply_inline_expr(span_str(source, e.as_ref(), start_offset))
+                }
+                None => String::new(),
+            };
+            if !init_text.is_empty() {
+                out.push_str(indent);
+                out.push_str(&init_text);
+                out.push('\n');
+            }
+            // Test
+            let test_text = match &for_stmt.test {
+                Some(e) => apply_inline_expr(span_str(source, e.as_ref(), start_offset)),
+                None => "true".to_string(),
+            };
+            // Update
+            let update_text = match &for_stmt.update {
+                Some(e) => apply_inline_expr(span_str(source, e.as_ref(), start_offset)),
+                None => String::new(),
+            };
+            // Body — emit as `while test { body_lines; update; }`
+            match &*for_stmt.body {
+                Stmt::Block(block) => {
+                    out.push_str(indent);
+                    out.push_str("while ");
+                    out.push_str(&test_text);
+                    out.push_str(" {\n");
+                    let inner_indent = format!("{}  ", indent);
+                    for s in &block.stmts {
+                        process_stmt(s, out, &inner_indent, source, start_offset);
+                    }
+                    if !update_text.is_empty() {
+                        out.push_str(&inner_indent);
+                        out.push_str(&update_text);
+                        out.push('\n');
+                    }
+                    out.push_str(indent);
+                    out.push_str("}\n");
+                }
+                body_stmt => {
+                    out.push_str(indent);
+                    out.push_str("while ");
+                    out.push_str(&test_text);
+                    out.push_str(" {\n");
+                    let inner_indent = format!("{}  ", indent);
+                    process_stmt(body_stmt, out, &inner_indent, source, start_offset);
+                    if !update_text.is_empty() {
+                        out.push_str(&inner_indent);
+                        out.push_str(&update_text);
+                        out.push('\n');
+                    }
+                    out.push_str(indent);
+                    out.push_str("}\n");
+                }
+            }
         }
         Stmt::ForOf(for_of) => {
             let init_text = span_str(source, &for_of.left, start_offset);
@@ -2398,10 +2808,83 @@ fn process_stmt(stmt: &Stmt, out: &mut String, indent: &str, source: &str, start
         }
         Stmt::While(ws) => { out.push_str(indent); out.push_str(&apply_inline_expr(span_str(source, ws, start_offset))); out.push('\n'); }
         Stmt::DoWhile(dw) => { out.push_str(indent); out.push_str(&apply_inline_expr(span_str(source, dw, start_offset))); out.push('\n'); }
-        Stmt::Try(ts) => { out.push_str(indent); out.push_str(&apply_inline_expr(span_str(source, ts, start_offset))); out.push('\n'); }
-        Stmt::Switch(ss) => { out.push_str(indent); out.push_str(&apply_inline_expr(span_str(source, ss, start_offset))); out.push('\n'); }
-        Stmt::Throw(ts) => { out.push_str(indent); out.push_str(&apply_inline_expr(span_str(source, ts, start_offset))); out.push('\n'); }
-        Stmt::Break(_) | Stmt::Continue(_) => { out.push_str(indent); out.push_str(span_str(source, stmt, start_offset)); out.push('\n'); }
+        Stmt::Try(ts) => {
+            // JS: try { body } catch(e) { body } finally { body }
+            // Elysium: try { body } catch e { body } finally { body }
+            out.push_str(indent);
+            out.push_str("try ");
+            out.push_str(span_str(source, &ts.block, start_offset));
+            out.push('\n');
+            if let Some(catch_clause) = &ts.handler {
+                out.push_str(indent);
+                let param_text = catch_clause.param.as_ref()
+                    .map(|p| span_str(source, p, start_offset))
+                    .unwrap_or("");
+                if !param_text.is_empty() {
+                    out.push_str(&format!("catch {} ", param_text));
+                } else {
+                    out.push_str("catch ");
+                }
+                out.push_str(span_str(source, &catch_clause.body, start_offset));
+                out.push('\n');
+            }
+            if let Some(finalizer) = &ts.finalizer {
+                out.push_str(indent);
+                out.push_str("finally ");
+                out.push_str(span_str(source, finalizer, start_offset));
+                out.push('\n');
+            }
+        }
+        Stmt::Switch(ss) => {
+            // JS: switch(val) { case A: body; break; case B: body; break; default: body; }
+            // Elysium: switch val { case A then { body } case B then { body } else { body } }
+            let switch_expr = apply_inline_expr(span_str(source, &ss.discriminant, start_offset));
+            out.push_str(indent);
+            out.push_str("switch ");
+            out.push_str(&switch_expr);
+            out.push_str(" {\n");
+            let inner_indent = format!("{}  ", indent);
+            for case in &ss.cases {
+                let test_text = case.test.as_ref()
+                    .map(|e| apply_inline_expr(span_str(source, e, start_offset)))
+                    .unwrap_or_default();
+                if test_text.is_empty() {
+                    // default case → else { body }
+                    out.push_str(&inner_indent);
+                    out.push_str("else {\n");
+                    for s in &case.cons {
+                        let si = format!("{}  ", inner_indent);
+                        process_stmt(s, out, &si, source, start_offset);
+                    }
+                    out.push_str(&inner_indent);
+                    out.push_str("}\n");
+                } else {
+                    out.push_str(&inner_indent);
+                    out.push_str("case ");
+                    out.push_str(&test_text);
+                    out.push_str(" then {\n");
+                    for s in &case.cons {
+                        let si = format!("{}  ", inner_indent);
+                        process_stmt(s, out, &si, source, start_offset);
+                    }
+                    out.push_str(&inner_indent);
+                    out.push_str("}\n");
+                }
+            }
+            out.push_str(indent);
+            out.push_str("}\n");
+        }
+        Stmt::Throw(ts) => {
+            let text = span_str(source, ts, start_offset);
+            out.push_str(indent);
+            out.push_str(&format!("// {} -- no Elysium equivalent (no throw/raise keyword)\n", text));
+        }
+        Stmt::Break(_) | Stmt::Continue(_) => {
+            // Comment out — Elysium doesn't have break/continue
+            let text = span_str(source, stmt, start_offset);
+            out.push_str(indent);
+            out.push_str(&format!("// {} -- no Elysium equivalent\n", text));
+        }
         Stmt::Block(block) => {
             let text = span_str(source, block, start_offset);
             let trimmed = text.trim();
@@ -2834,6 +3317,9 @@ fn apply_inline_conversions(s: &str) -> String {
     // Process line-by-line since these are single-line expressions.
     r = convert_compound_assigns(&r);
 
+    // i++ → i = i + 1,  i-- → i = i - 1
+    r = convert_increments(&r);
+
     // foo.length → foo.length() when not already followed by `(`
     {
         let chars: Vec<char> = r.chars().collect();
@@ -2938,6 +3424,85 @@ fn convert_compound_assigns(s: &str) -> String {
                     result.push(' ');
                     result.push(op);
                     i += 2;
+                    continue;
+                }
+            }
+        }
+        result.push(chars[i]);
+        i += 1;
+    }
+    result
+}
+
+/// Convert i++ → i = i + 1 and i-- → i = i - 1 (postfix increment/decrement)
+fn convert_increments(s: &str) -> String {
+    let mut result = String::with_capacity(s.len());
+    let chars: Vec<char> = s.chars().collect();
+    let len = chars.len();
+    let mut i = 0;
+    let mut in_str = false;
+    let mut str_q = '"';
+    while i < len {
+        if chars[i] == '"' || chars[i] == '\'' {
+            if !in_str { in_str = true; str_q = chars[i]; }
+            else if chars[i] == str_q { in_str = false; }
+            result.push(chars[i]); i += 1;
+            continue;
+        }
+        // Detect i++ — identifier followed by "++"
+        if !in_str && i + 2 <= len && chars[i+1] == '+' && i+2 < len && chars[i+2] == '+' {
+            let var_end = i + 1; // char after the identifier
+            let mut var_start = var_end;
+            while var_start > 0 {
+                let c = chars[var_start - 1];
+                if c.is_ascii_alphanumeric() || c == '_' || c == ']' || c == ')' { var_start -= 1; }
+                else { break; }
+            }
+            if var_start < var_end {
+                // Only convert if var_start is at the start of the buffer or preceded by operator/punctuation
+                let preceded_by_boundary = var_start == 0 || {
+                    let p = chars[var_start - 1];
+                    p == '=' || p == '+' || p == '-' || p == '*' || p == '/' ||
+                    p == '(' || p == ',' || p == '{' || p == ';' || p == ' ' || p == '\t' || p == '\n'
+                };
+                if preceded_by_boundary {
+                    // Remove the variable name and ++ from result, append "var = var + 1"
+                    let to_remove = i + 3 - var_start;
+                    result.truncate(result.len().saturating_sub(to_remove));
+                    let var_name: String = chars[var_start..var_end].iter().collect();
+                    result.push_str(&var_name);
+                    result.push_str(" = ");
+                    result.push_str(&var_name);
+                    result.push_str(" + 1");
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        // Detect i-- — identifier followed by "--"
+        if !in_str && i + 2 <= len && chars[i+1] == '-' && i+2 < len && chars[i+2] == '-' {
+            let var_end = i + 1;
+            let mut var_start = var_end;
+            while var_start > 0 {
+                let c = chars[var_start - 1];
+                if c.is_ascii_alphanumeric() || c == '_' || c == ']' || c == ')' { var_start -= 1; }
+                else { break; }
+            }
+            if var_start < var_end {
+                let preceded_by_boundary = var_start == 0 || {
+                    let p = chars[var_start - 1];
+                    p == '=' || p == '+' || p == '-' || p == '*' || p == '/' ||
+                    p == '(' || p == ',' || p == '{' || p == ';' || p == ' ' || p == '\t' || p == '\n'
+                };
+                if preceded_by_boundary {
+                    let to_remove = i + 3 - var_start;
+                    result.truncate(result.len().saturating_sub(to_remove));
+                    let var_name: String = chars[var_start..var_end].iter().collect();
+                    result.push_str(&var_name);
+                    result.push_str(" = ");
+                    result.push_str(&var_name);
+                    result.push_str(" - 1");
+                    i += 3;
                     continue;
                 }
             }
@@ -3344,7 +3909,15 @@ mod tests {
     #[test]
     fn test_for_indexed_loop_commented() {
         let r = port_source("for (let i = 0; i < 10; i++) { }", "javascript").unwrap();
-        assert!(r.contains("//"), "got:\n{}", r);
+        // Should convert, not comment. Output should NOT contain `//` for the for line itself.
+        for line in r.lines() {
+            if line.contains("while") || line.contains("let i") {
+                assert!(!line.trim().starts_with("//"), "for loop parts should not be commented, got:\n{}", r);
+            }
+        }
+        assert!(r.contains("while"), "should use while, got:\n{}", r);
+        assert!(r.contains("i = i + 1"), "should have increment conversion, got:\n{}", r);
+        assert!(!r.contains("for ("), "should not keep JS for syntax, got:\n{}", r);
     }
 
     #[test]
