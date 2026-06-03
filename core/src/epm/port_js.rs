@@ -110,6 +110,132 @@ fn try_parse(fm: &swc_core::common::SourceFile, syntax: Syntax) -> core::result:
 /// Handles:
 /// - `(expr: Type)` Flow type casts → `expr`
 fn strip_flow_for_swc(source: &str) -> String {
+    // First pass: remove Flow `type` and `interface` declarations (they block SWC TS parsing).
+    // Replace with spaces to preserve byte offsets so AST spans remain valid.
+    let after_decls = strip_flow_decls(source);
+    // Second: iterative removal of `(expr: Type)` casts (nested casts may require multiple passes).
+    let mut current = after_decls;
+    loop {
+        let next = strip_flow_cast_pass(&current);
+        if next == current {
+            return current;
+        }
+        current = next;
+    }
+}
+
+/// Strip Flow `type X = ...;` and `interface X { ... }` declarations.
+/// Replaces them with spaces to preserve byte offsets.
+fn strip_flow_decls(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        // Skip line comments
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            let start = i;
+            while i < len && bytes[i] != b'\n' { i += 1; }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+        // Skip block comments
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            let start = i;
+            i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') { i += 1; }
+            if i + 1 < len { i += 2; }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+        // Skip strings
+        if bytes[i] == b'"' || bytes[i] == b'\'' || bytes[i] == b'`' {
+            let q = bytes[i];
+            let start = i;
+            i += 1;
+            while i < len && bytes[i] != q {
+                if bytes[i] == b'\\' { i += 1; }
+                i += 1;
+            }
+            if i < len { i += 1; }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+
+        // Detect `type ` or `interface ` at start of identifier-like context
+        if is_flow_decl_start(bytes, i, len) {
+            // Scan to the end of the declaration
+            let decl_start = i;
+            let mut depth_paren = 0i32;
+            let mut depth_brace = 0i32;
+            let mut depth_angle = 0i32;
+            let mut ended = false;
+            while i < len {
+                let b = bytes[i];
+                if b == b'(' { depth_paren += 1; }
+                else if b == b')' { depth_paren -= 1; }
+                else if b == b'{' { depth_brace += 1; }
+                else if b == b'}' { depth_brace -= 1; }
+                else if b == b'<' { depth_angle += 1; }
+                else if b == b'>' && depth_angle > 0 { depth_angle -= 1; } // Only count if inside <...>
+                else if b == b';' && depth_paren <= 0 && depth_brace <= 0 && depth_angle <= 0 {
+                    ended = true;
+                    i += 1;
+                    break;
+                }
+                else if b == b'\n' && depth_paren <= 0 && depth_brace <= 0 && depth_angle <= 0 {
+                    // type alias can end at newline without semicolon
+                    ended = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !ended && i >= len { ended = true; }
+            // Replace the declaration with spaces to preserve byte offsets
+            for _ in decl_start..i {
+                out.push(' ');
+            }
+            continue;
+        }
+
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+
+    out
+}
+
+/// Check if position `i` in `bytes` starts a Flow type/interface declaration.
+fn is_flow_decl_start(bytes: &[u8], i: usize, len: usize) -> bool {
+    // Must be preceded by non-identifier (or start of file / after `;`, `{`, `}`)
+    if i > 0 {
+        let prev = bytes[i - 1] as char;
+        if prev.is_alphanumeric() || prev == '_' || prev == '$' {
+            return false;
+        }
+    }
+
+    // Check for `type ` or `interface `
+    if i + 5 <= len && &bytes[i..i+5] == b"type " {
+        // Check it's not `typeof`
+        if i + 6 <= len && bytes[i..i+6] == b"typeof " {
+            return false;
+        }
+        return true;
+    }
+    if i + 10 <= len && &bytes[i..i+10] == b"interface " {
+        return true;
+    }
+    // Check for `export type ` or `export interface `
+    if i + 7 <= len && &bytes[i..i+7] == b"export " && is_flow_decl_start(bytes, i + 7, len) {
+        return true;
+    }
+
+    false
+}
+
+fn strip_flow_cast_pass(source: &str) -> String {
     let bytes = source.as_bytes();
     let len = bytes.len();
     let mut out = Vec::with_capacity(len);
@@ -118,7 +244,6 @@ fn strip_flow_for_swc(source: &str) -> String {
     while i < len {
         if bytes[i] == b'(' {
             // Try to match as a Flow cast: `(expr: Type)`
-            // Scan to find matching `)` at depth 0
             if let Some(result) = try_strip_flow_cast(bytes, i, len) {
                 let (expr, new_i) = result;
                 out.extend_from_slice(expr.as_bytes());
@@ -258,9 +383,94 @@ fn find_depth0_colon(inner: &[u8]) -> Option<usize> {
     None
 }
 
+/// Pre-process JS source to merge multi-line `function`/`export function` declarations.
+/// This is needed because `port_source_raw_text` processes line-by-line and splits
+/// multi-line function signatures, causing `fix_broken_functions` to detect them as
+/// broken and comment them out.
+///
+/// Merges continuation lines until we encounter a `{` body start with balanced parens.
+/// Example:
+///   Line 1:  export function useState<S>(
+///   Line 2:    initialState: () => S | S,
+///   Line 3:    updater?: (S) -> S,
+///   Line 4:  ): [S, Dispatch<BasicStateAction<S>>] {
+///   Line 5:    // body
+///   Becomes one logical line (1-4 merged) before the line-by-line processing.
+fn merge_multi_line_funcs(source: &str) -> String {
+    let lines: Vec<&str> = source.lines().collect();
+    let n = lines.len();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+
+    while i < n {
+        let line = lines[i];
+        let trimmed = line.trim();
+
+        // Detect a function declaration / export function / var = function() that's
+        // multi-line (header line doesn't contain `{`).
+        let header_start = !trimmed.starts_with("//")
+            && !trimmed.starts_with("/*")
+            && !trimmed.starts_with("*")
+            && (trimmed.starts_with("function ")
+                || trimmed.starts_with("export function ")
+                || trimmed.starts_with("export default function ")
+                || trimmed.contains("= function(")
+                || trimmed.contains("= function ("))
+            && !trimmed.contains('{');
+
+        if header_start {
+            let mut merged = line.to_string();
+            let mut j = i + 1;
+            let (mut brace_d, mut paren_d) = count_balanced_str(&merged);
+
+            // Merge continuation lines until we have a `{` body and balanced (or closed) parens
+            while j < n {
+                let sj = lines[j];
+                let sj_trimmed = sj.trim();
+                if sj_trimmed.starts_with("//")
+                    || sj_trimmed.starts_with("/*")
+                    || sj_trimmed.starts_with("*")
+                {
+                    break;
+                }
+                merged.push(' ');
+                merged.push_str(sj);
+                let (bd, pd) = count_balanced_str(sj);
+                brace_d += bd;
+                paren_d += pd;
+                j += 1;
+                // Stop when body is found and parens are balanced/negative
+                if brace_d > 0 && paren_d <= 0 {
+                    break;
+                }
+            }
+
+            out.push_str(&merged);
+            out.push('\n');
+            i = j;
+            continue;
+        }
+
+        out.push_str(line);
+        out.push('\n');
+        i += 1;
+    }
+
+    // Remove trailing newline
+    if out.ends_with('\n') && !source.is_empty() {
+        out.pop();
+    }
+    out
+}
+
 /// Fallback text-based port when SWC parsing fails (e.g. Flow syntax).
 /// Returns raw text WITHOUT post-processing (caller applies it).
 fn port_source_raw_text(source: &str, lang: &str) -> String {
+    // Pre-process: merge multi-line export function declarations into single lines.
+    // This ensures `translate_func_body` sees the complete signature including
+    // return type annotations which it can strip.
+    let preprocessed = merge_multi_line_funcs(source);
+
     let mut out = String::new();
     out.push_str(&format!(
         "// Ported from {} — Elysium 2.0\n// Manual review and adjustment may be needed for advanced patterns.\n\n",
@@ -274,7 +484,7 @@ fn port_source_raw_text(source: &str, lang: &str) -> String {
     let mut in_declare: bool = false;                 // inside multi-line declare block
     let mut declare_paren_depth: i32 = 0;              // paren tracking for declare
 
-    for line in source.lines() {
+    for line in preprocessed.lines() {
         let trimmed = line.trim();
 
         // Track block comments
@@ -1424,10 +1634,9 @@ fn hoist_func_decls(s: &str) -> String {
     let n = lines.len();
     let mut out: Vec<String> = Vec::new();
     let mut i = 0;
-    
+
     while i < n {
         let trimmed = lines[i].trim();
-        let indent = &lines[i][..lines[i].len().saturating_sub(lines[i].trim_start().len())];
         
         // Check if this is a block header like `if (...) {`, `for ... {`, `while ... {`
         // with non-empty content inside that includes a `func` declaration
@@ -1451,19 +1660,17 @@ fn hoist_func_decls(s: &str) -> String {
                 }
                 j += 1;
             }
-            
+
             if block_ended {
-                // Check if inside the block there's a `func` declaration that's NOT commented
-                let mut func_lines: Vec<(usize, String, String)> = Vec::new(); // (line_idx, indent, full_line)
-                let mut block_body_start = i + 1;
-                let mut block_body_end = j; // position of the closing `}`
-                
+                let mut func_lines: Vec<(usize, String, String)> = Vec::new();
+                let block_body_start = i + 1;
+                let block_body_end = j;
+
                 let mut k = block_body_start;
                 while k < block_body_end {
                     let sk = lines[k].trim();
-                    let kindent = &lines[k][..lines[k].len().saturating_sub(sk.len())];
+                    let _kindent = &lines[k][..lines[k].len().saturating_sub(sk.len())];
                     if sk.starts_with("func ") && !sk.starts_with("//") && sk.ends_with('{') {
-                        // Found a func declaration inside the block — find its body
                         let mut func_end = k;
                         let mut fd = 1i32;
                         while func_end < block_body_end && fd > 0 {
@@ -1475,31 +1682,26 @@ fn hoist_func_decls(s: &str) -> String {
                             if fd <= 0 { break; }
                             func_end += 1;
                         }
-                        // Collect func lines as-is (preserve their content)
                         let mut func_lines_text: Vec<String> = Vec::new();
                         for fk in k..=func_end.min(block_body_end - 1) {
                             func_lines_text.push(lines[fk].to_string());
                         }
                         let name = sk[5..].split('(').next().unwrap_or("").trim().to_string();
                         func_lines.push((k, name, func_lines_text.join("\n")));
-                        // We'll remove these lines from the block later
                     }
                     k += 1;
                 }
-                
+
                 if !func_lines.is_empty() {
-                    // We have funcs to hoist!
                     // Emit each func before the block header
                     for (_, _, func_text) in &func_lines {
-                        out.push_str(func_text);
-                        out.push('\n');
+                        out.push(func_text.clone());
                     }
-                    
+
                     // Emit the block header
                     out.push(lines[i].to_string());
-                    out.push('\n');
-                    
-                    // Emit the block body, excluding the hoisted func lines
+
+                    // Build set of line indices to exclude
                     let mut func_line_set: std::collections::HashSet<usize> = std::collections::HashSet::new();
                     for (li, _, _) in &func_lines {
                         let mut fe = *li;
@@ -1515,36 +1717,28 @@ fn hoist_func_decls(s: &str) -> String {
                             fe += 1;
                         }
                     }
-                    
+
+                    // Emit block body lines excluding hoisted funcs
                     for k in block_body_start..block_body_end {
                         if !func_line_set.contains(&k) {
                             out.push(lines[k].to_string());
-                            out.push('\n');
                         }
                     }
-                    
+
                     // Emit closing brace
                     out.push(lines[block_body_end].to_string());
-                    out.push('\n');
-                    
+
                     i = block_body_end + 1;
                     continue;
                 }
             }
         }
-        
+
         out.push(lines[i].to_string());
-        out.push('\n');
         i += 1;
     }
-    
-    // Remove trailing newline (we add them during iteration)
-    let result = out.join("");
-    if result.ends_with('\n') {
-        result[..result.len()-1].to_string()
-    } else {
-        result
-    }
+
+    out.join("\n")
 }
 
 /// Comment out bare string/dangling argument lines
