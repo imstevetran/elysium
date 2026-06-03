@@ -385,11 +385,11 @@
 - New string syntax (backtick strings `` ` ``) needs a string pattern in `.tmLanguage.json` and auto-closing pairs in `language-configuration.json`
 - Verified: all 3 JSON files validate; all 116 tests pass
 
-## `port_js.rs` — React JS to Elysium porting (67/96 files passing, 70%, active funcs: 70, commented funcs: 113)
+## `port_js.rs` — React JS to Elysium porting (68/96 files passing, 71%, active funcs: 70, commented funcs: 113)
 
 ### Current Status (June 3, 2026)
-- **67 passing, 29 failing** (up from 43/96 at start of Phase 2)
-- **5 error categories**: expected expression (25x), cannot find import `../shared/ReactSymbols` (2x), expected RBrace (1x), expected RParen, got Identifier('style') (1x)
+- **68 passing, 28 failing** (up from 43/96 at start of Phase 2)
+- **5 error categories**: expected expression (24x), cannot find import `../shared/ReactSymbols` (2x), expected RBrace (1x), expected RParen, got Identifier('style') (1x)
 - Key milestone: removed `has_bare_close_paren` from `port_post_process` — was over-commenting `})` lines, causing brace imbalance cascade
 - Second `fix_broken_functions` pass after `fix_depth_sweep` prevents orphan body code when depth sweep comments function headers
 
@@ -403,12 +403,14 @@
 1. Phase 1: Fix import paths, comment bare imports, fix SWC garbled trailing
 2. Main loop: Line-by-line pattern detection (50+ flags), continuation consumer for multi-line patterns
 3. Post-loop: `remove_empty_else`, `convert_object_literals`, `fix_export_body_lines`, `fix_dangling_bare_lines`, `fix_dangling_plus`
-4. `fix_broken_functions` → `strip_decl_type_annotations` → `fix_depth_sweep` → `fix_broken_functions` (second pass)
+4. `fix_broken_functions` → `strip_decl_type_annotations` → `fix_depth_sweep` → `fix_broken_functions` (second pass) → `fix_orphaned_vars`
+5. Final: `final_typeof_conversion` → `fix_js_switch` (second pass)
 
 ### Known cascade pattern
 `// }` lines from `fix_broken_functions` closing a commented-out block → `fix_depth_sweep` sees unmatched active openers → comments them → orphan body → `expected expression`. The second `fix_broken_functions` pass catches some but not all orphan bodies.
 
 ### Key fixes
+- **`fix_orphaned_vars`** (+1 file): When a `let X = ...` or `let {X, Y} = ...` declaration is commented, subsequent active lines like `X.prop = ...` become orphan references. New pass comments them too.
 - **`has_bare_close_paren` removal** (Major breakthrough, +5 files): Over-aggressively commented `})` lines that were valid closers for `({` pairs. `fix_depth_sweep` already handles genuine dangling closers.
 - **`fix_broken_functions` second pass**: Added second call after `fix_depth_sweep` to consume bodies of headers that depth sweep later commented.
 - **`fix_broken_functions` double-commenting fix**: Output loop checks if line already starts with `//` before adding `// ` prefix.
@@ -524,8 +526,8 @@
 **Pattern 2 — Incomplete `let x =` with RHS in comment (~5 files)**
 JS `let x = value || default` where `default` is a string/expression that got commented. The `let x =` has no RHS value. Examples: `CheckStringCoercion.ely` line 28-31 (`let type = (...)[Symbol.toStringTag] || (value).constructor.name || // "Object"`), `ReactFlightPropertyAccess.ely` line 4 (`let OMITTED_PROP_ERROR = // 'comment'`).
 
-**Pattern 3 — Active code referencing commented-out declarations (~6 files)**
-JS block declarations get commented, leaving active variable references to undeclared names. Examples: `ReactNoopUpdateQueue.ely` (`didWarnStateUpdateForUnmountedComponent` declared on line 4 but commented), `ReactBaseClasses.ely` (`deprecatedAPIs` and `fnName` from commented blocks), `ReactForwardRef.ely` (`elementType` from commented object literal), `ReactCacheImpl.ely` (`fnMap` from commented destructure), `ReactTaint.ely` (`TaintRegistryValues` from commented destructure).
+**Pattern 3 — Active code referencing commented-out declarations (mostly handled)**
+JS block declarations get commented, leaving active variable references to undeclared names. `fix_orphaned_vars` post-process pass handles this by collecting variable names from commented `let` declarations and commenting subsequent active lines that reference them. Examples: `ReactNoopUpdateQueue.ely` (`didWarnStateUpdateForUnmountedComponent` declared on line 4 but commented), `ReactBaseClasses.ely` (`deprecatedAPIs` and `fnName` from commented blocks), `ReactForwardRef.ely` (`elementType` from commented object literal), `ReactCacheImpl.ely` (`fnMap` from commented destructure), `ReactTaint.ely` (`TaintRegistryValues` from commented destructure).
 
 ### Cascade Dependency
 - `DefaultPrepareStackTraceV8.ely` → 3 `.dom-*.ely` files + `DefaultPrepareStackTrace.ely`
