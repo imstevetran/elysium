@@ -495,7 +495,7 @@ fn port_post_process(s: &str) -> String {
 
         // If inside switch body, comment return/break/continue lines
         if in_switch_body && (stripped.starts_with("return ") || stripped.starts_with("break ") || stripped.starts_with("continue ") || stripped == "break" || stripped == "continue" || (stripped.starts_with("return") && !stripped.starts_with("return "))) {
-            let has_switch_return = true;
+            let _has_switch_return = true;
             // Will be handled by the pattern check below
         }
 
@@ -524,6 +524,20 @@ fn port_post_process(s: &str) -> String {
         };
         let dangling_plus = ends_plus && not_dq && next_commented;
 
+        // Check for dangling `||` or `&&` at end of line (continuation was commented out)
+        let ends_or_and = stripped.ends_with("||") || stripped.ends_with("&&");
+        let dangling_or_and = ends_or_and && {
+            let mut found_dp = false;
+            let mut j_dp = i + 1;
+            while j_dp < n {
+                let sj_dp = lines[j_dp].trim();
+                if sj_dp.is_empty() { j_dp += 1; continue; }
+                if sj_dp.starts_with("//") { found_dp = true; }
+                break;
+            }
+            found_dp
+        };
+
         // Check for JS-only runtime patterns (outside string literals)
         let js_pat = find_js_runtime_pattern(stripped);
 
@@ -540,12 +554,12 @@ fn port_post_process(s: &str) -> String {
         let has_prototype = stripped.contains(".prototype");
 
         // Check for .length property access (JS runtime)
-        let has_js_length = stripped.contains(".length") && !stripped.contains("\"") && !stripped.starts_with("import");
+        let _has_js_length = stripped.contains(".length") && !stripped.contains("\"") && !stripped.starts_with("import");
 
         // Check for mismatched `} else` without matching if
         let has_dangling_else = stripped.starts_with("} else ") && !stripped.contains("if") && !stripped.starts_with("//");
 
-        // Check for JS regex literal and `||` default value operator
+        // Check for JS regex literal patterns
         let has_regex_or_or = stripped.starts_with('/') || stripped.contains(" = /") || stripped.contains("=  /")
             || stripped.contains("= /") || stripped.contains("replace(/") || stripped.contains("match(/");
 
@@ -568,7 +582,7 @@ fn port_post_process(s: &str) -> String {
         let has_gt_flow_type = stripped.contains("= >") && !stripped.contains("=>");
 
         // Check for `+=` or `-=` compound assignment (JS only)
-        let has_compound_assign = !in_string(stripped) && (
+        let _has_compound_assign = !in_string(stripped) && (
             stripped.contains("+=") || stripped.contains("-=") || stripped.contains("*=") || stripped.contains("/=")
         ) && !stripped.starts_with("import") && !stripped.contains("//");
 
@@ -691,7 +705,7 @@ fn port_post_process(s: &str) -> String {
 
 
         // Check for empty object literal `{}` — not valid in Elysium
-        let has_empty_object = stripped.ends_with(" = {}");
+        let _has_empty_object = stripped.ends_with(" = {}");
 
         // Check for `let x =` with no value — RHS is commented out on next line
         // e.g. `let OMITTED_PROP_ERROR =` followed by `// 'string...`
@@ -699,7 +713,7 @@ fn port_post_process(s: &str) -> String {
             && !stripped.starts_with("import") && !stripped.contains("=>") && !in_string(stripped);
         let has_dangling_assign = ends_with_equals && i + 1 < n && {
             let nxt = lines[i + 1].trim();
-            nxt.starts_with("//") || nxt.is_empty()
+            nxt.starts_with("//") || nxt.is_empty() || nxt.starts_with('\'') || nxt.starts_with('"')
         };
 
         // Check for `let jsx = true` or similar placeholder assignments that are really
@@ -716,7 +730,7 @@ fn port_post_process(s: &str) -> String {
 
         // Check for `typeof` operator with runtime string comparison (JS typeof pattern)
         // In Elysium, `typeof-x` is used instead of `typeof x`.
-        let has_typeof_js = stripped.contains("typeof ") && !stripped.contains("\"typeof-") && !in_string(stripped)
+        let _has_typeof_js = stripped.contains("typeof ") && !stripped.contains("\"typeof-") && !in_string(stripped)
             && !stripped.starts_with("import");
 
         // Check for JS `in` operator (e.g. `names[i] in ObjectPrototype`)
@@ -743,7 +757,7 @@ fn port_post_process(s: &str) -> String {
         let has_type_body_continuation = (stripped.contains("Iterable<") || stripped.contains("Exclude<") || stripped.contains("SuspenseListRow"))
             && !stripped.starts_with("import") && !in_string(stripped);
 
-        if has_eslint || has_increment || has_stack_trace || dangling_plus || has_arguments
+        if has_eslint || has_increment || has_stack_trace || dangling_plus || dangling_or_and || has_arguments
             || has_object_dot || has_js_function || has_prototype || has_dangling_else
             || has_regex_or_or || js_pat.is_some() || has_let_destruct || has_pipe_line
             || has_colon_annotation || has_case_keyword || has_array_is || has_gt_flow_type
@@ -887,6 +901,11 @@ fn port_post_process(s: &str) -> String {
     // Must run AFTER fix_dangling_bare_lines so continuation lines are already commented
     let result = fix_dangling_plus(&result);
 
+    // ===== Handle dangling `||` / `&&` operator chains =====
+    // When a `||` or `&&` line is commented because RHS was commented,
+    // also comment the preceding operator line(s) in the chain.
+    let result = fix_dangling_operator_chain(&result);
+
     // ===== Handle broken function bodies =====
     let result = fix_broken_functions(&result);
 
@@ -1009,6 +1028,66 @@ fn fix_dangling_plus(s: &str) -> String {
         }
         out.push(lines[i].to_string());
         i += 1;
+    }
+    out.join("\n")
+}
+
+/// Handle dangling `||` / `&&` operator chains.
+/// When a line ends with `||` or `&&` and the next line is commented,
+/// also comment the preceding operator line(s) to prevent dangling expressions.
+/// Also handles lines ending with `=` (like `let x =`) that precede a commented operator chain.
+fn fix_dangling_operator_chain(s: &str) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    let n = lines.len();
+    let mut to_comment: Vec<bool> = vec![false; n];
+    
+    // First pass: find lines that end with `||` or `&&` followed by a commented line
+    for i in 0..n {
+        let trimmed = lines[i].trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with("*") {
+            continue;
+        }
+        if trimmed.ends_with("||") || trimmed.ends_with("&&") {
+            let mut j = i + 1;
+            let mut next_commented = false;
+            while j < n {
+                let sj = lines[j].trim();
+                if sj.is_empty() { j += 1; continue; }
+                if sj.starts_with("//") { next_commented = true; }
+                break;
+            }
+            if next_commented && !to_comment[i] {
+                to_comment[i] = true;
+                // Walk backwards to also comment the preceding operator chain lines
+                // and the `let x =` or `x =` line that started the chain
+                let mut k = i;
+                while k > 0 {
+                    k -= 1;
+                    let pk = lines[k].trim();
+                    if pk.is_empty() || pk.starts_with("//") || pk.starts_with("/*") || pk.starts_with("*") {
+                        continue;
+                    }
+                    if pk.ends_with("||") || pk.ends_with("&&") || pk.ends_with('=') {
+                        to_comment[k] = true;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    
+    // Second pass: output with commenting
+    let mut out: Vec<String> = Vec::new();
+    for i in 0..n {
+        if to_comment[i] {
+            let trimmed = lines[i].trim_start();
+            let indent = &lines[i][..lines[i].len().saturating_sub(trimmed.len())];
+            let content = trimmed.trim();
+            out.push(format!("{}// {}", indent, content));
+        } else {
+            out.push(lines[i].to_string());
+        }
     }
     out.join("\n")
 }
@@ -1152,13 +1231,13 @@ fn fix_broken_functions(s: &str) -> String {
 
         // Collect active and commented body lines
         let mut active_count = 0i32;
-        let mut commented_count = 0i32;
+        let mut _commented_count = 0i32;
         let mut has_js_constructs = false;
         for j in (block_start + 1)..(end as usize) {
             let sj = lines[j].trim();
             if sj.is_empty() { continue; }
             if sj.starts_with("//") || sj.starts_with("/*") || sj.starts_with("*") {
-                commented_count += 1;
+                _commented_count += 1;
             } else {
                 active_count += 1;
                 if sj.contains("function ") && !sj.contains("func ") { has_js_constructs = true; }
@@ -2752,53 +2831,8 @@ fn apply_inline_conversions(s: &str) -> String {
     }
 
     // x += N, x -= N, x *= N, x /= N → x = x + N, x = x - N, x = x * N, x = x / N
-    {
-        let chars: Vec<char> = r.chars().collect();
-        let mut result = String::with_capacity(r.len());
-        let mut i = 0;
-        let mut in_str = false;
-        let mut str_q = '"';
-        while i < chars.len() {
-            if chars[i] == '"' || chars[i] == '\'' {
-                if !in_str { in_str = true; str_q = chars[i]; }
-                else if chars[i] == str_q { in_str = false; }
-                result.push(chars[i]); i += 1;
-                continue;
-            }
-            if !in_str && i + 1 < chars.len() {
-                let op = match (chars[i], chars[i+1]) {
-                    ('+', '=') => Some('+'),
-                    ('-', '=') => Some('-'),
-                    ('*', '=') => Some('*'),
-                    ('/', '=') => Some('/'),
-                    _ => None,
-                };
-                if let Some(op) = op {
-                    let mut var_end = i;
-                    while var_end > 0 && chars[var_end-1] == ' ' { var_end -= 1; }
-                    let mut var_start = var_end;
-                    while var_start > 0 {
-                        let c = chars[var_start - 1];
-                        if c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == ']' || c == ')' { var_start -= 1; }
-                        else { break; }
-                    }
-                    if var_start < var_end {
-                        let var_name: String = chars[var_start..var_end].iter().collect();
-                        result.push_str(&var_name);
-                        result.push_str(" = ");
-                        result.push_str(&var_name);
-                        result.push(' ');
-                        result.push(op);
-                        i += 2;
-                        continue;
-                    }
-                }
-            }
-            result.push(chars[i]);
-            i += 1;
-        }
-        r = result;
-    }
+    // Process line-by-line since these are single-line expressions.
+    r = convert_compound_assigns(&r);
 
     // foo.length → foo.length() when not already followed by `(`
     {
@@ -2831,9 +2865,87 @@ fn apply_inline_conversions(s: &str) -> String {
     }
 
     // = {} → = dict.create() (empty object literal → empty dict)
-    r = r.replace(" = {}", " = dict.create()");
+    // Handle various forms: = {}, = {};, = {}<space>, = {}), etc.
+    if r.contains("= {}") {
+        let chars: Vec<char> = r.chars().collect();
+        let mut buf = String::with_capacity(r.len());
+        let mut i = 0;
+        let mut in_str = false;
+        let mut str_q = '"';
+        while i < chars.len() {
+            if chars[i] == '"' || chars[i] == '\'' {
+                if !in_str { in_str = true; str_q = chars[i]; }
+                else if chars[i] == str_q { in_str = false; }
+                buf.push(chars[i]); i += 1;
+                continue;
+            }
+            if !in_str && i + 3 <= chars.len() && chars[i] == '=' && chars[i+1] == ' ' && chars[i+2] == '{' && chars[i+3] == '}' {
+                buf.push_str("= dict.create()");
+                i += 4;
+                continue;
+            }
+            buf.push(chars[i]); i += 1;
+        }
+        r = buf;
+    }
 
     r
+}
+
+fn convert_compound_assigns(s: &str) -> String {
+    // Convert x += N → x = x + N, etc.
+    let mut result = String::with_capacity(s.len());
+    let chars: Vec<char> = s.chars().collect();
+    let len = chars.len();
+    let mut i = 0;
+    let mut in_str = false;
+    let mut str_q = '"';
+    while i < len {
+        if chars[i] == '"' || chars[i] == '\'' {
+            if !in_str { in_str = true; str_q = chars[i]; }
+            else if chars[i] == str_q { in_str = false; }
+            result.push(chars[i]); i += 1;
+            continue;
+        }
+        if !in_str && i + 1 < len {
+            let op = match (chars[i], chars[i+1]) {
+                ('+', '=') => Some('+'),
+                ('-', '=') => Some('-'),
+                ('*', '=') => Some('*'),
+                ('/', '=') => Some('/'),
+                _ => None,
+            };
+            if let Some(op) = op {
+                // Scan backward past spaces to find variable name bounds
+                let mut var_end = i;
+                while var_end > 0 && chars[var_end-1] == ' ' { var_end -= 1; }
+                let mut var_start = var_end;
+                while var_start > 0 {
+                    let c = chars[var_start - 1];
+                    if c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == ']' || c == ')' { var_start -= 1; }
+                    else { break; }
+                }
+                if var_start < var_end {
+                    // result already contains chars[0..i]. Remove chars[var_start..i]
+                    // (the variable name + any spaces before +=) and replace with
+                    // "var_name = var_name op "
+                    let consumed = i - var_start; // all ASCII, so byte offset == char offset
+                    result.truncate(result.len().saturating_sub(consumed));
+                    let var_name: String = chars[var_start..var_end].iter().collect();
+                    result.push_str(&var_name);
+                    result.push_str(" = ");
+                    result.push_str(&var_name);
+                    result.push(' ');
+                    result.push(op);
+                    i += 2;
+                    continue;
+                }
+            }
+        }
+        result.push(chars[i]);
+        i += 1;
+    }
+    result
 }
 
 fn convert_template_literal(s: &str) -> String {
