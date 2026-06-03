@@ -385,11 +385,11 @@
 - New string syntax (backtick strings `` ` ``) needs a string pattern in `.tmLanguage.json` and auto-closing pairs in `language-configuration.json`
 - Verified: all 3 JSON files validate; all 116 tests pass
 
-## `port_js.rs` — React JS to Elysium porting (72/109 files passing, 66%, active funcs: 73, commented funcs: 112)
+## `port_js.rs` — React JS to Elysium porting (67/96 files passing, 70%, active funcs: 70, commented funcs: 113)
 
 ### Current Status (June 3, 2026)
-- **72 passing, 37 failing** (up from 43/96 at start of Phase 2)
-- **3 error categories**: expected expression (35x), expected RBrace (1x), expected RParen, got Identifier('style') (1x)
+- **67 passing, 29 failing** (up from 43/96 at start of Phase 2)
+- **5 error categories**: expected expression (25x), cannot find import `../shared/ReactSymbols` (2x), expected RBrace (1x), expected RParen, got Identifier('style') (1x)
 - Key milestone: removed `has_bare_close_paren` from `port_post_process` — was over-commenting `})` lines, causing brace imbalance cascade
 - Second `fix_broken_functions` pass after `fix_depth_sweep` prevents orphan body code when depth sweep comments function headers
 

@@ -936,6 +936,11 @@ fn port_post_process(s: &str) -> String {
     // Run fix_broken_functions again to consume them.
     let result = fix_broken_functions(&result);
 
+    // ===== Fix orphaned variable references =====
+    // When a `let X = ...` or `let {X, ...} = ...` line is commented, subsequent
+    // active lines like `X.prop = ...` become orphan references. Comment them too.
+    let result = fix_orphaned_vars(&result);
+
     // ===== Final pass: convert any remaining `typeof X` to `"typeof-X"` =====
     // Post-process phases may have reintroduced `typeof` from inline conversion
     // of other patterns. This ensures every instance is caught.
@@ -987,6 +992,133 @@ fn fix_export_body_lines(s: &str) -> String {
         }
         if i < lines.len() { out.push(lines[i].to_string()); }
         i += 1;
+    }
+    out.join("\n")
+}
+
+/// Fix orphaned variable references: when a `let X = ...` line is commented,
+/// subsequent active lines like `X.prop = ...` become orphan references.
+/// Collect variable names from commented let declarations, then comment active
+/// lines that reference them (via `name.` or `name(` or bare `name` assignment).
+fn fix_orphaned_vars(s: &str) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    let n = lines.len();
+    let mut to_comment: Vec<bool> = vec![false; n];
+
+    // First pass: collect variable names from commented `let` declarations
+    // We store (name, start_line, end_line) — the name was commented on start_line,
+    // and its full declaration extends to end_line (for multi-line lets).
+    struct OrphanedVar {
+        name: String,
+        decl_end_line: usize, // last line of the declaration
+    }
+    let mut orphaned_vars: Vec<OrphanedVar> = Vec::new();
+
+    let mut i = 0;
+    while i < n {
+        let trimmed = lines[i].trim();
+        if trimmed.starts_with("//") {
+            let content = trimmed[2..].trim();
+            if content.starts_with("let ") || content.starts_with("const ") || content.starts_with("var ") {
+                // Extract variable name(s) from `let X =` or `let {A, B, ...} =`
+                let after_let = if content.starts_with("let ") { &content[4..] }
+                    else if content.starts_with("const ") { &content[6..] }
+                    else if content.starts_with("var ") { &content[4..] }
+                    else { "" };
+                
+                // Handle destructuring: `let { A, B, ... } = ...`
+                if after_let.starts_with('{') {
+                    // Find the matching `}` to extract names
+                    if let Some(close_brace) = after_let.find('}') {
+                        let inner = &after_let[1..close_brace];
+                        for name in inner.split(',') {
+                            let name = name.trim().trim_end_matches('?');
+                            if !name.is_empty() && !name.contains(' ') && !name.contains(':') {
+                                orphaned_vars.push(OrphanedVar { name: name.to_string(), decl_end_line: i });
+                            }
+                        }
+                        // Multi-line destructuring: the `{` line is one line, `}` may be on another
+                        if !after_let.contains('=') {
+                            // Look for the `} =` continuation
+                            let mut j = i + 1;
+                            while j < n {
+                                let sj = lines[j].trim();
+                                if sj.starts_with("//") {
+                                    let sc = sj[2..].trim();
+                                    if sc.starts_with('}') {
+                                        // More names before the closing brace
+                                        let before_close = &sc[1..]; // after }
+                                        // Also let's extract from lines between { and }
+                                        for k in (i + 1)..j {
+                                            let sk = lines[k].trim();
+                                            if sk.starts_with("//") {
+                                                for name in sk[2..].trim().split(',') {
+                                                    let name = name.trim().trim_end_matches('?');
+                                                    if !name.is_empty() && !name.contains(' ') && !name.contains(':') {
+                                                        orphaned_vars.push(OrphanedVar { name: name.to_string(), decl_end_line: k });
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        i = j;
+                                        break;
+                                    }
+                                    if sc.starts_with("let ") || sc.starts_with("const ") || sc.starts_with("var ") {
+                                        break; // new declaration
+                                    }
+                                } else {
+                                    break; // active line — stop looking
+                                }
+                                j += 1;
+                            }
+                        }
+                    }
+                } else {
+                    // Simple `let X =`, `let X: Type =`, `let X, Y =`
+                    // Extract the first identifier
+                    let after_let = after_let.trim();
+                    let name_end = after_let.find(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+                        .unwrap_or(after_let.len());
+                    let first_name = &after_let[..name_end];
+                    if !first_name.is_empty() {
+                        orphaned_vars.push(OrphanedVar { name: first_name.to_string(), decl_end_line: i });
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+
+    // Second pass: find active lines that reference orphaned variables
+    // Only match references that come AFTER the declaration's last line
+    // Only match `name.`, `name(`, or standalone `name` on LHS
+    for ov in &orphaned_vars {
+        for j in (ov.decl_end_line + 1)..n {
+            let trimmed = lines[j].trim();
+            if to_comment[j] { continue; }
+            if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with("*") {
+                continue;
+            }
+            // Check if this line uses the orphaned variable
+            // Pattern: `name.`, `name(`, or `name =`
+            if trimmed.starts_with(&ov.name) {
+                let after = &trimmed[ov.name.len()..];
+                if after.starts_with('.') || after.starts_with('(') || after.starts_with(' ') || after.starts_with('=') {
+                    to_comment[j] = true;
+                }
+            }
+        }
+    }
+
+    // Build output
+    let mut out: Vec<String> = Vec::new();
+    for i in 0..n {
+        if to_comment[i] {
+            let indent = &lines[i][..lines[i].len().saturating_sub(lines[i].trim_start().len())];
+            out.push(format!("{}// {}", indent, lines[i].trim()));
+        } else {
+            out.push(lines[i].to_string());
+        }
     }
     out.join("\n")
 }
@@ -1940,11 +2072,87 @@ fn split_chained_assignments(s: &str) -> String {
 }
 
 /// Convert inline anonymous func expressions to lambdas
+/// Convert `let X = func (...) { ... }` to `func X(...) { ... }`
+/// Elysium doesn't support anonymous function expressions assigned to variables.
+/// Also converts `someCall(func(...) { ... })` to `someCall((...) -> { ... })`
+/// in expression context (not assignment).
 fn convert_anon_func_to_lambda(s: &str) -> String {
-    // Pattern: `func(...)` in expression context should become `(...) ->`
-    // This handles cases where `= func(...) { ... }` should stay (it's a named function assigned)
-    // But `someCall(func(...) { ... })` should become `someCall((...) -> { ... })`
-    s.to_string() // currently a no-op placeholder
+    let lines: Vec<&str> = s.lines().collect();
+    let n = lines.len();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let trimmed = lines[i].trim();
+        // Pattern: `let X = func (...) {` or `let X = func(...) {`
+        if trimmed.starts_with("let ") && trimmed.contains(" = func ") 
+            && (trimmed.ends_with('{') || trimmed.ends_with("= func"))
+        {
+            // Extract the variable name from `let X =`
+            let after_let = &trimmed[4..]; // skip "let "
+            if let Some(eq_pos) = after_let.find(" =") {
+                let var_name = after_let[..eq_pos].trim();
+                // Check it's a simple identifier
+                if !var_name.is_empty() && var_name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                    // Find func args: `func (...) {` or `func(...) {`
+                    let rest = &after_let[eq_pos..]; // " = func (...) {"
+                    if let Some(func_pos) = rest.find("func ") {
+                        let after_func = rest[func_pos + 5..].trim();
+                        // Extract `(...)` parameters if present
+                        if after_func.starts_with('(') {
+                            // Find matching `) {`
+                            let mut paren_depth = 0i32;
+                            let mut j = 0;
+                            let after_func_bytes = after_func.as_bytes();
+                            while j < after_func_bytes.len() {
+                                let c = after_func_bytes[j] as char;
+                                if c == '(' { paren_depth += 1; }
+                                else if c == ')' { 
+                                    paren_depth -= 1; 
+                                    if paren_depth == 0 { 
+                                        j += 1; 
+                                        break; 
+                                    }
+                                }
+                                j += 1;
+                            }
+                            let params = &after_func[1..j.saturating_sub(1)].trim();
+                            let indent = &lines[i][..lines[i].len().saturating_sub(trimmed.len())];
+                            // Emit `func X(params) {` followed by the body
+                            out.push(format!("{}func {}({}) {{", indent, var_name, params));
+                            i += 1;
+                            
+                            // Process body lines until matching `}`
+                            let mut body_depth = 1i32;
+                            while i < n {
+                                let body_line = lines[i];
+                                let bt = body_line.trim();
+                                // Don't comment body lines - keep them as-is
+                                if !bt.starts_with("//") && !bt.starts_with("/*") && !bt.starts_with("*") {
+                                    for b in bt.bytes() {
+                                        if b == b'{' { body_depth += 1; }
+                                        else if b == b'}' { body_depth -= 1; }
+                                    }
+                                    if body_depth <= 0 {
+                                        // This is the closing brace - use the original indent
+                                        let body_indent = &body_line[..body_line.len().saturating_sub(bt.len())];
+                                        out.push(format!("{}}}", body_indent));
+                                        i += 1;
+                                        break;
+                                    }
+                                }
+                                out.push(body_line.to_string());
+                                i += 1;
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        out.push(lines[i].to_string());
+        i += 1;
+    }
+    out.join("\n")
 }
 
 /// Remove extra closing parens from parenthesized expressions
@@ -2606,8 +2814,6 @@ fn strip_param_type_annotations(s: &str) -> String {
         return s.to_string();
     }
     
-    eprintln!("DEBUG strip_param_type_annotations IN: {:?}", s);
-    
     // Simple approach: strip `name: Type` patterns at depth 0
     let mut result = String::new();
     let bytes = s.as_bytes();
@@ -2654,7 +2860,6 @@ fn strip_param_type_annotations(s: &str) -> String {
         i += 1;
     }
     
-    eprintln!("DEBUG strip_param_type_annotations OUT: {:?}", result);
     result
 }
 
