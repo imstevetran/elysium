@@ -48,14 +48,8 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
     let fm = cm.new_source_file(FileName::Anon.into(), source.to_string());
     let start_offset = fm.start_pos.0;
 
-    // Strategy: Force text-based port for @flow / @noflow files, since SWC's no_early_errors
-    // mode produces garbled/incomplete output for Flow-annotated JavaScript.
-    // For non-Flow files, try SWC parsing first and fall back to text if SWC fails.
-    if source.contains("@flow") || source.contains("@noflow") {
-        let text_result = port_source_text_fallback(source, lang);
-        return Ok(port_post_process(&apply_inline_conversions(&text_result)));
-    }
-
+    // Strategy: Try SWC parsing for all files (including @flow / @noflow).
+    // Falls back: TypeScript -> ES -> text-based port.
     let module = match try_parse(&fm, Syntax::Typescript(TsSyntax {
         tsx: true, decorators: true, dts: false,
         no_early_errors: true, disallow_ambiguous_jsx_like: false,
@@ -73,7 +67,7 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
             Ok(m) => m,
             Err(_) => {
                 // SWC parsing failed completely. Fall back to text-based port.
-                let text_result = port_source_text_fallback(source, lang);
+                let text_result = port_source_raw_text(source, lang);
                 return Ok(port_post_process(&apply_inline_conversions(&text_result)));
             }
         }
@@ -111,7 +105,8 @@ fn try_parse(fm: &swc_core::common::SourceFile, syntax: Syntax) -> core::result:
 }
 
 /// Fallback text-based port when SWC parsing fails (e.g. Flow syntax).
-fn port_source_text_fallback(source: &str, lang: &str) -> String {
+/// Returns raw text WITHOUT post-processing (caller applies it).
+fn port_source_raw_text(source: &str, lang: &str) -> String {
     let mut out = String::new();
     out.push_str(&format!(
         "// Ported from {} — Elysium 2.0\n// Manual review and adjustment may be needed for advanced patterns.\n\n",
@@ -279,7 +274,7 @@ fn port_source_text_fallback(source: &str, lang: &str) -> String {
         }
     }
 
-    port_post_process(&apply_inline_conversions(&out))
+    out
 }
 
 /// Post-process ported output:
@@ -387,6 +382,9 @@ fn port_post_process(s: &str) -> String {
     let lines: Vec<&str> = s.lines().collect();
     let n = lines.len();
     let mut i = 0;
+    // Track switch body: when inside switch, comment return/break/continue lines
+    let mut in_switch_body = false;
+    let mut switch_brace_depth = 0i32;
 
     while i < n {
         let line = lines[i];
@@ -394,6 +392,37 @@ fn port_post_process(s: &str) -> String {
         let trimmed = line.trim_start();
         let indent = &line[..line.len().saturating_sub(trimmed.len())];
         let stripped = trimmed.trim();
+
+        // Track switch body inception/exit using brace depth
+        if in_switch_body {
+            // Count braces on this line (skip if it's a comment that starts with //)
+            if !stripped.starts_with("//") && !stripped.starts_with("/*") && !stripped.starts_with("*") {
+                for b in stripped.bytes() {
+                    if b == b'{' { switch_brace_depth += 1; }
+                    else if b == b'}' { switch_brace_depth -= 1; }
+                }
+            }
+            if switch_brace_depth <= 0 {
+                in_switch_body = false;
+            }
+        }
+
+        // Detect switch start: line that starts with "switch" and contains ")"
+        if !in_switch_body && stripped.starts_with("switch") && stripped.contains(')') {
+            in_switch_body = true;
+            switch_brace_depth = 0;
+            // Count the { in the switch header itself
+            if let Some(brace) = stripped.find('{') {
+                // Check if the brace is after the paren
+                if let Some(paren) = stripped.rfind(')') {
+                    if brace > paren {
+                        switch_brace_depth = 1;
+                    }
+                }
+            } else {
+                switch_brace_depth = 1; // assume { is on next line
+            }
+        }
 
         // Empty / already commented / block comment
         if stripped.is_empty()
@@ -404,6 +433,12 @@ fn port_post_process(s: &str) -> String {
             out.push(raw.to_string());
             i += 1;
             continue;
+        }
+
+        // If inside switch body, comment return/break/continue lines
+        if in_switch_body && (stripped.starts_with("return ") || stripped.starts_with("break ") || stripped.starts_with("continue ") || stripped == "break" || stripped == "continue" || (stripped.starts_with("return") && !stripped.starts_with("return "))) {
+            let has_switch_return = true;
+            // Will be handled by the pattern check below
         }
 
         // Check for eslint inline — also handle `//` in the middle of a line
@@ -650,7 +685,7 @@ fn port_post_process(s: &str) -> String {
             || has_colon_annotation || has_case_keyword || has_array_is || has_gt_flow_type
             || has_compound_assign || has_console_window_process || has_throw_error || has_render_keyword
             || has_interface_block || has_not_garbled || has_arrow_return_type || has_error_dot
-            || has_try_bare || has_js_runtime_post || has_optional_param || has_dangling_brace
+            || has_try_bare || has_js_runtime_post || has_optional_param
             || has_return_type_brace || has_js_builtin || has_js_static_method || has_bare_param
             || has_stripped_type_annotation || has_type_alias || has_jsx_generic_debris || has_gt_tail
             || has_garbled_ternary || has_break_keyword || has_question_line || has_garbled_generic
@@ -662,10 +697,11 @@ fn port_post_process(s: &str) -> String {
             // Comment this line
             out.push(format!("{}// {}", indent, stripped));
 
-            // If this line has an inline comment that breaks the expression, consume continuation
-            let needs_continuation = stripped.contains("eslint-disable") || stripped.contains("eslint-enable");
+            // If this line breaks the expression, consume continuation
+            let needs_continuation = stripped.contains("eslint-disable") || stripped.contains("eslint-enable")
+                || has_case_keyword;
             if needs_continuation {
-                let max_continuation = 3;
+                let max_continuation = if has_case_keyword { 5 } else { 3 };
                 let mut consumed = 0;
                 i += 1;
                 while i < n && consumed < max_continuation {
@@ -686,7 +722,11 @@ fn port_post_process(s: &str) -> String {
 
             // If this line opens braces/parens and is unbalanced, consume continuation
             // This handles multi-line patterns like `!not(...)`, `throw Error(...)`, `try { ... }`, etc.
+            // Skip for block-statement starters (func, if, for, while) which have their own body blocks.
+            let is_block_starter = stripped.starts_with("func ") || stripped.starts_with("if (")
+                || stripped.starts_with("for ") || stripped.starts_with("while (");
             let (mut brace_d, mut paren_d) = count_balanced_str(stripped);
+            if is_block_starter && brace_d > 0 { brace_d = 0; }
             if brace_d > 0 || paren_d > 0 {
                 i += 1;
                 while i < n && (brace_d > 0 || paren_d > 0) {
@@ -1056,21 +1096,36 @@ fn fix_broken_functions(s: &str) -> String {
             }
         }
 
-        if has_js_constructs || (active_count > 0 && commented_count > 0) || (header_commented && active_count > 0) {
-            if !header_commented { to_comment[i] = true; }
-            if is_split && split_brace_line != i && !lines[split_brace_line].trim().starts_with("//") {
-                to_comment[split_brace_line] = true;
+        if header_commented {
+            // Commented header: comment the entire block (body + closing brace)
+            if has_js_constructs || active_count > 0 {
+                to_comment[i] = true;
+                if is_split && split_brace_line != i && !lines[split_brace_line].trim().starts_with("//") {
+                    to_comment[split_brace_line] = true;
+                }
+                for j in (block_start + 1)..(end as usize) {
+                    let sj = lines[j].trim();
+                    if !sj.is_empty() && !sj.starts_with("//") && !sj.starts_with("/*") && !sj.starts_with("*") {
+                        to_comment[j] = true;
+                    }
+                }
+                if end >= 0 && !lines[end as usize].trim().starts_with("//") {
+                    to_comment[end as usize] = true;
+                }
             }
+        } else if has_js_constructs {
+            // Active header but body has JS-only constructs — comment whole body
             for j in (block_start + 1)..(end as usize) {
                 let sj = lines[j].trim();
                 if !sj.is_empty() && !sj.starts_with("//") && !sj.starts_with("/*") && !sj.starts_with("*") {
                     to_comment[j] = true;
                 }
             }
-            if end >= 0 && !lines[end as usize].trim().starts_with("//") {
-                to_comment[end as usize] = true;
-            }
         }
+        // Active header with mixed body (some lines already commented by port_post_process):
+        // Leave body lines as-is — port_post_process already handled the individual patterns.
+        // This prevents fix_broken_functions from aggressively commenting all remaining lines
+        // in an otherwise valid function body produced by the SWC path.
     }
 
     // Second pass: handle commented type/export/interface blocks
@@ -1413,9 +1468,9 @@ fn convert_not_operator(s: &str) -> String {
                 let inner: String = chars[inner_start..j-1].iter().collect();
                 let inner = inner.trim();
                 if let Some(stripped) = inner.strip_prefix('!') {
-                    result.push_str(&format!("not({})", stripped.trim()));
+                    result.push_str(&format!("not({}))", stripped.trim()));
                 } else {
-                    result.push_str(inner);
+                    result.push_str(&format!("{})", inner));
                 }
                 i = j;
                 continue;
@@ -1875,14 +1930,42 @@ fn translate_func_body(text: &str) -> String {
 
     // Strip Flow/TS return type annotations: `) : TypeName {` or `): TypeName {`
     // e.g. `func createRef(): RefObject {` → `func createRef() {`
-    if let Some(brace_pos) = result.find('{') {
-        let header = &result[..brace_pos];
-        if header.contains(')') {
-            let after_paren = header.split(')').last().unwrap_or("");
-            let trimmed_after = after_paren.trim();
+    // e.g. `func getIteratorFn(maybeIterable): ?() => ?Iterator<any> {` → `func getIteratorFn(maybeIterable) {`
+    if let Some(paren_pos) = result.find('(') {
+        let after = &result[paren_pos + 1..];
+        let mut depth = 1i32;
+        let mut closing_paren_idx = None;
+        for (idx, ch) in after.char_indices() {
+            if ch == '(' { depth += 1; }
+            else if ch == ')' {
+                depth -= 1;
+                if depth == 0 {
+                    closing_paren_idx = Some(paren_pos + 1 + idx + 1);
+                    break;
+                }
+            }
+        }
+        if let Some(close_pos) = closing_paren_idx {
+            // close_pos is now the byte index AFTER the closing `)`
+            let after_close = &result[close_pos..];
+            let trimmed_after = after_close.trim_start();
+            // Strip `: TypeStuff` before `{`
+            // Skip the return type by counting generic depth — the function body `{`
+            // is the first `{` at generic depth 0 (not inside `<...>`)
             if trimmed_after.starts_with(':') {
-                let before_paren = header[..header.len().saturating_sub(after_paren.len())].to_string();
-                return format!("{}{}", before_paren, &result[brace_pos..]);
+                let mut gendepth = 0i32;
+                let mut prev_eq = false;
+                for (rel_idx, ch) in after_close.char_indices() {
+                    if ch == '<' { gendepth += 1; prev_eq = false; }
+                    else if ch == '>' && !prev_eq { gendepth -= 1; prev_eq = false; }
+                    else if ch == '=' { prev_eq = true; }
+                    else { prev_eq = false; }
+                    if ch == '{' && gendepth == 0 {
+                        // This is the function body
+                        let brace_abs = close_pos + rel_idx;
+                        return format!("{}{}", &result[..close_pos], &result[brace_abs..]);
+                    }
+                }
             }
         }
     }
@@ -2306,6 +2389,60 @@ fn escape_keyword(name: &str) -> String {
 fn apply_inline_conversions(s: &str) -> String {
     let mut r = s.to_string();
 
+    // Strip `((expr): Type)` Flow type assertions — keep only the inner expression
+    // Pattern: `((<expr>): <Type>)` → `(<expr>)`
+    // Only match when `((`...`):` type `)` forms a complete assertion
+    {
+        let mut buf = String::with_capacity(r.len());
+        let chars: Vec<char> = r.chars().collect();
+        let len = chars.len();
+        let mut i = 0;
+        while i < len {
+            // Look for `((` that opens a type assertion
+            if i + 1 < len && chars[i] == '(' && chars[i+1] == '(' {
+                let start = i;
+                i += 2;
+                let mut depth = 2i32;
+                let mut found_assertion = false;
+                let mut j = i;
+                while j < len {
+                    if chars[j] == '(' { depth += 1; }
+                    else if chars[j] == ')' {
+                        depth -= 1;
+                        if depth == 1 && j + 3 < len && chars[j+1] == ':' && chars[j+2] == ' '
+                            && (chars[j+3].is_alphanumeric() || chars[j+3] == '_')
+                        {
+                            // Found `): Type` — scan for outer `)`
+                            let mut k = j + 3;
+                            while k < len && (chars[k].is_alphanumeric() || chars[k] == '_'
+                                || chars[k] == '<' || chars[k] == '>') { k += 1; }
+                            while k < len && chars[k] == ' ' { k += 1; }
+                            if k < len && chars[k] == ')' {
+                                buf.push('(');
+                                buf.push_str(&chars[i..j].iter().collect::<String>());
+                                buf.push(')');
+                                i = k + 1;
+                                found_assertion = true;
+                                break;
+                            }
+                        }
+                        if depth == 0 { break; } // Normal paren, not an assertion
+                    }
+                    j += 1;
+                }
+                if !found_assertion {
+                    // Not an assertion — re-emit from start
+                    buf.push_str(&chars[start..j.min(len)].iter().collect::<String>());
+                    i = j.min(len);
+                }
+                continue;
+            }
+            buf.push(chars[i]);
+            i += 1;
+        }
+        r = buf;
+    }
+
     // Single-quote to double-quote
     {
         let chars: Vec<char> = r.chars().collect();
@@ -2343,6 +2480,8 @@ fn apply_inline_conversions(s: &str) -> String {
     r = r.replace("null", "nil");
     r = r.replace("undefined", "nil");
     r = r.replace("const ", "let ");
+    r = r.replace("function ", "func ");
+    r = r.replace("Function ", "func ");
 
     if r.contains('`') { r = convert_template_literal(&r); }
     r = r.replace("?.", ".");
