@@ -17,9 +17,11 @@ use std::sync::Arc;
 use swc_core::common::{FileName, SourceMap, Spanned};
 use swc_core::ecma::ast::{
     ArrowExpr, BlockStmtOrExpr, Decl, Expr,
-    FnDecl, Module, ModuleItem,
+    FnDecl, IfStmt, Module, ModuleItem,
     Param, Pat, Stmt, VarDecl, VarDeclarator, VarDeclOrExpr,
 };
+
+// Re-export the IfStmt type so the match arm below works
 use swc_core::ecma::parser::{Parser, StringInput, Syntax, TsSyntax, EsSyntax};
 
 pub fn detect_lang(file: &Path, lang_override: &Option<String>) -> &'static str {
@@ -93,10 +95,13 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
             }
         }
     }
+    
+    // Return raw AST to inspect (skip post-processing)
+    out.insert_str(0, "===RAW_AST_ONLY===\n");
+    return Ok(out);
 
     Ok(port_post_process(&apply_inline_conversions(&out)))
 }
-
 /// Try to parse source with a given SWC syntax configuration.
 /// Uses the provided SourceFile (from the shared SourceMap) for consistent spans.
 fn try_parse(fm: &swc_core::common::SourceFile, syntax: Syntax) -> core::result::Result<Module, String> {
@@ -214,12 +219,17 @@ fn is_flow_decl_start(bytes: &[u8], i: usize, len: usize) -> bool {
         if prev.is_alphanumeric() || prev == '_' || prev == '$' {
             return false;
         }
+        // Do NOT strip `import type  { ... }` — valid TS syntax
+        if i >= 7 && &bytes[i-7..i] == b"import " {
+            return false;
+        }
+        // Do NOT strip `} a: type` or similar in type positions
     }
 
     // Check for `type ` or `interface `
     if i + 5 <= len && &bytes[i..i+5] == b"type " {
         // Check it's not `typeof`
-        if i + 6 <= len && bytes[i..i+6] == b"typeof " {
+        if i + 7 <= len && bytes[i..i+7] == *b"typeof " {
             return false;
         }
         return true;
@@ -228,8 +238,13 @@ fn is_flow_decl_start(bytes: &[u8], i: usize, len: usize) -> bool {
         return true;
     }
     // Check for `export type ` or `export interface `
-    if i + 7 <= len && &bytes[i..i+7] == b"export " && is_flow_decl_start(bytes, i + 7, len) {
-        return true;
+    if i + 7 <= len && &bytes[i..i+7] == b"export " {
+        let inner = i + 7;
+        if (inner + 5 <= len && &bytes[inner..inner+5] == b"type " && !(inner + 7 <= len && bytes[inner..inner+7] == *b"typeof "))
+            || (inner + 10 <= len && &bytes[inner..inner+10] == b"interface ")
+        {
+            return true;
+        }
     }
 
     false
@@ -246,7 +261,12 @@ fn strip_flow_cast_pass(source: &str) -> String {
             // Try to match as a Flow cast: `(expr: Type)`
             if let Some(result) = try_strip_flow_cast(bytes, i, len) {
                 let (expr, new_i) = result;
+                let cast_len = new_i - i;
+                // Pad with spaces to preserve byte offsets for SWC spans
                 out.extend_from_slice(expr.as_bytes());
+                for _ in 0..(cast_len.saturating_sub(expr.len())) {
+                    out.push(b' ');
+                }
                 i = new_i;
                 continue;
             }
@@ -258,14 +278,75 @@ fn strip_flow_cast_pass(source: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| source.to_string())
 }
 
+/// Check if position `pos` (where bytes[pos] == '(') is preceded by a function/control-flow
+/// parameter context, meaning this is NOT a Flow type cast.
+///
+/// Handles patterns like:
+/// - `function name(param: Type)` → `(` preceded by `function`
+/// - `export function name(param: Type)` → `(` preceded by `function ... name`
+/// - `name<T>(param: Type)` → `(` preceded by closing `>`
+/// - `if (cond)`, `for (init)`, `while (cond)`, `switch (expr)`, `catch (e)`, `do {`
+fn is_param_list_context(bytes: &[u8], pos: usize) -> bool {
+    if pos == 0 { return false; }
+    let mut i = pos - 1;
+    
+    // Skip whitespace and newlines
+    while i > 0 && (bytes[i] == b' ' || bytes[i] == b'\t' || bytes[i] == b'\n' || bytes[i] == b'\r') {
+        i -= 1;
+    }
+    
+    // `>` closing generics — like `func<T>(param: T)`. This is always a param list.
+    if bytes[i] == b'>' {
+        return true;
+    }
+    
+    // The char should be the end of an identifier (function name, keyword, etc.)
+    if !bytes[i].is_ascii_alphanumeric() && bytes[i] != b'_' && bytes[i] != b'$' {
+        return false;
+    }
+    
+    // Scan backward past the first identifier (could be function name or keyword)
+    let mut id_end = i + 1;
+    while i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_' || bytes[i - 1] == b'$') {
+        i -= 1;
+    }
+    let word1 = std::str::from_utf8(&bytes[i..id_end]).unwrap_or("");
+    
+    // Check if the identifier itself is a keyword
+    if matches!(word1, "if" | "for" | "while" | "switch" | "catch" | "do") {
+        return true;
+    }
+    
+    // Skip whitespace backward to check for `function` or `async` keyword before the name
+    while i > 0 && bytes[i - 1] == b' ' { i -= 1; }
+    if i > 0 {
+        let mut kw_end = i;
+        let mut kw_start = i;
+        while kw_start > 0 && (bytes[kw_start - 1].is_ascii_alphanumeric() || bytes[kw_start - 1] == b'_') {
+            kw_start -= 1;
+        }
+        let kw = std::str::from_utf8(&bytes[kw_start..kw_end]).unwrap_or("");
+        if kw == "function" || kw == "async" {
+            return true;
+        }
+    }
+    
+    false
+}
+
 /// Try to strip a Flow type cast starting at `pos` where bytes[pos] == '('
 /// Returns (replacement_expr, new_position) if this is a cast, or None.
 ///
 /// Two patterns:
 ///   Pattern A: `(expr: Type)` — `:` at depth 1, then Type before `)`.
-///   Pattern B: `(expr): Type)` — `)` then `: Type )` outside.
+///   Pattern B: `((expr): Type)` — `)` then `: Type )` outside.
 fn try_strip_flow_cast(bytes: &[u8], pos: usize, len: usize) -> Option<(String, usize)> {
     if pos + 4 > len { return None; }
+    
+    // If `(` is a function/control-flow parameter list context, NOT a cast
+    if is_param_list_context(bytes, pos) {
+        return None;
+    }
     
     // Scan for the `)` matching the opening `(`
     let mut depth = 1i32;
@@ -274,6 +355,8 @@ fn try_strip_flow_cast(bytes: &[u8], pos: usize, len: usize) -> Option<(String, 
     // For Pattern A: track if we see `: var:` at depth 1
     let mut first_close = None;
     let mut colon_at_depth1 = None;
+    // For Pattern C: track `:` at depth > 1 (nested cast)
+    let mut colon_nested = None;
     
     while j < len && depth > 0 {
         match bytes[j] {
@@ -288,11 +371,26 @@ fn try_strip_flow_cast(bytes: &[u8], pos: usize, len: usize) -> Option<(String, 
             b':' if depth == 1 => {
                 // `:` at depth 1 inside parens — potential `(expr: Type)`
                 if j > pos + 1 {
-                    let prev = bytes[j - 1];
+                    // Skip past padding spaces to find the real preceding char
+                    let mut check = j - 1;
+                    while check > 0 && bytes[check] == b' ' {
+                        check -= 1;
+                    }
+                    let prev = bytes[check];
                     // Only matches if preceded by identifier char (so `ternary ? a : b` is excluded)
-                    // Also exclude `//` and `/*`
                     if prev.is_ascii_alphanumeric() || prev == b'_' || prev == b'?' || prev == b']' {
                         colon_at_depth1 = Some(j);
+                    }
+                }
+            }
+            b':' if depth > 1 => {
+                // `:` at depth > 1 — nested cast like `(dispatcher: any)` inside outer `(...): Type)`
+                if j > pos + 1 {
+                    let mut check = j - 1;
+                    while check > 0 && bytes[check] == b' ' { check -= 1; }
+                    let prev = bytes[check];
+                    if prev.is_ascii_alphanumeric() || prev == b'_' || prev == b'?' || prev == b']' {
+                        colon_nested = Some(j);
                     }
                 }
             }
@@ -307,7 +405,7 @@ fn try_strip_flow_cast(bytes: &[u8], pos: usize, len: usize) -> Option<(String, 
     if let Some(cp) = colon_at_depth1 {
         // Extract expr from pos+1 to cp
         let expr = std::str::from_utf8(&bytes[pos+1..cp]).unwrap_or("").trim();
-        if !expr.is_empty() && !expr.contains('(') && !expr.contains('"') && !expr.contains('\'') {
+        if !expr.is_empty() && !expr.contains('(') && !expr.contains('"') && !expr.contains('\'') && !expr.contains("? ") {
             // close_pos is the `)` that closes the cast
             return Some((expr.to_string(), close_pos + 1));
         }
@@ -330,13 +428,25 @@ fn try_strip_flow_cast(bytes: &[u8], pos: usize, len: usize) -> Option<(String, 
         }
     }
     
+    // Pattern C: `((expr: Type): Type)` — nested cast where inner `:` is at depth > 1.
+    // Structure: outer `(`, inner `(`, then `expr: Type`, inner `)`, then `: Type`, outer `)`.
+    if let Some(cp) = colon_nested {
+        // Verify pos+1 is also `(` — confirming nested parens
+        if pos + 1 < len && bytes[pos + 1] == b'(' {
+            // Extract expr from pos+2 (after inner `(`) to colon_nested
+            let expr = std::str::from_utf8(&bytes[pos+2..cp]).unwrap_or("").trim();
+            if !expr.is_empty() && !expr.contains('(') && !expr.contains('"') && !expr.contains('\'') && !expr.contains("? ") {
+                // close_pos is the outer `)` that closes the whole cast
+                return Some((expr.to_string(), close_pos + 1));
+            }
+        }
+    }
+    
     None
 }
-
 fn skip_spaces(bytes: &[u8], pos: &mut usize, len: usize) {
     while *pos < len && bytes[*pos] == b' ' { *pos += 1; }
 }
-
 fn skip_type(bytes: &[u8], pos: &mut usize, len: usize) {
     while *pos < len {
         let b = bytes[*pos];
@@ -2088,7 +2198,20 @@ fn fix_depth_sweep(s: &str) -> String {
 
         for i in 0..lines.len() {
             let cs = lines[i].trim().to_string();
-            if cs.is_empty() || cs.starts_with("//") || cs.starts_with("/*") || cs.starts_with("*") {
+            if cs.is_empty() {
+                continue;
+            }
+
+            // For commented lines, count pure `// }` as a brace closer.
+            // This prevents the cascade when a block body is fully commented
+            // and closing braces end up on commented lines.
+            if cs.starts_with("//") || cs.starts_with("/*") || cs.starts_with("*") {
+                // Extract content after comment prefix
+                let after = if cs.starts_with("//") { &cs[2..] } else { &cs };
+                let trimmed_after = after.trim();
+                if trimmed_after == "}" && brace_depth > 0 {
+                    brace_depth -= 1;
+                }
                 continue;
             }
 
@@ -3424,7 +3547,7 @@ fn process_stmt(stmt: &Stmt, out: &mut String, indent: &str, source: &str, start
             if !converted.trim().is_empty() { out.push_str(indent); out.push_str(&converted); out.push('\n'); }
         }
         Stmt::Return(ret_stmt) => { out.push_str(indent); out.push_str(&apply_inline_expr(span_str(source, ret_stmt, start_offset))); out.push('\n'); }
-        Stmt::If(if_stmt) => { out.push_str(indent); out.push_str(&apply_inline_expr(span_str(source, if_stmt, start_offset))); out.push('\n'); }
+        Stmt::If(if_stmt) => { emit_if_stmt(if_stmt, out, indent, source, start_offset); }
         Stmt::For(for_stmt) => {
             // JS: for (init; test; update) { body }
             // Elysium: init; while test { body; update; }
@@ -3648,6 +3771,112 @@ fn process_decl(decl: &Decl, out: &mut String, indent: String, source: &str, sta
             out.push_str(&apply_inline_expr(text));
             out.push('\n');
         }
+    }
+}
+
+/// Emit an if-statement: header, body statements, closing brace, and optional else.
+fn emit_if_stmt(if_stmt: &IfStmt, out: &mut String, indent: &str, source: &str, start_offset: u32) {
+    // Extract condition text from SWC span
+    let test_text = apply_inline_expr(span_str(source, &if_stmt.test, start_offset));
+    
+    // Emit header
+    out.push_str(indent);
+    out.push_str(&format!("if ({}) {{\n", test_text));
+    
+    // Emit body
+    let inner_indent = format!("{}  ", indent);
+    match &*if_stmt.cons {
+        Stmt::Block(block) => {
+            for s in &block.stmts {
+                process_stmt(s, out, &inner_indent, source, start_offset);
+            }
+        }
+        single_stmt => {
+            process_stmt(single_stmt, out, &inner_indent, source, start_offset);
+        }
+    }
+    
+    // Emit closing brace
+    out.push_str(indent);
+    out.push_str("}\n");
+    
+    // Emit alternate (else / else if)
+    if let Some(alt) = &if_stmt.alt {
+        match &**alt {
+            Stmt::If(else_if) => {
+                // Handle else-if chain recursively to arbitrary depth
+                emit_else_if(else_if, out, indent, source, start_offset);
+            }
+            else_body => {
+                // plain else
+                out.push_str(indent);
+                out.push_str("} else {\n");
+                let inner_indent = format!("{}  ", indent);
+                match else_body {
+                    Stmt::Block(block) => {
+                        for s in &block.stmts {
+                            process_stmt(s, out, &inner_indent, source, start_offset);
+                        }
+                    }
+                    single_stmt => {
+                        process_stmt(single_stmt, out, &inner_indent, source, start_offset);
+                    }
+                }
+                out.push_str(indent);
+                out.push_str("}\n");
+            }
+        }
+    }
+}
+
+/// Emit a chain of `else if (...)` blocks.
+fn emit_else_if(else_if: &IfStmt, out: &mut String, indent: &str, source: &str, start_offset: u32) {
+    let test_text = apply_inline_expr(span_str(source, &else_if.test, start_offset));
+    
+    out.push_str(indent);
+    out.push_str(&format!("}} else if ({}) {{\n", test_text));
+    
+    let inner_indent = format!("{}  ", indent);
+    match &*else_if.cons {
+        Stmt::Block(block) => {
+            for s in &block.stmts {
+                process_stmt(s, out, &inner_indent, source, start_offset);
+            }
+        }
+        single_stmt => {
+            process_stmt(single_stmt, out, &inner_indent, source, start_offset);
+        }
+    }
+    
+    // Handle further nesting
+    if let Some(inner_alt) = &else_if.alt {
+        match &**inner_alt {
+            Stmt::If(nested_else_if) => {
+                out.push_str(indent);
+                out.push_str("}\n");
+                emit_else_if(nested_else_if, out, indent, source, start_offset);
+            }
+            else_body => {
+                out.push_str(indent);
+                out.push_str("} else {\n");
+                let inner_indent = format!("{}  ", indent);
+                match else_body {
+                    Stmt::Block(block) => {
+                        for s in &block.stmts {
+                            process_stmt(s, out, &inner_indent, source, start_offset);
+                        }
+                    }
+                    single_stmt => {
+                        process_stmt(single_stmt, out, &inner_indent, source, start_offset);
+                    }
+                }
+                out.push_str(indent);
+                out.push_str("}\n");
+            }
+        }
+    } else {
+        out.push_str(indent);
+        out.push_str("}\n");
     }
 }
 
