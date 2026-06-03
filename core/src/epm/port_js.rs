@@ -352,10 +352,60 @@ fn comment_bare_imports(s: &str) -> String {
         // Comment out bare imports that use npm-style module names (not relative paths)
         if trimmed.starts_with("import ") && !trimmed.starts_with("import \".") && !trimmed.starts_with("import \"../")
             && (trimmed.contains("\"react\"") || trimmed.contains("\"react-dom\"")
-            || trimmed.contains("react-reconciler") || trimmed.contains("\"scheduler\""))
+            || trimmed.contains("react-reconciler") || trimmed.contains("\"scheduler\"")
+            || trimmed.contains("ReactNative"))
         {
             let indent = &line[..line.len().saturating_sub(trimmed.len())];
             out.push_str(&format!("{}// {}\n", indent, trimmed));
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Fix commented block-starters with orphan bodies (e.g. `// func use(usable){` with body still active).
+/// When a block-starter line is already a comment but its body remained active,
+/// consume the body by commenting subsequent lines until the matching closing brace.
+fn fix_commented_block_bodies(s: &str) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    let n = lines.len();
+    let mut to_comment: Vec<bool> = vec![false; n];
+
+    let mut i = 0;
+    while i < n {
+        let trimmed = lines[i].trim();
+        let is_commented_block =
+            (trimmed.starts_with("// func ") || trimmed.starts_with("// if (")
+             || trimmed.starts_with("// for ") || trimmed.starts_with("// while ("))
+            && !trimmed.contains("// }")
+            && !trimmed.starts_with("// }")
+            && trimmed.contains('{');
+
+        if is_commented_block {
+            let mut brace_depth = 1i32;
+            let mut j = i + 1;
+            while j < n && brace_depth > 0 {
+                let ct = lines[j].trim();
+                if !ct.starts_with("//") && !ct.starts_with("/*") && !ct.starts_with("*") {
+                    to_comment[j] = true;
+                    let opens = ct.matches('{').count() as i32;
+                    let closes = ct.matches('}').count() as i32;
+                    brace_depth += opens - closes;
+                }
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+
+    let mut out = String::new();
+    for (idx, line) in lines.iter().enumerate() {
+        if to_comment[idx] {
+            let trimmed = line.trim_start();
+            let indent = &line[..line.len().saturating_sub(trimmed.len())];
+            out.push_str(&format!("{}// {}\n", indent, trimmed.trim()));
         } else {
             out.push_str(line);
             out.push('\n');
@@ -368,6 +418,10 @@ fn port_post_process(s: &str) -> String {
     // Phase 1: Fix import paths - shared/ -> ../shared/ for Elysium module resolution
     let s = s.replace("import \"shared/", "import \"../shared/")
         .replace("import \"jsx/", "import \"./");
+    // Fix import paths that include ./src/ prefix — our output flattens src/ into the package dir
+    let s = s.replace("import \"./src/", "import \"./");
+    // Fix import paths where JS forks import ../Something but are now in the same directory
+    let s = s.replace("import \"../DefaultPrepareStackTraceV8\"", "import \"./DefaultPrepareStackTraceV8\"");
 
     // Comment out bare module imports (e.g. `import "react" as React`, `import "react-dom" as ReactDOM`)
     // These use Node module resolution which Elysium doesn't support.
@@ -377,6 +431,11 @@ fn port_post_process(s: &str) -> String {
     // SWC with no_early_errors sometimes merges adjacent string literal assignments
     // producing `let X = "value","` instead of `let X = "value"`
     let s = fix_swc_garbled_trailing(&s);
+
+    // Phase 1c: Fix commented block-starters with orphan bodies.
+    // When a block-starter line (func, if, for, while) is already a comment,
+    // its body statements and closing brace remained active. Consume them.
+    let s = fix_commented_block_bodies(&s);
 
     let mut out = Vec::new();
     let lines: Vec<&str> = s.lines().collect();
@@ -545,10 +604,11 @@ fn port_post_process(s: &str) -> String {
             stripped.ends_with("?,") || stripped.ends_with("?)")
         );
 
-        // Check for dangling `}` from commented-out blocks (for, if, switch, etc.)
         // A lone `}` on its own line is a dangling close-brace from a JS loop/block
         // that was commented out by text fallback.
         let has_dangling_brace = stripped == "}" && !in_string(stripped);
+
+        // Check for `) => TypeName` as bare function param continuation (Flow return type)
 
         // Check for `) => TypeName` as bare function param continuation (Flow return type)
         let has_arrow_return_type = stripped.starts_with(") => ") && !stripped.contains("func");
@@ -629,8 +689,6 @@ fn port_post_process(s: &str) -> String {
         let has_object_literal_parens = stripped.starts_with("({") || stripped == "({"
             || stripped == "})" || stripped == "})";
 
-        // Check for `}(` / `})` dangling object closing
-        let has_bare_close_paren = (stripped == "})" || stripped.starts_with("})")) && !in_string(stripped);
 
         // Check for empty object literal `{}` — not valid in Elysium
         let has_empty_object = stripped.ends_with(" = {}");
@@ -661,6 +719,11 @@ fn port_post_process(s: &str) -> String {
         let has_typeof_js = stripped.contains("typeof ") && !stripped.contains("\"typeof-") && !in_string(stripped)
             && !stripped.starts_with("import");
 
+        // Check for JS `in` operator (e.g. `names[i] in ObjectPrototype`)
+        let has_in_operator = stripped.contains(" in ") && !in_string(stripped)
+            && !stripped.contains("\" in ") && !stripped.contains(" in \"")
+            && !stripped.starts_with("import") && !stripped.starts_with("//");
+
         // Check for stray `return (` from inside commented func body
         let has_bare_return_paren = stripped == "return (" || stripped == ")";
 
@@ -689,9 +752,8 @@ fn port_post_process(s: &str) -> String {
             || has_return_type_brace || has_js_builtin || has_js_static_method || has_bare_param
             || has_stripped_type_annotation || has_type_alias || has_jsx_generic_debris || has_gt_tail
             || has_garbled_ternary || has_break_keyword || has_question_line || has_garbled_generic
-            || has_single_quote || has_return_type_array || has_bare_decl || has_object_literal_parens
-            || has_bare_close_paren || has_empty_object || has_dangling_assign || has_shadow_assign
-            || has_dev_ternary || has_typeof_js || has_bare_return_paren || has_continued_type_entry
+            || has_single_quote || has_return_type_array || has_bare_decl || has_object_literal_parens || has_empty_object || has_dangling_assign || has_shadow_assign
+            || has_dev_ternary || has_typeof_js || has_in_operator || has_bare_return_paren || has_continued_type_entry
             || has_flow_variance || has_bare_gt || has_type_body_continuation
         {
             // Comment this line
@@ -722,11 +784,12 @@ fn port_post_process(s: &str) -> String {
 
             // If this line opens braces/parens and is unbalanced, consume continuation
             // This handles multi-line patterns like `!not(...)`, `throw Error(...)`, `try { ... }`, etc.
-            // Skip for block-statement starters (func, if, for, while) which have their own body blocks.
-            let is_block_starter = stripped.starts_with("func ") || stripped.starts_with("if (")
-                || stripped.starts_with("for ") || stripped.starts_with("while (");
+            // NOTE: block-starter lines (func, if, for, while) that reach here are being commented,
+            // so their body MUST be consumed to avoid orphan code.
             let (mut brace_d, mut paren_d) = count_balanced_str(stripped);
-            if is_block_starter && brace_d > 0 { brace_d = 0; }
+            // For dangling } else {, force brace_d=1 to trigger continuation consumption
+            // of the else body (balanced {/} gives 0, but the else body needs commenting)
+            if has_dangling_else { brace_d = 1; paren_d = 0; }
             if brace_d > 0 || paren_d > 0 {
                 i += 1;
                 while i < n && (brace_d > 0 || paren_d > 0) {
@@ -734,8 +797,15 @@ fn port_post_process(s: &str) -> String {
                     let c_trimmed = cont.trim_start();
                     let c_indent = &cont[..cont.len().saturating_sub(c_trimmed.len())];
                     let c_stripped = c_trimmed.trim();
-                    out.push(format!("{}// {}", c_indent, c_stripped));
-                    let (bd, pd) = count_balanced_str(c_stripped);
+                    // Don't re-comment already-commented lines — they contribute no active brace/paren
+                    if c_stripped.starts_with("//") || c_stripped.starts_with("/*") || c_stripped.starts_with("*") {
+                        out.push(cont.to_string());
+                    } else {
+                        out.push(format!("{}// {}", c_indent, c_stripped));
+                    }
+                    // Count braces even on previously-commented lines (e.g. `// }`)
+                    let text_for_count = if c_stripped.starts_with("//") { &c_stripped[2..] } else { c_stripped };
+                    let (bd, pd) = count_balanced_str(text_for_count);
                     brace_d += bd;
                     paren_d += pd;
                     i += 1;
@@ -1651,6 +1721,7 @@ fn find_js_runtime_pattern(s: &str) -> Option<&'static str> {
         "} catch",
         "catch(",
         "hasOwnProperty(",
+        "switch (",
         "for (let ",
         "for (var ",
         "for (const ",
@@ -1953,23 +2024,73 @@ fn translate_func_body(text: &str) -> String {
             // Skip the return type by counting generic depth — the function body `{`
             // is the first `{` at generic depth 0 (not inside `<...>`)
             if trimmed_after.starts_with(':') {
-                let mut gendepth = 0i32;
-                let mut prev_eq = false;
-                for (rel_idx, ch) in after_close.char_indices() {
-                    if ch == '<' { gendepth += 1; prev_eq = false; }
-                    else if ch == '>' && !prev_eq { gendepth -= 1; prev_eq = false; }
-                    else if ch == '=' { prev_eq = true; }
-                    else { prev_eq = false; }
-                    if ch == '{' && gendepth == 0 {
-                        // This is the function body
-                        let brace_abs = close_pos + rel_idx;
-                        return format!("{}{}", &result[..close_pos], &result[brace_abs..]);
+                let after_colon = trimmed_after[1..].trim_start();
+                // Strip the entire return type between `:` and the function body `{`.
+                // Simple case: `): string {` → find first `{` within trimmed_after.
+                // Complex case: `): {current: T} {` → skip past the braces.
+                if after_colon.starts_with('{') {
+                    let target = find_func_body_brace(&after_colon);
+                    if let Some(body_pos) = target {
+                        // body_pos is relative to after_colon. Compute within trimmed_after.
+                        let offset_in_trimmed = (trimmed_after.len() - after_colon.len())
+                            + (after_colon.len() - after_colon.trim_start().len());
+                        let body_abs = close_pos + offset_in_trimmed + body_pos;
+                        return format!("{}{}", &result[..close_pos], &result[body_abs..]);
+                    }
+                } else {
+                    // Simple return type — find first `{` directly in trimmed_after
+                    if let Some(body_pos) = trimmed_after.find('{') {
+                        let body_abs = close_pos + body_pos;
+                        return format!("{}{}", &result[..close_pos], &result[body_abs..]);
                     }
                 }
             }
         }
     }
     result
+}
+
+/// Find the position of the function body `{` after a return type annotation.
+/// Handles simple types (`string`, `React$ElementType`) and complex types with braces
+/// (`{current: T}`, `{| key: val |}`) by tracking brace depth.
+fn find_func_body_brace(s: &str) -> Option<usize> {
+    let mut brace_depth = 0i32;
+    let mut paren_depth = 0i32;
+    let mut in_str = false;
+    let mut str_char = '"';
+    for (i, ch) in s.char_indices() {
+        if in_str {
+            if ch == str_char { in_str = false; }
+            continue;
+        }
+        match ch {
+            '"' | '\'' | '`' => { in_str = true; str_char = ch; }
+            '(' => { paren_depth += 1; }
+            ')' => { paren_depth -= 1; }
+            '{' => {
+                if brace_depth == 0 && paren_depth == 0 {
+                    brace_depth = 1;
+                } else {
+                    brace_depth += 1;
+                }
+            }
+            '}' => {
+                brace_depth -= 1;
+                if brace_depth == 0 && paren_depth == 0 {
+                    // We just closed the return type braces. The next `{` is the function body.
+                    let after = &s[i + 1..];
+                    if let Some(body_pos) = after.find('{') {
+                        // Return position relative to s: position of `}` + 1 + body_pos
+                        return Some(i + 1 + body_pos);
+                    }
+                    return None; // no function body found
+                }
+            }
+            _ => {}
+        }
+    }
+    // No braces in return type — find first `{` as function body
+    s.find('{')
 }
 
 /// Strip generic type params from function/type declarations.
@@ -2391,56 +2512,59 @@ fn apply_inline_conversions(s: &str) -> String {
 
     // Strip `((expr): Type)` Flow type assertions — keep only the inner expression
     // Pattern: `((<expr>): <Type>)` → `(<expr>)`
-    // Only match when `((`...`):` type `)` forms a complete assertion
+    // Works with nested assertions: `(((nil): ExportsType): FeatureFlagsType)` → `(nil)`
+    // Run multiple passes to handle nesting
     {
-        let mut buf = String::with_capacity(r.len());
-        let chars: Vec<char> = r.chars().collect();
-        let len = chars.len();
-        let mut i = 0;
-        while i < len {
-            // Look for `((` that opens a type assertion
-            if i + 1 < len && chars[i] == '(' && chars[i+1] == '(' {
-                let start = i;
-                i += 2;
-                let mut depth = 2i32;
-                let mut found_assertion = false;
-                let mut j = i;
-                while j < len {
-                    if chars[j] == '(' { depth += 1; }
-                    else if chars[j] == ')' {
-                        depth -= 1;
-                        if depth == 1 && j + 3 < len && chars[j+1] == ':' && chars[j+2] == ' '
-                            && (chars[j+3].is_alphanumeric() || chars[j+3] == '_')
-                        {
-                            // Found `): Type` — scan for outer `)`
-                            let mut k = j + 3;
-                            while k < len && (chars[k].is_alphanumeric() || chars[k] == '_'
-                                || chars[k] == '<' || chars[k] == '>') { k += 1; }
-                            while k < len && chars[k] == ' ' { k += 1; }
-                            if k < len && chars[k] == ')' {
-                                buf.push('(');
-                                buf.push_str(&chars[i..j].iter().collect::<String>());
-                                buf.push(')');
-                                i = k + 1;
-                                found_assertion = true;
-                                break;
+        'outer: loop {
+            let mut buf = String::with_capacity(r.len());
+            let chars: Vec<char> = r.chars().collect();
+            let len = chars.len();
+            let mut i = 0;
+            let mut changed = false;
+            while i < len {
+                if i + 1 < len && chars[i] == '(' && chars[i+1] == '(' {
+                    let start = i;
+                    i += 2;
+                    let mut depth = 2i32;
+                    let mut found_assertion = false;
+                    let mut j = i;
+                    while j < len {
+                        if chars[j] == '(' { depth += 1; }
+                        else if chars[j] == ')' {
+                            depth -= 1;
+                            if depth >= 1 && j + 3 < len && chars[j+1] == ':' && chars[j+2] == ' '
+                                && (chars[j+3].is_alphanumeric() || chars[j+3] == '_')
+                            {
+                                let mut k = j + 3;
+                                while k < len && (chars[k].is_alphanumeric() || chars[k] == '_'
+                                    || chars[k] == '<' || chars[k] == '>') { k += 1; }
+                                while k < len && chars[k] == ' ' { k += 1; }
+                                if k < len && chars[k] == ')' {
+                                    buf.push('(');
+                                    buf.push_str(&chars[i..j].iter().collect::<String>());
+                                    buf.push(')');
+                                    i = k + 1;
+                                    found_assertion = true;
+                                    changed = true;
+                                    break;
+                                }
                             }
+                            if depth == 0 { break; }
                         }
-                        if depth == 0 { break; } // Normal paren, not an assertion
+                        j += 1;
                     }
-                    j += 1;
+                    if !found_assertion {
+                        buf.push_str(&chars[start..j.min(len)].iter().collect::<String>());
+                        i = j.min(len);
+                    }
+                    continue;
                 }
-                if !found_assertion {
-                    // Not an assertion — re-emit from start
-                    buf.push_str(&chars[start..j.min(len)].iter().collect::<String>());
-                    i = j.min(len);
-                }
-                continue;
+                buf.push(chars[i]);
+                i += 1;
             }
-            buf.push(chars[i]);
-            i += 1;
+            r = buf;
+            if !changed { break 'outer; }
         }
-        r = buf;
     }
 
     // Single-quote to double-quote
