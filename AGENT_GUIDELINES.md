@@ -385,22 +385,40 @@
 - New string syntax (backtick strings `` ` ``) needs a string pattern in `.tmLanguage.json` and auto-closing pairs in `language-configuration.json`
 - Verified: all 3 JSON files validate; all 116 tests pass
 
-## `port_js.rs` — React JS to Elysium porting (78/78 passing, 100%, 0 compiler warnings)
+## `port_js.rs` — React JS to Elysium porting (72/109 files passing, 66%, active funcs: 73, commented funcs: 112)
+
+### Current Status (June 3, 2026)
+- **72 passing, 37 failing** (up from 43/96 at start of Phase 2)
+- **3 error categories**: expected expression (35x), expected RBrace (1x), expected RParen, got Identifier('style') (1x)
+- Key milestone: removed `has_bare_close_paren` from `port_post_process` — was over-commenting `})` lines, causing brace imbalance cascade
+- Second `fix_broken_functions` pass after `fix_depth_sweep` prevents orphan body code when depth sweep comments function headers
 
 ### Strategy
-- **@flow / @noflow files**: Force text-based fallback (`port_source_text_fallback`) since SWC produces garbled output
+- **@flow / @noflow files**: Force text-based fallback (`port_source_raw_text`) since SWC's TypeScript/ES parsers can't handle Flow syntax (93% of files are @flow). SWC → text fallback pipeline: `port_source_raw_text` → `apply_inline_conversions` → `port_post_process`.
 - **Non-flow files**: SWC parsing (Typescript/ES with `no_early_errors: true`), fall back to text if SWC fails
-- **Pipeline**: `port_source` → detect @flow → text fallback or SWC → `apply_inline_conversions` → `port_post_process`
+- **Pipeline**: `port_source` → SWC (TypeScript→ES→text fallback) → `apply_inline_conversions` → `port_post_process`
+- **MANDATORY PRINCIPLE: Convert, don't comment**. The porter's first-order response must be producing *working Elysium code*. Commenting-out is the last resort, not the default. Never comment a pattern that has a valid Elysium equivalent.
 
-### Key fixes made
-- `fix_broken_functions`: Now handles split func headers (`func name(\n  params\n): RetType {\n  body\n}`). Brace-counting in commented blocks refined: `{` counted as opener if comment line ends with `{`, `}` counted as closer if comment line starts with `}` (handles `// }`, `// } else {`). Second pass handles commented type/export/interface blocks (`// type X = {` ... `// }`) with brace counting on comment lines only.
-- `port_post_process`: Added ~30 JS-only pattern detectors with brace/paren-balanced continuation consumption. All patterns are `has_*` boolean flags checked in a single `if` condition that triggers line-by-line commenting.
-- `fix_swc_garbled_trailing`: Removes `","` trailing artifacts from SWC lenient parsing
-- `strip_optional_param_marker`: Strips `?` from Flow optional params (e.g. `compare?,` → `compare,`)
-- `strip_param_type_annotations`: Strips `: Type` annotations from function params, skips multi-line types
-- `apply_inline_conversions`: Semicolons before inline comments (`;//`) are now stripped (e.g. `let x = 2; // comment` → `let x = 2 // comment`).
+### Pipeline architecture (`port_post_process`)
+1. Phase 1: Fix import paths, comment bare imports, fix SWC garbled trailing
+2. Main loop: Line-by-line pattern detection (50+ flags), continuation consumer for multi-line patterns
+3. Post-loop: `remove_empty_else`, `convert_object_literals`, `fix_export_body_lines`, `fix_dangling_bare_lines`, `fix_dangling_plus`
+4. `fix_broken_functions` → `strip_decl_type_annotations` → `fix_depth_sweep` → `fix_broken_functions` (second pass)
 
-### Pattern flags added in `port_post_process`
+### Known cascade pattern
+`// }` lines from `fix_broken_functions` closing a commented-out block → `fix_depth_sweep` sees unmatched active openers → comments them → orphan body → `expected expression`. The second `fix_broken_functions` pass catches some but not all orphan bodies.
+
+### Key fixes
+- **`has_bare_close_paren` removal** (Major breakthrough, +5 files): Over-aggressively commented `})` lines that were valid closers for `({` pairs. `fix_depth_sweep` already handles genuine dangling closers.
+- **`fix_broken_functions` second pass**: Added second call after `fix_depth_sweep` to consume bodies of headers that depth sweep later commented.
+- **`fix_broken_functions` double-commenting fix**: Output loop checks if line already starts with `//` before adding `// ` prefix.
+- **Flow return type stripping** (`translate_func_body`): `find_func_body_brace` helper to correctly handle object literal return types like `{current: T}`.
+- **Switch statement commenting**: Added `"switch ("` to `find_js_runtime_pattern` start_patterns.
+- **Nested Flow type assertion stripping** (`apply_inline_conversions`): Multi-pass scanner.
+- **`in` operator**: Added `has_in_operator` detection.
+- **Import path fixes**: `./src/` prefix stripping, `../DefaultPrepareStackTraceV8` path fix, bare module import expansion for `ReactNative`.
+
+### Pattern flags in `port_post_process`
 | Flag | Matches | Example |
 |---|---|---|
 | `has_eslint` | eslint-disable/enable lines | `// eslint-disable-next-line ...` |
@@ -478,3 +496,65 @@
 - **Every** builtin (env, json, http, math, dict, auth, worker, is) emits `printf("[xxx] method: use JS runtime\n")` in LLVM IR codegen.
 - Only standard C library functions (`time`, `fopen`, `printf`, `curl` via popen, etc.) are called directly from LLVM IR — no `__ely_*` wrappers.
 - Native C runtime code only lives in extension directories (`extensions/*/runtime/*.c`) where `extension` keyword declares platform-specific runtimes.
+
+## JS→Elysium Porter Fixes (June 3, 2026) — cumulative structural fixes
+
+5 cumulative changes to `core/src/epm/port_js.rs` maintaining a **72/109 passing** baseline:
+
+1. **`fix_commented_block_bodies` brace-only counting** — Changed from `opens-closes` (which counted `(`/`)` on same lookup) to specifically `{`/`}` only. This prevents premature loop exit on lines like `return dispatcher.useCacheRefresh()` whose `)` was lowering brace depth.
+
+2. **`has_dangling_brace` disabled** — Renamed to `_has_dangling_brace = false`. The original pattern matched ANY lone `}` on its own line as a "dangling" brace, but many were legitimate closers for active `if`/`func` blocks. `fix_depth_sweep` handles truly stray `}` via its EOF handler.
+
+3. **Second `fix_broken_functions` pass after `fix_depth_sweep`** — When `fix_depth_sweep` comments a `func`/`if` header, the body becomes orphaned. A second pass consumes the orphan.
+
+4. **`is_split` for commented split func headers** — `fix_broken_functions` now tags split func headers (e.g. `// func useState(` with `): T {` on next line) for re-commenting even when body is fully commented. Otherwise the dangling `(` stays active.
+
+5. **Double-comment guard in `fix_broken_functions` output** — When `to_comment[i]` is set for a line already starting with `//`, skip it instead of producing `// // func useState(`.
+
+## Subagent Analysis of 37 Failures (June 3, 2026)
+
+### Root Cause Collapse
+37 failures collapse to **~8 root-cause files**. Most others fail transitively (they import a root-cause file that fails to parse).
+
+### Three Root Patterns
+
+**Pattern 1 — Dangling braces from partially-commented JS control flow (~10 files)**
+`for`, `try`, `while`, `switch` keywords are commented, but their inner braces and nested `if/else` remain active, creating brace mismatch. Example: `DefaultPrepareStackTraceV8.ely` — `// for (...) {` with active `}` that prematurely closes the enclosing function.
+
+**Pattern 2 — Incomplete `let x =` with RHS in comment (~5 files)**
+JS `let x = value || default` where `default` is a string/expression that got commented. The `let x =` has no RHS value. Examples: `CheckStringCoercion.ely` line 28-31 (`let type = (...)[Symbol.toStringTag] || (value).constructor.name || // "Object"`), `ReactFlightPropertyAccess.ely` line 4 (`let OMITTED_PROP_ERROR = // 'comment'`).
+
+**Pattern 3 — Active code referencing commented-out declarations (~6 files)**
+JS block declarations get commented, leaving active variable references to undeclared names. Examples: `ReactNoopUpdateQueue.ely` (`didWarnStateUpdateForUnmountedComponent` declared on line 4 but commented), `ReactBaseClasses.ely` (`deprecatedAPIs` and `fnName` from commented blocks), `ReactForwardRef.ely` (`elementType` from commented object literal), `ReactCacheImpl.ely` (`fnMap` from commented destructure), `ReactTaint.ely` (`TaintRegistryValues` from commented destructure).
+
+### Cascade Dependency
+- `DefaultPrepareStackTraceV8.ely` → 3 `.dom-*.ely` files + `DefaultPrepareStackTrace.ely`
+- `CheckStringCoercion.ely`, `ReactFlightPropertyAccess.ely` → `ReactJSXElement.ely` → `ReactChildren.ely` → cascade to server/client files
+- `ReactNoopUpdateQueue.ely` and `ReactBaseClasses.ely` → `ReactClient.ely` and `index.fb.ely`
+- `ReactCacheImpl.ely` → `ReactCacheClient.ely` / `ReactCacheServer.ely` → all `ReactServer.ely` variants
+- `ReactForwardRef.ely`, `ReactTaint.ely` → `ReactServer.experimental.ely` variants
+
+### Fix Priority Order
+1. DefaultPrepareStackTraceV8 (dangling brace, unblocks 4 files)
+2. CheckStringCoercion (incomplete RHS, unblocks cascade tree)
+3. ReactFlightPropertyAccess (incomplete RHS)
+4. ReactNoopUpdateQueue (commented var decl)
+5. ReactBaseClasses (dangling brace + commented vars)
+6. ReactCacheImpl (commented var decl, unblocks server files)
+7. ReactForwardRef (commented var decl)
+8. ReactTaint (commented destructure)
+
+### Patterns That Must CONVERT (Not Comment)
+
+These JS patterns have valid Elysium equivalents and MUST be converted by the porter, not commented out:
+
+| JS Pattern | Elysium Equivalent | Location |
+|-----------|-------------------|----------|
+| `a || b` | `a || b` (keep as-is — already valid) | `has_regex_or_or` |
+| `x += N` | `x = x + N` | `has_compound_assign` |
+| `typeof x == "y"` | `"typeof-x" == "y"` | `has_typeof_js` |
+| `foo.length` | `foo.length()` | `has_js_length` |
+| `let x = {}` | `let x = dict.create()` | `has_empty_object` |
+| `!!x` | `not(not(x))` (already handled) | `has_not_garbled` |
+
+The porter MUST never comment these — it must either keep them as-is (if valid) or convert them. The current approach of "pattern matched → comment the line" is wrong. Fix: either split the OR condition into separate convertible vs commentable branches, or add pre-loop conversion passes that rewrite these patterns before the commenting loop runs.

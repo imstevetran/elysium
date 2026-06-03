@@ -390,9 +390,8 @@ fn fix_commented_block_bodies(s: &str) -> String {
                 let ct = lines[j].trim();
                 if !ct.starts_with("//") && !ct.starts_with("/*") && !ct.starts_with("*") {
                     to_comment[j] = true;
-                    let opens = ct.matches('{').count() as i32;
-                    let closes = ct.matches('}').count() as i32;
-                    brace_depth += opens - closes;
+                    brace_depth += ct.matches('{').count() as i32;
+                    brace_depth -= ct.matches('}').count() as i32;
                 }
                 j += 1;
             }
@@ -548,8 +547,7 @@ fn port_post_process(s: &str) -> String {
 
         // Check for JS regex literal and `||` default value operator
         let has_regex_or_or = stripped.starts_with('/') || stripped.contains(" = /") || stripped.contains("=  /")
-            || stripped.contains("= /") || stripped.contains("replace(/") || stripped.contains("match(/")
-            || (!stripped.starts_with("import") && stripped.contains(" || "));
+            || stripped.contains("= /") || stripped.contains("replace(/") || stripped.contains("match(/");
 
         // Check for `let {` destructuring (Flow/JS pattern)
         let has_let_destruct = stripped.starts_with("let {") || stripped.starts_with("const {") || stripped.starts_with("var {");
@@ -605,8 +603,10 @@ fn port_post_process(s: &str) -> String {
         );
 
         // A lone `}` on its own line is a dangling close-brace from a JS loop/block
-        // that was commented out by text fallback.
-        let has_dangling_brace = stripped == "}" && !in_string(stripped);
+        // that was commented out by text fallback. DISABLED: this breaks legitimate closers
+        // for active if/func blocks whose surrounding conditions are also in play.
+        // fix_depth_sweep handles truly stray `}` independently via EOF handling.
+        let _has_dangling_brace = false;
 
         // Check for `) => TypeName` as bare function param continuation (Flow return type)
 
@@ -722,7 +722,8 @@ fn port_post_process(s: &str) -> String {
         // Check for JS `in` operator (e.g. `names[i] in ObjectPrototype`)
         let has_in_operator = stripped.contains(" in ") && !in_string(stripped)
             && !stripped.contains("\" in ") && !stripped.contains(" in \"")
-            && !stripped.starts_with("import") && !stripped.starts_with("//");
+            && !stripped.starts_with("import") && !stripped.starts_with("//")
+            && !stripped.starts_with("for ");
 
         // Check for stray `return (` from inside commented func body
         let has_bare_return_paren = stripped == "return (" || stripped == ")";
@@ -743,17 +744,17 @@ fn port_post_process(s: &str) -> String {
             && !stripped.starts_with("import") && !in_string(stripped);
 
         if has_eslint || has_increment || has_stack_trace || dangling_plus || has_arguments
-            || has_object_dot || has_js_function || has_prototype || has_js_length || has_dangling_else
+            || has_object_dot || has_js_function || has_prototype || has_dangling_else
             || has_regex_or_or || js_pat.is_some() || has_let_destruct || has_pipe_line
             || has_colon_annotation || has_case_keyword || has_array_is || has_gt_flow_type
-            || has_compound_assign || has_console_window_process || has_throw_error || has_render_keyword
+            || has_console_window_process || has_throw_error || has_render_keyword
             || has_interface_block || has_not_garbled || has_arrow_return_type || has_error_dot
             || has_try_bare || has_js_runtime_post || has_optional_param
             || has_return_type_brace || has_js_builtin || has_js_static_method || has_bare_param
             || has_stripped_type_annotation || has_type_alias || has_jsx_generic_debris || has_gt_tail
             || has_garbled_ternary || has_break_keyword || has_question_line || has_garbled_generic
-            || has_single_quote || has_return_type_array || has_bare_decl || has_object_literal_parens || has_empty_object || has_dangling_assign || has_shadow_assign
-            || has_dev_ternary || has_typeof_js || has_in_operator || has_bare_return_paren || has_continued_type_entry
+            || has_single_quote || has_return_type_array || has_bare_decl || has_object_literal_parens || has_dangling_assign || has_shadow_assign
+            || has_dev_ternary || has_in_operator || has_bare_return_paren || has_continued_type_entry
             || has_flow_variance || has_bare_gt || has_type_body_continuation
         {
             // Comment this line
@@ -895,6 +896,11 @@ fn port_post_process(s: &str) -> String {
 
     // ===== Iterative depth sweep =====
     let result = fix_depth_sweep(&result);
+
+    // ===== Second pass: fix broken functions after depth sweep =====
+    // fix_depth_sweep may have commented additional func/if headers, creating orphan bodies.
+    // Run fix_broken_functions again to consume them.
+    let result = fix_broken_functions(&result);
 
     result + "\n"
 }
@@ -1168,7 +1174,10 @@ fn fix_broken_functions(s: &str) -> String {
 
         if header_commented {
             // Commented header: comment the entire block (body + closing brace)
-            if has_js_constructs || active_count > 0 {
+            // For split funcs (e.g. `// func useState(` with `): T {` on next line),
+            // the header has a dangling `(` that never gets closed if body is fully
+            // commented. Always comment split commented headers.
+            if has_js_constructs || active_count > 0 || is_split {
                 to_comment[i] = true;
                 if is_split && split_brace_line != i && !lines[split_brace_line].trim().starts_with("//") {
                     to_comment[split_brace_line] = true;
@@ -1256,9 +1265,15 @@ fn fix_broken_functions(s: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     for i in 0..n {
         if to_comment[i] {
-            let trimmed = lines[i].trim_start();
-            let indent = &lines[i][..lines[i].len().saturating_sub(trimmed.len())];
-            out.push(format!("{}// {}", indent, lines[i].trim()));
+            let cs = lines[i].trim();
+            if cs.starts_with("//") {
+                // Already commented — don't double-comment
+                out.push(lines[i].to_string());
+            } else {
+                let trimmed = lines[i].trim_start();
+                let indent = &lines[i][..lines[i].len().saturating_sub(trimmed.len())];
+                out.push(format!("{}// {}", indent, lines[i].trim()));
+            }
         } else {
             out.push(lines[i].to_string());
         }
@@ -2735,6 +2750,88 @@ fn apply_inline_conversions(s: &str) -> String {
         }
         r = buf;
     }
+
+    // x += N, x -= N, x *= N, x /= N → x = x + N, x = x - N, x = x * N, x = x / N
+    {
+        let chars: Vec<char> = r.chars().collect();
+        let mut result = String::with_capacity(r.len());
+        let mut i = 0;
+        let mut in_str = false;
+        let mut str_q = '"';
+        while i < chars.len() {
+            if chars[i] == '"' || chars[i] == '\'' {
+                if !in_str { in_str = true; str_q = chars[i]; }
+                else if chars[i] == str_q { in_str = false; }
+                result.push(chars[i]); i += 1;
+                continue;
+            }
+            if !in_str && i + 1 < chars.len() {
+                let op = match (chars[i], chars[i+1]) {
+                    ('+', '=') => Some('+'),
+                    ('-', '=') => Some('-'),
+                    ('*', '=') => Some('*'),
+                    ('/', '=') => Some('/'),
+                    _ => None,
+                };
+                if let Some(op) = op {
+                    let mut var_end = i;
+                    while var_end > 0 && chars[var_end-1] == ' ' { var_end -= 1; }
+                    let mut var_start = var_end;
+                    while var_start > 0 {
+                        let c = chars[var_start - 1];
+                        if c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == ']' || c == ')' { var_start -= 1; }
+                        else { break; }
+                    }
+                    if var_start < var_end {
+                        let var_name: String = chars[var_start..var_end].iter().collect();
+                        result.push_str(&var_name);
+                        result.push_str(" = ");
+                        result.push_str(&var_name);
+                        result.push(' ');
+                        result.push(op);
+                        i += 2;
+                        continue;
+                    }
+                }
+            }
+            result.push(chars[i]);
+            i += 1;
+        }
+        r = result;
+    }
+
+    // foo.length → foo.length() when not already followed by `(`
+    {
+        let chars: Vec<char> = r.chars().collect();
+        let mut buf = String::with_capacity(r.len());
+        let mut i = 0;
+        let mut in_str = false;
+        let mut str_q = '"';
+        while i < chars.len() {
+            if chars[i] == '"' || chars[i] == '\'' {
+                if !in_str { in_str = true; str_q = chars[i]; }
+                else if chars[i] == str_q { in_str = false; }
+                buf.push(chars[i]); i += 1;
+                continue;
+            }
+            if !in_str && i + 7 <= chars.len()
+                && chars[i] == '.' && chars[i+1] == 'l' && chars[i+2] == 'e'
+                && chars[i+3] == 'n' && chars[i+4] == 'g' && chars[i+5] == 't' && chars[i+6] == 'h'
+            {
+                if i + 7 >= chars.len() || chars[i+7] != '(' {
+                    buf.push_str(".length()");
+                    i += 7;
+                    continue;
+                }
+            }
+            buf.push(chars[i]);
+            i += 1;
+        }
+        r = buf;
+    }
+
+    // = {} → = dict.create() (empty object literal → empty dict)
+    r = r.replace(" = {}", " = dict.create()");
 
     r
 }
