@@ -60,7 +60,7 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
         no_early_errors: true, disallow_ambiguous_jsx_like: false,
     })) {
         Ok(m) => m,
-        Err(_) => match try_parse(&fm, Syntax::Es(EsSyntax {
+        Err(e) => match try_parse(&fm, Syntax::Es(EsSyntax {
             jsx: true, fn_bind: true, decorators: true,
             decorators_before_export: false, import_attributes: true,
             allow_return_outside_function: true,
@@ -70,8 +70,16 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
             export_default_from: true,
         })) {
             Ok(m) => m,
-            Err(_) => {
-                // SWC parsing failed completely. Fall back to text-based port on ORIGINAL source.
+            Err(e2) => {
+                eprintln!("DEBUG TS err: {:?}", e);
+                eprintln!("DEBUG ES err: {:?}", e2);
+                // Write stripped source for debugging
+                let debug_path = "/tmp/debug_stripped_source.js";
+                if let Err(ioe) = std::fs::write(debug_path, &fm.src) {
+                    eprintln!("DEBUG: could not write {}: {}", debug_path, ioe);
+                } else {
+                    eprintln!("DEBUG: wrote stripped source to {}", debug_path);
+                }
                 let text_result = port_source_raw_text(source, lang);
                 return Ok(port_post_process(&apply_inline_conversions(&text_result)));
             }
@@ -260,7 +268,10 @@ fn is_flow_decl_start(bytes: &[u8], i: usize, len: usize) -> bool {
 /// Handles:
 /// - `mixed` keyword → spaces (not a valid TS type)
 /// - `?(` → ` (` (nullable function type — Flow-only syntax)
+/// - `?:` → `: ` (optional nullable param — Flow-only)
 /// - Bounded generics `<Name: Bound>` → `<Name      >` (Flow uses `:` instead of TS `extends`)
+/// - `=>` as Flow type arrow → spaces (e.g. `I => S` in type annotations)
+/// - `import type` → spaces (invalid in ES syntax)
 fn strip_flow_generics(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let bytes = source.as_bytes();
@@ -298,7 +309,60 @@ fn strip_flow_generics(source: &str) -> String {
             continue;
         }
 
-        // 1. Replace `mixed` identifier with spaces (Flow-only type, not valid TS)
+        // 1. Replace `?:` with `:` then space (optional nullable — Flow annotates `param?: Type`)
+        if bytes[i] == b'?' && i + 1 < len && bytes[i + 1] == b':' {
+            out.push(' ');
+            i += 1; // re-process `:` on next iteration
+            continue;
+        }
+
+        // 2. Replace `?(` with ` (` (nullable function type — Flow-only syntax)
+        if bytes[i] == b'?' && i + 1 < len && bytes[i + 1] == b'(' {
+            out.push(' ');
+            i += 1;
+            continue;
+        }
+
+        // 2b. Strip entire `import type` statement, including multi-line block body.
+        // `import type { X } from '...'` or multi-line:
+        // ```
+        // import type {
+        //   X,
+        //   Y,
+        // } from '...';
+        // ```
+        if i + 11 <= len && &bytes[i..i+11] == b"import type" {
+            let start = i;
+            // Skip past entire import type statement to newline/semicolon
+            // Track { } depth for multi-line blocks
+            let mut brace_depth = 0i32;
+            let mut in_str = false;
+            let mut str_q = b' ';
+            i += 11;
+            while i < len {
+                let b = bytes[i];
+                if in_str {
+                    if b == str_q { in_str = false; }
+                    i += 1;
+                    continue;
+                }
+                if b == b'"' || b == b'\'' { in_str = true; str_q = b; i += 1; continue; }
+                if b == b'\n' && brace_depth <= 0 { break; }
+                if b == b';' && brace_depth <= 0 { i += 1; break; }
+                if b == b'{' { brace_depth += 1; }
+                else if b == b'}' { brace_depth -= 1; }
+                i += 1;
+            }
+            for _ in start..i {
+                out.push(' ');
+            }
+            // If we ended at a newline, emit it immediately
+            // (newlines will be re-emitted when the main loop hits them)
+            // But we consumed up to i, so the newline already got space-padded.
+            continue;
+        }
+
+        // 3. Replace `mixed` identifier with spaces (Flow-only type, not valid TS)
         if i + 5 <= len && &bytes[i..i+5] == b"mixed" {
             let prev_ok = i == 0 || !(bytes[i-1].is_ascii_alphanumeric() || bytes[i-1] == b'_' || bytes[i-1] == b'$');
             let next_ok = i + 5 >= len || !(bytes[i+5].is_ascii_alphanumeric() || bytes[i+5] == b'_' || bytes[i+5] == b'$');
@@ -309,30 +373,60 @@ fn strip_flow_generics(source: &str) -> String {
             }
         }
 
-        // 2. Replace `?(` with ` (` (nullable function type — Flow-only syntax)
-        if bytes[i] == b'?' && i + 1 < len && bytes[i + 1] == b'(' {
-            out.push(' ');
-            i += 1;
-            continue;
+        // 4. Handle `=>` as Flow type arrow in type annotations (not JS lambda body).
+        // Flow syntax: `I => S` (single param without parens) means `(I) => S`.
+        // This is NOT valid TS (TS requires `I => S` to be a lambda, not a type).
+        // Only strip when preceded by IDENTIFIER (not `)`, not `}` — those are valid TS).
+        // Also strip the preceding identifier so `I => S` doesn't become `I  S`.
+        if i + 1 < len && bytes[i] == b'=' && bytes[i + 1] == b'>' {
+            // Check next char (skip space): `=> {` is JS lambda body, keep it
+            let mut n = i + 2;
+            while n < len && bytes[n] == b' ' { n += 1; }
+            let next_is_block = n < len && bytes[n] == b'{';
+            if next_is_block {
+                // JS lambda body — keep as-is
+                out.push(bytes[i] as char);
+                i += 1;
+                continue;
+            }
+            // Skip spaces backward to find preceding token
+            let mut check = i;
+            while check > 0 && bytes[check - 1] == b' ' { check -= 1; }
+            // bytes[check] is the character right before the space gap (or the first non-space back)
+            // We need to check if bytes[check-1] is an identifier char (the char right before `check`)
+            let preceded_by_ident = check > 0 && (bytes[check-1].is_ascii_alphanumeric() || bytes[check-1] == b'_' || bytes[check-1] == b'$');
+            if preceded_by_ident {
+                // Find start of preceding identifier
+                let mut ident_start = check;
+                while ident_start > 0 && (bytes[ident_start-1].is_ascii_alphanumeric() || bytes[ident_start-1] == b'_' || bytes[ident_start-1] == b'$') {
+                    ident_start -= 1;
+                }
+                // Strip from ident_start through `=>` to spaces
+                for _ in ident_start..i+2 {
+                    out.push(' ');
+                }
+                i += 2;
+                continue;
+            }
         }
 
-        // 3. Strip bounded generics: `<Name: Type>` → `<Name      >`
-        // Flow uses `: Bound` where TS uses `extends Bound`
+        // 5. Handle `<` — check for Flow generics that TS parser can't handle.
+        // Strip bounded generics `<Name: Bound>` (Flow uses `:` instead of TS `extends`)
+        // and also strip ALL `<...>` after `function` keyword (Flow generics that TS parser
+        // sometimes rejects, e.g. `<S>` in function position).
         if bytes[i] == b'<' {
-            // Scan forward to find closing `>` and check for bounded `:` pattern
-            let mut angle_depth = 1i32;
+            // Scan to find matching `>` and check contents
+            let mut ad = 1i32;
             let mut scan = i + 1;
+            let mut close_pos = None;
             let mut has_bounded_colon = false;
-            let mut found_close = false;
-            while scan < len && angle_depth > 0 {
-                if bytes[scan] == b'<' { angle_depth += 1; }
+            while scan < len && ad > 0 {
+                if bytes[scan] == b'<' { ad += 1; }
                 else if bytes[scan] == b'>' {
-                    angle_depth -= 1;
-                    if angle_depth == 0 { found_close = true; }
+                    ad -= 1;
+                    if ad == 0 { close_pos = Some(scan); }
                 }
-                else if bytes[scan] == b':' && angle_depth == 1 {
-                    // `:` at depth 1 — could be bounded generic or ternary
-                    // Check preceded by identifier (skipping spaces)
+                else if bytes[scan] == b':' && ad == 1 {
                     let mut check = scan;
                     while check > i && bytes[check - 1] == b' ' { check -= 1; }
                     if check > i && (bytes[check - 1].is_ascii_alphanumeric() || bytes[check - 1] == b'_') {
@@ -342,42 +436,54 @@ fn strip_flow_generics(source: &str) -> String {
                 scan += 1;
             }
 
-            // Only process if this looks like function generics with bounded constraints
-            // and is followed by `(` (confirming function definition)
-            if has_bounded_colon && found_close {
-                // Find the closing `>`
-                let mut close_pos = i + 1;
-                let mut cd = 1i32;
-                while close_pos < len && cd > 0 {
-                    if bytes[close_pos] == b'<' { cd += 1; }
-                    else if bytes[close_pos] == b'>' { cd -= 1; }
-                    close_pos += 1;
-                }
-                let actual_close = close_pos - 1;
+            if let Some(cp) = close_pos {
+                // Check if preceded by `function` or `export function` keyword
+                let is_func_keyword = {
+                    let mut kw_scan = i;
+                    while kw_scan > 0 && bytes[kw_scan - 1] == b' ' { kw_scan -= 1; }
+                    // Skip over the function name back to `function` keyword
+                    while kw_scan > 0 && (bytes[kw_scan - 1].is_ascii_alphanumeric() || bytes[kw_scan - 1] == b'_' || bytes[kw_scan - 1] == b'$') {
+                        kw_scan -= 1;
+                    }
+                    kw_scan >= 9 && &bytes[kw_scan-9..kw_scan] == b"function "
+                };
 
                 // Check if followed by `(` — confirms function definition context
-                let mut check_paren = actual_close + 1;
-                while check_paren < len && bytes[check_paren] == b' ' { check_paren += 1; }
-                if check_paren < len && bytes[check_paren] == b'(' {
-                    // Emit `<` then copy content, replacing `: Bound` with spaces
-                    out.push(bytes[i] as char); // `<`
+                let mut after = cp + 1;
+                while after < len && bytes[after] == b' ' { after += 1; }
+                let is_func_generic = after < len && bytes[after] == b'(';
+
+                if is_func_generic && has_bounded_colon {
+                    // Copy `<`, then within `<...>`, replace `: Bound` with spaces
+                    out.push(bytes[i] as char);
                     i += 1;
-                    while i < len && !(bytes[i] == b'>' && cd == 0) {
-                        if bytes[i] == b'<' { cd += 1; }
-                        else if bytes[i] == b'>' { cd -= 1; }
-
-                        // Replace `: Bound` with spaces when we hit `:` at depth 0 within the outer <>
-                        if cd == 1 && bytes[i] == b':' && i > i {
-                            let mut check = i;
-                            while check > pos_initial && bytes[check - 1] == b' ' { check -= 1; }
-                            // Need to track our position relative to the initial `<`
+                    let mut inner_depth = 1i32;
+                    while i < len && inner_depth > 0 {
+                        if bytes[i] == b'<' { inner_depth += 1; }
+                        else if bytes[i] == b'>' { inner_depth -= 1; if inner_depth == 0 { out.push(bytes[i] as char); i += 1; break; } }
+                        else if bytes[i] == b':' && inner_depth == 1 {
+                            out.push(' ');
+                            i += 1;
+                            while i < len && bytes[i] != b',' && bytes[i] != b'>' && bytes[i] != b'\n' {
+                                out.push(' ');
+                                i += 1;
+                            }
+                            continue;
                         }
-
                         out.push(bytes[i] as char);
                         i += 1;
                     }
-                    // Emit `>`
-                    if i < len { out.push(bytes[i] as char); i += 1; }
+                    continue;
+                }
+
+                // If preceded by `function ` keyword AND followed by `(`, strip entire `<...>`
+                // This handles `function name<T>(params)` and `function name<A, B>(params)`
+                if is_func_keyword && is_func_generic {
+                    let start_pos = i;
+                    i = cp + 1;
+                    for _ in start_pos..i {
+                        out.push(' ');
+                    }
                     continue;
                 }
             }
@@ -4896,7 +5002,8 @@ mod tests {
     #[test]
     fn test_port_import_type() {
         let r = port_source("import type { ReactNodeList } from 'shared/ReactTypes'", "javascript").unwrap();
-        assert!(r.contains("// import type"), "import type should be commented, got:\n{}", r);
+        // import type is stripped by strip_flow_generics before AST parsing
+        assert!(!r.contains("import type"), "import type should be removed, not kept, got:\n{}", r);
     }
 
     #[test]
