@@ -114,7 +114,7 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
         }
     }
     
-        let intermediate = apply_inline_conversions(&out);
+    let intermediate = apply_inline_conversions(&out);
     Ok(port_post_process(&intermediate))
 }
 
@@ -1116,6 +1116,13 @@ fn port_source_raw_text(source: &str, lang: &str) -> String {
             continue;
         }
 
+        // `declare function/class/module` — comment out entirely (Flow type declaration, not real code)
+        if trimmed.starts_with("declare ") {
+            let indent = &line[..line.len().saturating_sub(trimmed.len())];
+            out.push_str(&format!("{}// {}\n", indent, trimmed));
+            continue;
+        }
+
         let indent = &line[..line.len().saturating_sub(trimmed.len())];
 
         // Strip inline Flow type annotations (simplistic but works for many cases)
@@ -1375,8 +1382,10 @@ fn port_post_process(s: &str) -> String {
             // Will be handled by the pattern check below
         }
 
-        // Check for eslint inline — also handle `//` in the middle of a line
-        let has_eslint = stripped.contains("eslint-disable") || stripped.contains("eslint-enable");
+        // Check for eslint inline — comment-starting lines are already skipped above,
+        // so any `eslint-disable` here is an inline `// eslint-disable-line` on valid code
+        // which should NOT trigger line-commenting.
+        let has_eslint = false;
 
         // Check for ++ / -- operators (not in strings)
         let _has_increment = (stripped.contains("++") || stripped.contains("--")) && !in_string(stripped);
@@ -1462,8 +1471,11 @@ fn port_post_process(s: &str) -> String {
             stripped.contains("+=") || stripped.contains("-=") || stripped.contains("*=") || stripped.contains("/=")
         ) && !stripped.starts_with("import") && !stripped.contains("//");
 
-        // Check for `console.`, `window.`, `process.` runtime patterns
-        let has_console_window_process = stripped.contains("console.") || stripped.contains("window.") || stripped.contains("process.");
+        // Check for `console.`, `window.`, `process.` runtime patterns.
+        // Only match at statement-start to avoid flagging value references like
+        // `let createTask = true && console.createTask` which is a valid Elysium value.
+        let stripped_body = stripped.strip_prefix("if (true) ").or(Some(stripped)).unwrap();
+        let has_console_window_process = stripped_body.starts_with("console.") || stripped_body.starts_with("window.") || stripped_body.starts_with("process.");
 
         // Check for `throw Error(` or `throw new Error(` (JS-only)
         let has_throw_error = stripped.starts_with("throw Error(") || stripped.starts_with("throw new Error(");
@@ -1481,9 +1493,10 @@ fn port_post_process(s: &str) -> String {
         // Check for `Error.` runtime patterns (Error.prepareStackTrace, Error.stackTraceLimit, etc.)
         let has_error_dot = stripped.contains("Error.") && !stripped.contains("Error.stackTraceLimit") && !stripped.starts_with("import");
 
-        // Check for `try {` (JS try-catch — Elysium supports try/catch but the text fallback
-        // can't handle multi-line try/catch/finally. SWC path handles it correctly.
-        let has_try_bare = stripped.starts_with("try ") && stripped.ends_with('{');
+        // `try {` is valid Elysium syntax — both SWC and text-fallback paths produce correct output.
+        // Keeping try blocks active prevents cascade-commenting from fix_depth_sweep when
+        // try body is commented but catch/finally remains active with dangling `{`.
+        // Disabled: let _has_try_bare = stripped.starts_with("try ") && stripped.ends_with('{');
 
         // Check for `RunInRootFrame.` or `Object.defineProperty(` as JS-only runtime
         let has_js_runtime_post = stripped.starts_with("RunInRootFrame.") || stripped.starts_with("Object.defineProperty(") || stripped.starts_with("Object.defineProperties(");
@@ -1618,7 +1631,10 @@ fn port_post_process(s: &str) -> String {
 
         // Check for stray `return (` from inside commented func body
         // Check for standalone `return (...)` with bare parens that don't close on same line (Flow cast residue)
-        let has_bare_return_paren = stripped.starts_with("return (") && !stripped.ends_with(')');
+        // DISABLED: `return (` is a valid multi-line Elysium construct for splitting long
+        // expressions across lines. The paren continuation loop handles any dangling parens
+        // already. Commenting `return (` lines just breaks legitimate multi-line returns.
+        let _has_bare_return_paren = false;
 
         // Check for stray identifier-pattern continuation after `// }` in commented type/export blocks
         // e.g. `number, // line number` inside `// type X = [...]`
@@ -1641,19 +1657,22 @@ fn port_post_process(s: &str) -> String {
             || has_colon_annotation || has_array_is || has_gt_flow_type
             || has_console_window_process || has_throw_error || has_render_keyword
             || has_interface_block || has_not_garbled || has_arrow_return_type || has_error_dot
-            || has_try_bare || has_js_runtime_post || has_optional_param
+            || has_js_runtime_post || has_optional_param
             || has_return_type_brace || has_js_builtin || has_js_static_method || has_bare_param
             || has_stripped_type_annotation || has_type_alias || has_jsx_generic_debris || has_gt_tail
             || has_garbled_ternary || has_break_keyword || has_question_line || has_garbled_generic
             || has_single_quote || has_return_type_array || has_bare_decl || has_object_literal_parens || has_dangling_assign || has_shadow_assign
-            || has_dev_ternary || has_in_operator || has_bare_return_paren || has_continued_type_entry
+            || has_dev_ternary || has_in_operator || has_continued_type_entry
             || has_flow_variance || has_bare_gt || has_type_body_continuation
         {
             // Comment this line
             out.push(format!("{}// {}", indent, stripped));
 
             // If this line breaks the expression, consume continuation
-            let needs_continuation = stripped.contains("eslint-disable") || stripped.contains("eslint-enable");
+            // Only trigger for standalone eslint comments (where the LINE is the eslint comment),
+            // not for inline `// eslint-disable-line` on otherwise valid code.
+            let is_eslint_comment_line = stripped.starts_with("//") || stripped.starts_with("/*");
+            let needs_continuation = is_eslint_comment_line && (stripped.contains("eslint-disable") || stripped.contains("eslint-enable"));
             if needs_continuation {
                 let max_continuation = 3;
                 let mut consumed = 0;
@@ -1663,6 +1682,10 @@ fn port_post_process(s: &str) -> String {
                     let c_trimmed = cont.trim_start();
                     let c_indent = &cont[..cont.len().saturating_sub(c_trimmed.len())];
                     let c_stripped = c_trimmed.trim();
+                    // Stop before function/if/for/while declarations — they are their own scope
+                    if c_stripped.starts_with("func ") || c_stripped.starts_with("if (") || c_stripped.starts_with("while (") || c_stripped.starts_with("for (") {
+                        break;
+                    }
                     if c_stripped.is_empty() || c_stripped.starts_with("//") {
                         out.push(cont.to_string());
                     } else {
@@ -2423,11 +2446,12 @@ fn fix_broken_functions(s: &str) -> String {
                 active_count += 1;
                 if sj.contains("function ") && !sj.contains("func ") { has_js_constructs = true; }
                 if sj.contains(".prototype") { has_js_constructs = true; }
-                if sj.contains(".length") { has_js_constructs = true; }
                 if sj.contains("Object.") { has_js_constructs = true; }
                 if sj.contains("arguments") { has_js_constructs = true; }
-                if sj.contains(" || ") { has_js_constructs = true; }
                 if sj.contains("AggregateError") { has_js_constructs = true; }
+                // NOT false positives: `.length()` is valid Elysium (pipe converts `.len`),
+                // `||` is valid Elysium OR operator, `++`/`--` are valid Elysium operators.
+                // However `++` is suspicious — keep commented for now pending verification.
                 if (sj.contains("++") || sj.contains("--")) && !in_string(sj) { has_js_constructs = true; }
             }
         }
@@ -2457,12 +2481,22 @@ fn fix_broken_functions(s: &str) -> String {
                 }
             }
         } else if has_js_constructs {
-            // Active header but body has JS-only constructs — comment whole body
+            // Active header but body has JS-only constructs — comment header AND body
+            // If we only comment the body, the header's `{` is left dangling (no closing `}`),
+            // which causes fix_depth_sweep's EOF handler to cascade-comment subsequent
+            // function headers. Comment the header too to prevent brace imbalance.
+            to_comment[i] = true;
+            if is_split && split_brace_line != i && !lines[split_brace_line].trim().starts_with("//") {
+                to_comment[split_brace_line] = true;
+            }
             for j in (block_start + 1)..(end as usize) {
                 let sj = lines[j].trim();
                 if !sj.is_empty() && !sj.starts_with("//") && !sj.starts_with("/*") && !sj.starts_with("*") {
                     to_comment[j] = true;
                 }
+            }
+            if end >= 0 && !lines[end as usize].trim().starts_with("//") {
+                to_comment[end as usize] = true;
             }
         }
         // Active header with mixed body (some lines already commented by port_post_process):
@@ -2789,7 +2823,8 @@ fn fix_dangling_brace_blocks(s: &str) -> String {
         }
 
         // Check if this active line has both `}` and `{` (like `} else {`)
-        if cs.contains('}') && cs.contains('{') {
+        // Must start with `}` to distinguish from one-liner func bodies like `func noop() {}`
+        if cs.starts_with('}') && cs.contains('{') {
             // Find previous non-empty line
             let mut prev_active = None;
             for j in (0..i).rev() {
@@ -3413,7 +3448,6 @@ fn find_js_runtime_pattern(s: &str) -> Option<&'static str> {
         "throw ",
         "} catch",
         "catch(",
-        "hasOwnProperty(",
         "for (let ",
         "for (var ",
         "for (const ",
