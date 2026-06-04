@@ -1,46 +1,61 @@
 // Exception: built-in error type with message and stack trace.
 //
-// Uses a module-style API via Exception.create(), Exception.message(),
-// and Exception.stackTrace() — consistent with other Elysium built-ins.
+// Use Exception as a return type to signal errors from functions.
+// Elysium has no `throw` keyword — instead, return an Exception value
+// and check it at the call site.
 //
-// try/catch blocks are supported for control flow (currently executes
-// the try body in the C backend; the JS runtime provides full
-// exception propagation).
+// API:
+//   Exception.create(msg)     — create an Exception (msg: String)
+//   Exception.message(ex)     — get the exception's message (String)
+//   Exception.stackTrace(ex)  — get the captured stack trace (String)
+//   Exception.print(ex)       — print exception details
+//
+// try/catch blocks:
+//   try { ... } catch { ... }            - catch handles errors
+//   try { ... } catch { ... } finally { ... }  - finally always runs
+//
+// Note: In the C backend, exception methods currently use printf stubs.
+// Full exception propagation is available in the JS runtime.
 
-// Define a function that returns an Exception type
+// Define a function with Exception as its return type.
+// This is the standard "throw-like" pattern in Elysium.
 func risky(shouldFail: Bool) -> Exception {
     if shouldFail {
-        Exception.create("operation failed: network timeout")
+        Exception.create("network timeout after 30s")
     } else {
-        Exception.create("")  // no error, but still an Exception object
+        Exception.create("")  // empty message = no error
     }
 }
 
 func main() {
     // --- 1. Create and inspect an exception ---
     let ex = Exception.create("Something went wrong")
-    print(Exception.message(ex))
-    print(Exception.stackTrace(ex))
 
-    // --- 2. Exception as a return type ---
-    // Use the function above and check the result.
+    // --- 2. Read the message and stack trace ---
+    let msg = Exception.message(ex)
+    let trace = Exception.stackTrace(ex)
+
+    // --- 3. Print exception details ---
+    Exception.print(ex)
+
+    // --- 4. Return Exception from a function ("throw" pattern) ---
     let err = risky(true)
-    print(Exception.message(err))
 
-    // --- 3. try/catch blocks ---
+    // --- 5. No-error case: empty message ---
+    let ok = risky(false)
+
+    // --- 6. try/catch control flow ---
     try {
-        // try block executes first (in C backend, this runs unconditionally)
         print("trying...\n")
     } catch {
-        // catch block runs only if try block has an issue
-        print("caught an error\n")
+        print("caught\n")
     }
 
-    // --- 4. try/catch/finally ---
+    // --- 7. try/catch/finally (finally always runs) ---
     try {
-        print("try with finally\n")
+        print("try block\n")
     } catch {
-        print("catch in finally demo\n")
+        print("catch block\n")
     } finally {
         print("finally: always runs\n")
     }

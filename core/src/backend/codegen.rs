@@ -696,6 +696,7 @@ impl Codegen {
             MirStmt::Bench { dbg_line, .. } => *dbg_line,
             MirStmt::Wait(_, line) => *line,
             MirStmt::Seal { dbg_line, .. } => *dbg_line,
+            MirStmt::Throw { dbg_line, .. } => *dbg_line,
             MirStmt::Parallel { dbg_line, .. } => *dbg_line,
             MirStmt::Await { dbg_line, .. } => *dbg_line,
             MirStmt::ConsoleCall { dbg_line, .. } => *dbg_line,
@@ -735,6 +736,9 @@ impl Codegen {
             }
             MirStmt::Seal { value, dbg_line: _ } => {
                 self.emit_seal_stmt(value, builder)?;
+            }
+            MirStmt::Throw { value, dbg_line: _ } => {
+                self.emit_throw_stmt(value, builder)?;
             }
             MirStmt::Parallel { blocks, .. } => {
                 self.emit_parallel_stmt(blocks, builder, func)?;
@@ -927,6 +931,53 @@ impl Codegen {
         // seal is a no-op in the C backend — dicts are string-handle based
         // and C doesn't have property manipulation to freeze.
         // The JS runtime implements the real Object.freeze() semantics.
+        Ok(())
+    }
+
+    /// Emit a throw statement: print the exception to stderr and abort.
+    /// In the C backend, this calls __exception_create + fprintf + abort
+    /// since we don't have setjmp/longjmp-based stack unwinding yet.
+    /// The JS runtime provides full throw/catch propagation.
+    fn emit_throw_stmt(
+        &self,
+        value: &MirValue,
+        builder: &inkwell::builder::Builder<'static>,
+    ) -> Result<()> {
+        let i32_ty = self.context.i32_type();
+        let i8_ty = self.context.i8_type();
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let void_ty = self.context.void_type();
+
+        // Get the string representation of the thrown value
+        let msg = self.mir_value_to_console_arg(value, builder);
+
+        // fprintf(stderr, "Uncaught exception: %s\n", msg)
+        let stderr_fn = self.module.add_function(
+            "fprintf",
+            i32_ty.fn_type(&[ptr_ty.into(), ptr_ty.into()], true),
+            None,
+        );
+        let stderr = self.module.add_global(ptr_ty, None, "stderr")
+            .expect("stderr global");
+        stderr.set_initializer(ptr_ty.const_zero());
+        let stderr_ptr = stderr.as_pointer_value();
+        let fmt_str = builder.build_global_string_ptr("Uncaught exception: %s\n", "__throw_fmt")
+            .map_err(|e| crate::error::CompileError::new(format!("throw fmt: {}", e)))?;
+        let _ = builder.build_call(
+            stderr_fn,
+            &[stderr_ptr.into(), fmt_str.as_pointer_value().into(), msg.into()],
+            "__throw_fprintf",
+        ).map_err(|e| crate::error::CompileError::new(format!("fprintf throw: {}", e)))?;
+
+        // abort()
+        let abort_fn = self.module.add_function(
+            "abort",
+            void_ty.fn_type(&[], false),
+            None,
+        );
+        let _ = builder.build_call(abort_fn, &[], "__throw_abort")
+            .map_err(|e| crate::error::CompileError::new(format!("abort throw: {}", e)))?;
+
         Ok(())
     }
 

@@ -93,6 +93,11 @@ pub enum MirStmt {
         value: Box<MirValue>,
         dbg_line: u32,
     },
+    /// Throw statement: `throw <expr>` — raises an exception.
+    Throw {
+        value: Box<MirValue>,
+        dbg_line: u32,
+    },
     /// Async await point — state machine will save/restore at this point.
     /// The `value` is the awaited expression (e.g. a transport call).
     /// `result_target` is the variable name to store the result into.
@@ -383,6 +388,7 @@ impl MirLowerer {
             HirStmt::Bench(_, line) => *line,
             HirStmt::Wait(_, line) => *line,
             HirStmt::Seal(_, line) => *line,
+            HirStmt::Throw(_, line) => *line,
             HirStmt::Parallel { line, .. } => *line,
         }
     }
@@ -930,6 +936,13 @@ impl MirLowerer {
             HirStmt::Seal(expr, _line) => {
                 let val = self.lower_expr(expr);
                 stmts.push(MirStmt::Seal {
+                    value: Box::new(val),
+                    dbg_line: line,
+                });
+            }
+            HirStmt::Throw(expr, _line) => {
+                let val = self.lower_expr(expr);
+                stmts.push(MirStmt::Throw {
                     value: Box::new(val),
                     dbg_line: line,
                 });

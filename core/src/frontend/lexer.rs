@@ -37,6 +37,8 @@ pub enum Token {
     Async,
     #[token("await")]
     Await,
+    #[token("throw")]
+    Throw,
     #[token("class")]
     Class,
     #[token("init")]

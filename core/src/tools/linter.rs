@@ -429,6 +429,7 @@ impl<'a> Linter<'a> {
             Stmt::Todo(_) | Stmt::Question(_) => {},
             Stmt::Wait(_) => {},
             Stmt::Seal(_) => {},
+            Stmt::Throw(_) => {},
             Stmt::Bench(boxed) => {
                 self.check_block(&boxed.value.body);
             }

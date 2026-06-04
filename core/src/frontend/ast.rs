@@ -163,6 +163,8 @@ pub enum Stmt {
     Wait(Box<Node<Wait>>),
     /// Seal statement: `seal <expr>` — prevents new properties on an object.
     Seal(Box<Node<Seal>>),
+    /// Throw statement: `throw <expr>` — raise an exception.
+    Throw(Box<Node<Throw>>),
 }
 
 #[derive(Debug, Clone)]
@@ -306,6 +308,12 @@ pub struct Wait {
 /// Replaces `Object.freeze(obj)` from JS.
 #[derive(Debug, Clone)]
 pub struct Seal {
+    pub value: Box<Node<Expr>>,
+}
+
+/// A throw statement: `throw <expr>` — raises an exception value.
+#[derive(Debug, Clone)]
+pub struct Throw {
     pub value: Box<Node<Expr>>,
 }
 

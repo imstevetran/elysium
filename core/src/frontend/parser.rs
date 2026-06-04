@@ -888,6 +888,8 @@ impl Parser {
             self.parse_wait_stmt()
         } else if self.peek_is(&Token::Seal) {
             self.parse_seal_stmt()
+        } else if self.peek_is(&Token::Throw) {
+            self.parse_throw_stmt()
         } else {
             self.parse_expr_stmt()
         }
@@ -1383,6 +1385,21 @@ impl Parser {
         Ok(Node::new(
             Stmt::Seal(Box::new(Node::new(
                 Seal {
+                    value: Box::new(Node::new(value, crate::error::SourceSpan::new(start, end - start))),
+                },
+                crate::error::SourceSpan::new(start, end - start),
+            ))),
+            crate::error::SourceSpan::new(start, end - start),
+        ))
+    }
+
+    fn parse_throw_stmt(&mut self) -> Result<Node<Stmt>> {
+        let start = self.advance_span_start(); // "throw"
+        let value = self.parse_expr()?;
+        let (_, end) = self.last_span();
+        Ok(Node::new(
+            Stmt::Throw(Box::new(Node::new(
+                Throw {
                     value: Box::new(Node::new(value, crate::error::SourceSpan::new(start, end - start))),
                 },
                 crate::error::SourceSpan::new(start, end - start),
@@ -1967,6 +1984,7 @@ impl Parser {
             (Token::Extension, Token::Extension) => true,
             (Token::Is, Token::Is) => true,
             (Token::Seal, Token::Seal) => true,
+            (Token::Throw, Token::Throw) => true,
             (Token::Assign, Token::Assign) => true,
             (Token::Plus, Token::Plus) => true,
             (Token::Minus, Token::Minus) => true,
@@ -2069,7 +2087,7 @@ impl Parser {
             | (Token::For, Token::For) | (Token::In, Token::In) | (Token::While, Token::While)
             | (Token::Return, Token::Return) | (Token::Match, Token::Match)
             | (Token::Case, Token::Case) | (Token::Try, Token::Try) | (Token::Catch, Token::Catch)
-            | (Token::Finally, Token::Finally) | (Token::Async, Token::Async)
+            | (Token::Finally, Token::Finally) | (Token::Throw, Token::Throw) | (Token::Async, Token::Async)
             | (Token::Await, Token::Await) | (Token::Class, Token::Class)
             | (Token::Init, Token::Init) | (Token::Enum, Token::Enum)
             | (Token::Component, Token::Component) | (Token::State, Token::State)
@@ -2140,6 +2158,10 @@ impl Parser {
                 Token::Seal => {
                     self.pos += 1;
                     Ok("seal".to_string())
+                }
+                Token::Throw => {
+                    self.pos += 1;
+                    Ok("throw".to_string())
                 }
                 other => Err(self.error(&format!("expected identifier, got {:?}", other))),
             }

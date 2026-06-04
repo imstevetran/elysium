@@ -76,6 +76,7 @@ fn desugar_module_calls_in_stmt(stmt: &mut ast::Node<ast::Stmt>, aliases: &std::
         ast::Stmt::Todo(_) | ast::Stmt::Question(_) => {},
         ast::Stmt::Wait(_) => {},
         ast::Stmt::Seal(_) => {},
+        ast::Stmt::Throw(_) => {},
         ast::Stmt::Bench(boxed) => {
             desugar_module_calls_in_block(&mut boxed.value.body, aliases);
         }

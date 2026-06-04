@@ -93,6 +93,8 @@ pub enum HirStmt {
     Wait(u64, u32),
     /// Seal statement: `seal <expr>` — prevents new properties on an object.
     Seal(HirExpr, u32),
+    /// Throw statement: `throw <expr>` — raises an exception.
+    Throw(HirExpr, u32),
     Parallel {
         blocks: Vec<HirBlock>,
         line: u32,
@@ -400,6 +402,10 @@ impl<'a> Lowerer<'a> {
             A::Stmt::Seal(boxed) => {
                 let expr = self.lower_expr(&boxed.value.value.value);
                 HirStmt::Seal(expr, line)
+            }
+            A::Stmt::Throw(boxed) => {
+                let expr = self.lower_expr(&boxed.value.value.value);
+                HirStmt::Throw(expr, line)
             }
             A::Stmt::Parallel(boxed) => {
                 let blocks = boxed.value.items.iter().map(|s| self.lower_block_inline(s)).collect();

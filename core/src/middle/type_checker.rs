@@ -64,6 +64,7 @@ impl TypeChecker {
         self.types.insert("boolean".into(), Type::Bool);
         self.types.insert("never".into(), Type::Nil);
         self.types.insert("void".into(), Type::Nil);
+        self.types.insert("Exception".into(), Type::Named("Exception".into(), vec![]));
 
         self.functions.insert(
             "print".into(),
@@ -505,6 +506,49 @@ impl TypeChecker {
                     },
                 );
             }
+        }
+        // exception.* builtins (Exception.create, .message, .stackTrace)
+        {
+            self.functions.insert(
+                "__exception_create".to_string(),
+                FunctionSignature {
+                    param_types: vec![Type::String],
+                    return_type: Box::new(Type::Named("Exception".into(), vec![])),
+                    is_async: false,
+                },
+            );
+            self.functions.insert(
+                "__exception_message".to_string(),
+                FunctionSignature {
+                    param_types: vec![Type::Named("Exception".into(), vec![])],
+                    return_type: Box::new(Type::String),
+                    is_async: false,
+                },
+            );
+            self.functions.insert(
+                "__exception_stackTrace".to_string(),
+                FunctionSignature {
+                    param_types: vec![Type::Named("Exception".into(), vec![])],
+                    return_type: Box::new(Type::String),
+                    is_async: false,
+                },
+            );
+            self.functions.insert(
+                "__exception_print".to_string(),
+                FunctionSignature {
+                    param_types: vec![Type::Named("Exception".into(), vec![])],
+                    return_type: Box::new(Type::Nil),
+                    is_async: false,
+                },
+            );
+            self.functions.insert(
+                "__exception_free".to_string(),
+                FunctionSignature {
+                    param_types: vec![Type::Named("Exception".into(), vec![])],
+                    return_type: Box::new(Type::Nil),
+                    is_async: false,
+                },
+            );
         }
         // json.* builtins (JSON parsing and serialization)
         {
@@ -1140,6 +1184,11 @@ impl TypeChecker {
             Stmt::Wait(_) => Type::Nil,
             Stmt::Seal(boxed) => {
                 let _ = self.check_expr(&boxed.value.value.value);
+                Type::Nil
+            }
+            Stmt::Throw(boxed) => {
+                let _ = self.check_expr(&boxed.value.value.value);
+                // throw never returns — mark as diverging
                 Type::Nil
             }
         }
