@@ -10,7 +10,7 @@
 // blocks use Promise.all for concurrent execution.
 
 // Async function declaration (await is recognized inside async context)
-async func fetchData() -> string {
+async func fetchData() -> String {
     return "data"
 }
 

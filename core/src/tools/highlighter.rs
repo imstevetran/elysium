@@ -60,7 +60,7 @@ fn token_kind(tok: &Token) -> Option<SpanKind> {
         | Token::Stub
         | Token::Private | Token::Lazy | Token::Switch
         | Token::True | Token::False | Token::Nil
-        | Token::Parallel | Token::Schedule | Token::Wait | Token::Seal | Token::Worker
+        | Token::Parallel | Token::Schedule | Token::Wait | Token::Seal | Token::Throw | Token::Worker
         | Token::Is => Some(SpanKind::Keyword),
 
         // String literals

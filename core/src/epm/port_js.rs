@@ -1477,9 +1477,6 @@ fn port_post_process(s: &str) -> String {
         let stripped_body = stripped.strip_prefix("if (true) ").or(Some(stripped)).unwrap();
         let has_console_window_process = stripped_body.starts_with("console.") || stripped_body.starts_with("window.") || stripped_body.starts_with("process.");
 
-        // Check for `throw Error(` or `throw new Error(` (JS-only — Elysium has try/catch but no throw keyword)
-        let has_throw_error = stripped.starts_with("throw Error(") || stripped.starts_with("throw new Error(");
-
         // Check for `render:` as keyword param (needs escape to `_render`)
         let has_render_keyword = stripped.starts_with("render:") && !stripped.starts_with("render://") && !in_string(stripped);
 
@@ -1656,7 +1653,7 @@ fn port_post_process(s: &str) -> String {
             || has_object_dot || has_js_function || has_prototype || has_dangling_else
             || has_regex_or_or || js_pat.is_some() || has_let_destruct || has_pipe_line
             || has_colon_annotation || has_array_is || has_gt_flow_type
-            || has_console_window_process || has_throw_error || has_render_keyword
+            || has_console_window_process || has_render_keyword
             || has_interface_block || has_not_garbled || has_arrow_return_type || has_error_dot
             || has_js_runtime_post || has_optional_param
             || has_return_type_brace || has_js_builtin || has_js_static_method || has_bare_param
@@ -1872,6 +1869,26 @@ fn port_post_process(s: &str) -> String {
     // JS: switch(x) { case y: body; break; default: body; }
     // Elysium: switch x { case y then { body } else { body } }
     let result = fix_js_switch(&result);
+
+    // ===== Final pass: normalize lowercase type names in type annotations =====
+    // Catch any remaining `: string` → `: String`, `-> string` → `-> String` etc.
+    // that may have slipped through from text processing. Module namespaces like
+    // `string.length()` are NOT affected since they lack leading `:` or `->`.
+    let result = result.replace(": string,", ": String,")
+        .replace(": string)", ": String)")
+        .replace(": string{", ": String{")
+        .replace("-> string", "-> String")
+        .replace(": string |", ": String |")
+        .replace(": string?", ": String?")
+        .replace(":string,", ":String,")
+        .replace(":string)", ":String)")
+        .replace(": number,", ": Int,")
+        .replace(": number)", ": Int)")
+        .replace("-> number", "-> Int")
+        .replace(": number{", ": Int{")
+        .replace(": boolean,", ": Bool,")
+        .replace(": boolean)", ": Bool)")
+        .replace("-> boolean", "-> Bool");
 
     result + "\n"
 }
@@ -3444,7 +3461,6 @@ fn find_js_runtime_pattern(s: &str) -> Option<&'static str> {
         "window.",
         "process.",
         "require(",
-        "throw ",
         "} catch",
         "catch(",
         "for (let ",
@@ -3899,8 +3915,18 @@ fn strip_param_type_annotations(s: &str) -> String {
         if ch == ')' { paren_depth -= 1; result.push(ch); i += 1; continue; }
         
         if paren_depth == 0 && ch == ':' && i > 0 {
+            // Support both `name: Type` and `name : Type`
             let prev = bytes[i - 1] as char;
-            if prev.is_alphanumeric() || prev == '_' || prev == '?' {
+            let mut actual_prev = prev;
+            if prev == ' ' {
+                // Scan backwards past whitespace to find the actual previous char
+                let mut k = (i as isize) - 2;
+                while k >= 0 && bytes[k as usize] == b' ' {
+                    k -= 1;
+                }
+                if k >= 0 { actual_prev = bytes[k as usize] as char; }
+            }
+            if actual_prev.is_alphanumeric() || actual_prev == '_' || actual_prev == '?' {
                 // Scan forward past the type to the next `,` or `)` or end of line.
                 let mut j = i + 1;
                 let mut p_depth = 0i32;
@@ -4184,8 +4210,14 @@ fn process_stmt(stmt: &Stmt, out: &mut String, indent: &str, source: &str, start
         }
         Stmt::Throw(ts) => {
             let text = span_str(source, ts, start_offset);
+            // Convert `throw new Error(x)` → `throw Exception.create(x)`
+            // Elysium now has a `throw` keyword.
+            let converted = text
+                .replace("throw new Error(", "throw Exception.create(")
+                .replace("throw Error(", "throw Exception.create(");
             out.push_str(indent);
-            out.push_str(&format!("// {} -- no Elysium equivalent (no throw/raise keyword)\n", text));
+            out.push_str(&converted);
+            out.push('\n');
         }
         Stmt::Break(_) | Stmt::Continue(_) => {
             // Comment out — Elysium doesn't have break/continue
@@ -4756,6 +4788,44 @@ fn apply_inline_conversions(s: &str) -> String {
         r = format!("{}seal {}{}", before, arg.trim(), rest);
     }
 
+    // throw new Error(x) → throw Exception.create(x)
+    // Also handle: throw Error(x) → throw Exception.create(x)
+    {
+        let throw_err_new = "throw new Error(";
+        let throw_err = "throw Error(";
+        if let Some(pos) = r.find(throw_err_new) {
+            let before = &r[..pos];
+            let after = &r[pos + throw_err_new.len()..];
+            let mut depth = 0i32;
+            let mut end = 0;
+            for (i, ch) in after.char_indices() {
+                if ch == '(' { depth += 1; }
+                else if ch == ')' {
+                    if depth == 0 { end = i; break; }
+                    depth -= 1;
+                }
+            }
+            let arg = &after[..end];
+            let rest = &after[end + 1..];
+            r = format!("{}throw Exception.create({}){}", before, arg.trim(), rest);
+        } else if let Some(pos) = r.find(throw_err) {
+            let before = &r[..pos];
+            let after = &r[pos + throw_err.len()..];
+            let mut depth = 0i32;
+            let mut end = 0;
+            for (i, ch) in after.char_indices() {
+                if ch == '(' { depth += 1; }
+                else if ch == ')' {
+                    if depth == 0 { end = i; break; }
+                    depth -= 1;
+                }
+            }
+            let arg = &after[..end];
+            let rest = &after[end + 1..];
+            r = format!("{}throw Exception.create({}){}", before, arg.trim(), rest);
+        }
+    }
+
     // x += N, x -= N, x *= N, x /= N → x = x + N, x = x - N, x = x * N, x = x / N
     // Process line-by-line since these are single-line expressions.
     r = convert_compound_assigns(&r);
@@ -5178,6 +5248,14 @@ mod tests {
     fn test_port_const_arrow() {
         let r = port_source("const add = (a: number, b: number): number => { return a + b; };", "typescript").unwrap();
         assert!(r.contains("func add(a: Int, b: Int)"), "got:\n{}", r);
+    }
+
+    #[test]
+    fn test_port_space_before_colon_type() {
+        // Some JS/Flow sources have `param : Type` (space before colon)
+        let r = port_source("function greet(name : string) : string { return name; }", "typescript").unwrap();
+        assert!(r.contains("func greet(name : String)"), "got:\n{}", r);
+        assert!(r.contains("-> String"), "missing return type:\n{}", r);
     }
 
     #[test]

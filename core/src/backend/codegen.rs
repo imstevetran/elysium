@@ -934,40 +934,38 @@ impl Codegen {
         Ok(())
     }
 
-    /// Emit a throw statement: print the exception to stderr and abort.
-    /// In the C backend, this calls __exception_create + fprintf + abort
-    /// since we don't have setjmp/longjmp-based stack unwinding yet.
-    /// The JS runtime provides full throw/catch propagation.
+    /// Emit a throw: print the value and abort the process.
+    /// The C backend doesn't support stack unwinding, so throw = print + abort.
+    /// The JS runtime provides full throw/catch/unwinding.
     fn emit_throw_stmt(
         &self,
         value: &MirValue,
         builder: &inkwell::builder::Builder<'static>,
     ) -> Result<()> {
         let i32_ty = self.context.i32_type();
-        let i8_ty = self.context.i8_type();
-        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let void_ty = self.context.void_type();
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
 
-        // Get the string representation of the thrown value
-        let msg = self.mir_value_to_console_arg(value, builder);
-
-        // fprintf(stderr, "Uncaught exception: %s\n", msg)
-        let stderr_fn = self.module.add_function(
-            "fprintf",
-            i32_ty.fn_type(&[ptr_ty.into(), ptr_ty.into()], true),
-            None,
-        );
-        let stderr = self.module.add_global(ptr_ty, None, "stderr")
-            .expect("stderr global");
-        stderr.set_initializer(ptr_ty.const_zero());
-        let stderr_ptr = stderr.as_pointer_value();
-        let fmt_str = builder.build_global_string_ptr("Uncaught exception: %s\n", "__throw_fmt")
+        // Print "Uncaught: <value>"
+        let msg = self.console_arg_to_string(value, builder);
+        let printf_fn = self.get_printf();
+        let fmt = builder.build_global_string_ptr("Uncaught: %s\n", "__throw_fmt")
             .map_err(|e| crate::error::CompileError::new(format!("throw fmt: {}", e)))?;
         let _ = builder.build_call(
-            stderr_fn,
-            &[stderr_ptr.into(), fmt_str.as_pointer_value().into(), msg.into()],
-            "__throw_fprintf",
-        ).map_err(|e| crate::error::CompileError::new(format!("fprintf throw: {}", e)))?;
+            printf_fn,
+            &[fmt.as_pointer_value().into(), msg.into()],
+            "__throw_print",
+        ).map_err(|e| crate::error::CompileError::new(format!("printf throw: {}", e)))?;
+
+        // fflush(NULL) — flush all streams before abort
+        let fflush_fn = self.module.add_function(
+            "fflush",
+            i32_ty.fn_type(&[ptr_ty.into()], false),
+            None,
+        );
+        let null_ptr = ptr_ty.const_zero();
+        let _ = builder.build_call(fflush_fn, &[null_ptr.into()], "__throw_fflush")
+            .map_err(|e| crate::error::CompileError::new(format!("fflush throw: {}", e)))?;
 
         // abort()
         let abort_fn = self.module.add_function(

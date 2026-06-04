@@ -263,7 +263,26 @@ Available methods on `Exception`:
 
 Both the C backend and JS runtime capture real stack traces at the point of creation.
 
-### 7.3 Result Type & `?` Propagation
+### 7.3 `throw` — Raising Exceptions
+
+**Syntax**:
+```
+throw <expr>
+```
+
+**Semantics**:
+- `throw` raises the given expression as an exception.
+- In the C backend, it prints `"Uncaught: <value>"` and calls `abort()`.
+- In the JS runtime, it propagates to the nearest `catch` block with full stack unwinding.
+- There is no `throw`-type syntax for catching — use `try { } catch { }`.
+
+**Examples**:
+```elysium
+throw Exception.create("something went wrong")
+throw "direct string value"
+```
+
+### 7.4 Result Type & `?` Propagation
 
 ```elysium
 func parseNumber(s: String) -> Result<Int, String> {
@@ -646,6 +665,7 @@ func discount(age: Int, purchases: [Float]) -> Float bc "Discount policy v3.2" {
 | Guard                | `only cond do { }`                             |
 | Ownership            | `only let x = expr`                            |
 | Seal object          | `seal expr`                                    |
+| Throw                | `throw expr`                                   |
 | Exception type       | `Exception(message)` with `.message`, `.stackTrace` |
 | Unsafe block         | `unsafe { }`                                   |
 | Component            | `component Name { state x = v; View { } }`     |

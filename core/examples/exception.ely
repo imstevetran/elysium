@@ -1,8 +1,7 @@
 // Exception: built-in error type with message and stack trace.
 //
-// Use Exception as a return type to signal errors from functions.
-// Elysium has no `throw` keyword — instead, return an Exception value
-// and check it at the call site.
+// Elysium has `throw` keyword for raising exceptions and
+// `try { } catch { } finally { }` blocks for handling them.
 //
 // API:
 //   Exception.create(msg)     — create an Exception (msg: String)
@@ -10,20 +9,28 @@
 //   Exception.stackTrace(ex)  — get the captured stack trace (String)
 //   Exception.print(ex)       — print exception details
 //
-// try/catch blocks:
-//   try { ... } catch { ... }            - catch handles errors
-//   try { ... } catch { ... } finally { ... }  - finally always runs
+// Control flow:
+//   try { ... } catch { ... }            — catch handles errors
+//   try { ... } catch { ... } finally { ... }  — finally always runs
 //
-// Note: In the C backend, exception methods currently use printf stubs.
-// Full exception propagation is available in the JS runtime.
+// Note: In the C backend, throw prints "Uncaught: <value>" and aborts.
+// Full exception propagation (unwinding) is available in the JS runtime.
 
-// Define a function with Exception as its return type.
-// This is the standard "throw-like" pattern in Elysium.
+// --- Pattern 1: Return Exception as a signal ---
 func risky(shouldFail: Bool) -> Exception {
     if shouldFail {
         Exception.create("network timeout after 30s")
     } else {
         Exception.create("")  // empty message = no error
+    }
+}
+
+// --- Pattern 2: Return type annotation ---
+func validate(age: Int) -> Exception {
+    if age < 0 {
+        Exception.create("age must be positive")
+    } else {
+        Exception.create("")
     }
 }
 
@@ -38,20 +45,23 @@ func main() {
     // --- 3. Print exception details ---
     Exception.print(ex)
 
-    // --- 4. Return Exception from a function ("throw" pattern) ---
+    // --- 4. Return Exception from a function ---
     let err = risky(true)
 
     // --- 5. No-error case: empty message ---
     let ok = risky(false)
 
-    // --- 6. try/catch control flow ---
+    // --- 6. Exception as return type ---
+    let val = validate(-1)
+
+    // --- 7. try/catch ---
     try {
         print("trying...\n")
     } catch {
         print("caught\n")
     }
 
-    // --- 7. try/catch/finally (finally always runs) ---
+    // --- 8. try/catch/finally ---
     try {
         print("try block\n")
     } catch {
@@ -60,5 +70,11 @@ func main() {
         print("finally: always runs\n")
     }
 
+    // --- 9. throw keyword: raise an exception ---
+    // In the C backend this prints "Uncaught: ..." and aborts.
+    let critical = Exception.create("fatal: disk full")
+    throw critical
+
+    // Unreachable after throw
     print("done\n")
 }

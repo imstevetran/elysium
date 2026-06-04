@@ -274,6 +274,7 @@ fn desugar_builtin_in_stmt(stmt: &mut ast::Node<ast::Stmt>) {
         ast::Stmt::Todo(_) | ast::Stmt::Question(_) => {}
         ast::Stmt::Wait(_) => {}
         ast::Stmt::Seal(_) => {}
+        ast::Stmt::Throw(_) => {}
         ast::Stmt::Bench(boxed) => {
             desugar_builtin_in_block(&mut boxed.value.body);
         }
