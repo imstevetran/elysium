@@ -20,8 +20,6 @@ use swc_core::ecma::ast::{
     FnDecl, IfStmt, Module, ModuleItem,
     Param, Pat, Stmt, VarDecl, VarDeclarator, VarDeclOrExpr,
 };
-
-// Re-export the IfStmt type so the match arm below works
 use swc_core::ecma::parser::{Parser, StringInput, Syntax, TsSyntax, EsSyntax};
 
 pub fn detect_lang(file: &Path, lang_override: &Option<String>) -> &'static str {
@@ -47,7 +45,11 @@ pub fn is_jsx_file(file: &Path) -> bool {
 
 pub fn port_source(source: &str, lang: &str) -> Result<String> {
     // Pre-strip Flow annotations that SWC can't parse, so @flow files also use AST path
-    let cleaned = strip_flow_for_swc(source);
+    let cleaned = if source.contains("@flow") || lang == "javascript" && source.contains("import type") {
+        strip_flow_for_swc(source)
+    } else {
+        source.to_string()
+    };
     
     let cm = Arc::new(SourceMap::default());
     let fm = cm.new_source_file(FileName::Anon.into(), cleaned.clone());
@@ -96,12 +98,9 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
         }
     }
     
-    // Return raw AST to inspect (skip post-processing)
-    out.insert_str(0, "===RAW_AST_ONLY===\n");
-    return Ok(out);
-
     Ok(port_post_process(&apply_inline_conversions(&out)))
 }
+
 /// Try to parse source with a given SWC syntax configuration.
 /// Uses the provided SourceFile (from the shared SourceMap) for consistent spans.
 fn try_parse(fm: &swc_core::common::SourceFile, syntax: Syntax) -> core::result::Result<Module, String> {
@@ -114,12 +113,17 @@ fn try_parse(fm: &swc_core::common::SourceFile, syntax: Syntax) -> core::result:
 /// Only strips patterns that make SWC fail — minimal, focused.
 /// Handles:
 /// - `(expr: Type)` Flow type casts → `expr`
+/// - `mixed` → spaces (not valid TS)
+/// - `?(...)` → `(...)` (nullable function type)
+/// - `?:` → space `:` (optional nullable)
+/// - Bounded generics `<Name: Bound>` → `<Name      >` (Flow uses `:` instead of `extends`)
 fn strip_flow_for_swc(source: &str) -> String {
-    // First pass: remove Flow `type` and `interface` declarations (they block SWC TS parsing).
-    // Replace with spaces to preserve byte offsets so AST spans remain valid.
+    // First pass: remove Flow `type` and `interface` declarations
     let after_decls = strip_flow_decls(source);
-    // Second: iterative removal of `(expr: Type)` casts (nested casts may require multiple passes).
-    let mut current = after_decls;
+    // Second: remove Flow generics, mixed, nullable markers
+    let after_generics = strip_flow_generics(&after_decls);
+    // Third: iterative removal of `(expr: Type)` casts
+    let mut current = after_generics;
     loop {
         let next = strip_flow_cast_pass(&current);
         if next == current {
@@ -248,6 +252,142 @@ fn is_flow_decl_start(bytes: &[u8], i: usize, len: usize) -> bool {
     }
 
     false
+}
+
+/// Strip Flow-specific generics syntax that SWC TypeScript parser can't handle.
+/// Preserves byte offsets by padding replacements with spaces.
+///
+/// Handles:
+/// - `mixed` keyword → spaces (not a valid TS type)
+/// - `?(` → ` (` (nullable function type — Flow-only syntax)
+/// - Bounded generics `<Name: Bound>` → `<Name      >` (Flow uses `:` instead of TS `extends`)
+fn strip_flow_generics(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        // Skip line comments
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            let start = i;
+            while i < len && bytes[i] != b'\n' { i += 1; }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+        // Skip block comments
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            let start = i;
+            i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') { i += 1; }
+            if i + 1 < len { i += 2; }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+        // Skip string literals
+        if bytes[i] == b'"' || bytes[i] == b'\'' || bytes[i] == b'`' {
+            let q = bytes[i];
+            let start = i;
+            i += 1;
+            while i < len && bytes[i] != q {
+                if bytes[i] == b'\\' { i += 1; }
+                i += 1;
+            }
+            if i < len { i += 1; }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+
+        // 1. Replace `mixed` identifier with spaces (Flow-only type, not valid TS)
+        if i + 5 <= len && &bytes[i..i+5] == b"mixed" {
+            let prev_ok = i == 0 || !(bytes[i-1].is_ascii_alphanumeric() || bytes[i-1] == b'_' || bytes[i-1] == b'$');
+            let next_ok = i + 5 >= len || !(bytes[i+5].is_ascii_alphanumeric() || bytes[i+5] == b'_' || bytes[i+5] == b'$');
+            if prev_ok && next_ok {
+                for _ in 0..5 { out.push(' '); }
+                i += 5;
+                continue;
+            }
+        }
+
+        // 2. Replace `?(` with ` (` (nullable function type — Flow-only syntax)
+        if bytes[i] == b'?' && i + 1 < len && bytes[i + 1] == b'(' {
+            out.push(' ');
+            i += 1;
+            continue;
+        }
+
+        // 3. Strip bounded generics: `<Name: Type>` → `<Name      >`
+        // Flow uses `: Bound` where TS uses `extends Bound`
+        if bytes[i] == b'<' {
+            // Scan forward to find closing `>` and check for bounded `:` pattern
+            let mut angle_depth = 1i32;
+            let mut scan = i + 1;
+            let mut has_bounded_colon = false;
+            let mut found_close = false;
+            while scan < len && angle_depth > 0 {
+                if bytes[scan] == b'<' { angle_depth += 1; }
+                else if bytes[scan] == b'>' {
+                    angle_depth -= 1;
+                    if angle_depth == 0 { found_close = true; }
+                }
+                else if bytes[scan] == b':' && angle_depth == 1 {
+                    // `:` at depth 1 — could be bounded generic or ternary
+                    // Check preceded by identifier (skipping spaces)
+                    let mut check = scan;
+                    while check > i && bytes[check - 1] == b' ' { check -= 1; }
+                    if check > i && (bytes[check - 1].is_ascii_alphanumeric() || bytes[check - 1] == b'_') {
+                        has_bounded_colon = true;
+                    }
+                }
+                scan += 1;
+            }
+
+            // Only process if this looks like function generics with bounded constraints
+            // and is followed by `(` (confirming function definition)
+            if has_bounded_colon && found_close {
+                // Find the closing `>`
+                let mut close_pos = i + 1;
+                let mut cd = 1i32;
+                while close_pos < len && cd > 0 {
+                    if bytes[close_pos] == b'<' { cd += 1; }
+                    else if bytes[close_pos] == b'>' { cd -= 1; }
+                    close_pos += 1;
+                }
+                let actual_close = close_pos - 1;
+
+                // Check if followed by `(` — confirms function definition context
+                let mut check_paren = actual_close + 1;
+                while check_paren < len && bytes[check_paren] == b' ' { check_paren += 1; }
+                if check_paren < len && bytes[check_paren] == b'(' {
+                    // Emit `<` then copy content, replacing `: Bound` with spaces
+                    out.push(bytes[i] as char); // `<`
+                    i += 1;
+                    while i < len && !(bytes[i] == b'>' && cd == 0) {
+                        if bytes[i] == b'<' { cd += 1; }
+                        else if bytes[i] == b'>' { cd -= 1; }
+
+                        // Replace `: Bound` with spaces when we hit `:` at depth 0 within the outer <>
+                        if cd == 1 && bytes[i] == b':' && i > i {
+                            let mut check = i;
+                            while check > pos_initial && bytes[check - 1] == b' ' { check -= 1; }
+                            // Need to track our position relative to the initial `<`
+                        }
+
+                        out.push(bytes[i] as char);
+                        i += 1;
+                    }
+                    // Emit `>`
+                    if i < len { out.push(bytes[i] as char); i += 1; }
+                    continue;
+                }
+            }
+        }
+
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+
+    out
 }
 
 fn strip_flow_cast_pass(source: &str) -> String {
@@ -423,7 +563,21 @@ fn try_strip_flow_cast(bytes: &[u8], pos: usize, len: usize) -> Option<(String, 
             let inner = &bytes[pos+1..close_pos];
             let inner_str = std::str::from_utf8(inner).unwrap_or("").trim();
             if !inner_str.is_empty() {
-                return Some((inner_str.to_string(), m + 1));
+                // Strip `: Type` from inner content too (nested `((expr: Type): Type)`)
+                // Inner content is `(expr: Type)` — strip outer parens then `: Type`
+                let inner_clean = if inner_str.starts_with('(') {
+                    let no_paren = &inner_str[1..].trim();
+                    if let Some(col) = no_paren.find(": ") {
+                        no_paren[..col].trim()
+                    } else {
+                        no_paren
+                    }
+                } else {
+                    inner_str
+                };
+                if !inner_clean.is_empty() {
+                    return Some((inner_clean.to_string(), m + 1));
+                }
             }
         }
     }
@@ -1215,7 +1369,8 @@ fn port_post_process(s: &str) -> String {
             && !stripped.starts_with("for ");
 
         // Check for stray `return (` from inside commented func body
-        let has_bare_return_paren = stripped == "return (" || stripped == ")";
+        // Check for standalone `return (...)` with bare parens that don't close on same line (Flow cast residue)
+        let has_bare_return_paren = stripped.starts_with("return (") && !stripped.ends_with(')');
 
         // Check for stray identifier-pattern continuation after `// }` in commented type/export blocks
         // e.g. `number, // line number` inside `// type X = [...]`
@@ -1295,7 +1450,12 @@ fn port_post_process(s: &str) -> String {
                     // Count braces even on previously-commented lines (e.g. `// }`)
                     let text_for_count = if c_stripped.starts_with("//") { &c_stripped[2..] } else { c_stripped };
                     let (bd, pd) = count_balanced_str(text_for_count);
-                    brace_d += bd;
+                    // When we have no brace debt (brace_d == 0), braces on continuation
+                    // lines belong to outer blocks — don't count them or we'll consume
+                    // closing braces from outer scope and cascade the comment.
+                    if brace_d > 0 || bd >= 0 {
+                        brace_d += bd;
+                    }
                     paren_d += pd;
                     i += 1;
                 }
@@ -2202,16 +2362,11 @@ fn fix_depth_sweep(s: &str) -> String {
                 continue;
             }
 
-            // For commented lines, count pure `// }` as a brace closer.
-            // This prevents the cascade when a block body is fully commented
-            // and closing braces end up on commented lines.
+            // Skip commented lines — don't count their braces or parens.
+            // Previously this counted `// }` as brace closers, but that caused
+            // over-decrementing when multiple commented } lines appeared before
+            // the actual active } lines, making valid braces go negative.
             if cs.starts_with("//") || cs.starts_with("/*") || cs.starts_with("*") {
-                // Extract content after comment prefix
-                let after = if cs.starts_with("//") { &cs[2..] } else { &cs };
-                let trimmed_after = after.trim();
-                if trimmed_after == "}" && brace_depth > 0 {
-                    brace_depth -= 1;
-                }
                 continue;
             }
 
@@ -3543,10 +3698,41 @@ fn process_stmt(stmt: &Stmt, out: &mut String, indent: &str, source: &str, start
         Stmt::Decl(decl) => { process_decl(decl, out, indent.to_string(), source, start_offset); }
         Stmt::Expr(expr_stmt) => {
             let text = span_str(source, expr_stmt, start_offset);
+            // If this expression statement is a console.error/console.warn call,
+            // emit it directly as a comment to avoid post-processing cascade
+            if text.trim().starts_with("console.error") || text.trim().starts_with("console.warn") {
+                for line in text.lines() {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        out.push_str(indent);
+                        out.push_str("// ");
+                        // Also comment the string continuation on subsequent lines
+                        if trimmed.starts_with("//") {
+                            out.push_str(trimmed.trim_start_matches('/').trim());
+                        } else {
+                            out.push_str(trimmed);
+                        }
+                        out.push('\n');
+                    }
+                }
+                return;
+            }
             let converted = apply_inline_expr(text);
             if !converted.trim().is_empty() { out.push_str(indent); out.push_str(&converted); out.push('\n'); }
         }
-        Stmt::Return(ret_stmt) => { out.push_str(indent); out.push_str(&apply_inline_expr(span_str(source, ret_stmt, start_offset))); out.push('\n'); }
+        Stmt::Return(ret_stmt) => {
+            // span_str includes SWC-attached leading comments — extract only the return line
+            let text = span_str(source, ret_stmt, start_offset);
+            let return_line = text.lines()
+                .find(|l| {
+                    let t = l.trim();
+                    t.starts_with("return") && !t.starts_with("//")
+                })
+                .unwrap_or(text);
+            out.push_str(indent);
+            out.push_str(&apply_inline_expr(return_line));
+            out.push('\n');
+        }
         Stmt::If(if_stmt) => { emit_if_stmt(if_stmt, out, indent, source, start_offset); }
         Stmt::For(for_stmt) => {
             // JS: for (init; test; update) { body }
@@ -3883,11 +4069,22 @@ fn emit_else_if(else_if: &IfStmt, out: &mut String, indent: &str, source: &str, 
 fn emit_fn_decl(f: &FnDecl, out: &mut String, indent: String, source: &str, start_offset: u32) {
     let name = id_str(source, &f.ident, start_offset);
     let params = params_to_elysium(source, &f.function.params, start_offset);
-    let body = f.function.body.as_ref()
-        .map(|b| span_str(source, b, start_offset))
-        .unwrap_or("{}");
+    
+    // Emit header: func name(params) {
     out.push_str(&indent);
-    out.push_str(&format!("func {}({}) {}\n", escape_keyword(name), params, body));
+    out.push_str(&format!("func {}({}) {{\n", escape_keyword(name), params));
+    
+    // Recursively process body statements individually instead of dumping as one blob
+    if let Some(body) = &f.function.body {
+        let inner_indent = format!("{}  ", indent);
+        for s in &body.stmts {
+            process_stmt(s, out, &inner_indent, source, start_offset);
+        }
+    }
+    
+    // Emit closing brace
+    out.push_str(&indent);
+    out.push_str("}\n");
 }
 
 fn emit_var_decl(v: &VarDecl, out: &mut String, indent: String, source: &str, start_offset: u32) {

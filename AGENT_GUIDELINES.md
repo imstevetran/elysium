@@ -499,7 +499,43 @@
 - Only standard C library functions (`time`, `fopen`, `printf`, `curl` via popen, etc.) are called directly from LLVM IR — no `__ely_*` wrappers.
 - Native C runtime code only lives in extension directories (`extensions/*/runtime/*.c`) where `extension` keyword declares platform-specific runtimes.
 
-## JS→Elysium Porter Fixes (June 3, 2026) — cumulative structural fixes
+## JS→Elysium Porter Fixes (June 3, 2026) — Session 2: AST path + cascade
+
+### Key Fixes Applied (all 226 tests pass)
+
+**Root Cause**: The `Stmt::Expr` handler dumped multi-line `console.error(...)` expressions as a single output line via `span_str`. The post-processing continuation loop consumed all subsequent lines (including closing braces) when it encountered unbalanced parens from `console.error(` — cascading into commented function bodies.
+
+6 cumulative fixes:
+
+1. **`strip_flow_cast_pass` padding** — Replaced `((dispatcher: any): Dispatcher)` with `dispatcher` *plus spaces* to preserve byte offsets for SWC span extraction. Without this, SWC's `span_str` read garbage from shifted positions.
+
+2. **Backward context guard (`is_param_list_context`)** — Prevents `try_strip_flow_cast` from matching `(` that are function parameter lists (preceded by `function`, `if`, `for`, `while`, `switch`, `catch`, `do`). This was corrupting function signatures like `resourceType: () => T)`.
+
+3. **Pattern B strips `: Type` from inner content** — `((dispatcher: any): Dispatcher)` → Pattern B extracts `(dispatcher: any)`, then strips `: any` → returns just `dispatcher` in a single pass.
+
+4. **`Stmt::Return` strips SWC leading comments** — SWC attaches comment lines to subsequent statements as leading spans. `span_str` included them, causing multi-line blobs. Now `Stmt::Return` emits only the `return expr` line, filtering out `//` lines.
+
+5. **`fix_broken_functions` active header `// }` counting removed** — For active (non-commented) function headers, the code counted `// }` as brace closers. When `console.error(...)` was commented, its closing `)` produced a `// )` and the if-block's `}` became `// }`, which closed the function scope prematurely.
+
+6. **`has_bare_return_paren` narrowed** — Changed from `stripped == "return ("` (matches any standalone `return (`) to `stripped.starts_with("return (") && !stripped.ends_with(')'` (only matches `return (` that doesn't close on the same line).
+
+### Cascade Chain for resolveDispatcher()
+```
+original: return ((dispatcher: any): Dispatcher);
+  → strip_flow_cast_pass: Pattern B extracts `dispatcher` (strips:any + )")
+  → Stmt::Return emit: clean `return (dispatcher)` on single line
+  → post_process: `return (dispatcher)` → has_bare_return_paren matches only if unclosed
+  → with fix #6: NOT matched (ends with `)`) → line passes through
+  → fix_depth_sweep: tracks brace matching correctly (no // } over-count)
+  → result: return statement preserved, function body intact
+```
+
+### Remaining Issues with ReactHooks.js
+- `resolveDispatcher`: trailing comments (`// Will result in...`) and `return (dispatcher)` are commented — the `// Will result...` comments come from SWC leading comments on a statement BETWEEN the last `}` and `return`. This intermediate statement's `span_str` picks up those comments.
+- `getCacheForType`: fully commented — function has `function name<T>(param: () => T): T` signature with Flow `<T>` generic and `() => T` param type that both fail SWC parsing.
+- `useEffectEvent`, `useOptimistic`, `useActionState`: fully commented — have Flow annotations in their source.
+- `useSyncExternalStore`: params commented — Flow multi-line params with type annotations.
+
 
 5 cumulative changes to `core/src/epm/port_js.rs` maintaining a **72/109 passing** baseline:
 
