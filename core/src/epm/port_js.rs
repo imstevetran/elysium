@@ -57,7 +57,7 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
 
     let module = match try_parse(&fm, Syntax::Typescript(TsSyntax {
         tsx: true, decorators: true, dts: false,
-        no_early_errors: true, disallow_ambiguous_jsx_like: false,
+        no_early_errors: true, disallow_ambiguous_jsx_like: true,
     })) {
         Ok(m) => m,
         Err(e) => match try_parse(&fm, Syntax::Es(EsSyntax {
@@ -135,7 +135,9 @@ fn strip_flow_for_swc(source: &str) -> String {
     loop {
         let next = strip_flow_cast_pass(&current);
         if next == current {
-            return current;
+            // Fourth: strip complex type annotations that SWC's TS parser can't handle
+            // SWC v61 can't parse nested function types like `: (() => void) => void`
+            return strip_bad_ts_types(&current);
         }
         current = next;
     }
@@ -272,6 +274,7 @@ fn is_flow_decl_start(bytes: &[u8], i: usize, len: usize) -> bool {
 /// - Bounded generics `<Name: Bound>` → `<Name      >` (Flow uses `:` instead of TS `extends`)
 /// - `=>` as Flow type arrow → spaces (e.g. `I => S` in type annotations)
 /// - `import type` → spaces (invalid in ES syntax)
+/// - Nested function types like `: (() => void) => void` → `: any` (SWC v61 bug)
 fn strip_flow_generics(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let bytes = source.as_bytes();
@@ -323,6 +326,15 @@ fn strip_flow_generics(source: &str) -> String {
             continue;
         }
 
+        // 2a. Strip `?T` style nullable modifier: `?` followed immediately by an identifier
+        // This is Flow's nullable type syntax (`?T` = T | null). Ternary `?` has a space.
+        // Also handles `?number`, `?string`, etc.
+        if bytes[i] == b'?' && i + 1 < len && (bytes[i+1].is_ascii_alphanumeric() || bytes[i+1] == b'_' || bytes[i+1] == b'$') {
+            out.push(' ');
+            i += 1;
+            continue;
+        }
+
         // 2b. Strip entire `import type` statement, including multi-line block body.
         // `import type { X } from '...'` or multi-line:
         // ```
@@ -362,12 +374,13 @@ fn strip_flow_generics(source: &str) -> String {
             continue;
         }
 
-        // 3. Replace `mixed` identifier with spaces (Flow-only type, not valid TS)
+        // 3. Replace `mixed` with `any  ` (3+2=5 chars, same length as "mixed").
+        // `any` is the TS equivalent of Flow's `mixed` (top type).
         if i + 5 <= len && &bytes[i..i+5] == b"mixed" {
             let prev_ok = i == 0 || !(bytes[i-1].is_ascii_alphanumeric() || bytes[i-1] == b'_' || bytes[i-1] == b'$');
             let next_ok = i + 5 >= len || !(bytes[i+5].is_ascii_alphanumeric() || bytes[i+5] == b'_' || bytes[i+5] == b'$');
             if prev_ok && next_ok {
-                for _ in 0..5 { out.push(' '); }
+                out.push_str("any  ");
                 i += 5;
                 continue;
             }
@@ -375,9 +388,7 @@ fn strip_flow_generics(source: &str) -> String {
 
         // 4. Handle `=>` as Flow type arrow in type annotations (not JS lambda body).
         // Flow syntax: `I => S` (single param without parens) means `(I) => S`.
-        // This is NOT valid TS (TS requires `I => S` to be a lambda, not a type).
-        // Only strip when preceded by IDENTIFIER (not `)`, not `}` — those are valid TS).
-        // Also strip the preceding identifier so `I => S` doesn't become `I  S`.
+        // This is NOT valid TS. Strip identifier + `=>` to spaces.
         if i + 1 < len && bytes[i] == b'=' && bytes[i + 1] == b'>' {
             // Check next char (skip space): `=> {` is JS lambda body, keep it
             let mut n = i + 2;
@@ -389,19 +400,20 @@ fn strip_flow_generics(source: &str) -> String {
                 i += 1;
                 continue;
             }
-            // Skip spaces backward to find preceding token
+            // Skip spaces backward to find preceding identifier
             let mut check = i;
             while check > 0 && bytes[check - 1] == b' ' { check -= 1; }
-            // bytes[check] is the character right before the space gap (or the first non-space back)
-            // We need to check if bytes[check-1] is an identifier char (the char right before `check`)
+            // bytes[check-1] is the non-space char before the space gap before `=>`
             let preceded_by_ident = check > 0 && (bytes[check-1].is_ascii_alphanumeric() || bytes[check-1] == b'_' || bytes[check-1] == b'$');
             if preceded_by_ident {
-                // Find start of preceding identifier
-                let mut ident_start = check;
+                // Find start of preceding identifier in source
+                let mut ident_start = check - 1; // last char of ident
                 while ident_start > 0 && (bytes[ident_start-1].is_ascii_alphanumeric() || bytes[ident_start-1] == b'_' || bytes[ident_start-1] == b'$') {
                     ident_start -= 1;
                 }
-                // Strip from ident_start through `=>` to spaces
+                // Truncate out back to ident_start (this removes the identifier + spaces before `=>`)
+                out.truncate(ident_start);
+                // Replace ident_start..i+2 with spaces (the ident + spaces + `=>`)
                 for _ in ident_start..i+2 {
                     out.push(' ');
                 }
@@ -419,18 +431,13 @@ fn strip_flow_generics(source: &str) -> String {
             let mut ad = 1i32;
             let mut scan = i + 1;
             let mut close_pos = None;
-            let mut has_bounded_colon = false;
             while scan < len && ad > 0 {
                 if bytes[scan] == b'<' { ad += 1; }
                 else if bytes[scan] == b'>' {
-                    ad -= 1;
-                    if ad == 0 { close_pos = Some(scan); }
-                }
-                else if bytes[scan] == b':' && ad == 1 {
-                    let mut check = scan;
-                    while check > i && bytes[check - 1] == b' ' { check -= 1; }
-                    if check > i && (bytes[check - 1].is_ascii_alphanumeric() || bytes[check - 1] == b'_') {
-                        has_bounded_colon = true;
+                    // Don't count `>` that is part of `=>` (fat arrow)
+                    if scan == 0 || bytes[scan - 1] != b'=' {
+                        ad -= 1;
+                        if ad == 0 { close_pos = Some(scan); }
                     }
                 }
                 scan += 1;
@@ -441,11 +448,17 @@ fn strip_flow_generics(source: &str) -> String {
                 let is_func_keyword = {
                     let mut kw_scan = i;
                     while kw_scan > 0 && bytes[kw_scan - 1] == b' ' { kw_scan -= 1; }
-                    // Skip over the function name back to `function` keyword
                     while kw_scan > 0 && (bytes[kw_scan - 1].is_ascii_alphanumeric() || bytes[kw_scan - 1] == b'_' || bytes[kw_scan - 1] == b'$') {
                         kw_scan -= 1;
                     }
-                    kw_scan >= 9 && &bytes[kw_scan-9..kw_scan] == b"function "
+                    while kw_scan > 0 && bytes[kw_scan - 1] == b' ' { kw_scan -= 1; }
+                    // kw_scan points to the char right after the `function ` keyword (or `export function `)
+                    // Check for `function` (8 chars) immediately before kw_scan
+                    if kw_scan >= 8 && &bytes[kw_scan-8..kw_scan] == b"function" {
+                        true
+                    } else {
+                        false
+                    }
                 };
 
                 // Check if followed by `(` — confirms function definition context
@@ -453,31 +466,9 @@ fn strip_flow_generics(source: &str) -> String {
                 while after < len && bytes[after] == b' ' { after += 1; }
                 let is_func_generic = after < len && bytes[after] == b'(';
 
-                if is_func_generic && has_bounded_colon {
-                    // Copy `<`, then within `<...>`, replace `: Bound` with spaces
-                    out.push(bytes[i] as char);
-                    i += 1;
-                    let mut inner_depth = 1i32;
-                    while i < len && inner_depth > 0 {
-                        if bytes[i] == b'<' { inner_depth += 1; }
-                        else if bytes[i] == b'>' { inner_depth -= 1; if inner_depth == 0 { out.push(bytes[i] as char); i += 1; break; } }
-                        else if bytes[i] == b':' && inner_depth == 1 {
-                            out.push(' ');
-                            i += 1;
-                            while i < len && bytes[i] != b',' && bytes[i] != b'>' && bytes[i] != b'\n' {
-                                out.push(' ');
-                                i += 1;
-                            }
-                            continue;
-                        }
-                        out.push(bytes[i] as char);
-                        i += 1;
-                    }
-                    continue;
-                }
-
                 // If preceded by `function ` keyword AND followed by `(`, strip entire `<...>`
-                // This handles `function name<T>(params)` and `function name<A, B>(params)`
+                // This handles both `function name<T>(params)` and `function name<A, B: ...>(params)`.
+                // Stripping the entire `<...>` is simpler and avoids bugs with `=>` inside bounds.
                 if is_func_keyword && is_func_generic {
                     let start_pos = i;
                     i = cp + 1;
@@ -486,7 +477,151 @@ fn strip_flow_generics(source: &str) -> String {
                     }
                     continue;
                 }
+
+                // Not a function generic. Check if this `<` creates a JSX-like pattern `<Type>(...)`
+                // that TS parser confuses. Strip when `<Type>` is followed by `(` AND
+                // the `<` is NOT preceded by identifier (which would be valid TS generics like `Array<T>`).
+                {
+                    let mut scan_prev = i;
+                    while scan_prev > 0 && bytes[scan_prev - 1] == b' ' { scan_prev -= 1; }
+                    // Preceded by identifier => valid TS generic like `Array<T>` — keep it
+                    let preceded_by_ident = scan_prev > 0 && (bytes[scan_prev-1].is_ascii_alphanumeric() || bytes[scan_prev-1] == b'_' || bytes[scan_prev-1] == b'$');
+                    if !preceded_by_ident {
+                        // Check if after the `>` closing, we have `(` — JSX-like pattern
+                        let mut after_cp = cp + 1;
+                        while after_cp < len && bytes[after_cp] == b' ' { after_cp += 1; }
+                        let is_jsx_like = after_cp < len && bytes[after_cp] == b'(';
+                        if is_jsx_like {
+                            let start_pos = i;
+                            i = cp + 1;
+                            for _ in start_pos..i {
+                                out.push(' ');
+                            }
+                            continue;
+                        }
+                    }
+                }
             }
+        }
+
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+
+    out
+}
+
+/// Strip complex TS type annotations that SWC v61 can't parse.
+/// Known issue: SWC v61 TS parser chokes on nested function types like `: (() => void) => void`.
+/// These appear after Flow stripping since `: Type` annotations remain.
+/// Strategy: replace `: type_with_nested_arrow` with `: any` (padded).
+fn strip_bad_ts_types(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        // Skip line comments
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            let start = i;
+            while i < len && bytes[i] != b'\n' { i += 1; }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+        // Skip block comments
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            let start = i;
+            i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') { i += 1; }
+            if i + 1 < len { i += 2; }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+        // Skip strings
+        if bytes[i] == b'"' || bytes[i] == b'\'' || bytes[i] == b'`' {
+            let q = bytes[i];
+            let start = i;
+            i += 1;
+            while i < len && bytes[i] != q {
+                if bytes[i] == b'\\' { i += 1; }
+                i += 1;
+            }
+            if i < len { i += 1; }
+            out.push_str(&source[start..i]);
+            continue;
+        }
+
+        if bytes[i] == b':' && i + 2 < len && bytes[i + 1] == b' ' && bytes[i + 2] == b'(' {
+            // Potential complex type annotation: `: (... => ...) => ...`
+            // Scan forward to find if this is a nested function type that SWC can't handle.
+            // We need to check: after `(params) => Ret`, is `Ret` also a function type?
+            // Simpler: scan the entire type (until `,` or `)` at bracket depth 0).
+            // If the type contains `=>` with a `)` before it, replace the whole thing.
+            let colon_pos = i;
+            i += 2; // skip `: ` — i now at `(`
+            
+            // Scan forward to find the end of the type annotation
+            let type_start = i;
+            let mut paren_depth = 0i32;
+            let mut has_nested_arrow = false;
+            let mut scan = type_start;
+            while scan < len {
+                let b = bytes[scan];
+                if b == b'"' || b == b'\'' || b == b'`' {
+                    // Skip string
+                    let q = b;
+                    scan += 1;
+                    while scan < len && bytes[scan] != q {
+                        if bytes[scan] == b'\\' { scan += 1; }
+                        scan += 1;
+                    }
+                    if scan < len { scan += 1; }
+                    continue;
+                }
+                if b == b'(' { paren_depth += 1; }
+                else if b == b')' { paren_depth -= 1; }
+                else if b == b'=' && scan + 1 < len && bytes[scan + 1] == b'>' {
+                    let before_paren = scan > 0 && bytes[scan - 1] == b')';
+                    let after_paren = paren_depth;
+                    if before_paren || after_paren > 0 {
+                        has_nested_arrow = true;
+                    }
+                }
+                // End of type: `,` or `)` at paren_depth == 0, or `:` at paren_depth == 0 (another param)
+                if paren_depth <= 0 && (b == b',' || b == b')' || b == b':') {
+                    if paren_depth <= 0 {
+                        // This is the end of the type annotation
+                        if has_nested_arrow {
+                            // Replace from colon_pos through to this position with spaces + "any" equivalent
+                            let end = scan; // position of `,` or `)` that ends this type
+                            // Output `: any` — 5 chars — padded to original length
+                            let orig_len = end - colon_pos;
+                            out.push(':');
+                            out.push(' ');
+                            out.push('a');
+                            out.push('n');
+                            out.push('y');
+                            for _ in 5..orig_len {
+                                out.push(' ');
+                            }
+                            i = end;
+                            break;
+                        }
+                    }
+                    scan += 1;
+                } else {
+                    scan += 1;
+                }
+            }
+            if has_nested_arrow {
+                // i was set inside the loop to `end` position, continue main loop
+                continue;
+            }
+            // Not a nested arrow, fall through
+            out.push(':');
+            i = colon_pos + 1;
+            continue;
         }
 
         out.push(bytes[i] as char);
@@ -541,9 +676,24 @@ fn is_param_list_context(bytes: &[u8], pos: usize) -> bool {
         i -= 1;
     }
     
+    // `:` preceded by identifier before `(` in type annotations
+    // like `param: (name: Type) => Ret`. This is a function type param list, not a Flow cast.
+    if bytes[i] == b':' {
+        let mut scan = i;
+        // Skip spaces backward from `:` to find preceding identifier
+        while scan > 0 && bytes[scan - 1] == b' ' { scan -= 1; }
+        if scan > 0 && (bytes[scan - 1].is_ascii_alphanumeric() || bytes[scan - 1] == b'_' || bytes[scan - 1] == b'$') {
+            return true;
+        }
+    }
+    
     // `>` closing generics — like `func<T>(param: T)`. This is always a param list.
+    // But NOT `=>` (fat arrow returns) — those are part of a return type expression.
     if bytes[i] == b'>' {
-        return true;
+        // Check if this `>` is part of `=>` (fat arrow) by looking at what precedes it
+        if i == 0 || bytes[i-1] != b'=' {
+            return true;
+        }
     }
     
     // The char should be the end of an identifier (function name, keyword, etc.)
