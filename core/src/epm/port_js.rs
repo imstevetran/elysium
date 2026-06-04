@@ -51,6 +51,14 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
         source.to_string()
     };
     
+    // Strip complex TS type annotations that cause SWC v61 parser to choke
+    let cleaned = strip_bad_ts_types(&cleaned);
+    
+    // DEBUG: dump cleaned source for troubleshooting
+    if cleaned.len() <= 1024 {
+        eprintln!("DEBUG cleaned source:\n---\n{}\n---", cleaned);
+    }
+    
     let cm = Arc::new(SourceMap::default());
     let fm = cm.new_source_file(FileName::Anon.into(), cleaned.clone());
     let start_offset = fm.start_pos.0;
@@ -137,7 +145,9 @@ fn strip_flow_for_swc(source: &str) -> String {
         if next == current {
             // Fourth: strip complex type annotations that SWC's TS parser can't handle
             // SWC v61 can't parse nested function types like `: (() => void) => void`
-            return strip_bad_ts_types(&current);
+            let result = strip_bad_ts_types(&current);
+            // eprintln!("DEBUG strip_bad_ts_types:\n--- input ---\n{}\n--- output ---\n{}", &current[..200.min(current.len())], &result[..200.min(result.len())]);
+            return result;
         }
         current = next;
     }
@@ -512,9 +522,8 @@ fn strip_flow_generics(source: &str) -> String {
 }
 
 /// Strip complex TS type annotations that SWC v61 can't parse.
-/// Known issue: SWC v61 TS parser chokes on nested function types like `: (() => void) => void`.
-/// These appear after Flow stripping since `: Type` annotations remain.
-/// Strategy: replace `: type_with_nested_arrow` with `: any` (padded).
+/// Known issue: SWC v61 TS parser chokes on nested function types where params
+/// contain `=>`, like `: (() => void) => void`. Replace only these with `: any`.
 fn strip_bad_ts_types(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let bytes = source.as_bytes();
@@ -522,14 +531,13 @@ fn strip_bad_ts_types(source: &str) -> String {
     let mut i = 0;
 
     while i < len {
-        // Skip line comments
+        // Skip comments and strings
         if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
             let start = i;
             while i < len && bytes[i] != b'\n' { i += 1; }
             out.push_str(&source[start..i]);
             continue;
         }
-        // Skip block comments
         if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
             let start = i;
             i += 2;
@@ -538,7 +546,6 @@ fn strip_bad_ts_types(source: &str) -> String {
             out.push_str(&source[start..i]);
             continue;
         }
-        // Skip strings
         if bytes[i] == b'"' || bytes[i] == b'\'' || bytes[i] == b'`' {
             let q = bytes[i];
             let start = i;
@@ -552,82 +559,63 @@ fn strip_bad_ts_types(source: &str) -> String {
             continue;
         }
 
-        if bytes[i] == b':' && i + 2 < len && bytes[i + 1] == b' ' && bytes[i + 2] == b'(' {
-            // Potential complex type annotation: `: (... => ...) => ...`
-            // Scan forward to find if this is a nested function type that SWC can't handle.
-            // We need to check: after `(params) => Ret`, is `Ret` also a function type?
-            // Simpler: scan the entire type (until `,` or `)` at bracket depth 0).
-            // If the type contains `=>` with a `)` before it, replace the whole thing.
-            let colon_pos = i;
-            i += 2; // skip `: ` — i now at `(`
-            
-            // Scan forward to find the end of the type annotation
-            let type_start = i;
-            let mut paren_depth = 0i32;
-            let mut has_nested_arrow = false;
-            let mut scan = type_start;
-            while scan < len {
-                let b = bytes[scan];
-                if b == b'"' || b == b'\'' || b == b'`' {
-                    // Skip string
-                    let q = b;
-                    scan += 1;
-                    while scan < len && bytes[scan] != q {
-                        if bytes[scan] == b'\\' { scan += 1; }
-                        scan += 1;
-                    }
-                    if scan < len { scan += 1; }
-                    continue;
-                }
-                if b == b'(' { paren_depth += 1; }
-                else if b == b')' { paren_depth -= 1; }
-                else if b == b'=' && scan + 1 < len && bytes[scan + 1] == b'>' {
-                    let before_paren = scan > 0 && bytes[scan - 1] == b')';
-                    let after_paren = paren_depth;
-                    if before_paren || after_paren > 0 {
-                        has_nested_arrow = true;
-                    }
-                }
-                // End of type: `,` or `)` at paren_depth == 0, or `:` at paren_depth == 0 (another param)
-                if paren_depth <= 0 && (b == b',' || b == b')' || b == b':') {
-                    if paren_depth <= 0 {
-                        // This is the end of the type annotation
-                        if has_nested_arrow {
-                            // Replace from colon_pos through to this position with spaces + "any" equivalent
-                            let end = scan; // position of `,` or `)` that ends this type
-                            // Output `: any` — 5 chars — padded to original length
-                            let orig_len = end - colon_pos;
-                            out.push(':');
-                            out.push(' ');
-                            out.push('a');
-                            out.push('n');
-                            out.push('y');
-                            for _ in 5..orig_len {
-                                out.push(' ');
+        if bytes[i] == b':' && i + 2 < len {
+            let colon_start = i;
+            let mut after_colon = i + 1;
+            while after_colon < len && bytes[after_colon] == b' ' { after_colon += 1; }
+            if after_colon < len && bytes[after_colon] == b'(' {
+                let start_type = after_colon;
+                let mut depth = 0i32;
+                let mut close_paren = None;
+                let mut j = start_type;
+                while j < len && depth >= 0 {
+                    match bytes[j] {
+                        b'(' => depth += 1,
+                        b')' => { depth -= 1; if depth == 0 { close_paren = Some(j); break; } },
+                        b'"' | b'\'' | b'`' => {
+                            let q = bytes[j]; j += 1;
+                            while j < len && bytes[j] != q {
+                                if bytes[j] == b'\\' { j += 1; } j += 1;
                             }
-                            i = end;
-                            break;
+                        },
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if let Some(cp) = close_paren {
+                    let mut after = cp + 1;
+                    while after < len && bytes[after] == b' ' { after += 1; }
+                    if after + 1 < len && bytes[after] == b'=' && bytes[after + 1] == b'>' {
+                        let inner = &bytes[start_type..cp];
+                        let inner_str = std::str::from_utf8(inner).unwrap_or("");
+                        if inner_str.contains("=>") || inner_str.contains('<') {
+                            // SWC v61 can't handle `(params) => Ret` when params contain `=>`
+                            // (nested function type like `(() => void) => void`)
+                            // OR when params contain `<` (generic params like `(Awaited<S>, P) => S`)
+                            let mut k = after + 2;
+                            let mut k = after + 2;
+                            let mut pd = 0i32;
+                            while k < len {
+                                let b = bytes[k];
+                                if b == b'(' { pd += 1; }
+                                else if b == b')' { pd -= 1; }
+                                else if pd <= 0 && (b == b',' || b == b')' || b == b':' || b == b'{') { break; }
+                                k += 1;
+                            }
+                            let orig_len = k - colon_start;
+                            out.push(':'); out.push(' '); out.push('a'); out.push('n'); out.push('y');
+                            for _ in 5..orig_len { out.push(' '); }
+                            i = colon_start + orig_len;
+                            continue;
                         }
                     }
-                    scan += 1;
-                } else {
-                    scan += 1;
                 }
             }
-            if has_nested_arrow {
-                // i was set inside the loop to `end` position, continue main loop
-                continue;
-            }
-            // Not a nested arrow, fall through
-            out.push(':');
-            i = colon_pos + 1;
-            continue;
         }
 
         out.push(bytes[i] as char);
         i += 1;
     }
-
     out
 }
 
@@ -1697,6 +1685,10 @@ fn port_post_process(s: &str) -> String {
                     let c_trimmed = cont.trim_start();
                     let c_indent = &cont[..cont.len().saturating_sub(c_trimmed.len())];
                     let c_stripped = c_trimmed.trim();
+                    // Stop continuation at a new function declaration — it's a separate scope
+                    if c_stripped.starts_with("func ") || c_stripped.starts_with("// func ") {
+                        break;
+                    }
                     // Don't re-comment already-commented lines — they contribute no active brace/paren
                     if c_stripped.starts_with("//") || c_stripped.starts_with("/*") || c_stripped.starts_with("*") {
                         out.push(cont.to_string());
