@@ -73,6 +73,7 @@ module.exports = {
 
   // Dict (mutable key-value dictionary)
   dict: dictMod,
+  seal: dictMod.seal,
 
   // Math (extended math operations)
   math: mathMod,

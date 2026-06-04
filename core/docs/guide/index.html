@@ -52,7 +52,7 @@
         <li><a href="#error-handling">Error Handling</a></li>
         <li><a href="#memory">Memory Model</a></li>
         <li><a href="#concurrency">Concurrency</a></li>
-        <li><a href="#schedule">Schedule &amp; Wait</a></li>
+        <li><a href="#schedule">Schedule, Wait &amp; Seal</a></li>
         <li><a href="#human-centric">Human-Centric Constructs</a></li>
         <li><a href="#ai-docs">AI &amp; Documentation</a></li>
         <li><a href="#modules">Modules &amp; Imports</a></li>
@@ -348,6 +348,23 @@ count = count + <span class="hl-num">1</span>
 
 <span class="hl-comment">// Error propagation with ?</span>
 <span class="hl-kw">let</span> value = doRisky()?   <span class="hl-comment">// returns early if Result is err</span></code></pre>
+
+      <h3>Exception Type</h3>
+      <p>The built-in <code>Exception</code> type captures an error message and a stack trace at the point of creation:</p>
+<pre><code><span class="hl-kw">let</span> ex = Exception(<span class="hl-str">"Something went wrong"</span>)
+console.log(ex.message)        <span class="hl-comment">// "Something went wrong"</span>
+console.log(ex.stackTrace)     <span class="hl-comment">// stack trace string</span>
+
+<span class="hl-comment">// With custom stack trace depth</span>
+<span class="hl-kw">let</span> ex2 = Exception(<span class="hl-str">"Error"</span>, stackTraceLimit: <span class="hl-num">20</span>)</code></pre>
+
+      <p>Available on <code>Exception</code>:</p>
+      <ul>
+        <li><code>Exception(message: String)</code> — create with a message</li>
+        <li><code>Exception(message, stackTraceLimit: Int)</code> — create with custom stack depth</li>
+        <li><code>ex.message</code> — get the message string</li>
+        <li><code>ex.stackTrace</code> — get the stack trace string (multi-line)</li>
+      </ul>
     </section>
 
     <!-- Memory Model -->
@@ -453,6 +470,17 @@ count = count + <span class="hl-num">1</span>
     <span class="hl-kw">wait</span> <span class="hl-num">1000</span>    <span class="hl-comment">// pause 1 second</span>
     print(<span class="hl-str">"done\n"</span>)
 }</code></pre>
+
+      <h3>Seal Statement</h3>
+      <p>The <code>seal</code> keyword marks an object as sealed, preventing new properties from being added. Replaces <code>Object.freeze()</code> from JavaScript when porting.</p>
+<pre><code><span class="hl-kw">let</span> obj = { name: <span class="hl-str">"test"</span> }
+<span class="hl-kw">seal</span> obj
+
+<span class="hl-comment">// Ported from JS: Object.freeze(element.props)</span>
+<span class="hl-kw">if</span> (<span class="hl-num">true</span>) {
+    <span class="hl-kw">seal</span> element.props
+}</code></pre>
+      <p>In the C backend, <code>seal</code> is a silent no-op (dicts are string-handle based, so there's no property graph to freeze). In the JS runtime, it calls <code>Object.freeze()</code> via the dict runtime.</p>
     </section>
 
     <!-- Human-Centric Constructs -->
@@ -666,6 +694,8 @@ count = count + <span class="hl-num">1</span>
         <tr><td>Explain / assert</td><td><code>expr bc "reason"</code> / <code>bc cond, "msg"</code></td></tr>
         <tr><td>Guard</td><td><code>only cond do { }</code></td></tr>
         <tr><td>Ownership</td><td><code>only let x = expr</code></td></tr>
+        <tr><td>Seal object</td><td><code>seal expr</code></td></tr>
+        <tr><td>Exception type</td><td><code>Exception(message)</code> with <code>.message</code>, <code>.stackTrace</code></td></tr>
         <tr><td>Unsafe block</td><td><code>unsafe { }</code></td></tr>
         <tr><td>Component (.ely)</td><td><code>component Name { state x = v; View { } }</code></td></tr>
         <tr><td>Component (.elyx)</td><td><code>component Name { state x = v; render { &lt;View&gt; … &lt;/View&gt; } }</code></td></tr>

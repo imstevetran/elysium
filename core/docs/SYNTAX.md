@@ -239,7 +239,31 @@ try {
 }
 ```
 
-### 7.2 Result Type & `?` Propagation
+### 7.2 Exception Type
+
+The built-in `Exception` type represents an error with a message and stack trace:
+
+```elysium
+let ex = Exception("Something went wrong")
+print(ex.message)        // "Something went wrong"
+print(ex.stackTrace)     // stack trace string (multiple lines)
+
+// Create with explicit stack trace options
+let ex2 = Exception("Error", stackTraceLimit: 20)
+```
+
+Available methods on `Exception`:
+
+| Method                             | Description                              |
+| ---------------------------------- | ---------------------------------------- |
+| `Exception(message: String)`       | Create an Exception with a message       |
+| `Exception(message, stackTraceLimit: Int)` | Create with custom stack trace depth |
+| `ex.message`                       | Get the exception message                |
+| `ex.stackTrace`                    | Get the stack trace string               |
+
+Both the C backend and JS runtime capture real stack traces at the point of creation.
+
+### 7.3 Result Type & `?` Propagation
 
 ```elysium
 func parseNumber(s: String) -> Result<Int, String> {
@@ -374,7 +398,31 @@ match value {
 only let data = readFile("data.txt")
 ```
 
-### 10.4 `…` (Ellipsis) — Range / Rest / Spread
+### 10.4 `seal` — Object Sealing
+
+**Syntax**:
+```
+seal <expr>
+```
+
+**Semantics**:
+- Marks an object as sealed, preventing new properties from being added to it (like `Object.freeze()` in JavaScript).
+- The expression is evaluated and returned; the sealing is a side effect.
+- In the C backend, seal is a silent no-op (dicts are string-handle based, so there's no property graph to freeze).
+- In the JS runtime, seal delegates to the dict runtime's `Object.freeze()` on the underlying store.
+
+**Examples**:
+```elysium
+let obj = { name: "test" }
+seal obj                         // prevents new properties
+
+// From JS porting: Object.freeze(obj) → seal obj
+if (true) {
+    seal element.props
+}
+```
+
+### 10.5 `…` (Ellipsis) — Range / Rest / Spread
 
 **Syntax**:
 ```
@@ -597,6 +645,8 @@ func discount(age: Int, purchases: [Float]) -> Float bc "Discount policy v3.2" {
 | Explain / assert     | `expr bc "reason"` / `bc cond, "msg"`          |
 | Guard                | `only cond do { }`                             |
 | Ownership            | `only let x = expr`                            |
+| Seal object          | `seal expr`                                    |
+| Exception type       | `Exception(message)` with `.message`, `.stackTrace` |
 | Unsafe block         | `unsafe { }`                                   |
 | Component            | `component Name { state x = v; View { } }`     |
 | State declaration    | `state name = value`                           |

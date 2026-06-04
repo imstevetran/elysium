@@ -608,6 +608,16 @@ The porter MUST never comment these — it must either keep them as-is (if valid
 - **Also**: Removed `active_count > 0` from the condition for commenting already-commented function bodies. SWC path produces valid body code even when the header is commented for runtime patterns like `console.error`. Commenting the whole body just because it has active lines destroys perfectly ported code.
 - **Lesson**: `contains("func ")` is too broad — use `starts_with` or look for `func ` at content-start for commented lines. And bodies of already-commented headers from SWC path should not be re-commented just because they have active lines.
 
+### Batch Port Status (June 4, 2026) — Fixed 28/30 commented functions
+- **Status**: Active: 138 functions | Commented: 2 functions (down from 30!)
+- **Root causes fixed:**
+  1. **`fix_broken_functions` over-flagging**: Had `Object.` blanket check, narrowed to only truly unportable patterns (`Object.defineProperty`, `Object.getOwnPropertyDescriptor`, `Object.setPrototypeOf`, `AggregateError`, `new WeakMap/Map/Set/...`)
+  2. **Main loop `has_object_dot`**: Same blanket check, narrowed to match `fix_broken_functions`'s specific patterns
+  3. **`convert_object_literals` greedy brace scan**: Was scanning past `}` into subsequent `func` declarations — added guard to stop at `func [...] {` lines
+  4. **`fix_depth_sweep` backward sweep**: Was commenting `func` headers as brace-balance fix — added guard to skip `func` lines
+- **Remaining 2 commented**: `ReactLazy.ely` — `lazyInitializer` and `lazy` have garbled SWC output from Flow generics (`<T>`, `Payload<T>`) that TS-mode SWC can't parse
+- All 3 lib tests pass
+
 ### Exception Runtime with Stack Trace (June 4, 2026)
 - Created `extensions/exception/` with `exception.ely` extension definition linking to `runtime/exception.c`
 - **C runtime** (`extensions/exception/runtime/exception.c`):
@@ -630,4 +640,36 @@ The porter MUST never comment these — it must either keep them as-is (if valid
 - **Desugaring cleanup**: Removed `Error` → `__error_` from desugaring prefix (handled at porter level)
 - **Deleted** obsolete `extensions/error/` extension
 - All 226 tests pass
+
+### Built-in Keyword `seal` (June 4-5, 2026)
+- **Purpose**: Replaces `Object.freeze(obj)` from JavaScript in Elysium-style syntax: `seal obj`
+- **Compiler pipeline** (follows `wait` keyword pattern end-to-end):
+  1. **Lexer**: Added `#[token("seal")] Seal` variant
+  2. **AST**: Added `Seal` struct (with `value: Box<Node<Expr>>`) and `Stmt::Seal` variant
+  3. **Parser**: `parse_seal_stmt` function + dispatch + `token_eq` + identifier fallback
+  4. **Desugar**: Pass-through
+  5. **Type Checker**: Checks inner expression, returns `Type::Nil`
+  6. **HIR**: `HirStmt::Seal(HirExpr, u32)` with AST→HIR lowering
+  7. **Ownership**: Pass-through
+  8. **Linter**: Pass-through
+  9. **MIR**: `MirStmt::Seal { value: Box<MirValue>, dbg_line: u32 }` with HIR→MIR lowering
+  10. **C Codegen** (June 5 fix): `emit_seal_stmt` is now a **silent no-op** — dicts are string-handle based in C backend, no property graph to freeze. Previously was a `printf` stub.
+  11. **JS Runtime** (June 5 fix): Added `dict.seal(handle)` that calls `Object.freeze()` on the underlying JS store, plus `seal` export in `runtime/index.js`
+  12. **Codegen tools**: Pass-through
+  13. **Highlighter**: `Token::Seal` as `SpanKind::Keyword`
+- **Porter**: `apply_inline_conversions` converts `Object.freeze(x)` → `seal x`
+  - Simple string-based: finds `Object.freeze(`, extracts arg up to matching `)`, rewrites as `seal <arg>`
+  - Runs before `has_object_dot` check, so freeze lines won't be incorrectly commented
+- **Cleanup**: Removed `Object.seal` from `extensions/jsobject/jsobject.ely` and updated comments in `jsobject.c`
+- **C codegen** for `seal` uses `_value` and `_builder` prefix (no unused var warnings)
+- All 229 tests pass (226 `--lib` + 3 runtime UI tests)
+
+### Documentation Updates & Batch Port (June 4, 2026)
+
+### Documentation Updates & Batch Port (June 4, 2026)
+- **SYNTAX.md**: Added `Exception` type documentation (create, `.message`, `.stackTrace`) in §7.2; added `seal` keyword with examples in §10.4; both in quick reference table
+- **guide/index.html**: Added `Exception` type section with code examples under Error Handling; added `seal` statement under Schedule & Wait; added both to TOC and quick reference
+- **std/index.html**: Added `Exception` section with API signatures and code example; added to TOC
+- **Batch port** (`port-all-react.sh`): **78/78 passed (100%)**, 0 failures — **110 active funcs**, 30 commented (was 70/113)
+- `Object.freeze()` → `seal` verified working across all React files
 

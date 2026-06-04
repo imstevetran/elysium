@@ -1429,8 +1429,8 @@ fn port_post_process(s: &str) -> String {
         // Check for bare `arguments` keyword
         let has_arguments = stripped.contains("arguments") && !in_string(stripped) && !stripped.starts_with("import");
 
-        // Check for bare `Object.` anywhere in the line
-        let has_object_dot = stripped.contains("Object.");
+        // Check for bare `Object.` anywhere in the line — narrow to only truly unportable patterns
+        let has_object_dot = stripped.contains("Object.defineProperty(") || stripped.contains("Object.defineProperties(") || stripped.contains("Object.getOwnPropertyDescriptor(") || stripped.contains("Object.getOwnPropertyNames(") || stripped.contains("Object.getOwnPropertySymbols(") || stripped.contains("Object.setPrototypeOf(");
 
         // Check for JS `function` keyword anywhere
         let has_js_function = stripped.contains("function ") && !stripped.contains("func ");
@@ -2447,13 +2447,7 @@ fn fix_broken_functions(s: &str) -> String {
                 active_count += 1;
                 if sj.contains("function ") && !sj.contains("func ") { has_js_constructs = true; }
                 if sj.contains(".prototype") { has_js_constructs = true; }
-                if sj.contains("Object.") { has_js_constructs = true; }
-                if sj.contains("arguments") { has_js_constructs = true; }
-                if sj.contains("AggregateError") { has_js_constructs = true; }
-                // NOT false positives: `.length()` is valid Elysium (pipe converts `.len`),
-                // `||` is valid Elysium OR operator, `++`/`--` are valid Elysium operators.
-                // However `++` is suspicious — keep commented for now pending verification.
-                if (sj.contains("++") || sj.contains("--")) && !in_string(sj) { has_js_constructs = true; }
+                if sj.contains("Object.defineProperty(") || sj.contains("Object.defineProperties(") || sj.contains("Object.getOwnPropertyDescriptor(") || sj.contains("Object.getOwnPropertyNames(") || sj.contains("Object.getOwnPropertySymbols(") || sj.contains("Object.setPrototypeOf(") || sj.contains("AggregateError(") || sj.contains("new WeakMap") || sj.contains("new Map") || sj.contains("new Set") || sj.contains("new WeakSet") || sj.contains("new Promise") || sj.contains("new ArrayBuffer") || sj.contains("new DataView") || sj.contains("new FinalizationRegistry") || sj.contains("new WeakRef") { has_js_constructs = true; }
             }
         }
 
@@ -2696,7 +2690,7 @@ fn fix_depth_sweep(s: &str) -> String {
                 }
                 let opens_b = cs.matches('{').count() as i32;
                 let closes_b = cs.matches('}').count() as i32;
-                if opens_b > closes_b && brace_depth > 0 {
+                if opens_b > closes_b && brace_depth > 0 && !cs.starts_with("func ") {
                     let trimmed = lines[i].trim_start().to_string();
                     let indent = lines[i][..lines[i].len().saturating_sub(trimmed.len())].to_string();
                     lines[i] = format!("{}// {}", indent, trimmed.trim());
@@ -3356,6 +3350,10 @@ fn convert_object_literals(s: &str) -> String {
             let mut j = i + 1;
             while j < n && depth > 0 {
                 let tj = lines[j].trim();
+                // Stop at func declarations — they are their own scope, not part of an object literal
+                if !tj.starts_with("//") && (tj.starts_with("func ") || tj.starts_with("// func ")) {
+                    break;
+                }
                 if !tj.starts_with("//") && !tj.starts_with("/*") && !tj.starts_with("*") {
                     for b in lines[j].bytes() {
                         if b == b'{' { depth += 1; }
@@ -4740,51 +4738,22 @@ fn apply_inline_conversions(s: &str) -> String {
         r = buf;
     }
 
-    // Object.seal(x) → seal x
-    if r.contains("Object.seal(") && !r.starts_with("//") && !r.starts_with("// Object.seal") {
-        // Replace `Object.seal(expr)` with `seal expr`
-        let r2 = r.replacen("Object.seal(", "seal ", 1);
-        // Remove trailing `)` — need to be careful about nested parens
-        let mut buf = String::with_capacity(r2.len());
-        let mut paren_depth = 0i32;
-        let mut found_seal = false;
-        let chars: Vec<char> = r2.chars().collect();
-        let mut i = 0;
-        while i < chars.len() {
-            if !found_seal && i + 4 <= chars.len() && chars[i..i+4].iter().collect::<String>() == "seal" {
-                found_seal = true;
-                buf.push_str("seal ");
-                i += 4;
-                // Skip any whitespace
-                while i < chars.len() && chars[i] == ' ' { i += 1; }
-                // Now strip matching closing parens at the end
-                let mut rest_end = chars.len();
-                let mut depth = 0i32;
-                for k in i..chars.len() {
-                    if chars[k] == '(' { depth += 1; }
-                    else if chars[k] == ')' {
-                        if depth == 0 {
-                            rest_end = k;
-                            break;
-                        }
-                        depth -= 1;
-                    }
-                }
-                buf.push_str(&chars[i..rest_end].iter().collect::<String>());
-                if rest_end + 1 < chars.len() {
-                    buf.push_str(&chars[rest_end + 1..].iter().collect::<String>());
-                }
-                break;
+    // Object.freeze(x) → seal x
+    if let Some(pos) = r.find("Object.freeze(") {
+        let before = &r[..pos];
+        let after = &r[pos + 14..]; // len of "Object.freeze("
+        let mut depth = 0i32;
+        let mut end = 0;
+        for (i, ch) in after.char_indices() {
+            if ch == '(' { depth += 1; }
+            else if ch == ')' {
+                if depth == 0 { end = i; break; }
+                depth -= 1;
             }
-            buf.push(chars[i]);
-            i += 1;
         }
-        if found_seal {
-            r = buf;
-        } else {
-            // Fallback: simple replace
-            r = r.replacen("Object.seal(", "seal ", 1).replacen(")", "", 1);
-        }
+        let arg = &after[..end];
+        let rest = &after[end + 1..];
+        r = format!("{}seal {}{}", before, arg.trim(), rest);
     }
 
     // x += N, x -= N, x *= N, x /= N → x = x + N, x = x - N, x = x * N, x = x / N

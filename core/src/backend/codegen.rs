@@ -922,22 +922,11 @@ impl Codegen {
     fn emit_seal_stmt(
         &self,
         _value: &MirValue,
-        builder: &inkwell::builder::Builder<'static>,
+        _builder: &inkwell::builder::Builder<'static>,
     ) -> Result<()> {
-        let i32_ty = self.context.i32_type();
-        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
-
-        // Emit a printf stub for seal
-        let printf_fn = self.module.add_function(
-            "printf",
-            i32_ty.fn_type(&[ptr_ty.into()], true),
-            None,
-        );
-        let fmt = builder.build_global_string_ptr("[seal] use JS runtime\n", "__seal_fmt")
-            .map_err(|e| crate::error::CompileError::new(format!("seal fmt: {}", e)))?;
-        let _ = builder
-            .build_call(printf_fn, &[fmt.as_pointer_value().into()], "__seal_call")
-            .map_err(|e| crate::error::CompileError::new(format!("seal call: {}", e)))?;
+        // seal is a no-op in the C backend — dicts are string-handle based
+        // and C doesn't have property manipulation to freeze.
+        // The JS runtime implements the real Object.freeze() semantics.
         Ok(())
     }
 

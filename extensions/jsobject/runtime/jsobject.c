@@ -54,7 +54,7 @@ char* __object_freeze(const char* obj) {
     return strdup(obj);
 }
 
-/* Object.seal(obj) — stub */
+/* Object.freeze(obj) — stub (ported to built-in keyword `seal`) */
 char* __object_seal(const char* obj) {
     return strdup(obj);
 }

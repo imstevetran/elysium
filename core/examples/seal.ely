@@ -1,0 +1,16 @@
+// Seal keyword: prevents new properties from being added to an object
+//
+// `seal <expr>` marks an object as sealed, like Object.freeze() in JavaScript.
+// In the JS runtime, it calls Object.freeze() on the given value.
+
+func main() {
+    let obj = `{"name": "test", "version": 1}`
+    seal obj
+
+    // From JS porting: Object.freeze(element.props) → seal element.props
+    if true {
+        seal obj
+    }
+
+    print("sealed\n")
+}

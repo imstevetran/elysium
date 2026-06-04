@@ -303,7 +303,7 @@ pub struct Wait {
 }
 
 /// A seal statement: `seal <expr>` — marks an object as sealed (prevents new properties).
-/// Replaces `Object.seal(obj)` from JS.
+/// Replaces `Object.freeze(obj)` from JS.
 #[derive(Debug, Clone)]
 pub struct Seal {
     pub value: Box<Node<Expr>>,

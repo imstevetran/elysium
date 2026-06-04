@@ -1,0 +1,49 @@
+// Exception: built-in error type with message and stack trace.
+//
+// Uses a module-style API via Exception.create(), Exception.message(),
+// and Exception.stackTrace() — consistent with other Elysium built-ins.
+//
+// try/catch blocks are supported for control flow (currently executes
+// the try body in the C backend; the JS runtime provides full
+// exception propagation).
+
+// Define a function that returns an Exception type
+func risky(shouldFail: Bool) -> Exception {
+    if shouldFail {
+        Exception.create("operation failed: network timeout")
+    } else {
+        Exception.create("")  // no error, but still an Exception object
+    }
+}
+
+func main() {
+    // --- 1. Create and inspect an exception ---
+    let ex = Exception.create("Something went wrong")
+    print(Exception.message(ex))
+    print(Exception.stackTrace(ex))
+
+    // --- 2. Exception as a return type ---
+    // Use the function above and check the result.
+    let err = risky(true)
+    print(Exception.message(err))
+
+    // --- 3. try/catch blocks ---
+    try {
+        // try block executes first (in C backend, this runs unconditionally)
+        print("trying...\n")
+    } catch {
+        // catch block runs only if try block has an issue
+        print("caught an error\n")
+    }
+
+    // --- 4. try/catch/finally ---
+    try {
+        print("try with finally\n")
+    } catch {
+        print("catch in finally demo\n")
+    } finally {
+        print("finally: always runs\n")
+    }
+
+    print("done\n")
+}

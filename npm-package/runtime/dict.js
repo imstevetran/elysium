@@ -108,6 +108,20 @@ function clear(handle) {
   return handle;
 }
 
+/**
+ * Seal the dictionary — prevent new properties from being added.
+ * Like Object.freeze() in JavaScript. After sealing, set() will fail silently
+ * (returning the handle unchanged), delete() will return an error, and clear()
+ * will return an error.
+ * dict.seal(handle) → handle
+ */
+function seal(handle) {
+  const store = stores[handle];
+  if (!store) return `error: dict ${handle} not found`;
+  Object.freeze(store);
+  return handle;
+}
+
 module.exports = {
   create,
   set,
@@ -117,4 +131,5 @@ module.exports = {
   keys,
   length,
   clear,
+  seal,
 };

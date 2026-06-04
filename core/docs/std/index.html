@@ -59,6 +59,7 @@
         <li><a href="#langgraph">langgraph — Stateful Agent Graphs</a></li>
         <li><a href="#ble">ble — Bluetooth Low Energy</a></li>
         <li><a href="#zigbee">zigbee — Home Automation</a></li>
+        <li><a href="#exception">Exception — Errors with Stack Trace</a></li>
       </ol>
     </div>
 
@@ -797,8 +798,35 @@ json.free(data)</code></pre>
     zigbee.on(<span class="hl-str">"device1"</span>, <span class="hl-num">1</span>, <span class="hl-str">"on_off"</span>)
 }</code></pre>
     </section>
-  </main>
+    <!-- Exception -->
+    <section id="exception" class="content-section animate-on-scroll">
+      <h2><code>Exception</code> — Errors with Stack Trace</h2>
+      <p>The built-in <code>Exception</code> type captures an error message and a stack trace at the point of creation. Works in both the C backend (via <code>backtrace()</code> / <code>backtrace_symbols()</code>) and the JS runtime (via <code>Error.captureStackTrace</code>).</p>
 
+      <div class="api-item">
+        <div class="signature">Exception(message: String) -> Exception</div>
+        <p>Create an Exception with a message. Stack trace is automatically captured.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">Exception(message: String, stackTraceLimit: Int) -> Exception</div>
+        <p>Create an Exception with a custom stack trace depth (default 10).</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">ex.message -> String</div>
+        <p>Get the exception message.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">ex.stackTrace -> String</div>
+        <p>Get the stack trace as a multi-line string.</p>
+      </div>
+
+<pre><code><span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
+    <span class="hl-kw">let</span> ex = Exception(<span class="hl-str">"Something went wrong"</span>)
+    console.log(ex.message)
+    console.log(ex.stackTrace)
+}</code></pre>
+    </section>
+  </main>
   <footer class="footer">
     <p>Elysium 2.0 &middot; <a href="https://github.com/imstevetran/elysium">GitHub</a></p>
   </footer>

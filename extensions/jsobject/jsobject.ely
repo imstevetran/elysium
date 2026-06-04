@@ -8,7 +8,6 @@ extension "jsobject" {
         "Object.getOwnPropertyDescriptor",
         "Object.getOwnPropertyNames",
         "Object.freeze",
-        "Object.seal",
         "Object.is",
         "Object.values",
         "Object.entries",
