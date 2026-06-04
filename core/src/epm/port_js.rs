@@ -114,7 +114,8 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
         }
     }
     
-    Ok(port_post_process(&apply_inline_conversions(&out)))
+        let intermediate = apply_inline_conversions(&out);
+    Ok(port_post_process(&intermediate))
 }
 
 /// Try to parse source with a given SWC syntax configuration.
@@ -1286,6 +1287,9 @@ fn fix_commented_block_bodies(s: &str) -> String {
 }
 
 fn port_post_process(s: &str) -> String {
+    // Phase 0: debug
+    let _ = std::fs::write("/tmp/debug_phase0_swc_out.ely", s);
+
     // Phase 1: Fix import paths - shared/ -> ../shared/ for Elysium module resolution
     let s = s.replace("import \"shared/", "import \"../shared/")
         .replace("import \"jsx/", "import \"./");
@@ -2307,19 +2311,27 @@ fn fix_broken_functions(s: &str) -> String {
     // First pass: identify func/if blocks with mixed content or JS constructs
     for i in 0..n {
         let cs = lines[i].trim();
-        
+
+        // Skip active func/if headers — SWC path produces valid, active function bodies
+        // and we must not touch them to avoid cascade commenting.
+        if !cs.starts_with("//") && (cs.starts_with("func ") || cs.starts_with("if (") || cs.starts_with("while (") || cs.starts_with("for (")) && cs.ends_with('{') {
+            continue;
+        }
+
         // Normal func/if header: e.g. `func foo() {` or `// func foo() {`
         let is_func_or_if = (!cs.starts_with("//") && (cs.starts_with("func ") || cs.starts_with("if ("))) && cs.ends_with('{')
             || (cs.starts_with("//") && !cs.starts_with("//import") && !cs.starts_with("// import")
                 && !cs.contains("import type")
-                && (cs.contains("func ") || cs.contains("if ("))
+                // Must have `func ` or `if (` at the START of commented content, not mid-string
+                // e.g. `// func foo() {` matches, but `// '...inside of a func component...'` does not
+                && (cs[2..].trim_start().starts_with("func ") || cs[2..].trim_start().starts_with("if ("))
                 && cs.ends_with('{'));
 
         // Split func header: `func name(` on one line, `): RetType {` or `){` on another
         // Also handle commented split: `// func name(` with `// ){` or `// ): RetType {`
         let mut split_brace_line = n;
         let mut is_split = false;
-        if (cs.starts_with("func ") || (cs.starts_with("//") && cs.contains("func "))) && !cs.ends_with('{') {
+        if (cs.starts_with("func ") || (cs.starts_with("//") && cs[2..].trim_start().starts_with("func "))) && !cs.ends_with('{') {
             for j in (i + 1)..n {
                 let sj = lines[j].trim();
                 if sj.contains("){") || (sj.starts_with("):") && sj.contains('{')) || (sj.starts_with("// ):") && sj.contains('{')) || sj.starts_with("// ){") {
@@ -2347,7 +2359,9 @@ fn fix_broken_functions(s: &str) -> String {
         let header_commented = lines[i].trim().starts_with("//");
 
         // For split funcs, also comment the intermediate parameter lines
-        if is_split {
+        // Only if the header is already commented — active split funcs from SWC
+        // path have valid Elysium params that should be left alone.
+        if is_split && header_commented {
             for j in (i + 1)..split_brace_line {
                 let sj = lines[j].trim();
                 if !sj.is_empty() && !sj.starts_with("//") && !sj.starts_with("/*") && !sj.starts_with("*") {
@@ -2423,7 +2437,11 @@ fn fix_broken_functions(s: &str) -> String {
             // For split funcs (e.g. `// func useState(` with `): T {` on next line),
             // the header has a dangling `(` that never gets closed if body is fully
             // commented. Always comment split commented headers.
-            if has_js_constructs || active_count > 0 || is_split {
+            // IMPORTANT: For SWC path output, headers are only commented for JS runtime
+            // patterns (console, typeof, etc). The body was ported correctly by SWC and
+            // should NOT be commented just because active_count > 0 — only comment if
+            // the body has JS constructs that can't be ported.
+            if has_js_constructs || (is_split && header_commented && split_brace_line != n) {
                 to_comment[i] = true;
                 if is_split && split_brace_line != i && !lines[split_brace_line].trim().starts_with("//") {
                     to_comment[split_brace_line] = true;
@@ -2636,7 +2654,6 @@ fn fix_depth_sweep(s: &str) -> String {
 
         // Handle unmatched openers at end of file
         if !changed && (brace_depth > 0 || paren_depth > 0) {
-            // Find last active line with net-positive opener count
             for i in (0..lines.len()).rev() {
                 let cs = lines[i].trim().to_string();
                 if cs.is_empty() || cs.starts_with("//") || cs.starts_with("/*") || cs.starts_with("*") {
@@ -2656,6 +2673,10 @@ fn fix_depth_sweep(s: &str) -> String {
                 for i in (0..lines.len()).rev() {
                     let cs = lines[i].trim().to_string();
                     if cs.is_empty() || cs.starts_with("//") || cs.starts_with("/*") || cs.starts_with("*") {
+                        continue;
+                    }
+                    // Don't comment func headers — split functions have `(` on one line and `)` on the next
+                    if cs.starts_with("func ") && cs.contains('(') {
                         continue;
                     }
                     let opens_p = cs.matches('(').count() as i32;

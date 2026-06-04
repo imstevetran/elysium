@@ -596,3 +596,15 @@ These JS patterns have valid Elysium equivalents and MUST be converted by the po
 | `!!x` | `not(not(x))` (already handled) | `has_not_garbled` |
 
 The porter MUST never comment these — it must either keep them as-is (if valid) or convert them. The current approach of "pattern matched → comment the line" is wrong. Fix: either split the OR condition into separate convertible vs commentable branches, or add pre-loop conversion passes that rewrite these patterns before the commenting loop runs.
+
+### fix_depth_sweep EOF Handler Fix (June 2026)
+- **Problem**: `fix_depth_sweep`'s EOF handler scans backward for lines with unmatched `(` to comment. This catches split-function headers (`func name(\n){` has `(` on one line, `)` on the next).
+- **Fix**: Skip `func ` headers in the backward scan. A tagged `continue` prevents them from being commented.
+- **Lesson**: Split-function headers with dangling open parens are valid Elysium and must be excluded from EOF paren-balance correction.
+
+### fix_broken_functions cs.contains("func ") Bug (June 2026)
+- **Problem**: `fix_broken_functions` used `cs.contains("func ")` to detect commented func headers. This matched English text inside string literals (e.g., `// '...inside of the body of a func component...'`), treating the line as a split-function header and cascading the comment through the next active function.
+- **Fix**: Changed to `cs[2..].trim_start().starts_with("func ")` and `cs[2..].trim_start().starts_with("if (")` so `func ` / `if (` must appear at the **start** of commented content, not mid-string.
+- **Also**: Removed `active_count > 0` from the condition for commenting already-commented function bodies. SWC path produces valid body code even when the header is commented for runtime patterns like `console.error`. Commenting the whole body just because it has active lines destroys perfectly ported code.
+- **Lesson**: `contains("func ")` is too broad — use `starts_with` or look for `func ` at content-start for commented lines. And bodies of already-commented headers from SWC path should not be re-commented just because they have active lines.
+
