@@ -91,6 +91,8 @@ pub enum HirStmt {
     },
     Bench(HirBlock, u32),
     Wait(u64, u32),
+    /// Seal statement: `seal <expr>` — prevents new properties on an object.
+    Seal(HirExpr, u32),
     Parallel {
         blocks: Vec<HirBlock>,
         line: u32,
@@ -395,6 +397,10 @@ impl<'a> Lowerer<'a> {
             A::Stmt::Question(_) => HirStmt::Expr(HirExpr::NilLit, line),
             A::Stmt::Bench(boxed) => HirStmt::Bench(self.lower_block(&boxed.value.body), line),
             A::Stmt::Wait(boxed) => HirStmt::Wait(boxed.value.millis, line),
+            A::Stmt::Seal(boxed) => {
+                let expr = self.lower_expr(&boxed.value.value.value);
+                HirStmt::Seal(expr, line)
+            }
             A::Stmt::Parallel(boxed) => {
                 let blocks = boxed.value.items.iter().map(|s| self.lower_block_inline(s)).collect();
                 HirStmt::Parallel { blocks, line }

@@ -1,0 +1,8 @@
+extension "exception" {
+    keywords: [
+        "__create_exception",
+        "__exception_message",
+        "__exception_stackTrace"
+    ],
+    runtime: { other: "./runtime/exception.c" }
+}

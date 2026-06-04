@@ -115,6 +115,8 @@ pub enum Token {
     Worker,
     #[token("is")]
     Is,
+    #[token("seal")]
+    Seal,
 
     // Literals
     #[regex("[0-9]+", |lex| lex.slice().parse().ok())]

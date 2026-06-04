@@ -695,11 +695,13 @@ impl Codegen {
             MirStmt::UnsafeBlock(_) => func.dbg_line,
             MirStmt::Bench { dbg_line, .. } => *dbg_line,
             MirStmt::Wait(_, line) => *line,
+            MirStmt::Seal { dbg_line, .. } => *dbg_line,
             MirStmt::Parallel { dbg_line, .. } => *dbg_line,
             MirStmt::Await { dbg_line, .. } => *dbg_line,
             MirStmt::ConsoleCall { dbg_line, .. } => *dbg_line,
             MirStmt::FsCall { dbg_line, .. } => *dbg_line,
             MirStmt::TransportCall { dbg_line, .. } => *dbg_line,
+            MirStmt::ExceptionCall { dbg_line, .. } => *dbg_line,
             MirStmt::StringCall { dbg_line, .. } => *dbg_line,
             MirStmt::RegexCall { dbg_line, .. } => *dbg_line,
             MirStmt::DateTimeCall { dbg_line, .. } => *dbg_line,
@@ -731,6 +733,9 @@ impl Codegen {
             MirStmt::Wait(millis, _) => {
                 self.emit_wait_stmt(*millis, builder)?;
             }
+            MirStmt::Seal { value, dbg_line: _ } => {
+                self.emit_seal_stmt(value, builder)?;
+            }
             MirStmt::Parallel { blocks, .. } => {
                 self.emit_parallel_stmt(blocks, builder, func)?;
             }
@@ -751,6 +756,9 @@ impl Codegen {
             }
             MirStmt::TransportCall { result, method, args, dbg_line: _ } => {
                 self.emit_transport_call(result, method, args, builder)?;
+            }
+            MirStmt::ExceptionCall { result, method, args, dbg_line: _ } => {
+                self.emit_exception_call(result, method, args, builder)?;
             }
             MirStmt::StringCall { result, method, args, dbg_line: _ } => {
                 self.emit_string_call(result, method, args, builder)?;
@@ -908,6 +916,28 @@ impl Codegen {
         let _ = builder
             .build_call(usleep_fn, &[micros_val.into()], "__wait_usleep")
             .map_err(|e| crate::error::CompileError::new(format!("usleep call: {}", e)))?;
+        Ok(())
+    }
+
+    fn emit_seal_stmt(
+        &self,
+        _value: &MirValue,
+        builder: &inkwell::builder::Builder<'static>,
+    ) -> Result<()> {
+        let i32_ty = self.context.i32_type();
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+
+        // Emit a printf stub for seal
+        let printf_fn = self.module.add_function(
+            "printf",
+            i32_ty.fn_type(&[ptr_ty.into()], true),
+            None,
+        );
+        let fmt = builder.build_global_string_ptr("[seal] use JS runtime\n", "__seal_fmt")
+            .map_err(|e| crate::error::CompileError::new(format!("seal fmt: {}", e)))?;
+        let _ = builder
+            .build_call(printf_fn, &[fmt.as_pointer_value().into()], "__seal_call")
+            .map_err(|e| crate::error::CompileError::new(format!("seal call: {}", e)))?;
         Ok(())
     }
 
@@ -1391,6 +1421,23 @@ impl Codegen {
             }
             _ => None,
         }
+    }
+
+    /// Emit an exception call (C backend stub — use JS runtime for real operations).
+    fn emit_exception_call(
+        &self,
+        _result: &Option<String>,
+        method: &str,
+        args: &[MirValue],
+        builder: &inkwell::builder::Builder<'static>,
+    ) -> Result<()> {
+        let printf_fn = self.get_printf();
+        let msg = format!("[exception] {}: use JS runtime\n", method);
+        let fmt = builder.build_global_string_ptr(&msg, &format!("__exception_{}_fmt", method))
+            .map_err(|e| crate::error::CompileError::new(format!("exception fmt: {}", e)))?;
+        builder.build_call(printf_fn, &[fmt.as_pointer_value().into()], &format!("__exception_{}_call", method))
+            .map_err(|e| crate::error::CompileError::new(format!("printf exception: {}", e)))?;
+        Ok(())
     }
 
     /// Emit a filesystem call using C stdlib functions.

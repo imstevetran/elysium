@@ -75,6 +75,7 @@ fn desugar_module_calls_in_stmt(stmt: &mut ast::Node<ast::Stmt>, aliases: &std::
         }
         ast::Stmt::Todo(_) | ast::Stmt::Question(_) => {},
         ast::Stmt::Wait(_) => {},
+        ast::Stmt::Seal(_) => {},
         ast::Stmt::Bench(boxed) => {
             desugar_module_calls_in_block(&mut boxed.value.body, aliases);
         }
@@ -271,6 +272,7 @@ fn desugar_builtin_in_stmt(stmt: &mut ast::Node<ast::Stmt>) {
         }
         ast::Stmt::Todo(_) | ast::Stmt::Question(_) => {}
         ast::Stmt::Wait(_) => {}
+        ast::Stmt::Seal(_) => {}
         ast::Stmt::Bench(boxed) => {
             desugar_builtin_in_block(&mut boxed.value.body);
         }
@@ -324,6 +326,10 @@ fn desugar_builtin_in_expr(expr: &mut ast::Expr) {
                 "env" => "__env_",
                 "http" => "__http_",
                 "worker" => "__worker_",
+                // JS runtime builtins — Object.* methods desugar to portable calls
+                "Object" => "__object_",
+                // Exception.* with stack trace support (both C and JS runtime)
+                "Exception" => "__exception_",
                 _ => "",
                 };
                 if !prefix.is_empty() {

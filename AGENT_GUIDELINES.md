@@ -608,3 +608,26 @@ The porter MUST never comment these — it must either keep them as-is (if valid
 - **Also**: Removed `active_count > 0` from the condition for commenting already-commented function bodies. SWC path produces valid body code even when the header is commented for runtime patterns like `console.error`. Commenting the whole body just because it has active lines destroys perfectly ported code.
 - **Lesson**: `contains("func ")` is too broad — use `starts_with` or look for `func ` at content-start for commented lines. And bodies of already-commented headers from SWC path should not be re-commented just because they have active lines.
 
+### Exception Runtime with Stack Trace (June 4, 2026)
+- Created `extensions/exception/` with `exception.ely` extension definition linking to `runtime/exception.c`
+- **C runtime** (`extensions/exception/runtime/exception.c`):
+  - `Exception` struct with `message` and `stackTrace` fields (both heap-allocated)
+  - `__exception_create(msg)` — creates Exception, captures stack trace via `backtrace()` / `backtrace_symbols()` from `<execinfo.h>`
+  - `__exception_message(ex)`, `__exception_stackTrace(ex)` — field accessors
+  - `__exception_free(ex)`, `__exception_print(ex)` — cleanup and diagnostic printing
+  - Max 64 stack frames, allocated string per exception
+- **JS runtime** (`npm-package/runtime/exception.js`):
+  - `Exception` class with `message` and `stackTrace` properties
+  - `createException(message, opts)` — factory function
+  - Uses `Error.captureStackTrace` on V8, falls back to `new Error().stack` parsing
+  - Configurable `stackTraceLimit` (default 10, matches `Error.stackTraceLimit`)
+  - `getMessage(ex)`, `getStackTrace(ex)`, `printException(ex)` accessors
+  - Exported via `require('elysium-lang').Exception` and individual functions
+- **Porter changes** (`core/src/epm/port_js.rs`):
+  - `apply_inline_conversions`: `new Error(` commented lines now show `new Exception(` for readability
+  - `Error.` patterns (stackTraceLimit, prepareStackTrace) stay commented (JS-only semantics)
+  - `throw Error(` stays commented (Elysium has try/catch but no throw keyword)
+- **Desugaring cleanup**: Removed `Error` → `__error_` from desugaring prefix (handled at porter level)
+- **Deleted** obsolete `extensions/error/` extension
+- All 226 tests pass
+

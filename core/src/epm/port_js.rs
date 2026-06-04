@@ -1477,7 +1477,7 @@ fn port_post_process(s: &str) -> String {
         let stripped_body = stripped.strip_prefix("if (true) ").or(Some(stripped)).unwrap();
         let has_console_window_process = stripped_body.starts_with("console.") || stripped_body.starts_with("window.") || stripped_body.starts_with("process.");
 
-        // Check for `throw Error(` or `throw new Error(` (JS-only)
+        // Check for `throw Error(` or `throw new Error(` (JS-only — Elysium has try/catch but no throw keyword)
         let has_throw_error = stripped.starts_with("throw Error(") || stripped.starts_with("throw new Error(");
 
         // Check for `render:` as keyword param (needs escape to `_render`)
@@ -1490,8 +1490,9 @@ fn port_post_process(s: &str) -> String {
         // Also check for raw `!!` (before not-operator conversion) to comment it out during line-by-line
         let has_not_garbled = stripped.contains("!not(") || (stripped.contains("!!(") && !in_string(stripped));
 
-        // Check for `Error.` runtime patterns (Error.prepareStackTrace, Error.stackTraceLimit, etc.)
-        let has_error_dot = stripped.contains("Error.") && !stripped.contains("Error.stackTraceLimit") && !stripped.starts_with("import");
+        // Check for `Error.` runtime patterns — Error.stackTraceLimit, Error.prepareStackTrace, etc.
+        // `throw Error(` and `new Error(` don't have a dot, so they won't match here
+        let has_error_dot = stripped.contains("Error.") && !stripped.starts_with("import");
 
         // `try {` is valid Elysium syntax — both SWC and text-fallback paths produce correct output.
         // Keeping try blocks active prevents cascade-commenting from fix_depth_sweep when
@@ -4739,6 +4740,53 @@ fn apply_inline_conversions(s: &str) -> String {
         r = buf;
     }
 
+    // Object.seal(x) → seal x
+    if r.contains("Object.seal(") && !r.starts_with("//") && !r.starts_with("// Object.seal") {
+        // Replace `Object.seal(expr)` with `seal expr`
+        let r2 = r.replacen("Object.seal(", "seal ", 1);
+        // Remove trailing `)` — need to be careful about nested parens
+        let mut buf = String::with_capacity(r2.len());
+        let mut paren_depth = 0i32;
+        let mut found_seal = false;
+        let chars: Vec<char> = r2.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            if !found_seal && i + 4 <= chars.len() && chars[i..i+4].iter().collect::<String>() == "seal" {
+                found_seal = true;
+                buf.push_str("seal ");
+                i += 4;
+                // Skip any whitespace
+                while i < chars.len() && chars[i] == ' ' { i += 1; }
+                // Now strip matching closing parens at the end
+                let mut rest_end = chars.len();
+                let mut depth = 0i32;
+                for k in i..chars.len() {
+                    if chars[k] == '(' { depth += 1; }
+                    else if chars[k] == ')' {
+                        if depth == 0 {
+                            rest_end = k;
+                            break;
+                        }
+                        depth -= 1;
+                    }
+                }
+                buf.push_str(&chars[i..rest_end].iter().collect::<String>());
+                if rest_end + 1 < chars.len() {
+                    buf.push_str(&chars[rest_end + 1..].iter().collect::<String>());
+                }
+                break;
+            }
+            buf.push(chars[i]);
+            i += 1;
+        }
+        if found_seal {
+            r = buf;
+        } else {
+            // Fallback: simple replace
+            r = r.replacen("Object.seal(", "seal ", 1).replacen(")", "", 1);
+        }
+    }
+
     // x += N, x -= N, x *= N, x /= N → x = x + N, x = x - N, x = x * N, x = x / N
     // Process line-by-line since these are single-line expressions.
     r = convert_compound_assigns(&r);
@@ -4800,6 +4848,10 @@ fn apply_inline_conversions(s: &str) -> String {
         }
         r = buf;
     }
+
+    // Convert `new Error(...)` comment to `new Exception(...)` for readability
+    // when the porter comments out `new Error(...)` lines
+    r = r.replace("// new Error(", "// new Exception(");
 
     r
 }

@@ -886,6 +886,8 @@ impl Parser {
             self.parse_parallel_block()
         } else if self.peek_is(&Token::Wait) {
             self.parse_wait_stmt()
+        } else if self.peek_is(&Token::Seal) {
+            self.parse_seal_stmt()
         } else {
             self.parse_expr_stmt()
         }
@@ -1368,6 +1370,21 @@ impl Parser {
         Ok(Node::new(
             Stmt::Wait(Box::new(Node::new(
                 Wait { millis: millis as u64 },
+                crate::error::SourceSpan::new(start, end - start),
+            ))),
+            crate::error::SourceSpan::new(start, end - start),
+        ))
+    }
+
+    fn parse_seal_stmt(&mut self) -> Result<Node<Stmt>> {
+        let start = self.advance_span_start(); // "seal"
+        let value = self.parse_expr()?;
+        let (_, end) = self.last_span();
+        Ok(Node::new(
+            Stmt::Seal(Box::new(Node::new(
+                Seal {
+                    value: Box::new(Node::new(value, crate::error::SourceSpan::new(start, end - start))),
+                },
                 crate::error::SourceSpan::new(start, end - start),
             ))),
             crate::error::SourceSpan::new(start, end - start),
@@ -1949,6 +1966,7 @@ impl Parser {
             (Token::Worker, Token::Worker) => true,
             (Token::Extension, Token::Extension) => true,
             (Token::Is, Token::Is) => true,
+            (Token::Seal, Token::Seal) => true,
             (Token::Assign, Token::Assign) => true,
             (Token::Plus, Token::Plus) => true,
             (Token::Minus, Token::Minus) => true,
@@ -2118,6 +2136,10 @@ impl Parser {
                 Token::Wait => {
                     self.pos += 1;
                     Ok("wait".to_string())
+                }
+                Token::Seal => {
+                    self.pos += 1;
+                    Ok("seal".to_string())
                 }
                 other => Err(self.error(&format!("expected identifier, got {:?}", other))),
             }

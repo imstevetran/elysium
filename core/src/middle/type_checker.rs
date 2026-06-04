@@ -1138,6 +1138,10 @@ impl TypeChecker {
                 Type::Nil
             }
             Stmt::Wait(_) => Type::Nil,
+            Stmt::Seal(boxed) => {
+                let _ = self.check_expr(&boxed.value.value.value);
+                Type::Nil
+            }
         }
     }
 

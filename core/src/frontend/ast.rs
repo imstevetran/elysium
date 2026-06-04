@@ -161,6 +161,8 @@ pub enum Stmt {
     Bench(Box<Node<Bench>>),
     Parallel(Box<Node<ParallelBlock>>),
     Wait(Box<Node<Wait>>),
+    /// Seal statement: `seal <expr>` — prevents new properties on an object.
+    Seal(Box<Node<Seal>>),
 }
 
 #[derive(Debug, Clone)]
@@ -298,6 +300,13 @@ pub struct Question {
 #[derive(Debug, Clone)]
 pub struct Wait {
     pub millis: u64,
+}
+
+/// A seal statement: `seal <expr>` — marks an object as sealed (prevents new properties).
+/// Replaces `Object.seal(obj)` from JS.
+#[derive(Debug, Clone)]
+pub struct Seal {
+    pub value: Box<Node<Expr>>,
 }
 
 /// An expression.

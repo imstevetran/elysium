@@ -1,0 +1,20 @@
+extension "jsobject" {
+    keywords: [
+        "Object.keys",
+        "Object.assign",
+        "Object.defineProperty",
+        "Object.defineProperties",
+        "Object.getPrototypeOf",
+        "Object.getOwnPropertyDescriptor",
+        "Object.getOwnPropertyNames",
+        "Object.freeze",
+        "Object.seal",
+        "Object.is",
+        "Object.values",
+        "Object.entries",
+        "Object.isExtensible",
+        "Object.preventExtensions",
+        "Object.hasOwn"
+    ],
+    runtime: { other: "./runtime/jsobject.c" }
+}

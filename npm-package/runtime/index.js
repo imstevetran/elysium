@@ -27,6 +27,7 @@ const dictMod = require('./dict');
 const mathMod = require('./math');
 const envMod = require('./env');
 const httpMod = require('./http');
+const exceptionMod = require('./exception');
 
 module.exports = {
   // ARC
@@ -81,6 +82,13 @@ module.exports = {
 
   // HTTP (HTTP client with custom headers)
   http: httpMod,
+
+  // Exception (with stack trace)
+  Exception: exceptionMod.Exception,
+  createException: exceptionMod.createException,
+  getMessage: exceptionMod.getMessage,
+  getStackTrace: exceptionMod.getStackTrace,
+  printException: exceptionMod.printException,
 
   // Async/Await
   __await: asyncMod.__await,

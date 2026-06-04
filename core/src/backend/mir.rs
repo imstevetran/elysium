@@ -88,6 +88,11 @@ pub enum MirStmt {
     },
     /// Wait for N milliseconds (via usleep).
     Wait(u64, u32),
+    /// Seal statement: `seal <expr>` — prevents new properties on an object.
+    Seal {
+        value: Box<MirValue>,
+        dbg_line: u32,
+    },
     /// Async await point — state machine will save/restore at this point.
     /// The `value` is the awaited expression (e.g. a transport call).
     /// `result_target` is the variable name to store the result into.
@@ -97,6 +102,13 @@ pub enum MirStmt {
         dbg_line: u32,
     },
     ConsoleCall {
+        method: String,
+        args: Vec<MirValue>,
+        dbg_line: u32,
+    },
+    /// Exception call (create, message, stackTrace, etc.). Both C and JS runtime.
+    ExceptionCall {
+        result: Option<String>,
         method: String,
         args: Vec<MirValue>,
         dbg_line: u32,
@@ -370,6 +382,7 @@ impl MirLowerer {
             HirStmt::Match { line, .. } => *line,
             HirStmt::Bench(_, line) => *line,
             HirStmt::Wait(_, line) => *line,
+            HirStmt::Seal(_, line) => *line,
             HirStmt::Parallel { line, .. } => *line,
         }
     }
@@ -403,6 +416,17 @@ impl MirLowerer {
                                     let method = cname.strip_prefix("__fs_").unwrap_or(cname).to_string();
                                     let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
                                     stmts.push(MirStmt::FsCall {
+                                        result: Some(name.clone()),
+                                        method,
+                                        args: mir_args,
+                                        dbg_line: line,
+                                    });
+                                    return;
+                                }
+                                if cname.starts_with("__exception_") {
+                                    let method = cname.strip_prefix("__exception_").unwrap_or(cname).to_string();
+                                    let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
+                                    stmts.push(MirStmt::ExceptionCall {
                                         result: Some(name.clone()),
                                         method,
                                         args: mir_args,
@@ -605,6 +629,17 @@ impl MirLowerer {
                             let method = name.strip_prefix("__console_").unwrap_or(name).to_string();
                             let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
                             stmts.push(MirStmt::ConsoleCall {
+                                method,
+                                args: mir_args,
+                                dbg_line: line,
+                            });
+                            return;
+                        }
+                        if name.starts_with("__exception_") {
+                            let method = name.strip_prefix("__exception_").unwrap_or(name).to_string();
+                            let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
+                            stmts.push(MirStmt::ExceptionCall {
+                                result: None,
                                 method,
                                 args: mir_args,
                                 dbg_line: line,
@@ -891,6 +926,13 @@ impl MirLowerer {
             }
             HirStmt::Wait(millis, _line) => {
                 stmts.push(MirStmt::Wait(*millis, line));
+            }
+            HirStmt::Seal(expr, _line) => {
+                let val = self.lower_expr(expr);
+                stmts.push(MirStmt::Seal {
+                    value: Box::new(val),
+                    dbg_line: line,
+                });
             }
             HirStmt::Parallel { blocks, line: _ } => {
                 let mut mir_blocks = Vec::new();

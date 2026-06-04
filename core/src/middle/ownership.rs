@@ -125,6 +125,7 @@ impl OwnershipChecker {
             }
             Stmt::Todo(_) | Stmt::Question(_) => Ok(()),
             Stmt::Wait(_) => Ok(()),
+            Stmt::Seal(_) => Ok(()),
             Stmt::Bench(boxed) => {
                 self.check_block(&boxed.value.body)?;
                 Ok(())
