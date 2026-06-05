@@ -65,6 +65,26 @@ impl TypeChecker {
         self.types.insert("never".into(), Type::Nil);
         self.types.insert("void".into(), Type::Nil);
         self.types.insert("Exception".into(), Type::Named("Exception".into(), vec![]));
+        self.types.insert("Unique".into(), Type::Named("Unique".into(), vec![]));
+
+        // __unique_create for creating Unique values (like JS Symbol)
+        self.functions.insert(
+            "__unique_create".to_string(),
+            FunctionSignature {
+                param_types: vec![Type::String],
+                return_type: Box::new(Type::Named("Unique".into(), vec![])),
+                is_async: false,
+            },
+        );
+        // overload: __unique_create() with no args (defaults to empty string)
+        self.functions.insert(
+            "__unique_create_nil".to_string(),
+            FunctionSignature {
+                param_types: vec![],
+                return_type: Box::new(Type::Named("Unique".into(), vec![])),
+                is_async: false,
+            },
+        );
 
         self.functions.insert(
             "print".into(),

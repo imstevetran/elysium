@@ -28,6 +28,7 @@ const mathMod = require('./math');
 const envMod = require('./env');
 const httpMod = require('./http');
 const exceptionMod = require('./exception');
+const uniqueMod = require('./unique');
 
 module.exports = {
   // ARC
@@ -90,6 +91,11 @@ module.exports = {
   getMessage: exceptionMod.getMessage,
   getStackTrace: exceptionMod.getStackTrace,
   printException: exceptionMod.printException,
+
+  // Unique (like JS Symbol)
+  Unique: uniqueMod,
+  createUnique: uniqueMod.create,
+  createUniqueNil: uniqueMod.createNil,
 
   // Async/Await
   __await: asyncMod.__await,

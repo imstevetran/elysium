@@ -297,10 +297,22 @@ fn desugar_builtin_in_expr(expr: &mut ast::Expr) {
             desugar_builtin_in_expr(&mut operand.value);
         }
         ast::Expr::Call { callee, args } => {
-            // Check if this is a `print` call
-            if let ast::Expr::Identifier(name) = &callee.value {
+            let callee_name = if let ast::Expr::Identifier(name) = &callee.value {
+                Some(name.clone())
+            } else {
+                None
+            };
+            if let Some(ref name) = callee_name {
                 if name == "print" {
                     callee.value = ast::Expr::Identifier("__console_print".to_string());
+                }
+                // Unique() / Unique("id") → __unique_create_nil() / __unique_create(...)
+                if name == "Unique" {
+                    if args.is_empty() {
+                        callee.value = ast::Expr::Identifier("__unique_create_nil".to_string());
+                    } else {
+                        callee.value = ast::Expr::Identifier("__unique_create".to_string());
+                    }
                 }
             }
             desugar_builtin_in_expr(&mut callee.value);
@@ -332,6 +344,8 @@ fn desugar_builtin_in_expr(expr: &mut ast::Expr) {
                 "Object" => "__object_",
                 // Exception.* with stack trace support (both C and JS runtime)
                 "Exception" => "__exception_",
+                // Unique — unique identifiers (like JS Symbol)
+                "Unique" => "__unique_",
                 _ => "",
                 };
                 if !prefix.is_empty() {

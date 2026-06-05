@@ -703,6 +703,7 @@ impl Codegen {
             MirStmt::FsCall { dbg_line, .. } => *dbg_line,
             MirStmt::TransportCall { dbg_line, .. } => *dbg_line,
             MirStmt::ExceptionCall { dbg_line, .. } => *dbg_line,
+            MirStmt::UniqueCall { dbg_line, .. } => *dbg_line,
             MirStmt::StringCall { dbg_line, .. } => *dbg_line,
             MirStmt::RegexCall { dbg_line, .. } => *dbg_line,
             MirStmt::DateTimeCall { dbg_line, .. } => *dbg_line,
@@ -763,6 +764,9 @@ impl Codegen {
             }
             MirStmt::ExceptionCall { result, method, args, dbg_line: _ } => {
                 self.emit_exception_call(result, method, args, builder)?;
+            }
+            MirStmt::UniqueCall { result, method, args, dbg_line: _ } => {
+                self.emit_unique_call(result, method, args, builder)?;
             }
             MirStmt::StringCall { result, method, args, dbg_line: _ } => {
                 self.emit_string_call(result, method, args, builder)?;
@@ -1475,6 +1479,24 @@ impl Codegen {
             .map_err(|e| crate::error::CompileError::new(format!("exception fmt: {}", e)))?;
         builder.build_call(printf_fn, &[fmt.as_pointer_value().into()], &format!("__exception_{}_call", method))
             .map_err(|e| crate::error::CompileError::new(format!("printf exception: {}", e)))?;
+        Ok(())
+    }
+
+    /// Emit a unique call (C backend stub — use JS runtime for real operations).
+    /// Unique is Elysium's version of JS Symbol.
+    fn emit_unique_call(
+        &self,
+        _result: &Option<String>,
+        method: &str,
+        args: &[MirValue],
+        builder: &inkwell::builder::Builder<'static>,
+    ) -> Result<()> {
+        let printf_fn = self.get_printf();
+        let msg = format!("[unique] {}: use JS runtime\n", method);
+        let fmt = builder.build_global_string_ptr(&msg, &format!("__unique_{}_fmt", method))
+            .map_err(|e| crate::error::CompileError::new(format!("unique fmt: {}", e)))?;
+        builder.build_call(printf_fn, &[fmt.as_pointer_value().into()], &format!("__unique_{}_call", method))
+            .map_err(|e| crate::error::CompileError::new(format!("printf unique: {}", e)))?;
         Ok(())
     }
 

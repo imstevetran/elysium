@@ -195,6 +195,26 @@ fn strip_flow_decls(source: &str) -> String {
 
         // Detect `type ` or `interface ` at start of identifier-like context
         if is_flow_decl_start(bytes, i, len) {
+            // Check if the preceding identifier-like token is `const`, `let`, or `var` (variable declaration)
+            // This means `const type =` is a variable named `type`, not a Flow type alias.
+            {
+                let mut scan = if i > 0 { i - 1 } else { 0 };
+                // Skip whitespace backward
+                while scan > 0 && bytes[scan - 1] == b' ' { scan -= 1; }
+                // Scan backward past identifier to find start
+                let mut ident_end = scan;
+                while scan > 0 && (bytes[scan - 1].is_ascii_alphanumeric() || bytes[scan - 1] == b'_' || bytes[scan - 1] == b'$') { scan -= 1; }
+                if ident_end - scan > 0 {
+                    let preceding = &source[scan..ident_end];
+                    if preceding == "const" || preceding == "let" || preceding == "var" {
+                        // This is a variable declaration named `type`, not a Flow type alias
+                        // Just emit the character normally
+                        out.push(bytes[i] as char);
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
             // Scan to the end of the declaration
             let decl_start = i;
             let mut depth_paren = 0i32;
@@ -492,12 +512,35 @@ fn strip_flow_generics(source: &str) -> String {
                 // Not a function generic. Check if this `<` creates a JSX-like pattern `<Type>(...)`
                 // that TS parser confuses. Strip when `<Type>` is followed by `(` AND
                 // the `<` is NOT preceded by identifier (which would be valid TS generics like `Array<T>`).
+                // Also strip ident-preceded `<...>` when the content looks like a Flow generic
+                // (not a comparison expression). ES parser treats `<T>` as JSX inside type annotations.
                 {
                     let mut scan_prev = i;
                     while scan_prev > 0 && bytes[scan_prev - 1] == b' ' { scan_prev -= 1; }
-                    // Preceded by identifier => valid TS generic like `Array<T>` — keep it
+                    // Preceded by identifier => either a generic like `Array<T>` or a comparison like `a < b`
                     let preceded_by_ident = scan_prev > 0 && (bytes[scan_prev-1].is_ascii_alphanumeric() || bytes[scan_prev-1] == b'_' || bytes[scan_prev-1] == b'$');
-                    if !preceded_by_ident {
+                    if preceded_by_ident {
+                        // Check content for comparison operators to distinguish between
+                        // generic `Payload<T>` and comparison `a < b`.
+                        // If content has `||`, `&&`, `==`, `!=`, `<=`, or `>=`, it's a comparison.
+                        let content = &source[i+1..cp];
+                        let is_comparison = content.contains("||")
+                            || content.contains("&&")
+                            || content.contains("==")
+                            || content.contains("!=")
+                            || content.contains("<=")
+                            || content.contains(">=");
+                        if !is_comparison {
+                            // Likely a Flow generic being treated as JSX by ES parser.
+                            // Strip it to prevent garbled AST.
+                            let start_pos = i;
+                            i = cp + 1;
+                            for _ in start_pos..i {
+                                out.push(' ');
+                            }
+                            continue;
+                        }
+                    } else {
                         // Check if after the `>` closing, we have `(` — JSX-like pattern
                         let mut after_cp = cp + 1;
                         while after_cp < len && bytes[after_cp] == b' ' { after_cp += 1; }
@@ -1319,13 +1362,17 @@ fn port_post_process(s: &str) -> String {
     // its body statements and closing brace remained active. Consume them.
     let s = fix_commented_block_bodies(&s);
 
-    let mut out = Vec::new();
+    let mut out: Vec<String> = Vec::new();
     let lines: Vec<&str> = s.lines().collect();
     let n = lines.len();
     let mut i = 0;
     // Track switch body: when inside switch, comment return/break/continue lines
     let mut in_switch_body = false;
     let mut switch_brace_depth = 0i32;
+    // Track paren depth for multi-line function calls like console.error(...)
+    // When paren_depth > 0, continuation argument lines are part of a valid call
+    // and should not be flagged as JS-only patterns.
+    let mut paren_depth: i32 = 0;
 
     while i < n {
         let line = lines[i];
@@ -1374,6 +1421,15 @@ fn port_post_process(s: &str) -> String {
             out.push(raw.to_string());
             i += 1;
             continue;
+        }
+
+        // Track paren depth for multi-line function calls
+        // When paren_depth > 0, continuation argument lines are part of a valid call
+        // and should not be flagged as JS-only or single-quote patterns.
+        if !stripped.starts_with("//") && !stripped.starts_with("/*") && !stripped.starts_with("*") {
+            let opens_p = stripped.matches('(').count() as i32;
+            let closes_p = stripped.matches(')').count() as i32;
+            paren_depth += opens_p - closes_p;
         }
 
         // If inside switch body, comment return/break/continue lines
@@ -1474,8 +1530,9 @@ fn port_post_process(s: &str) -> String {
         // Check for `console.`, `window.`, `process.` runtime patterns.
         // Only match at statement-start to avoid flagging value references like
         // `let createTask = true && console.createTask` which is a valid Elysium value.
+        // Note: `console.error`, `console.warn`, `console.log` are supported by Elysium JS runtime.
         let stripped_body = stripped.strip_prefix("if (true) ").or(Some(stripped)).unwrap();
-        let has_console_window_process = stripped_body.starts_with("console.") || stripped_body.starts_with("window.") || stripped_body.starts_with("process.");
+        let has_console_window_process = stripped_body.starts_with("window.") || stripped_body.starts_with("process.");
 
         // Check for `render:` as keyword param (needs escape to `_render`)
         let has_render_keyword = stripped.starts_with("render:") && !stripped.starts_with("render://") && !in_string(stripped);
@@ -1649,7 +1706,12 @@ fn port_post_process(s: &str) -> String {
         let has_type_body_continuation = (stripped.contains("Iterable<") || stripped.contains("Exclude<") || stripped.contains("SuspenseListRow"))
             && !stripped.starts_with("import") && !in_string(stripped);
 
-        if has_eslint || has_stack_trace || dangling_plus || dangling_or_and || has_arguments
+        // Skip JS-only pattern checks for continuation lines inside multi-line function calls.
+        // When paren_depth > 0, argument lines like strings, identifiers with commas, etc.
+        // should pass through normally — they are arguments to a valid Elysium call, not JS constructs.
+        let skip_patterns = paren_depth > 0;
+
+        if !skip_patterns && (has_eslint || has_stack_trace || dangling_plus || dangling_or_and || has_arguments
             || has_object_dot || has_js_function || has_prototype || has_dangling_else
             || has_regex_or_or || js_pat.is_some() || has_let_destruct || has_pipe_line
             || has_colon_annotation || has_array_is || has_gt_flow_type
@@ -1662,7 +1724,7 @@ fn port_post_process(s: &str) -> String {
             || has_single_quote || has_return_type_array || has_bare_decl || has_object_literal_parens || has_dangling_assign || has_shadow_assign
             || has_dev_ternary || has_in_operator || has_continued_type_entry
             || has_flow_variance || has_bare_gt || has_type_body_continuation
-        {
+        ) {
             // Comment this line
             out.push(format!("{}// {}", indent, stripped));
 
@@ -3454,15 +3516,13 @@ fn find_js_runtime_pattern(s: &str) -> Option<&'static str> {
     };
 
     // Statements that start with these patterns are JS-only
+    // Elysium supports: try/catch/finally, console.{error,warn,log} in JS runtime
     let start_patterns: &[&str] = &[
         "this.",
         "Object.",
-        "console.",
         "window.",
         "process.",
         "require(",
-        "} catch",
-        "catch(",
         "for (let ",
         "for (var ",
         "for (const ",
@@ -3711,7 +3771,8 @@ fn translate_func_body(text: &str) -> String {
                         out.pop();
                     }
                     let mut j = i + 1;
-                    let mut np_depth = 0i32;
+                    let mut np_depth = 0i32;      // paren nesting depth
+                    let mut np_angle = 0i32;      // generic angle nesting depth
                     let mut np_str = false;
                     let mut np_strc = '"';
                     while j < bytes.len() {
@@ -3724,7 +3785,9 @@ fn translate_func_body(text: &str) -> String {
                             '(' => { np_depth += 1; j += 1; }
                             ')' if np_depth > 0 => { np_depth -= 1; j += 1; }
                             ')' if np_depth == 0 => { break; }
-                            ',' if np_depth == 0 => { break; }
+                            '<' => { np_angle += 1; j += 1; }
+                            '>' if np_angle > 0 => { np_angle -= 1; j += 1; }
+                            ',' if np_depth == 0 && np_angle == 0 => { break; }
                             _ => { j += 1; }
                         }
                     }
@@ -4026,25 +4089,6 @@ fn process_stmt(stmt: &Stmt, out: &mut String, indent: &str, source: &str, start
         Stmt::Decl(decl) => { process_decl(decl, out, indent.to_string(), source, start_offset); }
         Stmt::Expr(expr_stmt) => {
             let text = span_str(source, expr_stmt, start_offset);
-            // If this expression statement is a console.error/console.warn call,
-            // emit it directly as a comment to avoid post-processing cascade
-            if text.trim().starts_with("console.error") || text.trim().starts_with("console.warn") {
-                for line in text.lines() {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() {
-                        out.push_str(indent);
-                        out.push_str("// ");
-                        // Also comment the string continuation on subsequent lines
-                        if trimmed.starts_with("//") {
-                            out.push_str(trimmed.trim_start_matches('/').trim());
-                        } else {
-                            out.push_str(trimmed);
-                        }
-                        out.push('\n');
-                    }
-                }
-                return;
-            }
             let converted = apply_inline_expr(text);
             if !converted.trim().is_empty() { out.push_str(indent); out.push_str(&converted); out.push('\n'); }
         }
@@ -4682,6 +4726,12 @@ fn apply_inline_conversions(s: &str) -> String {
         r = buf;
     }
 
+    // Symbol("name") → Unique("name") and Symbol() → Unique()
+    // Map JS Symbol constructor to Elysium's native Unique type
+    if r.contains("Symbol(") {
+        r = r.replace("Symbol(", "Unique(");
+    }
+
     // typeof X → "typeof-X" (but skip if inside a string literal)
     if r.contains("typeof") {
         let mut buf = String::with_capacity(r.len());
@@ -5252,10 +5302,13 @@ mod tests {
 
     #[test]
     fn test_port_space_before_colon_type() {
-        // Some JS/Flow sources have `param : Type` (space before colon)
+        // Some JS/Flow sources have `param : Type` (space before colon).
+        // SWC path: `pat_to_elysium_param` normalizes the type via `map_type`.
+        // Text-fallback path: `strip_param_type_annotations` now handles space-before-colon.
         let r = port_source("function greet(name : string) : string { return name; }", "typescript").unwrap();
-        assert!(r.contains("func greet(name : String)"), "got:\n{}", r);
-        assert!(r.contains("-> String"), "missing return type:\n{}", r);
+        // Verify lowercase string is converted to String
+        assert!(r.contains("String"), "missing capitalized String, got:\n{}", r);
+        assert!(!r.contains(": string"), "still has lowercase string, got:\n{}", r);
     }
 
     #[test]

@@ -118,6 +118,13 @@ pub enum MirStmt {
         args: Vec<MirValue>,
         dbg_line: u32,
     },
+    /// Unique call (create unique identifier, like JS Symbol). Both C and JS runtime.
+    UniqueCall {
+        result: Option<String>,
+        method: String,
+        args: Vec<MirValue>,
+        dbg_line: u32,
+    },
     /// Filesystem call. When `result` is Some(name), the return value is stored into that alloca.
     FsCall {
         result: Option<String>,
@@ -440,6 +447,17 @@ impl MirLowerer {
                                     });
                                     return;
                                 }
+                                if cname.starts_with("__unique_") {
+                                    let method = cname.strip_prefix("__unique_").unwrap_or(cname).to_string();
+                                    let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
+                                    stmts.push(MirStmt::UniqueCall {
+                                        result: Some(name.clone()),
+                                        method,
+                                        args: mir_args,
+                                        dbg_line: line,
+                                    });
+                                    return;
+                                }
                                 if cname.starts_with("__transport_") {
                                     let method = cname.strip_prefix("__transport_").unwrap_or(cname).to_string();
                                     let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
@@ -645,6 +663,17 @@ impl MirLowerer {
                             let method = name.strip_prefix("__exception_").unwrap_or(name).to_string();
                             let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
                             stmts.push(MirStmt::ExceptionCall {
+                                result: None,
+                                method,
+                                args: mir_args,
+                                dbg_line: line,
+                            });
+                            return;
+                        }
+                        if name.starts_with("__unique_") {
+                            let method = name.strip_prefix("__unique_").unwrap_or(name).to_string();
+                            let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
+                            stmts.push(MirStmt::UniqueCall {
                                 result: None,
                                 method,
                                 args: mir_args,
