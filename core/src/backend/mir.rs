@@ -133,6 +133,15 @@ pub enum MirStmt {
         args: Vec<MirValue>,
         dbg_line: u32,
     },
+    /// JavaScript Object.* compatibility call via jsobject extension.
+    /// Handles: defineProperty, defineProperties, keys, values, entries,
+    /// assign, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, etc.
+    JsObjectCall {
+        result: Option<String>,
+        method: String,
+        args: Vec<MirValue>,
+        dbg_line: u32,
+    },
     /// Transport call (HTTP, WebSocket, MQTT). When `result` is Some(name), the return
     /// value is stored into that alloca.
     TransportCall {
@@ -467,6 +476,17 @@ impl MirLowerer {
                                     });
                                     return;
                                 }
+                                if cname.starts_with("__jsobject_") {
+                                    let method = cname.strip_prefix("__jsobject_").unwrap_or(cname).to_string();
+                                    let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
+                                    stmts.push(MirStmt::JsObjectCall {
+                                        result: Some(name.clone()),
+                                        method,
+                                        args: mir_args,
+                                        dbg_line: line,
+                                    });
+                                    return;
+                                }
                                 if cname.starts_with("__transport_") {
                                     let method = cname.strip_prefix("__transport_").unwrap_or(cname).to_string();
                                     let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
@@ -694,6 +714,17 @@ impl MirLowerer {
                             let method = name.strip_prefix("__unique_").unwrap_or(name).to_string();
                             let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
                             stmts.push(MirStmt::UniqueCall {
+                                result: None,
+                                method,
+                                args: mir_args,
+                                dbg_line: line,
+                            });
+                            return;
+                        }
+                        if name.starts_with("__jsobject_") {
+                            let method = name.strip_prefix("__jsobject_").unwrap_or(name).to_string();
+                            let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
+                            stmts.push(MirStmt::JsObjectCall {
                                 result: None,
                                 method,
                                 args: mir_args,

@@ -704,6 +704,7 @@ impl Codegen {
             MirStmt::TransportCall { dbg_line, .. } => *dbg_line,
             MirStmt::ExceptionCall { dbg_line, .. } => *dbg_line,
             MirStmt::UniqueCall { dbg_line, .. } => *dbg_line,
+            MirStmt::JsObjectCall { dbg_line, .. } => *dbg_line,
             MirStmt::StringCall { dbg_line, .. } => *dbg_line,
             MirStmt::RegexCall { dbg_line, .. } => *dbg_line,
             MirStmt::DateTimeCall { dbg_line, .. } => *dbg_line,
@@ -767,6 +768,9 @@ impl Codegen {
             }
             MirStmt::UniqueCall { result, method, args, dbg_line: _ } => {
                 self.emit_unique_call(result, method, args, builder)?;
+            }
+            MirStmt::JsObjectCall { result, method, args, dbg_line: _ } => {
+                self.emit_jsobject_call(result, method, args, builder)?;
             }
             MirStmt::StringCall { result, method, args, dbg_line: _ } => {
                 self.emit_string_call(result, method, args, builder)?;
@@ -1138,6 +1142,9 @@ impl Codegen {
             MirStmt::IsCall { result, value, type_name, .. } => {
                 self.emit_is_call(result, value, type_name, builder)?;
             }
+            MirStmt::JsObjectCall { result, method, args, .. } => {
+                self.emit_jsobject_call(result, method, args, builder)?;
+            }
             MirStmt::Bench { body_stmts, .. } => {
                 for s in body_stmts {
                     self.emit_stmt_in_wrapper(s, builder, func)?;
@@ -1482,6 +1489,24 @@ impl Codegen {
             .map_err(|e| crate::error::CompileError::new(format!("exception fmt: {}", e)))?;
         builder.build_call(printf_fn, &[fmt.as_pointer_value().into()], &format!("__exception_{}_call", method))
             .map_err(|e| crate::error::CompileError::new(format!("printf exception: {}", e)))?;
+        Ok(())
+    }
+
+    /// Emit a jsobject call — JavaScript Object.* compatibility.
+    /// Uses a printf stub in C/LLVM backend; real work happens in JS runtime.
+    fn emit_jsobject_call(
+        &self,
+        _result: &Option<String>,
+        method: &str,
+        _args: &[MirValue],
+        builder: &inkwell::builder::Builder<'static>,
+    ) -> Result<()> {
+        let printf_fn = self.get_printf();
+        let msg = format!("[jsobject] {}: use JS runtime\n", method);
+        let fmt = builder.build_global_string_ptr(&msg, &format!("__jsobject_{}_fmt", method))
+            .map_err(|e| crate::error::CompileError::new(format!("jsobject fmt: {}", e)))?;
+        builder.build_call(printf_fn, &[fmt.as_pointer_value().into()], &format!("__jsobject_{}_call", method))
+            .map_err(|e| crate::error::CompileError::new(format!("printf jsobject: {}", e)))?;
         Ok(())
     }
 

@@ -601,6 +601,35 @@ impl TypeChecker {
                 },
             );
         }
+        // jsobject.* builtins (JavaScript Object.* compatibility)
+        {
+            let sigs: &[(&str, Vec<Type>)] = &[
+                ("__jsobject_keys", vec![Type::String]),
+                ("__jsobject_assign", vec![Type::String]),
+                ("__jsobject_defineProperty", vec![Type::String, Type::String, Type::String]),
+                ("__jsobject_defineProperties", vec![Type::String, Type::String]),
+                ("__jsobject_getPrototypeOf", vec![Type::String]),
+                ("__jsobject_getOwnPropertyDescriptor", vec![Type::String, Type::String]),
+                ("__jsobject_getOwnPropertyNames", vec![Type::String]),
+                ("__jsobject_freeze", vec![Type::String]),
+                ("__jsobject_is", vec![Type::String, Type::String]),
+                ("__jsobject_values", vec![Type::String]),
+                ("__jsobject_entries", vec![Type::String]),
+                ("__jsobject_isExtensible", vec![Type::String]),
+                ("__jsobject_preventExtensions", vec![Type::String]),
+                ("__jsobject_hasOwn", vec![Type::String, Type::String]),
+            ];
+            for (name, params) in sigs {
+                self.functions.insert(
+                    name.to_string(),
+                    FunctionSignature {
+                        param_types: params.clone(),
+                        return_type: Box::new(Type::String),
+                        is_async: false,
+                    },
+                );
+            }
+        }
         // json.* builtins (JSON parsing and serialization)
         {
             let string_sigs: &[(&str, Vec<Type>)] = &[

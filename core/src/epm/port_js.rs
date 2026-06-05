@@ -799,6 +799,11 @@ fn try_strip_flow_cast(bytes: &[u8], pos: usize, len: usize) -> Option<(String, 
     let mut depth = 1i32;
     let mut j = pos + 1;
     
+    // Track brace depth so we don't misidentify `:` inside object literals as Flow casts.
+    // e.g. `Object.defineProperties(console, { info: props })` — `{` opens a record,
+    // and `: props` is a record value, NOT a Flow type annotation.
+    let mut brace_depth = 0i32;
+    
     // For Pattern A: track if we see `: var:` at depth 1
     let mut first_close = None;
     let mut colon_at_depth1 = None;
@@ -815,9 +820,13 @@ fn try_strip_flow_cast(bytes: &[u8], pos: usize, len: usize) -> Option<(String, 
                     break;
                 }
             }
+            b'{' => { brace_depth += 1; }
+            b'}' => { brace_depth -= 1; }
             b':' if depth == 1 => {
                 // `:` at depth 1 inside parens — potential `(expr: Type)`
-                if j > pos + 1 {
+                // But NOT if we're inside an object literal/record: `{ info: props }`
+                if brace_depth > 0 { /* record value separator, skip */ }
+                else if j > pos + 1 {
                     // Skip past padding spaces to find the real preceding char
                     let mut check = j - 1;
                     while check > 0 && bytes[check] == b' ' {
@@ -832,7 +841,8 @@ fn try_strip_flow_cast(bytes: &[u8], pos: usize, len: usize) -> Option<(String, 
             }
             b':' if depth > 1 => {
                 // `:` at depth > 1 — nested cast like `(dispatcher: any)` inside outer `(...): Type)`
-                if j > pos + 1 {
+                // Skip if inside an object literal/record: `{ info: props }`
+                if brace_depth == 0 && j > pos + 1 {
                     let mut check = j - 1;
                     while check > 0 && bytes[check] == b' ' { check -= 1; }
                     let prev = bytes[check];
@@ -1514,7 +1524,7 @@ fn port_post_process(s: &str) -> String {
         let has_arguments = stripped.contains("arguments") && !in_string(stripped) && !stripped.starts_with("import");
 
         // Check for bare `Object.` anywhere in the line — narrow to only truly unportable patterns
-        let has_object_dot = stripped.contains("Object.getOwnPropertyDescriptor(") || stripped.contains("Object.getOwnPropertyNames(") || stripped.contains("Object.getOwnPropertySymbols(") || stripped.contains("Object.setPrototypeOf(");
+        let has_object_dot = stripped.contains("Object.getOwnPropertySymbols(") || stripped.contains("Object.setPrototypeOf(");
 
         // Check for JS `function` keyword anywhere
         let has_js_function = stripped.contains("function ") && !stripped.contains("func ");
@@ -2593,7 +2603,7 @@ fn fix_broken_functions(s: &str) -> String {
                 active_count += 1;
                 if sj.contains("function ") && !sj.contains("func ") { has_js_constructs = true; }
                 if sj.contains(".prototype") { has_js_constructs = true; }
-                if sj.contains("Object.defineProperty(") || sj.contains("Object.defineProperties(") || sj.contains("Object.getOwnPropertyDescriptor(") || sj.contains("Object.getOwnPropertyNames(") || sj.contains("Object.getOwnPropertySymbols(") || sj.contains("Object.setPrototypeOf(") || sj.contains("AggregateError(") || sj.contains("new WeakMap") || sj.contains("new Map") || sj.contains("new Set") || sj.contains("new WeakSet") || sj.contains("new Promise") || sj.contains("new ArrayBuffer") || sj.contains("new DataView") || sj.contains("new FinalizationRegistry") || sj.contains("new WeakRef") { has_js_constructs = true; }
+                if sj.contains("Object.getOwnPropertySymbols(") || sj.contains("Object.setPrototypeOf(") || sj.contains("AggregateError(") || sj.contains("new WeakMap") || sj.contains("new Map") || sj.contains("new Set") || sj.contains("new WeakSet") || sj.contains("new Promise") || sj.contains("new ArrayBuffer") || sj.contains("new DataView") || sj.contains("new FinalizationRegistry") || sj.contains("new WeakRef") { has_js_constructs = true; }
             }
         }
 
@@ -2983,11 +2993,15 @@ fn fix_inc_dec_define_property(s: &str) -> String {
             }
         }
 
-        // Check for Object.defineProperties( / Object.defineProperty(
+        // Check for jsobject.defineProperties( / jsobject.defineProperty( and
+        // Object.defineProperties( / Object.defineProperty(
         // Handle both active and already-commented headers (earlier passes may have
         // commented them due to garbled inner content).
+        // For jsobject.xxx calls, do NOT comment inner lines since spread is native.
         let header_raw = trimmed.strip_prefix("// ").unwrap_or(trimmed);
-        let is_header = header_raw.contains("Object.defineProperties(") || header_raw.contains("Object.defineProperty(");
+        let is_object_header = header_raw.contains("Object.defineProperties(") || header_raw.contains("Object.defineProperty(");
+        let is_jsobject_header = header_raw.contains("jsobject.defineProperties(") || header_raw.contains("jsobject.defineProperty(");
+        let is_header = is_object_header || is_jsobject_header;
         if is_header {
             // Restore header to active state (remove comment if present)
             let was_commented = trimmed.starts_with("// ");
@@ -2997,7 +3011,12 @@ fn fix_inc_dec_define_property(s: &str) -> String {
             } else {
                 out.push(line.to_string());
             }
-            // Find matching closing `)` — track paren depth
+            // For jsobject.xxx headers, do NOT comment inner lines (spread is native, content is valid)
+            if is_jsobject_header {
+                i += 1;
+                continue;
+            }
+            // For Object.xxx headers, find matching closing `)` — track paren depth
             let mut paren_depth = 0i32;
             for ch in header_raw.chars() {
                 if ch == '(' { paren_depth += 1; }
@@ -4028,6 +4047,7 @@ fn translate_func_body(text: &str) -> String {
         let bytes = s.as_bytes();
         let mut i = 0;
         let mut paren_depth = 0i32;
+        let mut brace_depth = 0i32;
         let mut in_str = false;
         let mut str_char = '"';
 
@@ -4062,6 +4082,21 @@ fn translate_func_body(text: &str) -> String {
                 continue;
             }
 
+            // Track brace depth — don't strip `:` inside object literals
+            // e.g. `Object.defineProperties(console, { info: props })`
+            if ch == '{' {
+                brace_depth += 1;
+                out.push(ch);
+                i += 1;
+                continue;
+            }
+            if ch == '}' {
+                brace_depth = brace_depth.saturating_sub(1);
+                out.push(ch);
+                i += 1;
+                continue;
+            }
+
             // At depth 0 (outside any parens), pass through normally
             if paren_depth == 0 {
                 out.push(ch);
@@ -4071,7 +4106,8 @@ fn translate_func_body(text: &str) -> String {
 
             // Inside param list: strip `: Type` annotations
             // e.g. `type: React$ElementType` → `type`, `compare?: (oldProps, newProps) => boolean` → `compare`
-            if ch == ':' && i > 0 {
+            // But NOT inside object literals: `{ info: props }` — brace_depth > 0
+            if ch == ':' && i > 0 && brace_depth == 0 {
                 let prev = bytes[i - 1] as char;
                 if prev.is_alphanumeric() || prev == '_' || prev == '?' {
                     // If prev is `?`, we need to back up and remove the `?` from output too
@@ -4269,6 +4305,30 @@ fn strip_param_type_annotations(s: &str) -> String {
                 // and we shouldn't strip the colon here — it will be handled by port_post_process.
                 if p_depth > 0 {
                     // Don't strip — leave the line as-is
+                    result.push(ch);
+                    i += 1;
+                    continue;
+                }
+                // Check if the "type" portion looks like a real type annotation vs a value.
+                // Heuristic: extract the first non-whitespace token after `:`
+                // Only strip if it starts uppercase or is a known primitive keyword.
+                let mut type_token_start = i + 1;
+                while type_token_start < bytes.len() && bytes[type_token_start].is_ascii_whitespace() {
+                    type_token_start += 1;
+                }
+                let mut type_token_end = type_token_start;
+                while type_token_end < bytes.len() && !bytes[type_token_end].is_ascii_whitespace() && bytes[type_token_end] != b',' && bytes[type_token_end] != b')' {
+                    type_token_end += 1;
+                }
+                let type_token = if type_token_end > type_token_start {
+                    &s[type_token_start..type_token_end]
+                } else {
+                    ""
+                };
+                let is_type = type_token.starts_with(|c: char| c.is_uppercase())
+                    || matches!(type_token, "string" | "number" | "boolean" | "void" | "mixed" | "any" | "never" | "undefined" | "null" | "symbol" | "bigint" | "unknown");
+                if !is_type {
+                    // Not a type annotation — preserve it
                     result.push(ch);
                     i += 1;
                     continue;
@@ -5108,6 +5168,24 @@ fn apply_inline_conversions(s: &str) -> String {
         r = format!("{}seal {}{}", before, arg.trim(), rest);
     }
 
+    // Object.xxx(...) → jsobject.xxx(...) for all wired methods.
+    // Supports: keys, values, entries, assign, defineProperty, defineProperties,
+    // getOwnPropertyDescriptor, getOwnPropertyNames, getPrototypeOf, hasOwn,
+    // is, isExtensible, preventExtensions.
+    {
+        let replacements: &[&str] = &[
+            "Object.keys(", "Object.values(", "Object.entries(", "Object.assign(",
+            "Object.defineProperty(", "Object.defineProperties(",
+            "Object.getOwnPropertyDescriptor(", "Object.getOwnPropertyNames(",
+            "Object.getPrototypeOf(", "Object.hasOwn(",
+            "Object.is(", "Object.isExtensible(", "Object.preventExtensions(",
+        ];
+        for &old in replacements {
+            let new = old.replacen("Object.", "jsobject.", 1);
+            r = r.replace(old, &new);
+        }
+    }
+
     // throw new Error(x) → throw exception.create(x)
     // Also handle: throw Error(x) → throw exception.create(x)
     {
@@ -5866,5 +5944,80 @@ mod tests {
     fn test_const_function_value() {
         let r = port_source("const fn = function(x: number, y: number) { return x + y; }", "typescript").unwrap();
         assert!(r.contains("func fn(x: Int, y: Int)"), "got:\n{}", r);
+    }
+
+    #[test]
+    fn test_jsobject_define_properties_conversion() {
+        let js = r#"
+export function disableLogs(): void {
+  if (true) {
+    if (disabledDepth === 0) {
+      prevLog = console.log;
+      prevInfo = console.info;
+      prevWarn = console.warn;
+      prevError = console.error;
+      prevGroup = console.group;
+      prevGroupCollapsed = console.groupCollapsed;
+      prevGroupEnd = console.groupEnd;
+      const props = {
+        configurable: true,
+        enumerable: true,
+        value: disabledLog,
+        writable: true,
+      };
+      Object.defineProperties(console, {
+        info: props,
+        log: props,
+        warn: props,
+        error: props,
+        group: props,
+        groupCollapsed: props,
+        groupEnd: props,
+      });
+    }
+    disabledDepth++;
+  }
+}
+"#;
+        let r = port_source(js, "javascript").unwrap();
+        // Verify jsobject.defineProperties conversion
+        assert!(
+            r.contains("jsobject.defineProperties"),
+            "output should contain jsobject.defineProperties, got:\n{}",
+            r
+        );
+        assert!(
+            !r.contains("Object.defineProperties"),
+            "output should NOT contain Object.defineProperties, got:\n{}",
+            r
+        );
+        // Verify record values preserved (not stripped by strip_param_type_annotations)
+        assert!(
+            r.contains("info: props"),
+            "record value `info: props` should be preserved, got:\n{}",
+            r
+        );
+        assert!(
+            r.contains("log: props"),
+            "record value `log: props` should be preserved, got:\n{}",
+            r
+        );
+        // Verify variables preserved
+        assert!(
+            r.contains("prevLog"),
+            "prevLog should not be commented out, got:\n{}",
+            r
+        );
+        assert!(
+            r.contains("disabledLog"),
+            "should contain disabledLog, got:\n{}",
+            r
+        );
+        // Verify common pattern assertions
+        assert!(
+            r.contains("disabledDepth = disabledDepth + 1"),
+            "disabledDepth should be converted to explicit increment, got:\n{}",
+            r
+        );
     }
 }

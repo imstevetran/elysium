@@ -1,19 +1,19 @@
 extension "jsobject" {
     keywords: [
-        "Object.keys",
-        "Object.assign",
-        "Object.defineProperty",
-        "Object.defineProperties",
-        "Object.getPrototypeOf",
-        "Object.getOwnPropertyDescriptor",
-        "Object.getOwnPropertyNames",
-        "Object.freeze",
-        "Object.is",
-        "Object.values",
-        "Object.entries",
-        "Object.isExtensible",
-        "Object.preventExtensions",
-        "Object.hasOwn"
+        "__jsobject_keys",
+        "__jsobject_assign",
+        "__jsobject_defineProperty",
+        "__jsobject_defineProperties",
+        "__jsobject_getPrototypeOf",
+        "__jsobject_getOwnPropertyDescriptor",
+        "__jsobject_getOwnPropertyNames",
+        "__jsobject_freeze",
+        "__jsobject_is",
+        "__jsobject_values",
+        "__jsobject_entries",
+        "__jsobject_isExtensible",
+        "__jsobject_preventExtensions",
+        "__jsobject_hasOwn"
     ],
     runtime: { other: "./runtime/jsobject.c" }
 }

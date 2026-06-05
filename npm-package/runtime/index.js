@@ -30,6 +30,7 @@ const httpMod = require('./http');
 const exceptionMod = require('./exception');
 const uniqueMod = require('./unique');
 const setMod = require('./set');
+const jsobjectMod = require('./jsobject');
 
 module.exports = {
   // ARC

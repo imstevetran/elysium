@@ -574,9 +574,13 @@ fn desugar_builtin_in_expr(expr: &mut ast::Expr) {
                 "env" => "__env_",
                 "http" => "__http_",
                 "worker" => "__worker_",
-                // JS runtime builtins — object.* / Object.* methods desugar to portable calls
-                "object" => "__object_",
-                "Object" => "__object_",
+                // JS runtime builtins — jsobject.* / JsObject.* methods desugar to portable calls
+                "jsobject" => "__jsobject_",
+                "JsObject" => "__jsobject_",
+                // Also convert bare `Object.xxx()` → `jsobject.xxx()` in the porter;
+                // the `Object` identifier here handles Elysium code that writes `object.meth()`
+                "object" => "__jsobject_",
+                "Object" => "__jsobject_",
                 // exception.* / Exception.* with stack trace support (both C and JS runtime)
                 "exception" => "__exception_",
                 "Exception" => "__exception_",
