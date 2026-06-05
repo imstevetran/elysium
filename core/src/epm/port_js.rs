@@ -1365,9 +1365,171 @@ fn fix_commented_block_bodies(s: &str) -> String {
     out
 }
 
+/// Convert `module.exports = { key: value, ... }` to `let key = value` declarations.
+/// Since Elysium's JS runtime exports everything by default, `module.exports` is
+/// equivalent to plain `let` declarations.
+fn convert_exports_to_lets(s: &str) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    let n = lines.len();
+    let mut out = String::new();
+    let mut i = 0;
+
+    while i < n {
+        let line = lines[i];
+        let trimmed = line.trim_start();
+        let indent = &line[..line.len().saturating_sub(trimmed.len())];
+        let stripped = trimmed.trim();
+
+        // Detect `module.exports = {` (uncommented or already commented)
+        let is_export_header = {
+            let check = stripped.strip_prefix("// ").unwrap_or(stripped);
+            check.starts_with("module.exports = {") || check.starts_with("module.exports={")
+        };
+
+        if is_export_header {
+            let _was_commented = stripped.starts_with("// ");
+            let mut brace_depth = 1i32; // we have an opening `{`
+            let mut j = i + 1;
+            let mut body_lines: Vec<&str> = Vec::new();
+
+            // Find matching closing `}` — track braces but skip comments
+            while j < n && brace_depth > 0 {
+                let bl = lines[j];
+                let bt = bl.trim();
+                // Count braces even on comment lines (for `// }` closing)
+                if bt.starts_with("//") {
+                    let after = &bt[2..];
+                    let opens = after.bytes().filter(|&b| b == b'{').count() as i32;
+                    let closes = after.bytes().filter(|&b| b == b'}').count() as i32;
+                    // Also count `}` at the very start (no // prefix)
+                    brace_depth += opens - closes;
+                } else {
+                    let opens = bt.bytes().filter(|&b| b == b'{').count() as i32;
+                    let closes = bt.bytes().filter(|&b| b == b'}').count() as i32;
+                    brace_depth += opens - closes;
+                    if brace_depth > 0 {
+                        body_lines.push(bl);
+                    }
+                }
+                j += 1;
+            }
+
+            // Process body lines at depth 1 (direct children of the export object)
+            // At depth >= 2 (nested arrays/objects), pass through as-is
+            let mut depth = 0i32;
+            let mut processed_body = String::new();
+            for bl in &body_lines {
+                let bt = bl.trim();
+                let b_indent = &bl[..bl.len().saturating_sub(bt.len())];
+
+                // Update depth for this line — track braces `{}` and brackets `[]`
+                let opens_brace = bt.bytes().filter(|&b| b == b'{').count() as i32;
+                let closes_brace = bt.bytes().filter(|&b| b == b'}').count() as i32;
+                let opens_bracket = bt.bytes().filter(|&b| b == b'[').count() as i32;
+                let closes_bracket = bt.bytes().filter(|&b| b == b']').count() as i32;
+
+                if depth == 0 {
+                    // At depth 0 — these are direct children of module.exports = { ... }
+                    // Convert to `let` declarations
+                    let converted = convert_export_prop(bt, b_indent);
+                    processed_body.push_str(&converted);
+                } else {
+                    // At depth 1+ — nested arrays/objects, pass through as-is
+                    if bt.starts_with("//") || bt.starts_with("/*") || bt.starts_with("*") {
+                        processed_body.push_str(bl);
+                    } else {
+                        processed_body.push_str(&format!("{}{}", b_indent, bt));
+                    }
+                    processed_body.push('\n');
+                }
+
+                depth += opens_brace - closes_brace + opens_bracket - closes_bracket;
+            }
+
+            // Emit the converted declarations
+            // If it was already commented, uncomment it in spirit — produce active declarations
+            out.push_str(&processed_body);
+
+            // Skip past the closing `}` line
+            i = j;
+        } else {
+            out.push_str(line);
+            out.push('\n');
+            i += 1;
+        }
+    }
+
+    out
+}
+
+/// Convert a single property line from either `module.exports = { ... }` or
+/// `export { ... }` block to a `let` declaration.
+///
+/// Rules:
+/// - `key: value` → `let key = value` (introduces new name)
+/// - `key as alias` → `let alias = value` (re-export with alias)
+/// - shorthand `key,` → skipped (just re-exports existing name; skip to avoid duplicate decl)
+/// - `[expr]: value` → preserved as comment (computed property, not portable)
+fn convert_export_prop(s: &str, indent: &str) -> String {
+    let s = s.trim_end_matches(',').trim();
+    if s.is_empty() {
+        return String::new();
+    }
+
+    // `[expr]: value` — computed property, not portable
+    if s.starts_with('[') {
+        return format!("{}// {} -- computed property, not convertible\n", indent, s);
+    }
+
+    // `key: value` — introduces new name, convert
+    if let Some(col) = s.find(':') {
+        let key = s[..col].trim();
+        let value = s[col + 1..].trim();
+        if !key.is_empty() && !value.is_empty() {
+            return format!("{}let {} = {}\n", indent, escape_export_key(key), value);
+        }
+    }
+
+    // `key as alias` → `let alias = value` (re-export with alias, introduces new name)
+    if let Some(as_pos) = s.find(" as ") {
+        let orig = s[..as_pos].trim();
+        let alias = s[as_pos + 4..].trim();
+        if !orig.is_empty() && !alias.is_empty() {
+            return format!("{}let {} = {}\n", indent, escape_export_key(alias), orig);
+        }
+    }
+
+    // Shorthand: just a name — skip, it's just re-exporting an existing declaration.
+    // The name was already declared as a `let` above, so `let x = x` would be a
+    // duplicate declaration. Elysium JS runtime exports everything by default anyway.
+    return String::new();
+}
+fn escape_export_key(s: &str) -> String {
+    let s = s.trim();
+    // Strip quotes if key is a string literal: `"key"` → `key`
+    let unquoted = s.strip_prefix('"').or_else(|| s.strip_prefix('\'')).and_then(|s| {
+        s.strip_suffix('"').or_else(|| s.strip_suffix('\''))
+    }).unwrap_or(s);
+    // If it's an Elysium keyword, prefix with underscore
+    if matches!(unquoted, "let" | "var" | "func" | "if" | "else" | "for" | "while"
+        | "return" | "import" | "export" | "class" | "type" | "is" | "in"
+        | "try" | "catch" | "finally" | "switch" | "case" | "match" | "throw"
+        | "async" | "await" | "default" | "true" | "false" | "nil") {
+        format!("_{}", unquoted)
+    } else if unquoted.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$') {
+        unquoted.to_string()
+    } else {
+        // Non-identifier key (e.g. space, special chars) — escape with backticks
+        format!("`{}`", unquoted)
+    }
+}
+
 fn port_post_process(s: &str) -> String {
-    // Phase 0: debug
-    let _ = std::fs::write("/tmp/debug_phase0_swc_out.ely", s);
+    // Phase 0a: convert module.exports / export { } blocks to let declarations
+    let s = convert_exports_to_lets(s);
+
+    // Phase 0b: debug
+    let _ = std::fs::write("/tmp/debug_phase0_swc_out.ely", &s);
 
     // Phase 1: Fix import paths - shared/ -> ../shared/ for Elysium module resolution
     let s = s.replace("import \"shared/", "import \"../shared/")
@@ -1634,6 +1796,7 @@ fn port_post_process(s: &str) -> String {
         let has_bare_param = stripped.ends_with(',') && !in_string(stripped)
             && !stripped.contains(' ') && !stripped.contains('(')
             && !stripped.starts_with("import") && !stripped.starts_with("export")
+            && !stripped.contains(']') && !stripped.contains('}')
             && stripped.len() > 1;
 
         // Check for orphaned type annotation params after strip_param_type_annotations.
@@ -3998,7 +4161,25 @@ fn translate_export_line(rest: &str) -> String {
             }
             return result;
         }
-        // export { a, b } without 'from' — Elysium has no export keyword, comment out
+        // export { a, b } without 'from' — Elysium has no export keyword.
+        // Since Elysium JS runtime exports everything by default, these are no-ops for
+        // plain re-exports. Only `export { x as y }` introduces a new alias.
+        if let Some(block_content) = body.trim().strip_prefix('{') {
+            let block = block_content.trim_end_matches('}').trim();
+            let names: Vec<&str> = block.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+            if !names.is_empty() {
+                let mut result = String::new();
+                for n in names {
+                    if let Some((orig, alias)) = n.split_once(" as ") {
+                        result.push_str(&format!("let {} = {}\n", escape_export_key(alias.trim()), orig.trim()));
+                    }
+                    // Plain name `x` — just re-exports an existing declaration, skip (already in scope)
+                }
+                if !result.is_empty() {
+                    return result;
+                }
+            }
+        }
         return format!("// export {}\n", body);
     }
 
@@ -5888,7 +6069,10 @@ mod tests {
     #[test]
     fn test_export_block() {
         let r = port_source("export { Component, PureComponent }", "javascript").unwrap();
-        assert!(r.contains("// export"), "got:\n{}", r);
+        assert!(!r.contains("let Component"), "plain re-export should not produce decl, got:\n{}", r);
+        // export with alias should still produce a let
+        let r2 = port_source("export { Component as default }", "javascript").unwrap();
+        assert!(r2.contains("let _default = Component"), "alias should produce decl, got:\n{}", r2);
     }
 
     #[test]
@@ -6019,5 +6203,41 @@ export function disableLogs(): void {
             "disabledDepth should be converted to explicit increment, got:\n{}",
             r
         );
+    }
+
+    #[test]
+    fn test_module_exports_conversion() {
+        // Test basic module.exports = { ... }
+        let r = port_source(
+            "module.exports = {\n  plugins: [\n    '@babel/plugin-syntax-jsx'\n  ],\n  presets: ['@babel/preset-env']\n};",
+            "javascript"
+        ).unwrap();
+        assert!(r.contains("let plugins = ["), "plugins should be a let, got:\n{}", r);
+        assert!(r.contains("let presets = ["), "presets should be a let, got:\n{}", r);
+        assert!(!r.contains("module.exports"), "module.exports should be removed, got:\n{}", r);
+
+        // Test shorthand property: `module.exports = { ReactVersion, rcNumber }`
+        // Shorthand re-exports are skipped since the name is already declared.
+        let r2 = port_source(
+            "module.exports = {\n  ReactVersion,\n  rcNumber\n};",
+            "javascript"
+        ).unwrap();
+        assert!(!r2.contains("let ReactVersion"), "shorthand re-export should not produce decl, got:\n{}", r2);
+
+        // Test export { a, b } without 'from' — plain re-exports produce nothing
+        let r3 = port_source("export { jsx, jsxs }", "javascript").unwrap();
+        assert!(!r3.contains("let jsx"), "plain re-export should not produce declaration, got:\n{}", r3);
+
+        // Test export { x as y }
+        let r4 = port_source("export { Component as default }", "javascript").unwrap();
+        assert!(r4.contains("let _default = Component"), "got:\n{}", r4);
+
+        // Test module.exports with string value
+        let r5 = port_source(
+            "module.exports = {\n  bracketSpacing: false,\n  singleQuote: true\n};",
+            "javascript"
+        ).unwrap();
+        assert!(r5.contains("let bracketSpacing = false"), "got:\n{}", r5);
+        assert!(r5.contains("let singleQuote = true"), "got:\n{}", r5);
     }
 }
