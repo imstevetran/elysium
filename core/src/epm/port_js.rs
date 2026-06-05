@@ -1691,8 +1691,15 @@ fn port_post_process(s: &str) -> String {
         // Check for JS `function` keyword anywhere
         let has_js_function = stripped.contains("function ") && !stripped.contains("func ");
 
-        // Check for .prototype access (JS runtime)
-        let has_prototype = stripped.contains(".prototype");
+        // Check for .prototype access (JS runtime).
+        // Allow Object.prototype — that's standard JS property access on the runtime object
+        // (e.g. Object.prototype.hasOwnProperty), NOT prototype chain manipulation.
+        // Also allow constructors like Uint8Array.prototype, etc. where .prototype
+        // is a standard property, not chain manipulation.
+        let has_prototype = stripped.contains(".prototype")
+            && !stripped.contains("Object.prototype")
+            && !stripped.contains("Error.prototype")
+            && !stripped.contains("Function.prototype");
 
         // Check for .length property access (JS runtime)
         let _has_js_length = stripped.contains(".length") && !stripped.contains("\"") && !stripped.starts_with("import");
@@ -1708,8 +1715,10 @@ fn port_post_process(s: &str) -> String {
         // Check for `|` pipe at start of line (Flow union type continuation)
         let has_pipe_line = stripped.starts_with("| ");
 
-        // Check for standalone `: Type` annotation lines (Flow type annotation)
-        let has_colon_annotation = stripped.starts_with(": ") && !stripped.contains("://");
+        // Check for standalone `: Type` annotation lines (Flow type annotation).
+        // Exclude `: identifier =>` — that's a ternary else-branch with arrow function.
+        let has_colon_annotation = stripped.starts_with(": ") && !stripped.contains("://")
+            && !stripped.starts_with(": //") && !stripped.contains("=>");
 
         // Check for `case` keyword (JS switch statement) — valid Elysium syntax
         let _has_case_keyword = stripped.starts_with("case ") && stripped.ends_with(':');
@@ -1819,8 +1828,10 @@ fn port_post_process(s: &str) -> String {
         // Check for bare `break` or `continue` keywords (JS switch/loop statements)
         let has_break_keyword = (stripped.starts_with("break") || stripped.starts_with("continue")) && !in_string(stripped);
 
-        // Check for `? ` at line start (garbled JS ternary operator)
-        let has_question_line = stripped.starts_with("? ") && !stripped.contains("then") && !stripped.contains("else");
+        // Check for `? ` at line start (garbled JS ternary operator).
+        // Skip if followed by `//` (inline JS comment on the ternary branch).
+        let has_question_line = stripped.starts_with("? ") && !stripped.contains("then") && !stripped.contains("else")
+            && !stripped.starts_with("? //");
 
         // Check for garbled Flow generics: `let Name, Type> = ...` or `Name, Type> =` anywhere
         let has_garbled_generic = (stripped.starts_with(", ") && stripped.contains("> ="))
@@ -1857,7 +1868,10 @@ fn port_post_process(s: &str) -> String {
             && !stripped.starts_with("import") && !stripped.contains("=>") && !in_string(stripped);
         let has_dangling_assign = ends_with_equals && i + 1 < n && {
             let nxt = lines[i + 1].trim();
-            nxt.starts_with("//") || nxt.is_empty() || nxt.starts_with('\'') || nxt.starts_with('"')
+            // Don't treat as dangling if the next line is a comparison (contains `==` or `!=`),
+            // e.g. `let message =\n  "typeof-error" == "object"` — that's a valid value.
+            if nxt.contains("==") || nxt.contains("!=") { false }
+            else { nxt.starts_with("//") || nxt.is_empty() || nxt.starts_with('\'') || nxt.starts_with('"') }
         };
 
         // Check for `let jsx = true` or similar placeholder assignments that are really
@@ -3285,7 +3299,8 @@ fn fix_multiline_ternary(s: &str) -> String {
         // Check if this line has a `?` with no matching `:` on the same line
         // and there's a continuation line that has `:`
         // Pattern: `  condition ?` then next line(s) have values
-        if trimmed.contains('?') && !trimmed.contains(':') {
+        // Skip if `?` is followed by `//` (inline JS comment on the ternary branch)
+        if trimmed.contains('?') && !trimmed.contains(':') && !trimmed.contains("//") {
             // Find `:` in continuation lines
             let mut j = i + 1;
             let mut colon_line = None;
@@ -3299,6 +3314,23 @@ fn fix_multiline_ternary(s: &str) -> String {
 
             if let Some(ci) = colon_line {
                 // We have a multi-line ternary: everything from i to ci
+                // Check if the else part is an arrow function — too complex for auto-conversion
+                let else_line = lines[ci].trim();
+                if else_line.contains("=>") {
+                    out.push(lines[i].to_string());
+                    i += 1;
+                    continue;
+                }
+                // Check if any body lines have inline `//` comments (not the compact ternary pattern)
+                let body_has_inline_comments = (i + 1..ci).any(|k| {
+                    let bk = lines[k].trim();
+                    bk.starts_with("//")
+                });
+                if body_has_inline_comments {
+                    out.push(lines[i].to_string());
+                    i += 1;
+                    continue;
+                }
                 // Check that there are no other `? :` structures interleaved
                 let lhs = lines[i].trim().trim_end_matches('?').trim();
                 let then_val = lines[i + 1..ci].iter()
@@ -3832,9 +3864,11 @@ fn try_extract_inline_destructure(trimmed: &str) -> Option<(Vec<String>, String)
 }
 
 /// Convert JS non-empty object literals to Elysium.
-/// Elysium only supports `{}` (empty) and `_dict()`, not `{key: val}`.
-/// Inline: `let x = {key: val}` → comment entire line
-/// Multi-line: `let x = {\n  key: val\n}` → comment the whole block
+/// Convert JS object literals to Elysium _dict() calls.
+/// Inline: `let x = {key: val}` → `let x = _dict(key = val)`
+/// Multi-line: `let x = {\n  key: val\n}` → `let x = _dict(key = val)`
+/// Empty: `let x = {}` → `let x = {}` (already handled separately)
+/// If conversion fails (complex expressions, etc.), comment the block instead.
 fn convert_object_literals(s: &str) -> String {
     let lines: Vec<&str> = s.lines().collect();
     let mut out: Vec<String> = Vec::new();
@@ -3860,7 +3894,14 @@ fn convert_object_literals(s: &str) -> String {
                 // Verify it's not a func/if block start (no `) {`)
                 let before_eq = &trimmed[..eq_brace].trim();
                 if !before_eq.ends_with(')') {
-                    out.push(format!("{}// {}", indent, trimmed));
+                    // Try to convert inline object to _dict()
+                    let content = &trimmed[eq_brace + 3..].trim_end().trim_end_matches('}').trim();
+                    if let Some(dict) = try_convert_dict_content(content) {
+                        let prefix = &trimmed[..eq_brace].trim();
+                        out.push(format!("{}{} = _dict({})", indent, prefix, dict));
+                    } else {
+                        out.push(format!("{}// {}", indent, trimmed));
+                    }
                     i += 1;
                     continue;
                 }
@@ -3869,8 +3910,6 @@ fn convert_object_literals(s: &str) -> String {
         
         // Multi-line: line is `= {` or `let X = {` at end
         let is_obj_start = {
-            // Must have `= {` or `: {` (for return type objects) at EOL
-            // and NOT be preceded by `)` (func/if block)
             let after_eq = if let Some(pos) = trimmed.find("= {") {
                 let before = trimmed[..pos].trim();
                 if before.ends_with(')') { None }
@@ -3888,10 +3927,13 @@ fn convert_object_literals(s: &str) -> String {
             // Find matching `}`
             let mut depth = 1i32;
             let mut j = i + 1;
+            let mut body_lines: Vec<&str> = Vec::new();
+            let mut can_convert = true;
             while j < n && depth > 0 {
                 let tj = lines[j].trim();
-                // Stop at func declarations — they are their own scope, not part of an object literal
+                // Stop at func declarations
                 if !tj.starts_with("//") && (tj.starts_with("func ") || tj.starts_with("// func ")) {
+                    can_convert = false;
                     break;
                 }
                 if !tj.starts_with("//") && !tj.starts_with("/*") && !tj.starts_with("*") {
@@ -3899,12 +3941,26 @@ fn convert_object_literals(s: &str) -> String {
                         if b == b'{' { depth += 1; }
                         else if b == b'}' { depth -= 1; }
                     }
+                    body_lines.push(lines[j]);
                 }
                 j += 1;
             }
-            // Comment out the header
+            
+            if can_convert && !body_lines.is_empty() {
+                // Try to convert the body to _dict() entries
+                let body_text = body_lines.iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ");
+                // Remove trailing `}` (already consumed in body_lines)
+                let content = body_text.trim_end_matches('}').trim();
+                if let Some(dict) = try_convert_dict_content(content) {
+                    let prefix = &trimmed[..trimmed.find("= {").unwrap_or(trimmed.len())].trim();
+                    out.push(format!("{}{} = _dict({})", indent, prefix, dict));
+                    i = j;
+                    continue;
+                }
+            }
+            
+            // Fallback: comment the whole block
             out.push(format!("{}// {}", indent, trimmed));
-            // Comment out body lines (non-comment, non-empty)
             for k in (i + 1)..j {
                 let sk = lines[k].trim();
                 if sk.is_empty() {
@@ -3923,6 +3979,143 @@ fn convert_object_literals(s: &str) -> String {
         }
     }
     out.join("\n")
+}
+
+/// Try to convert `key: value` content to `_dict(key = value, ...)` form.
+/// Returns None if content is too complex (nested objects, functions, etc.)
+fn try_convert_dict_content(content: &str) -> Option<String> {
+    let content = content.trim();
+    if content.is_empty() { return Some(String::new()); }
+    
+    let mut entries: Vec<String> = Vec::new();
+    let mut depth = 0i32;
+    let mut brace_depth = 0i32;
+    let mut in_str = false;
+    let mut q = '"';
+    let mut current = String::new();
+    let chars: Vec<char> = content.chars().collect();
+    let len = chars.len();
+    let mut i = 0;
+    
+    while i < len {
+        let ch = chars[i];
+        
+        if in_str {
+            current.push(ch);
+            if ch == q { in_str = false; }
+            i += 1;
+            continue;
+        }
+        
+        if ch == '"' || ch == '\'' || ch == '`' {
+            current.push(ch);
+            in_str = true;
+            q = if ch == '\'' { '\'' } else if ch == '`' { '`' } else { '"' };
+            i += 1;
+            continue;
+        }
+        
+        match ch {
+            '(' => { depth += 1; current.push(ch); }
+            ')' => {
+                depth -= 1;
+                if depth < 0 { return None; }
+                current.push(ch);
+            }
+            '{' => { brace_depth += 1; current.push(ch); }
+            '}' => {
+                brace_depth -= 1;
+                if brace_depth < 0 { break; }
+                current.push(ch);
+            }
+            ',' if depth == 0 && brace_depth == 0 => {
+                let entry = current.trim();
+                if !entry.is_empty() {
+                    if let Some(converted) = try_convert_dict_entry(entry) {
+                        entries.push(converted);
+                    } else {
+                        return None;
+                    }
+                }
+                current.clear();
+            }
+            _ => { current.push(ch); }
+        }
+        i += 1;
+    }
+    
+    // Last entry
+    if i >= len {
+        let entry = current.trim();
+        if !entry.is_empty() {
+            if let Some(converted) = try_convert_dict_entry(entry) {
+                entries.push(converted);
+            } else {
+                return None;
+            }
+        }
+    }
+    
+    Some(entries.join(", "))
+}
+
+/// Convert a single `key: value` entry to `key = value`.
+/// Returns None if the entry is too complex (nested objects, spread, etc.)
+fn try_convert_dict_entry(entry: &str) -> Option<String> {
+    let entry = entry.trim();
+    if entry.is_empty() { return None; }
+    
+    // Skip rest/spread: ...props
+    if entry.starts_with("...") { return None; }
+    
+    // Check for spread in middle
+    if entry.contains("...") { return None; }
+    
+    // Skip function expressions
+    if entry.contains("function ") || entry.starts_with("(") && entry.contains("=>") {
+        return None;
+    }
+    
+    // Find the colon separator. Must handle nested objects.
+    let mut depth = 0i32;
+    let mut brace_depth = 0i32;
+    let mut in_str = false;
+    let mut q = '"';
+    let chars: Vec<char> = entry.chars().collect();
+    let mut colon_pos = None;
+    
+    for (j, ch) in chars.iter().enumerate() {
+        if in_str {
+            if *ch == q { in_str = false; }
+            continue;
+        }
+        if *ch == '"' || *ch == '\'' || *ch == '`' {
+            in_str = true;
+            q = *ch;
+            continue;
+        }
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            '{' => brace_depth += 1,
+            '}' => brace_depth -= 1,
+            ':' if depth == 0 && brace_depth == 0 => { colon_pos = Some(j); break; }
+            _ => {}
+        }
+    }
+    
+    let (key, value) = if let Some(cp) = colon_pos {
+        let k = entry[..cp].trim();
+        let v = entry[cp+1..].trim();
+        (k, v)
+    } else {
+        // Shorthand: just `key` → `key = key`
+        return Some(format!("{} = {}", entry, entry));
+    };
+    
+    // Escape key if it's an Elysium keyword
+    let escaped_key = escape_keyword(key);
+    Some(format!("{} = {}", escaped_key, value))
 }
 
 
@@ -3978,9 +4171,9 @@ fn find_js_runtime_pattern(s: &str) -> Option<&'static str> {
 
     // Statements that start with these patterns are JS-only
     // Elysium supports: try/catch/finally, console.{error,warn,log} in JS runtime
+    // Object. is supported via the jsobject extension and the JS runtime global.
     let start_patterns: &[&str] = &[
         "this.",
-        "Object.",
         "window.",
         "process.",
         "require(",
@@ -3997,10 +4190,24 @@ fn find_js_runtime_pattern(s: &str) -> Option<&'static str> {
     // Check for prototype access/assignment at statement level.
     // Match .prototype followed by . (method), = (assign), [ (index), or end.
     // This avoids matching .prototype inside function arguments (followed by ) or ,).
+    // Exclude standard built-in prototypes: Object.prototype, Error.prototype, Function.prototype
+    // which are valid JS runtime property accesses, not prototype chain manipulation.
     if let Some(pos) = before_paren.find(".prototype") {
-        let after = before_paren[pos + 10..].trim_start();
-        if after.starts_with('.') || after.starts_with('=') || after.starts_with('[') || after.is_empty() {
-            return Some("prototype");
+        // Check if preceded by a standard built-in constructor
+        let prefix = before_paren[..pos].trim_end();
+        let is_standard_proto = prefix.ends_with("Object") || prefix.ends_with("Error")
+            || prefix.ends_with("Function") || prefix.ends_with("Array")
+            || prefix.ends_with("String") || prefix.ends_with("Number")
+            || prefix.ends_with("Boolean") || prefix.ends_with("Symbol")
+            || prefix.ends_with("RegExp") || prefix.ends_with("Date")
+            || prefix.ends_with("Promise") || prefix.ends_with("Map")
+            || prefix.ends_with("Set") || prefix.ends_with("WeakMap")
+            || prefix.ends_with("WeakSet");
+        if !is_standard_proto {
+            let after = before_paren[pos + 10..].trim_start();
+            if after.starts_with('.') || after.starts_with('=') || after.starts_with('[') || after.is_empty() {
+                return Some("prototype");
+            }
         }
     }
 
@@ -5014,8 +5221,13 @@ fn emit_var_decl(v: &VarDecl, out: &mut String, indent: String, source: &str, st
                     .unwrap_or_default();
 
         out.push_str(&indent);
-        out.push_str(&format!("let {}", name));
-        if !init_text.is_empty() { out.push_str(&format!(" = {}", init_text)); }
+        // Uninitialized JS declarations (let x;) become var x = nil in Elysium
+        if init_text.is_empty() {
+            out.push_str(&format!("var {} = nil", name));
+        } else {
+            out.push_str(&format!("let {}", name));
+            out.push_str(&format!(" = {}", init_text));
+        }
         out.push('\n');
     }
 }

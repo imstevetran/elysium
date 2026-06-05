@@ -812,3 +812,12 @@ Everything related to `fullName` lives in one place — human-readable and LLM-f
 
 ### Status
 - **Not yet implemented** — design capture for future implementation
+
+### Wrongfully-Commented Code in React Port (June 5, 2026)
+- **Analysis**: 78 .ely files compared against JS sources; **1,353 lines of functional code wrongfully commented across 57 files**
+- **Pattern A** (`window.` at start): 0 occurrences — Elysium port correctly handles `window.*` references
+- **Pattern B** (`process.` at start): 1 occurrence — `shared/reportGlobalError.ely:34` (`process.emit(...)`)
+- **Pattern C** (quoted strings → comments): **163 occurrences across 21 files** — error message strings, function call string arguments, and string concatenation lines were left as `//` comments. Heaviest files: `ReactPerformanceTrackProperties.ely` (24 lines), `ReactJSXElement.ely` (20), `ReactAct.ely` (18), `CheckStringCoercion.ely` (15)
+- **Pattern D** (for/while loops garbled): **27 occurrences across 8 files** — loops commented out with merged text artifacts (`lengti = i + 1` from `length; i++` → `lengti = i + 1`). Affected files: `ReactSerializationErrors.ely` (6 loops), `ReactPerformanceTrackProperties.ely` (5), `ReactJSXElement.ely` (5), `ReactComponentStackFrame.ely` (5), `ReactChildren.ely` (1), `ReactCacheImpl.ely` (1), `ReactAct.ely` (1)
+- **Pattern E** (other structural code): **1,162 occurrences across 56 files** — commented-out assignments, braces, function declarations, control flow, imports. Top files: `ReactPerformanceTrackProperties.ely` (206), `ReactJSXElement.ely` (130), `ReactSerializationErrors.ely` (128), `ReactComponentStackFrame.ely` (112), `ReactChildren.ely` (91)
+- **Most impactful to fix first**: Pattern C (broken error messages = user-facing regressions) and Pattern D (broken loops = logic regressions)
