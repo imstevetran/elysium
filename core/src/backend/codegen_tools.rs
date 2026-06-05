@@ -189,6 +189,9 @@ fn collect_calls_in_stmt(stmt: &Stmt, calls: &mut HashSet<String>) {
                 collect_calls_in_stmt(&item.value, calls);
             }
         }
+        Stmt::LetDestruct(boxed) => {
+            collect_calls_in_expr(&boxed.value.value.value, calls);
+        }
     }
 }
 

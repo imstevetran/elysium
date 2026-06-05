@@ -1,0 +1,16 @@
+// Destructuring assignment examples
+
+/// Summary: demonstrates object and array destructuring
+func main() {
+    // Object destructuring
+    let point = { "x": "10", "y": "20" }
+    let {x, y} = point
+    print("x: ", x)  // "10"
+    print("y: ", y)  // "20"
+
+    // Array destructuring
+    let list = ["a", "b", "c"]
+    let [first, second] = list
+    print(first)   // "a"
+    print(second)  // "b"
+}

@@ -1485,21 +1485,54 @@ impl Codegen {
         Ok(())
     }
 
-    /// Emit a unique call (C backend stub — use JS runtime for real operations).
+    /// Emit a unique call — calls into the Unique C runtime (extensions/unique/runtime/unique.c).
     /// Unique is Elysium's version of JS Symbol.
     fn emit_unique_call(
         &self,
-        _result: &Option<String>,
+        result: &Option<String>,
         method: &str,
-        _args: &[MirValue],
+        args: &[MirValue],
         builder: &inkwell::builder::Builder<'static>,
     ) -> Result<()> {
-        let printf_fn = self.get_printf();
-        let msg = format!("[unique] {}: use JS runtime\n", method);
-        let fmt = builder.build_global_string_ptr(&msg, &format!("__unique_{}_fmt", method))
-            .map_err(|e| crate::error::CompileError::new(format!("unique fmt: {}", e)))?;
-        builder.build_call(printf_fn, &[fmt.as_pointer_value().into()], &format!("__unique_{}_call", method))
-            .map_err(|e| crate::error::CompileError::new(format!("printf unique: {}", e)))?;
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+
+        // Map method to C function name
+        let fn_name = format!("__unique_{}", method);
+        let num_args = match method {
+            "create_nil" => 0,
+            _ => 1,
+        };
+        let param_types: Vec<inkwell::types::BasicMetadataTypeEnum> = (0..num_args)
+            .map(|_| ptr_ty.into())
+            .collect();
+        let fn_type = ptr_ty.fn_type(&param_types, false);
+        let callee_fn = self.get_or_add_function(&fn_name, fn_type);
+
+        // Build LLVM call args
+        let mut llvm_args: Vec<inkwell::values::BasicMetadataValueEnum> = Vec::new();
+        if method != "create_nil" {
+            for arg in args {
+                let val = self.mir_value_as_cstr_ptr(arg, builder);
+                if let Some(v) = val {
+                    llvm_args.push(v.into());
+                } else {
+                    let empty = builder.build_global_string_ptr("", &format!("__unique_{}_empty", method)).expect("empty str");
+                    llvm_args.push(empty.as_pointer_value().into());
+                }
+            }
+        }
+
+        let call_result = builder.build_call(callee_fn, &llvm_args, &format!("__unique_{}_result", method))
+            .map_err(|e| crate::error::CompileError::new(format!("__unique_{}: {}", method, e)))?
+            .as_any_value_enum();
+
+        // Store result if needed
+        if let Some(dest) = result {
+            let str_ptr = call_result.into_pointer_value();
+            let alloca = builder.build_alloca(ptr_ty, &format!("__unique_result_{}", dest)).expect("alloca");
+            builder.build_store(alloca, str_ptr).expect("store unique result");
+        }
+
         Ok(())
     }
 

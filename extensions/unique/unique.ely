@@ -1,0 +1,7 @@
+extension "unique" {
+    keywords: [
+        "__unique_create_nil",
+        "__unique_create"
+    ],
+    runtime: { other: "./runtime/unique.c" }
+}

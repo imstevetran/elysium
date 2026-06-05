@@ -438,6 +438,7 @@ impl<'a> Linter<'a> {
                     self.check_stmt(item);
                 }
             }
+            Stmt::LetDestruct(_) => unreachable!("LetDestruct should be desugared before linting"),
         }
     }
 

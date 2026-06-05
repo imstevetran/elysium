@@ -258,25 +258,25 @@ try {
 }
 ```
 
-### 7.2 Exception Type
+### 7.2 exception Type
 
-The built-in `Exception` type represents an error with a message and stack trace:
+The built-in `exception` type represents an error with a message and stack trace. It's available both as a constructor (for creating error values) and as a module (for accessing the message, stack trace, etc.):
 
 ```elysium
-let ex = Exception("Something went wrong")
+let ex = exception("Something went wrong")
 print(ex.message)        // "Something went wrong"
 print(ex.stackTrace)     // stack trace string (multiple lines)
 
 // Create with explicit stack trace options
-let ex2 = Exception("Error", stackTraceLimit: 20)
+let ex2 = exception("Error", stackTraceLimit: 20)
 ```
 
-Available methods on `Exception`:
+Available methods on `exception`:
 
 | Method                             | Description                              |
 | ---------------------------------- | ---------------------------------------- |
-| `Exception(message: String)`       | Create an Exception with a message       |
-| `Exception(message, stackTraceLimit: Int)` | Create with custom stack trace depth |
+| `exception(message: String)`       | Create an exception with a message       |
+| `exception(message, stackTraceLimit: Int)` | Create with custom stack trace depth |
 | `ex.message`                       | Get the exception message                |
 | `ex.stackTrace`                    | Get the stack trace string               |
 
@@ -297,7 +297,7 @@ throw <expr>
 
 **Examples**:
 ```elysium
-throw Exception.create("something went wrong")
+throw exception.create("something went wrong")
 throw "direct string value"
 ```
 
@@ -322,43 +322,43 @@ match result {
 let value = doRisky()?   // returns early if Result is err
 ```
 
-### 7.4 `Unique` — Unique Identifiers (like JS Symbol)
+### 7.4 `unique` — Unique Identifiers (like JS Symbol)
 
-The built-in `Unique` type represents a guaranteed-unique token, similar to JavaScript's `Symbol`:
+The built-in `unique` type represents a guaranteed-unique token, similar to JavaScript's `Symbol`. It works both as a constructor and as a type for `is` checks:
 
 ```elysium
-// Anonymous Unique (no description)
-let id = Unique()
+// Anonymous unique (no description)
+let id = unique()
 
-// Named Unique (like Symbol("myKey"))
-let key = Unique("myKey")
+// Named unique (like Symbol("myKey"))
+let key = unique("myKey")
 ```
 
 **Key properties**:
 
 | Feature                 | Description                                     |
 | ----------------------- | ----------------------------------------------- |
-| `Unique()`              | Create an anonymous unique token                |
-| `Unique("desc")`        | Create a named unique token                     |
-| `x is Unique`           | Check if a value is a Unique                    |
+| `unique()`              | Create an anonymous unique token                |
+| `unique("desc")`        | Create a named unique token                     |
+| `x is unique`           | Check if a value is a unique                    |
 
-- Every call to `Unique()` creates a brand-new, distinct token.
-- Two `Unique` values are **never equal**, even if created with the same description.
-- The `is` operator can check whether a value is a `Unique`.
+- Every call to `unique()` creates a brand-new, distinct token.
+- Two `unique` values are **never equal**, even if created with the same description.
+- The `is` operator can check whether a value is a `unique`.
 - Useful for protocol discriminants, property keys, and type-level branding.
 
 ```elysium
-let a = Unique("key")
-let b = Unique("key")
-print(a == b)  // false — each Unique is distinct
+let a = unique("key")
+let b = unique("key")
+print(a == b)  // false — each unique is distinct
 
-let iter = Unique("iterator")
-if iter is Unique {
-    print("iter is a Unique")
+let iter = unique("iterator")
+if iter is unique {
+    print("iter is a unique")
 }
 ```
 
-In the C backend, `Unique` prints a stub message. For full semantics, use the JS runtime.
+In the C backend, `unique` is backed by a C runtime for compiled builds.
 
 ### 7.5 Built-in Modules
 
@@ -658,6 +658,35 @@ let (first, …rest) = (1, 2, 3, 4)
 // first = 1, rest = [2,3,4]
 ```
 
+### 10.6 Destructuring Assignment
+
+**Syntax**:
+```
+let { name1, name2, ... } = obj_expr    // object destructuring
+let [ name1, name2, ... ] = list_expr   // array destructuring
+var { name1, name2, ... } = obj_expr    // mutable destructuring
+```
+
+Object destructuring unpacks fields from a record/dict into individual variables:
+
+```elysium
+let point = { "x": 10, "y": 20 }
+let {x, y} = point
+print(x)  // "10"
+print(y)  // "20"
+```
+
+Array destructuring unpacks elements by position:
+
+```elysium
+let list = ["a", "b", "c"]
+let [first, second] = list
+print(first)   // "a"
+print(second)  // "b"
+```
+
+Under the hood, destructuring is desugared into individual `let` bindings (e.g., `let {x, y} = point` becomes `let x = point.x; let y = point.y`), so the variables are independent and fully type-checked.
+
 ---
 
 ## 11. AI / Documentation
@@ -851,12 +880,12 @@ func discount(age: Int, purchases: [Float]) -> Float bc "Discount policy v3.2" {
 | Explain / assert     | `expr bc "reason"` / `bc cond, "msg"`          |
 | Guard                | `only cond do { }`                             |
 | Ownership            | `only let x = expr`                            |
-| Dict (mutable)       | `dict.create()`, `dict.set(...)`, `dict.get(...)` |
-| Set (mutable)        | `set.create()`, `set.add(...)`, `set.has(...)`   |
+| dict (mutable)       | `dict.create()`, `dict.set(...)`, `dict.get(...)` |
+| set (mutable)        | `set.create()`, `set.add(...)`, `set.has(...)`   |
 | Seal object          | `seal expr`                                    |
 | Throw                | `throw expr`                                   |
-| Exception type       | `Exception(message)` with `.message`, `.stackTrace` |
-| Unique (like Symbol) | `Unique()` or `Unique("desc")`, `x is Unique`  |
+| exception type       | `exception(message)` with `.message`, `.stackTrace` |
+| unique (like Symbol) | `unique()` or `unique("desc")`, `x is unique`  |
 | Unsafe block         | `unsafe { }`                                   |
 | Component            | `component Name { state x = v; View { } }`     |
 | State declaration    | `state name = value`                           |

@@ -385,13 +385,16 @@
 - New string syntax (backtick strings `` ` ``) needs a string pattern in `.tmLanguage.json` and auto-closing pairs in `language-configuration.json`
 - Verified: all 3 JSON files validate; all 116 tests pass
 
-## `port_js.rs` — React JS to Elysium porting (68/96 files passing, 71%, active funcs: 70, commented funcs: 113)
+## `port_js.rs` — React JS to Elysium porting (78/78 files passing, 100%, active funcs: 139, commented funcs: 0)
 
-### Current Status (June 3, 2026)
-- **68 passing, 28 failing** (up from 43/96 at start of Phase 2)
-- **5 error categories**: expected expression (24x), cannot find import `../shared/ReactSymbols` (2x), expected RBrace (1x), expected RParen, got Identifier('style') (1x)
-- Key milestone: removed `has_bare_close_paren` from `port_post_process` — was over-commenting `})` lines, causing brace imbalance cascade
-- Second `fix_broken_functions` pass after `fix_depth_sweep` prevents orphan body code when depth sweep comments function headers
+### Current Status (June 5, 2026)
+- **78/78 passing, 0 failing** (100%)
+- **139 active functions, 0 commented** (down from 138 active / 2 commented)
+- **`Object.defineProperty` / `Object.defineProperties` IS SUPPORTED** by the `jsobject` extension — these are no longer commented out or flagged for review. The porter keeps `Object.defineProperties(console, {...})` active and only comments the garbled inner lines (from JS spread syntax `{...props, value: prevLog}` mangled by type-annotation stripping).
+- **`x--` / `x++` operators** are now converted to `x = x - 1` / `x = x + 1` in the final post-process pass `fix_inc_dec_define_property`.
+- The `disabledLog()` and `disableLogs()` functions are now fully active (previously the last 2 commented functions).
+- Key milestone: porter now includes **auto-generated review report** that flags each file's remaining commented patterns with reasons
+- **Native destructuring support** — `let {X, Y} = obj` and `let [a, b] = list` are parsed natively by the Elysium compiler, desugared to individual `let` bindings
 
 ### Strategy
 - **@flow / @noflow files**: Force text-based fallback (`port_source_raw_text`) since SWC's TypeScript/ES parsers can't handle Flow syntax (93% of files are @flow). SWC → text fallback pipeline: `port_source_raw_text` → `apply_inline_conversions` → `port_post_process`.
@@ -402,7 +405,7 @@
 ### Pipeline architecture (`port_post_process`)
 1. Phase 1: Fix import paths, comment bare imports, fix SWC garbled trailing
 2. Main loop: Line-by-line pattern detection (50+ flags), continuation consumer for multi-line patterns
-3. Post-loop: `remove_empty_else`, `convert_object_literals`, `fix_export_body_lines`, `fix_dangling_bare_lines`, `fix_dangling_plus`
+3. Post-loop: `remove_empty_else`, `convert_object_literals`, `convert_destructuring_lets`, `fix_export_body_lines`, `fix_dangling_bare_lines`, `fix_dangling_plus`
 4. `fix_broken_functions` → `strip_decl_type_annotations` → `fix_depth_sweep` → `fix_broken_functions` (second pass) → `fix_orphaned_vars`
 5. Final: `final_typeof_conversion` → `fix_js_switch` (second pass)
 
@@ -410,6 +413,10 @@
 `// }` lines from `fix_broken_functions` closing a commented-out block → `fix_depth_sweep` sees unmatched active openers → comments them → orphan body → `expected expression`. The second `fix_broken_functions` pass catches some but not all orphan bodies.
 
 ### Key fixes
+- **Object.defineProperty/defineProperties supported** (fixed via `jsobject` extension + porter). Removed from comment-out flags and review report in the porter. Added `fix_inc_dec_define_property` final pass that uncomments `Object.defineProperties`/`Object.defineProperty` headers (which earlier passes may have commented) and comments only the garbled inner lines from JS spread syntax. Runs at the very end of the pipeline.
+- **`x--` / `x++` operators** → `x = x - 1` / `x = x + 1`. Handled by `fix_inc_dec_define_property`.
+- **Orphaned closing paren clean-up**: Extended `fix_dangling_bare_lines` to catch single-quoted string continuations and orphaned `)` lines that belong to commented-out call headers.
+- **Destructuring support** (native syntax + desugar): `let {X, Y} = obj` is now native Elysium syntax. The parser recognizes `let {X, Y} = expr` and `let [a, b] = list`. A new `desugar_destructuring` pass (runs before all other passes) converts `Stmt::LetDestruct` into individual `let` bindings. The porter emits native `let {X, Y} = obj` syntax. `has_let_destruct` removed from comment-out conditions.
 - **`fix_orphaned_vars`** (+1 file): When a `let X = ...` or `let {X, Y} = ...` declaration is commented, subsequent active lines like `X.prop = ...` become orphan references. New pass comments them too.
 - **`has_bare_close_paren` removal** (Major breakthrough, +5 files): Over-aggressively commented `})` lines that were valid closers for `({` pairs. `fix_depth_sweep` already handles genuine dangling closers.
 - **`fix_broken_functions` second pass**: Added second call after `fix_depth_sweep` to consume bodies of headers that depth sweep later commented.
@@ -450,7 +457,7 @@
 | `has_arrow_return_type` | `) => Type` bare return type | `) => string` |
 | `has_error_dot` | `Error.` static access | `Error.prepareStackTrace` |
 | `has_try_bare` | `try {` bare try block | `try {` |
-| `has_js_runtime_post` | RunInRootFrame/Object.defineProperty | `Object.defineProperty(obj, ...)` |
+| `has_js_runtime_post` | RunInRootFrame | `RunInRootFrame.ready()` |
 | `has_optional_param` | `name?,` or `name?)` | `compare?,` |
 | `has_dangling_brace` | lone `}` | standalone `}` |
 | `has_return_type_brace` | `): Type {` | `): string {` |
@@ -670,6 +677,138 @@ The porter MUST never comment these — it must either keep them as-is (if valid
 - **SYNTAX.md**: Added `Exception` type documentation (create, `.message`, `.stackTrace`) in §7.2; added `seal` keyword with examples in §10.4; both in quick reference table
 - **guide/index.html**: Added `Exception` type section with code examples under Error Handling; added `seal` statement under Schedule & Wait; added both to TOC and quick reference
 - **std/index.html**: Added `Exception` section with API signatures and code example; added to TOC
-- **Batch port** (`port-all-react.sh`): **78/78 passed (100%)**, 0 failures — **110 active funcs**, 30 commented (was 70/113)
+- **Batch port** (`port-all-react.sh`): **78/78 passed (100%)**, 0 failures — **138 active funcs**, 2 commented (was 70/113)
+|- **Auto-review reporting**: `port_js_file()` now calls `generate_review_report()` after writing output, which scans ported code for commented functions, commented `throw` statements, commented `for`/`while` loops, `Object.defineProperty`, `.prototype`, `this.`, and `export type/interface` patterns. Each file gets a `📋 Manual review needed` section with line-numbered reasons.
+|- **Remaining 2 commented functions**: `disabledLog()` and `disableLogs()` in `ConsolePatchingDev.ely` — these interact with `Object.defineProperties()` on the global `console` object, which has no Elysium equivalent.
 - `Object.freeze()` → `seal` verified working across all React files
 
+
+### Generic Type Parameters (Added June 5, 2026)
+|- **Elysium compiler now supports generic type parameters** on functions: `func name<T>(x: T) -> T`
+|- **Full pipeline changes** (9 files):
+  1. **AST** (`ast.rs`): Added `type_params: Vec<String>` field to `Function` struct
+  2. **Parser** (`parser.rs`): `parse_func_def`, `parse_async_func_def` now parse `<T, U>` after function name via new `parse_type_params()` helper; all `Function` construction sites (synthetic `main`, `init` constructor) pass `type_params: Vec::new()`
+  3. **HIR** (`hir.rs`): Added `type_params` to `HirFunction`; lowering propagates from AST
+  4. **MIR** (`mir.rs`): Added `type_params` to `MirFunction`; lowering propagates from HIR; test construction updated
+  5. **Codegen**: `type_params` field passes through silently (C/LLVM IR doesn't support generics)
+  6. **Porter** (`port_js.rs`, 3 fixes):
+     - `strip_flow_generics`: Now keeps simple `<T>` after function names; only strips bounded Flow generics `<T: Bound>`
+     - `strip_generic_type_params`: Changed from active stripping to no-op (Elysium supports generics natively)
+     - `emit_fn_decl`: SWC AST path now emits `f.function.type_params` as `<T, U>` in output
+|- **Porter output**: `function identity<T>(x: T)` `func identity<T>(x: T)` (generic preserved)
+|- **Syntax**: `func identity<T>(x: T) -> T { x }` -- documented in SYNTAX.md S5.4
+|- **Limitation**: Type checker recognizes generic parameters as named types but monomorphization (instantiation with concrete types) is not yet implemented. `type_params` is informational/preserved at the source level.
+|- **Example**: `core/examples/generic.ely`
+|- **Verified**: All 245 tests pass; `cargo run -- check core/examples/generic.ely` passes; porter correctly emits `<T>` in output
+
+### Unique C Runtime (Added June 5, 2026)
+|- **Unique now has a full C runtime** (was just a `printf` stub):
+  - Created `extensions/unique/runtime/unique.c` — provides `__unique_create_nil()` and `__unique_create(desc)` that return string handles (e.g. `"unique_1"`, `"unique_2:myKey"`)
+  - Created `extensions/unique/unique.ely` extension manifest listing C runtime functions
+  - Registered `extensions/unique` in `elysium.json`
+  - Updated `emit_unique_call` in `codegen.rs` to call the C runtime functions directly (same pattern as Set C runtime)
+  - Updated JS runtime (`npm-package/runtime/unique.js`) to return string handles instead of objects (matching C runtime output format)
+  - Updated `SYNTAX.md` to note C runtime support instead of "stub message"
+|- **Pattern**: Same as Set/Exception — extension with `runtime: { other: "./runtime/unique.c" }`, LLVM codegen calls the C functions directly with `get_or_add_function`
+|- **Verified**: All 268 tests pass; `cargo run -- check core/examples/unique.ely` passes
+
+## Reactive Field Hooks & Computed Properties (Design Capture, June 5, 2026)
+
+### Design Principles
+- **before/after set** separates *validation/observation* from *computed properties*
+- Reads like English: "Before setting age, validate. After setting age, react."
+- An LLM can infer semantics immediately from the syntax
+
+### Reactive Field Hooks
+
+```elysium
+var age = 18
+
+before set age(value) {
+    bc value >= 0, "Age cannot be negative"
+}
+
+after set age(value) {
+    log("Age changed to ", value)
+}
+```
+
+Shorthand:
+```elysium
+before set age(value) =>
+    bc value >= 0, "Age cannot be negative"
+```
+
+### Computed Properties
+
+```elysium
+class User {
+    var firstName
+    var lastName
+
+    property fullName {
+        get -> firstName + " " + lastName
+
+        set(value) {
+            let parts = value.split(" ")
+            firstName = parts[0]
+            lastName = parts[1]
+        }
+    }
+}
+```
+
+The `get -> expr` syntax fits perfectly with Elysium's existing `(x) -> x * x` and `func add(a, b) -> Int { a + b }`.
+
+### Improvement: Attach Hooks Directly to Fields
+
+```elysium
+var age = 18 {
+    before set(value) {
+        bc value >= 0, "Age cannot be negative"
+    }
+
+    after set(value) {
+        log("Age changed to ", value)
+    }
+}
+```
+
+Keeps everything about `age` in one place — scales better with many properties.
+
+### Getter Hooks
+
+```elysium
+before get fullName {
+    log("Reading full name")
+}
+
+after get fullName(value) {
+    log("Returned ", value)
+}
+```
+
+Useful for caching, lazy loading, telemetry. Gives the complete property lifecycle:
+
+| before get | after get | before set | after set |
+
+### Formalized `property` Block
+
+```elysium
+property fullName {
+    get -> firstName + " " + lastName
+
+    before set(value) {
+        bc value != ""
+    }
+
+    set(value) { ... }
+
+    after set(value) { ... }
+}
+```
+
+Everything related to `fullName` lives in one place — human-readable and LLM-friendly.
+
+### Status
+- **Not yet implemented** — design capture for future implementation

@@ -2,7 +2,7 @@
   "name": "ellysium-pl",
   "version": "0.1.0",
   "description": "Elysium programming language project",
-  "extensions": ["extensions/json", "extensions/set"],
+  "extensions": ["extensions/json", "extensions/set", "extensions/unique"],
   "environments": {
     "local": "local",
     "dev": "dev",

@@ -166,6 +166,8 @@ pub enum Stmt {
     Seal(Box<Node<Seal>>),
     /// Throw statement: `throw <expr>` — raise an exception.
     Throw(Box<Node<Throw>>),
+    /// Destructuring let: `let {X, Y} = obj` — unpacks fields into individual bindings.
+    LetDestruct(Box<Node<LetDestruct>>),
 }
 
 #[derive(Debug, Clone)]
@@ -315,6 +317,14 @@ pub struct Seal {
 /// A throw statement: `throw <expr>` — raises an exception value.
 #[derive(Debug, Clone)]
 pub struct Throw {
+    pub value: Box<Node<Expr>>,
+}
+
+/// A destructuring let: `let {X, Y} = obj` — unpacks fields into individual bindings.
+/// Also supports array destructuring: `let [a, b] = list`.
+#[derive(Debug, Clone)]
+pub struct LetDestruct {
+    pub names: Vec<String>,
     pub value: Box<Node<Expr>>,
 }
 

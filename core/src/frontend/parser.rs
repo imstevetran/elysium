@@ -326,14 +326,14 @@ impl Parser {
         self.advance(); // "<"
         let mut params = Vec::new();
         if !self.peek_is(&Token::Gt) {
-            let (_, name) = self.expect_identifier()?;
+            let name = self.expect_identifier()?;
             params.push(name);
             while self.peek_is(&Token::Comma) {
                 self.advance(); // ","
                 if self.peek_is(&Token::Gt) {
                     break;
                 }
-                let (_, name) = self.expect_identifier()?;
+                let name = self.expect_identifier()?;
                 params.push(name);
             }
         }
@@ -930,6 +930,12 @@ impl Parser {
     fn parse_let_stmt(&mut self, is_private: bool, is_lazy: bool) -> Result<Node<Stmt>> {
         let start = self.advance_span_start(); // "let"
         let is_only = false;
+
+        // Check for destructuring: `let {X, Y} = obj` or `let [a, b] = list`
+        if self.peek_is(&Token::LBrace) || self.peek_is(&Token::LBracket) {
+            return self.parse_let_destruct(start, is_private, is_lazy);
+        }
+
         let name = self.expect_identifier()?;
         let type_ann = if self.peek_is(&Token::Colon) {
             self.advance(); // ":"
@@ -963,9 +969,71 @@ impl Parser {
         ))
     }
 
+    /// Parse destructuring let: `let {X, Y, ...} = expr` or `let [a, b, ...] = expr`
+    fn parse_let_destruct(&mut self, start: usize, is_private: bool, is_lazy: bool) -> Result<Node<Stmt>> {
+        let mut names = Vec::new();
+
+        if self.peek_is(&Token::LBrace) {
+            // Object destructuring: `let {X, Y} = obj`
+            self.advance(); // "{"
+            while !self.peek_is(&Token::RBrace) && self.pos < self.tokens.len() {
+                let name = self.expect_identifier()?;
+                // Skip optional `: alias` — for now, we just take the first identifier
+                if self.peek_is(&Token::Colon) {
+                    self.advance(); // ":"
+                    let _alias = self.expect_identifier()?;
+                    // For now: key: alias → we bind to the alias name (like JS)
+                    names.push(_alias);
+                } else {
+                    names.push(name);
+                }
+                if self.peek_is(&Token::Comma) {
+                    self.advance(); // ","
+                }
+            }
+            self.expect(&Token::RBrace)?;
+        } else {
+            // Array destructuring: `let [a, b] = list`
+            self.advance(); // "["
+            while !self.peek_is(&Token::RBracket) && self.pos < self.tokens.len() {
+                // Skip `…` rest pattern
+                if self.peek_is(&Token::Ellipsis) {
+                    self.advance(); // "…"
+                    let rest_name = self.expect_identifier()?;
+                    names.push(rest_name);
+                } else {
+                    let name = self.expect_identifier()?;
+                    names.push(name);
+                }
+                if self.peek_is(&Token::Comma) {
+                    self.advance(); // ","
+                }
+            }
+            self.expect(&Token::RBracket)?;
+        }
+
+        // Expect `= expr`
+        self.expect(&Token::Assign)?;
+        let value = Box::new(Node::new(self.parse_expr()?, crate::error::SourceSpan::new(start, 0)));
+        let (_, end) = self.last_span();
+        Ok(Node::new(
+            Stmt::LetDestruct(Box::new(Node::new(
+                LetDestruct { names, value },
+                crate::error::SourceSpan::new(start, end - start),
+            ))),
+            crate::error::SourceSpan::new(start, end - start),
+        ))
+    }
+
     fn parse_var_stmt(&mut self, is_private: bool) -> Result<Node<Stmt>> {
         let start = self.advance_span_start(); // "var"
         let is_only = false;
+
+        // Check for destructuring: `var {X, Y} = obj` or `var [a, b] = list`
+        if self.peek_is(&Token::LBrace) || self.peek_is(&Token::LBracket) {
+            return self.parse_let_destruct(start, is_private, false);
+        }
+
         let name = self.expect_identifier()?;
         let type_ann = if self.peek_is(&Token::Colon) {
             self.advance(); // ":"

@@ -64,15 +64,19 @@ impl TypeChecker {
         self.types.insert("boolean".into(), Type::Bool);
         self.types.insert("never".into(), Type::Nil);
         self.types.insert("void".into(), Type::Nil);
-        self.types.insert("Exception".into(), Type::Named("Exception".into(), vec![]));
-        self.types.insert("Unique".into(), Type::Named("Unique".into(), vec![]));
+        // exception / unique — lowercase type names
+        self.types.insert("exception".into(), Type::Named("exception".into(), vec![]));
+        self.types.insert("unique".into(), Type::Named("unique".into(), vec![]));
+        // Legacy PascalCase aliases for backward compat with ported code
+        self.types.insert("Exception".into(), Type::Named("exception".into(), vec![]));
+        self.types.insert("Unique".into(), Type::Named("unique".into(), vec![]));
 
         // __unique_create for creating Unique values (like JS Symbol)
         self.functions.insert(
             "__unique_create".to_string(),
             FunctionSignature {
                 param_types: vec![Type::String],
-                return_type: Box::new(Type::Named("Unique".into(), vec![])),
+                return_type: Box::new(Type::Named("unique".into(), vec![])),
                 is_async: false,
             },
         );
@@ -81,7 +85,7 @@ impl TypeChecker {
             "__unique_create_nil".to_string(),
             FunctionSignature {
                 param_types: vec![],
-                return_type: Box::new(Type::Named("Unique".into(), vec![])),
+                return_type: Box::new(Type::Named("unique".into(), vec![])),
                 is_async: false,
             },
         );
@@ -554,20 +558,20 @@ impl TypeChecker {
                 );
             }
         }
-        // exception.* builtins (Exception.create, .message, .stackTrace)
+        // exception.* builtins (exception.create, .message, .stackTrace)
         {
             self.functions.insert(
                 "__exception_create".to_string(),
                 FunctionSignature {
                     param_types: vec![Type::String],
-                    return_type: Box::new(Type::Named("Exception".into(), vec![])),
+                    return_type: Box::new(Type::Named("exception".into(), vec![])),
                     is_async: false,
                 },
             );
             self.functions.insert(
                 "__exception_message".to_string(),
                 FunctionSignature {
-                    param_types: vec![Type::Named("Exception".into(), vec![])],
+                    param_types: vec![Type::Named("exception".into(), vec![])],
                     return_type: Box::new(Type::String),
                     is_async: false,
                 },
@@ -575,7 +579,7 @@ impl TypeChecker {
             self.functions.insert(
                 "__exception_stackTrace".to_string(),
                 FunctionSignature {
-                    param_types: vec![Type::Named("Exception".into(), vec![])],
+                    param_types: vec![Type::Named("exception".into(), vec![])],
                     return_type: Box::new(Type::String),
                     is_async: false,
                 },
@@ -583,7 +587,7 @@ impl TypeChecker {
             self.functions.insert(
                 "__exception_print".to_string(),
                 FunctionSignature {
-                    param_types: vec![Type::Named("Exception".into(), vec![])],
+                    param_types: vec![Type::Named("exception".into(), vec![])],
                     return_type: Box::new(Type::Nil),
                     is_async: false,
                 },
@@ -1238,6 +1242,7 @@ impl TypeChecker {
                 // throw never returns — mark as diverging
                 Type::Nil
             }
+            Stmt::LetDestruct(_) => unreachable!("LetDestruct should be desugared before type checking"),
         }
     }
 

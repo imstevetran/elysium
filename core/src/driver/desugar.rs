@@ -1,6 +1,237 @@
-//! AST desugaring: module calls and builtin method sugar.
+//! AST desugaring: module calls, destructuring, and builtin method sugar.
 
 use crate::ast;
+
+/// Desugar destructuring `let {X, Y} = obj` into `let X = obj.X; let Y = obj.Y`.
+/// Also handles array destructuring `let [a, b] = list`.
+/// Must run before type checking and other desugar passes.
+pub fn desugar_destructuring(program: &mut ast::Program) {
+    for item in &mut program.items {
+        match &mut item.value {
+            ast::Item::Function(f) => {
+                desugar_destruct_in_block(&mut f.body);
+            }
+            ast::Item::Class(c) => {
+                for method in &mut c.methods {
+                    desugar_destruct_in_block(&mut method.body);
+                }
+            }
+            ast::Item::Component(c) => {
+                desugar_destruct_in_block(&mut c.body);
+            }
+            ast::Item::Spec(s) => {
+                for feat in &mut s.feats {
+                    desugar_destruct_in_block(&mut feat.body);
+                }
+            }
+            ast::Item::Worker(w) => {
+                desugar_destruct_in_block(&mut w.body);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn desugar_destruct_in_block(block: &mut ast::Block) {
+    let mut new_stmts: Vec<ast::Node<ast::Stmt>> = Vec::new();
+    for stmt in &mut block.statements {
+        match &stmt.value {
+            ast::Stmt::LetDestruct(boxed) => {
+                // Convert `let {X, Y} = expr` into individual let bindings
+                let span = boxed.span.clone();
+                let obj_expr = boxed.value.value.value.clone();
+                for name in &boxed.value.names {
+                    let access = ast::Expr::MemberAccess {
+                        target: Box::new(ast::Node::new(obj_expr.clone(), span.clone())),
+                        field: name.clone(),
+                    };
+                    let let_node = ast::Node::new(
+                        ast::Stmt::Let(Box::new(ast::Node::new(
+                            ast::Let {
+                                name: name.clone(),
+                                type_ann: None,
+                                value: Some(access),
+                                is_mutable: false,
+                                is_only: false,
+                                is_private: false,
+                                is_lazy: false,
+                                bc_reason: None,
+                            },
+                            span.clone(),
+                        ))),
+                        span.clone(),
+                    );
+                    new_stmts.push(let_node);
+                }
+            }
+            _ => {
+                // Recurse into inner blocks
+                desugar_destruct_in_stmt(&mut stmt.value);
+                new_stmts.push(stmt.clone());
+            }
+        }
+    }
+    block.statements = new_stmts;
+}
+
+fn desugar_destruct_in_stmt(stmt: &mut ast::Stmt) {
+    match stmt {
+        ast::Stmt::If(boxed) => {
+            desugar_destruct_in_block(&mut boxed.value.then_block);
+            if let Some(eb) = &mut boxed.value.else_block {
+                desugar_destruct_in_block(eb);
+            }
+        }
+        ast::Stmt::For(boxed) => {
+            desugar_destruct_in_block(&mut boxed.value.body);
+        }
+        ast::Stmt::While(boxed) => {
+            desugar_destruct_in_block(&mut boxed.value.body);
+        }
+        ast::Stmt::Match(boxed) => {
+            for arm in &mut boxed.value.arms {
+                desugar_destruct_in_block(&mut arm.body);
+            }
+        }
+        ast::Stmt::TryCatch(boxed) => {
+            desugar_destruct_in_block(&mut boxed.value.try_block);
+            desugar_destruct_in_block(&mut boxed.value.catch_block);
+            if let Some(fb) = &mut boxed.value.finally_block {
+                desugar_destruct_in_block(fb);
+            }
+        }
+        ast::Stmt::OnlyGuard(boxed) => {
+            desugar_destruct_in_block(&mut boxed.value.body);
+        }
+        ast::Stmt::UnsafeBlock(boxed) => {
+            desugar_destruct_in_block(&mut boxed.value.body);
+        }
+        ast::Stmt::Bench(boxed) => {
+            desugar_destruct_in_block(&mut boxed.value.body);
+        }
+        ast::Stmt::Parallel(boxed) => {
+            for item in &mut boxed.value.items {
+                desugar_destruct_in_stmt(&mut item.value);
+            }
+        }
+        ast::Stmt::Expr(boxed) => {
+            desugar_destruct_in_expr(&mut boxed.value);
+        }
+        ast::Stmt::Return(ret) => {
+            if let Some(e) = ret {
+                desugar_destruct_in_expr(&mut e.value);
+            }
+        }
+        ast::Stmt::Let(boxed) => {
+            if let Some(val) = &mut boxed.value.value {
+                desugar_destruct_in_expr(val);
+            }
+        }
+        ast::Stmt::Assign(boxed) => {
+            desugar_destruct_in_expr(&mut boxed.value.target.value);
+            desugar_destruct_in_expr(&mut boxed.value.value.value);
+        }
+        ast::Stmt::BcAssert(boxed) => {
+            desugar_destruct_in_expr(&mut boxed.value.condition.value);
+        }
+        ast::Stmt::Expect(boxed) => {
+            desugar_destruct_in_expr(&mut boxed.value.expr.value);
+        }
+        ast::Stmt::Seal(boxed) => {
+            desugar_destruct_in_expr(&mut boxed.value.value.value);
+        }
+        ast::Stmt::Throw(boxed) => {
+            desugar_destruct_in_expr(&mut boxed.value.value.value);
+        }
+        ast::Stmt::Todo(_) | ast::Stmt::Question(_) | ast::Stmt::Wait(_) => {}
+        ast::Stmt::LetDestruct(_) => unreachable!("LetDestruct should be desugared before this pass"),
+    }
+}
+
+fn desugar_destruct_in_expr(expr: &mut ast::Expr) {
+    match expr {
+        ast::Expr::Literal(_) | ast::Expr::Identifier(_) => {}
+        ast::Expr::BinaryOp { left, right, .. } => {
+            desugar_destruct_in_expr(&mut left.value);
+            desugar_destruct_in_expr(&mut right.value);
+        }
+        ast::Expr::UnaryOp { operand, .. } => {
+            desugar_destruct_in_expr(&mut operand.value);
+        }
+        ast::Expr::Call { callee, args } => {
+            desugar_destruct_in_expr(&mut callee.value);
+            for arg in args {
+                desugar_destruct_in_expr(&mut arg.value);
+            }
+        }
+        ast::Expr::MethodCall { object, args, .. } => {
+            desugar_destruct_in_expr(&mut object.value);
+            for arg in args {
+                desugar_destruct_in_expr(&mut arg.value);
+            }
+        }
+        ast::Expr::IfThenElse { then_expr, else_expr, condition, .. } => {
+            desugar_destruct_in_expr(&mut condition.value);
+            desugar_destruct_in_expr(&mut then_expr.value);
+            if let Some(ee) = else_expr {
+                desugar_destruct_in_expr(&mut ee.value);
+            }
+        }
+        ast::Expr::Lambda { body, .. } => {
+            desugar_destruct_in_expr(&mut body.value);
+        }
+        ast::Expr::Block(b) => {
+            desugar_destruct_in_block(b);
+        }
+        ast::Expr::Array(items) => {
+            for item in items {
+                desugar_destruct_in_expr(&mut item.value);
+            }
+        }
+        ast::Expr::Tuple(items) => {
+            for item in items {
+                desugar_destruct_in_expr(&mut item.value);
+            }
+        }
+        ast::Expr::Record(fields) => {
+            for (_, val) in fields {
+                desugar_destruct_in_expr(&mut val.value);
+            }
+        }
+        ast::Expr::Index { target, index } => {
+            desugar_destruct_in_expr(&mut target.value);
+            desugar_destruct_in_expr(&mut index.value);
+        }
+        ast::Expr::MemberAccess { target, .. } => {
+            desugar_destruct_in_expr(&mut target.value);
+        }
+        ast::Expr::Range { start, end, .. } => {
+            desugar_destruct_in_expr(&mut start.value);
+            desugar_destruct_in_expr(&mut end.value);
+        }
+        ast::Expr::Spread(e) => {
+            desugar_destruct_in_expr(&mut e.value);
+        }
+        ast::Expr::BcAnnotation { expr, .. } => {
+            desugar_destruct_in_expr(&mut expr.value);
+        }
+        ast::Expr::ErrorPropagate(e) => {
+            desugar_destruct_in_expr(&mut e.value);
+        }
+        ast::Expr::Await(e) => {
+            desugar_destruct_in_expr(&mut e.value);
+        }
+        ast::Expr::MatchExpression { value, arms } => {
+            desugar_destruct_in_expr(&mut value.value);
+            for arm in arms {
+                desugar_destruct_in_block(&mut arm.body);
+            }
+        }
+        ast::Expr::Is { value, .. } => {
+            desugar_destruct_in_expr(&mut value.value);
+        }
+    }
+}
 
 pub fn desugar_module_calls(program: &mut ast::Program, aliases: &std::collections::HashSet<String>) {
     for item in &mut program.items {
@@ -85,6 +316,7 @@ fn desugar_module_calls_in_stmt(stmt: &mut ast::Node<ast::Stmt>, aliases: &std::
                 desugar_module_calls_in_stmt(item, aliases);
             }
         }
+        ast::Stmt::LetDestruct(_) => unreachable!("LetDestruct should be desugared before module_calls pass"),
     }
 }
 
@@ -283,6 +515,7 @@ fn desugar_builtin_in_stmt(stmt: &mut ast::Node<ast::Stmt>) {
                 desugar_builtin_in_stmt(item);
             }
         }
+        ast::Stmt::LetDestruct(_) => unreachable!("LetDestruct should be desugared before builtin pass"),
     }
 }
 
@@ -306,8 +539,8 @@ fn desugar_builtin_in_expr(expr: &mut ast::Expr) {
                 if name == "print" {
                     callee.value = ast::Expr::Identifier("__console_print".to_string());
                 }
-                // Unique() / Unique("id") → __unique_create_nil() / __unique_create(...)
-                if name == "Unique" {
+                // unique() / unique("id") → __unique_create_nil() / __unique_create(...)
+                if name == "unique" || name == "Unique" {
                     if args.is_empty() {
                         callee.value = ast::Expr::Identifier("__unique_create_nil".to_string());
                     } else {
@@ -341,11 +574,14 @@ fn desugar_builtin_in_expr(expr: &mut ast::Expr) {
                 "env" => "__env_",
                 "http" => "__http_",
                 "worker" => "__worker_",
-                // JS runtime builtins — Object.* methods desugar to portable calls
+                // JS runtime builtins — object.* / Object.* methods desugar to portable calls
+                "object" => "__object_",
                 "Object" => "__object_",
-                // Exception.* with stack trace support (both C and JS runtime)
+                // exception.* / Exception.* with stack trace support (both C and JS runtime)
+                "exception" => "__exception_",
                 "Exception" => "__exception_",
-                // Unique — unique identifiers (like JS Symbol)
+                // unique.* / Unique.* — unique identifiers (like JS Symbol)
+                "unique" => "__unique_",
                 "Unique" => "__unique_",
                 _ => "",
                 };

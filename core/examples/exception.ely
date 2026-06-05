@@ -1,13 +1,13 @@
-// Exception: built-in error type with message and stack trace.
+// exception: built-in error type with message and stack trace.
 //
 // Elysium has `throw` keyword for raising exceptions and
 // `try { } catch { } finally { }` blocks for handling them.
 //
 // API:
-//   Exception.create(msg)     — create an Exception (msg: String)
-//   Exception.message(ex)     — get the exception's message (String)
-//   Exception.stackTrace(ex)  — get the captured stack trace (String)
-//   Exception.print(ex)       — print exception details
+//   exception.create(msg)     — create an exception (msg: String)
+//   exception.message(ex)     — get the exception's message (String)
+//   exception.stackTrace(ex)  — get the captured stack trace (String)
+//   exception.print(ex)       — print exception details
 //
 // Control flow:
 //   try { ... } catch { ... }            — catch handles errors
@@ -16,42 +16,42 @@
 // Note: In the C backend, throw prints "Uncaught: <value>" and aborts.
 // Full exception propagation (unwinding) is available in the JS runtime.
 
-// --- Pattern 1: Return Exception as a signal ---
-func risky(shouldFail: Bool) -> Exception {
+// --- Pattern 1: Return exception as a signal ---
+func risky(shouldFail: Bool) -> exception {
     if shouldFail {
-        Exception.create("network timeout after 30s")
+        exception.create("network timeout after 30s")
     } else {
-        Exception.create("")  // empty message = no error
+        exception.create("")  // empty message = no error
     }
 }
 
 // --- Pattern 2: Return type annotation ---
-func validate(age: Int) -> Exception {
+func validate(age: Int) -> exception {
     if age < 0 {
-        Exception.create("age must be positive")
+        exception.create("age must be positive")
     } else {
-        Exception.create("")
+        exception.create("")
     }
 }
 
 func main() {
     // --- 1. Create and inspect an exception ---
-    let ex = Exception.create("Something went wrong")
+    let ex = exception.create("Something went wrong")
 
     // --- 2. Read the message and stack trace ---
-    let msg = Exception.message(ex)
-    let trace = Exception.stackTrace(ex)
+    let msg = exception.message(ex)
+    let trace = exception.stackTrace(ex)
 
     // --- 3. Print exception details ---
-    Exception.print(ex)
+    exception.print(ex)
 
-    // --- 4. Return Exception from a function ---
+    // --- 4. Return exception from a function ---
     let err = risky(true)
 
     // --- 5. No-error case: empty message ---
     let ok = risky(false)
 
-    // --- 6. Exception as return type ---
+    // --- 6. exception as return type ---
     let val = validate(-1)
 
     // --- 7. try/catch ---
@@ -72,7 +72,7 @@ func main() {
 
     // --- 9. throw keyword: raise an exception ---
     // In the C backend this prints "Uncaught: ..." and aborts.
-    let critical = Exception.create("fatal: disk full")
+    let critical = exception.create("fatal: disk full")
     throw critical
 
     // Unreachable after throw

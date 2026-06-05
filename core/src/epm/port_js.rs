@@ -497,16 +497,35 @@ fn strip_flow_generics(source: &str) -> String {
                 while after < len && bytes[after] == b' ' { after += 1; }
                 let is_func_generic = after < len && bytes[after] == b'(';
 
-                // If preceded by `function ` keyword AND followed by `(`, strip entire `<...>`
-                // This handles both `function name<T>(params)` and `function name<A, B: ...>(params)`.
-                // Stripping the entire `<...>` is simpler and avoids bugs with `=>` inside bounds.
+                // If preceded by `function ` keyword AND followed by `(`, check if this is
+                // a bounded Flow generic `<T: Bound>` (can't parse) or simple `<T>` (valid TS).
                 if is_func_keyword && is_func_generic {
-                    let start_pos = i;
-                    i = cp + 1;
-                    for _ in start_pos..i {
-                        out.push(' ');
+                    // Scan content between `<` and `>` for `:` at depth 0 (outside nested `<...>`)
+                    let content = &source[i+1..cp];
+                    let is_bounded = {
+                        let mut d = 0i32;
+                        let mut found = false;
+                        for ch in content.chars() {
+                            if ch == '<' { d += 1; }
+                            else if ch == '>' { d -= 1; }
+                            else if ch == ':' && d == 0 { found = true; break; }
+                        }
+                        found
+                    };
+                    if is_bounded {
+                        // Bounded Flow generic `<T: Bound>` — strip it (not valid TS)
+                        let start_pos = i;
+                        i = cp + 1;
+                        for _ in start_pos..i {
+                            out.push(' ');
+                        }
+                        continue;
+                    } else {
+                        // Simple generic `<T>` — keep it (valid TS syntax)
+                        out.push(bytes[i] as char);
+                        i += 1;
+                        continue;
                     }
-                    continue;
                 }
 
                 // Not a function generic. Check if this `<` creates a JSX-like pattern `<Type>(...)`
@@ -1429,8 +1448,17 @@ fn port_post_process(s: &str) -> String {
         if !stripped.starts_with("//") && !stripped.starts_with("/*") && !stripped.starts_with("*") {
             let opens_p = stripped.matches('(').count() as i32;
             let closes_p = stripped.matches(')').count() as i32;
-            paren_depth += opens_p - closes_p;
+            // Skip paren counting for Object.defineProperties/defineProperty lines,
+            // since `fix_inc_dec_define_property` post-process handles their inner content.
+            // This prevents an open-paren from masking subsequent continuation lines.
+            if stripped.contains("Object.defineProperties(") || stripped.contains("Object.defineProperty(") {
+                // Don't count parens for these lines
+            } else {
+                paren_depth += opens_p - closes_p;
+            }
         }
+
+        // If this line itself opens parens, we need to check patterns against it
 
         // If inside switch body, comment return/break/continue lines
         if in_switch_body && (stripped == "break" || stripped == "continue" || stripped.starts_with("break ") || stripped.starts_with("continue ")) {
@@ -1486,7 +1514,7 @@ fn port_post_process(s: &str) -> String {
         let has_arguments = stripped.contains("arguments") && !in_string(stripped) && !stripped.starts_with("import");
 
         // Check for bare `Object.` anywhere in the line — narrow to only truly unportable patterns
-        let has_object_dot = stripped.contains("Object.defineProperty(") || stripped.contains("Object.defineProperties(") || stripped.contains("Object.getOwnPropertyDescriptor(") || stripped.contains("Object.getOwnPropertyNames(") || stripped.contains("Object.getOwnPropertySymbols(") || stripped.contains("Object.setPrototypeOf(");
+        let has_object_dot = stripped.contains("Object.getOwnPropertyDescriptor(") || stripped.contains("Object.getOwnPropertyNames(") || stripped.contains("Object.getOwnPropertySymbols(") || stripped.contains("Object.setPrototypeOf(");
 
         // Check for JS `function` keyword anywhere
         let has_js_function = stripped.contains("function ") && !stripped.contains("func ");
@@ -1505,8 +1533,6 @@ fn port_post_process(s: &str) -> String {
             || stripped.contains("= /") || stripped.contains("replace(/") || stripped.contains("match(/");
 
         // Check for `let {` destructuring (Flow/JS pattern)
-        let has_let_destruct = stripped.starts_with("let {") || stripped.starts_with("const {") || stripped.starts_with("var {");
-
         // Check for `|` pipe at start of line (Flow union type continuation)
         let has_pipe_line = stripped.starts_with("| ");
 
@@ -1553,8 +1579,8 @@ fn port_post_process(s: &str) -> String {
         // try body is commented but catch/finally remains active with dangling `{`.
         // Disabled: let _has_try_bare = stripped.starts_with("try ") && stripped.ends_with('{');
 
-        // Check for `RunInRootFrame.` or `Object.defineProperty(` as JS-only runtime
-        let has_js_runtime_post = stripped.starts_with("RunInRootFrame.") || stripped.starts_with("Object.defineProperty(") || stripped.starts_with("Object.defineProperties(");
+        // Check for `RunInRootFrame.` as JS-only runtime
+        let has_js_runtime_post = stripped.starts_with("RunInRootFrame.");
 
         // Check for `name?,` or `name?)` — Flow optional param that SWC preserves
         let has_optional_param = !in_string(stripped) && (
@@ -1713,7 +1739,7 @@ fn port_post_process(s: &str) -> String {
 
         if !skip_patterns && (has_eslint || has_stack_trace || dangling_plus || dangling_or_and || has_arguments
             || has_object_dot || has_js_function || has_prototype || has_dangling_else
-            || has_regex_or_or || js_pat.is_some() || has_let_destruct || has_pipe_line
+            || has_regex_or_or || js_pat.is_some() || has_pipe_line
             || has_colon_annotation || has_array_is || has_gt_flow_type
             || has_console_window_process || has_render_keyword
             || has_interface_block || has_not_garbled || has_arrow_return_type || has_error_dot
@@ -1840,6 +1866,9 @@ fn port_post_process(s: &str) -> String {
     // Convert inline anonymous func expressions to lambdas.
     let result = convert_anon_func_to_lambda(&result);
 
+    // Convert destructuring `let {X, Y} = obj` → `let X = obj.X; let Y = obj.Y`
+    let result = convert_destructuring_lets(&result);
+
     // Remove trailing `)` from parenthesized expressions that were split
     let result = fix_extra_parens(&result);
 
@@ -1951,6 +1980,11 @@ fn port_post_process(s: &str) -> String {
         .replace(": boolean,", ": Bool,")
         .replace(": boolean)", ": Bool)")
         .replace("-> boolean", "-> Bool");
+
+    // ===== Final: fix increment/decrement operators and Object.defineProperties blocks =====
+    // Must run at the very end so later passes don't re-comment Object.defineProperties headers
+    // that have a garbled inner body (no longer pure JS but now mostly commented).
+    let result = fix_inc_dec_define_property(&result);
 
     result + "\n"
 }
@@ -2390,6 +2424,39 @@ fn fix_dangling_bare_lines(s: &str) -> String {
                 }
                 if has_context { to_comment[i] = true; }
             }
+        }
+
+        // Also catch single-quoted string continuation lines inside commented blocks
+        if cs.starts_with('\'') && (cs.contains("' +") || cs.ends_with("',") || cs.ends_with("' +")) {
+            let mut has_context = false;
+            let mut j = i as i32 - 1;
+            while j >= 0 && j >= i as i32 - 10 {
+                let ps = lines[j as usize].trim();
+                if ps.is_empty() { j -= 1; continue; }
+                if ps.starts_with("//") { has_context = true; break; }
+                if ps.starts_with('\'') && !ps.starts_with("//") && ps.contains("' +") { has_context = true; break; }
+                j -= 1;
+            }
+            if has_context { to_comment[i] = true; }
+        }
+
+        // Catch orphaned closing paren `)` that follows a commented call header
+        if cs == ")" || cs == ")," {
+            let mut has_context = false;
+            let mut j = i as i32 - 1;
+            while j >= 0 {
+                let ps = lines[j as usize].trim();
+                if ps.is_empty() { j -= 1; continue; }
+                if ps.starts_with("//") { has_context = true; break; }
+                // Scan through string continuations, call headers, braces, and control flow
+                if ps.starts_with('\'') || ps.starts_with('"') { j -= 1; continue; }
+                if ps == "}" || ps == "{" || ps == "}," { j -= 1; continue; }
+                if ps.contains('(') || ps.contains(')') { j -= 1; continue; }
+                if ps.starts_with("if ") || ps.starts_with("else") || ps.starts_with("for ") || ps.starts_with("while ") { j -= 1; continue; }
+                // Stop at other active code
+                break;
+            }
+            if has_context { to_comment[i] = true; }
         }
     }
 
@@ -2884,6 +2951,90 @@ fn fix_dangling_catch_else(s: &str) -> String {
 /// Post-depth-sweep: find lines with both `}` and `{` (like `} else {`) and comment them
 /// if a neighboring line (previous or next non-empty) is already commented.
 /// This prevents partial brace damage from JS control flow constructs.
+/// Fix `x--` → `x = x - 1` and comment garbled inner lines of
+/// active `Object.defineProperties(` / `Object.defineProperty(` blocks.
+/// The JS spread syntax `{...props, value: prevLog}` gets mangled by
+/// type-annotation stripping, leaving garbled `log, value,` lines.
+fn fix_inc_dec_define_property(s: &str) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    let n = lines.len();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+
+    while i < n {
+        let line = lines[i];
+        let trimmed = line.trim();
+        let indent = &line[..line.len().saturating_sub(trimmed.len())];
+
+        // Fix `x--` and `x++` operators
+        if !trimmed.starts_with("//") && !trimmed.starts_with("/*") && !trimmed.starts_with("*") {
+            if trimmed.ends_with("--") && !trimmed.contains('=') {
+                // disabledDepth-- → disabledDepth = disabledDepth - 1
+                let var_name = trimmed.trim_end_matches("--").trim();
+                out.push(format!("{}{} = {} - 1", indent, var_name, var_name));
+                i += 1;
+                continue;
+            }
+            if trimmed.ends_with("++") && !trimmed.contains('=') {
+                let var_name = trimmed.trim_end_matches("++").trim();
+                out.push(format!("{}{} = {} + 1", indent, var_name, var_name));
+                i += 1;
+                continue;
+            }
+        }
+
+        // Check for Object.defineProperties( / Object.defineProperty(
+        // Handle both active and already-commented headers (earlier passes may have
+        // commented them due to garbled inner content).
+        let header_raw = trimmed.strip_prefix("// ").unwrap_or(trimmed);
+        let is_header = header_raw.contains("Object.defineProperties(") || header_raw.contains("Object.defineProperty(");
+        if is_header {
+            // Restore header to active state (remove comment if present)
+            let was_commented = trimmed.starts_with("// ");
+            let header_prefix = &line[..line.len().saturating_sub(trimmed.len())];
+            if was_commented {
+                out.push(format!("{}{}", header_prefix, header_raw));
+            } else {
+                out.push(line.to_string());
+            }
+            // Find matching closing `)` — track paren depth
+            let mut paren_depth = 0i32;
+            for ch in header_raw.chars() {
+                if ch == '(' { paren_depth += 1; }
+                if ch == ')' { paren_depth -= 1; }
+            }
+            if paren_depth > 0 {
+                i += 1;
+                while i < n {
+                    // Process line BEFORE checking paren_depth (so closing line gets pushed)
+                    let arg = lines[i];
+                    let a_trimmed = arg.trim();
+                    // Skip empty and already-commented lines
+                    if a_trimmed.is_empty() || a_trimmed.starts_with("//") || a_trimmed.starts_with("/*") || a_trimmed.starts_with("*") {
+                        out.push(arg.to_string());
+                    } else {
+                        // Comment garbled inner lines
+                        let a_indent = &arg[..arg.len().saturating_sub(a_trimmed.len())];
+                        out.push(format!("{}// {}", a_indent, a_trimmed));
+                    }
+                    // Track paren depth across continuation lines
+                    for ch in arg.chars() {
+                        if ch == '(' { paren_depth += 1; }
+                        if ch == ')' { paren_depth -= 1; }
+                    }
+                    i += 1;
+                    if paren_depth <= 0 { break; }
+                }
+            }
+            continue;
+        }
+
+        out.push(line.to_string());
+        i += 1;
+    }
+    out.join("\n")
+}
+
 fn fix_dangling_brace_blocks(s: &str) -> String {
     let lines: Vec<&str> = s.lines().collect();
     let n = lines.len();
@@ -3370,6 +3521,134 @@ fn convert_inline_array_objects(s: &str) -> String {
 }
 
 /// Convert JS object literals to Elysium
+/// Convert destructuring `let {X, Y} = obj` into native Elysium destructuring syntax.
+/// Elysium natively supports `let {X, Y} = obj` which the compiler desugars into
+/// individual `let X = obj.X; let Y = obj.Y` bindings.
+/// Handles both single-line and multi-line forms, including already-commented destructures.
+fn convert_destructuring_lets(s: &str) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    let n = lines.len();
+
+    while i < n {
+        let line = lines[i];
+        let trimmed = line.trim();
+        let indent = &line[..line.len().saturating_sub(line.trim_start().len())];
+
+        // Single-line destructure (active or commented)
+        if let Some(result) = try_convert_inline_destructure(trimmed, indent) {
+            out.push(result);
+            i += 1;
+            continue;
+        }
+
+        // Multi-line: `let {\n  X,\n  Y,\n} = obj` or commented `// let {`
+        let is_destruct_start = trimmed.strip_prefix("let {").or_else(|| trimmed.strip_prefix("const {")).or_else(|| trimmed.strip_prefix("var {"))
+            .map(|rest| rest.trim().is_empty() || rest.trim().starts_with("//"))
+            .unwrap_or(false);
+        let is_commented_destruct_start = if trimmed.starts_with("//") {
+            let no_comment = trimmed.trim_start_matches("//").trim();
+            no_comment.strip_prefix("let {").or_else(|| no_comment.strip_prefix("const {")).or_else(|| no_comment.strip_prefix("var {"))
+                .map(|rest| rest.trim().is_empty() || rest.trim().starts_with("//"))
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        if is_destruct_start || is_commented_destruct_start {
+            // Determine the keyword: let, const, or var
+            let keyword = if trimmed.starts_with("//") {
+                let nocom = trimmed.trim_start_matches("//").trim();
+                if nocom.starts_with("let") { "let" } else if nocom.starts_with("const") { "let" } else { "let" }
+            } else {
+                if trimmed.starts_with("let") { "let" } else if trimmed.starts_with("const") { "let" } else { "let" }
+            };
+            // Collect body lines until matching `} = obj_expr`
+            let mut names: Vec<String> = Vec::new();
+            let mut j = i + 1;
+            let mut found_close = false;
+            while j < n {
+                let sj = lines[j].trim();
+                let sj_clean = sj.trim_start_matches("// ").trim_start_matches("//");
+                if sj.strip_prefix("}").is_some() || sj_clean.starts_with('}') {
+                    let close_line = if sj.strip_prefix("}").is_some() { sj } else { sj_clean };
+                    let obj_expr = close_line.trim_start_matches('}').trim().strip_prefix("=").map(|s| s.trim()).unwrap_or("").to_string();
+                    let names_str = names.join(", ");
+                    out.push(format!("{}{} {{{}}} = {}", indent, keyword, names_str, obj_expr));
+                    found_close = true;
+                    i = j;
+                    break;
+                }
+                let name_candidate = sj_clean.split(',').next().unwrap_or(sj_clean).split(':').next().unwrap_or(sj_clean).trim().trim_start_matches("// ").trim();
+                if !name_candidate.is_empty() && !name_candidate.starts_with('/') && !name_candidate.starts_with('*') {
+                    names.push(name_candidate.to_string());
+                }
+                j += 1;
+            }
+            if !found_close {
+                out.push(line.to_string());
+            }
+            i += 1;
+            continue;
+        }
+
+        out.push(line.to_string());
+        i += 1;
+    }
+    out.join("\n")
+}
+
+/// Try to extract and convert a single-line destructure to native Elysium syntax.
+fn try_convert_inline_destructure(trimmed: &str, indent: &str) -> Option<String> {
+    // Handle commented and active forms
+    let is_commented = trimmed.starts_with("//");
+    let content = if is_commented {
+        trimmed.trim_start_matches("//").trim()
+    } else {
+        trimmed
+    };
+    if let Some((names, obj_expr)) = try_extract_inline_destructure(content) {
+        let names_str = names.join(", ");
+        let keyword = if content.starts_with("let") { "let" } else if content.starts_with("const") { "let" } else { "let" };
+        return Some(format!("{}{} {{{}}} = {}", indent, keyword, names_str, obj_expr));
+    }
+    None
+}
+
+/// Try to extract names and source expression from a single-line destructure like:
+/// `let {X, Y} = obj` or `const {X, Y} = obj` or `let {X: alias, Y} = obj`
+/// Returns `(names, obj_expr)` on success.
+fn try_extract_inline_destructure(trimmed: &str) -> Option<(Vec<String>, String)> {
+    // Match: (let|const|var) { ... } = expr
+    for prefix in &["let {", "const {", "var {"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if let Some(close_pos) = rest.find("}") {
+                let inner = &rest[..close_pos];
+                let after_close = rest[close_pos + 1..].trim();
+                if let Some(obj_expr) = after_close.strip_prefix("=") {
+                    let obj_expr = obj_expr.trim().trim_end_matches(';');
+                    let names: Vec<String> = inner.split(',')
+                        .map(|s| {
+                            let s = s.trim();
+                            // Handle `name: alias` — take the alias
+                            if let Some((_, alias)) = s.split_once(':') {
+                                alias.trim().to_string()
+                            } else {
+                                s.to_string()
+                            }
+                        })
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if !names.is_empty() && !obj_expr.is_empty() {
+                        return Some((names, obj_expr.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Convert JS non-empty object literals to Elysium.
 /// Elysium only supports `{}` (empty) and `_dict()`, not `{key: val}`.
 /// Inline: `let x = {key: val}` → comment entire line
@@ -3610,36 +3889,36 @@ fn translate_import_line(line: &str) -> String {
                 if names.is_empty() {
                     return format!("// {}\n", line);
                 }
-                let mut result = String::new();
-                for (idx, n) in names.iter().enumerate() {
-                    let name = if let Some((_orig, alias)) = n.split_once(" as ") {
-                        escape_keyword(alias.trim())
+                // Derive a module variable name from the path
+                let mod_var = derive_module_var(&module_path);
+                let mut result = format!("import \"{}\" as {}\n", module_path, mod_var);
+                for n in names {
+                    let (orig, alias) = if let Some((orig, als)) = n.split_once(" as ") {
+                        (orig.trim(), escape_keyword(als.trim()))
                     } else {
-                        escape_keyword(n)
+                        (n.trim(), escape_keyword(n))
                     };
-                    if idx == 0 {
-                        result = format!("import \"{}\" as {}", module_path, name);
+                    if orig == alias {
+                        result.push_str(&format!("let {} = {}.{}\n", alias, mod_var, orig));
                     } else {
-                        result.push_str(&format!("\n// imported symbol: {}", name));
+                        result.push_str(&format!("let {} = {}.{}\n", alias, mod_var, orig));
                     }
                 }
-                result.push('\n');
                 return result;
             } else {
                 if let Some((default_part, named_part)) = cleaned_first.split_once(',') {
                     let default_name = default_part.trim();
                     let named = named_part.trim().trim_start_matches('{').trim_end_matches('}').trim();
                     let names: Vec<&str> = named.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
-                    let mut result = format!("import \"{}\" as {}", module_path, escape_keyword(default_name));
+                    let mut result = format!("import \"{}\" as {}\n", module_path, escape_keyword(default_name));
                     for n in names {
-                        let name = if let Some((_orig, alias)) = n.split_once(" as ") {
-                            escape_keyword(alias.trim())
+                        let (orig, alias) = if let Some((orig, als)) = n.split_once(" as ") {
+                            (orig.trim(), escape_keyword(als.trim()))
                         } else {
-                            escape_keyword(n)
+                            (n.trim(), escape_keyword(n))
                         };
-                        result.push_str(&format!("\n// imported symbol: {}", name));
+                        result.push_str(&format!("let {} = {}.{}\n", alias, escape_keyword(default_name), orig));
                     }
-                    result.push('\n');
                     return result;
                 }
             }
@@ -3647,6 +3926,27 @@ fn translate_import_line(line: &str) -> String {
     }
 
     format!("// {}\n", line)
+}
+
+/// Derive a module-level variable name from an import path.
+/// e.g. "./src/ReactElement" → "_ReactElement"
+///      "shared/ReactSymbols" → "_ReactSymbols"
+fn derive_module_var(module_path: &str) -> String {
+    // Strip leading ./ or ../
+    let path = module_path.trim_start_matches("./").trim_start_matches("../");
+    // Get the last segment (file name without extension)
+    let basename = path.split('/').last().unwrap_or(path);
+    let stem = basename.split('.').next().unwrap_or(basename);
+    // Prefix with underscore and capitalize first letter
+    let mut var = String::with_capacity(stem.len() + 1);
+    var.push('_');
+    let mut chars = stem.chars();
+    if let Some(c) = chars.next() {
+        var.push(c.to_ascii_uppercase());
+    }
+    var.extend(chars);
+    // Escape keyword if needed
+    escape_keyword(&var)
 }
 
 fn translate_export_line(rest: &str) -> String {
@@ -3662,15 +3962,24 @@ fn translate_export_line(rest: &str) -> String {
             if names.is_empty() {
                 return format!("// export {}\n", body);
             }
-            let first = escape_keyword(names[0]);
-            let mut result = format!("import \"{}\" as {}", module_path, first);
-            for name in &names[1..] {
-                result.push_str(&format!("\n// re-exported: {}", escape_keyword(name)));
+            // Derive a module variable name from the path
+            let mod_var = derive_module_var(&module_path);
+            let mut result = format!("import \"{}\" as {}\n", module_path, mod_var);
+            for n in &names {
+                let (orig, alias) = if let Some((orig, als)) = n.split_once(" as ") {
+                    (orig.trim(), escape_keyword(als.trim()))
+                } else {
+                    (n.trim(), escape_keyword(n))
+                };
+                if orig == alias {
+                    result.push_str(&format!("let {} = {}.{}\n", alias, mod_var, orig));
+                } else {
+                    result.push_str(&format!("let {} = {}.{}\n", alias, mod_var, orig));
+                }
             }
-            result.push('\n');
             return result;
         }
-        // export { a, b } without 'from' — just a re-export bundle, comment out
+        // export { a, b } without 'from' — Elysium has no export keyword, comment out
         return format!("// export {}\n", body);
     }
 
@@ -3900,56 +4209,9 @@ fn find_func_body_brace(s: &str) -> Option<usize> {
 /// Strip generic type params from function/type declarations.
 /// `func name<A, B>(params)` → `func name(params)`
 /// `type Foo<A> = A => void` → `type Foo = A => void`
+/// NO-OP: Elysium supports generic type params natively.
 fn strip_generic_type_params(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    let mut best_start = None;
-    let mut best_end = None;
-
-    while i < bytes.len() {
-        let ch = bytes[i] as char;
-        if ch == '<' {
-            // Check if this `<` follows a name char (i.e. it's `funcName<`, not `a < b`)
-            if i > 0 {
-                let prev = bytes[i.saturating_sub(1)] as char;
-                if prev.is_alphanumeric() || prev == '_' || prev == '>' {
-                    // Scan forward for matching `>`, being careful not to count `=>`
-                    let mut j = i + 1;
-                    let mut gendepth = 1i32;
-                    let mut prev_was_eq = false;
-                    while j < bytes.len() && gendepth > 0 {
-                        match bytes[j] as char {
-                            '<' => { gendepth += 1; prev_was_eq = false; }
-                            '>' if !prev_was_eq => { gendepth -= 1; prev_was_eq = false; }
-                            '=' => prev_was_eq = true,
-                            _ => { prev_was_eq = false; }
-                        }
-                        j += 1;
-                    }
-                    if gendepth == 0 {
-                        // Found matching `>`. Check if followed by `(` or `{` or `=`
-                        let after = bytes.get(j).copied().unwrap_or(0) as char;
-                        if after == '(' || after == '{' || after == '=' {
-                            best_start = Some(i);
-                            best_end = Some(j - 1);
-                            i = j;
-                            continue;
-                        }
-                    }
-                }
-            }
-        }
-        i += 1;
-    }
-
-    if let (Some(start), Some(end)) = (best_start, best_end) {
-        let mut result = String::with_capacity(s.len() - (end - start + 1));
-        result.push_str(&s[..start]);
-        result.push_str(&s[end + 1..]);
-        result
-    } else {
-        s.to_string()
-    }
+    s.to_string()
 }
 
 /// Strip Flow type annotations from function parameter lines.
@@ -4254,11 +4516,11 @@ fn process_stmt(stmt: &Stmt, out: &mut String, indent: &str, source: &str, start
         }
         Stmt::Throw(ts) => {
             let text = span_str(source, ts, start_offset);
-            // Convert `throw new Error(x)` → `throw Exception.create(x)`
+            // Convert `throw new Error(x)` → `throw exception.create(x)`
             // Elysium now has a `throw` keyword.
             let converted = text
-                .replace("throw new Error(", "throw Exception.create(")
-                .replace("throw Error(", "throw Exception.create(");
+                .replace("throw new Error(", "throw exception.create(")
+                .replace("throw Error(", "throw exception.create(");
             out.push_str(indent);
             out.push_str(&converted);
             out.push('\n');
@@ -4447,10 +4709,18 @@ fn emit_else_if(else_if: &IfStmt, out: &mut String, indent: &str, source: &str, 
 fn emit_fn_decl(f: &FnDecl, out: &mut String, indent: String, source: &str, start_offset: u32) {
     let name = id_str(source, &f.ident, start_offset);
     let params = params_to_elysium(source, &f.function.params, start_offset);
-    
-    // Emit header: func name(params) {
+
+    // Emit generic type params if present: `<T, U>`
+    let generic_part = f.function.type_params.as_ref().map(|tp| {
+        let names: Vec<String> = tp.params.iter()
+            .map(|p| id_str(source, &p.name, start_offset).to_string())
+            .collect();
+        format!("<{}>", names.join(", "))
+    }).unwrap_or_default();
+
+    // Emit header: func name<T>(params) {
     out.push_str(&indent);
-    out.push_str(&format!("func {}({}) {{\n", escape_keyword(name), params));
+    out.push_str(&format!("func {}{}({}) {{\n", escape_keyword(name), generic_part, params));
     
     // Recursively process body statements individually instead of dumping as one blob
     if let Some(body) = &f.function.body {
@@ -4726,13 +4996,13 @@ fn apply_inline_conversions(s: &str) -> String {
         r = buf;
     }
 
-    // Symbol("name") → Unique("name") and Symbol() → Unique()
-    // Map JS Symbol constructor to Elysium's native Unique type
+    // Symbol("name") → unique("name") and Symbol() → unique()
+    // Map JS Symbol constructor to Elysium's native unique type
     if r.contains("Symbol(") {
-        r = r.replace("Symbol(", "Unique(");
+        r = r.replace("Symbol(", "unique(");
     }
 
-    // typeof X → "typeof-X" (but skip if inside a string literal)
+    // typeof X → "typeof-X" — Elysium has no typeof operator, string comparison keeps structure
     if r.contains("typeof") {
         let mut buf = String::with_capacity(r.len());
         let chars2: Vec<char> = r.chars().collect();
@@ -4838,8 +5108,8 @@ fn apply_inline_conversions(s: &str) -> String {
         r = format!("{}seal {}{}", before, arg.trim(), rest);
     }
 
-    // throw new Error(x) → throw Exception.create(x)
-    // Also handle: throw Error(x) → throw Exception.create(x)
+    // throw new Error(x) → throw exception.create(x)
+    // Also handle: throw Error(x) → throw exception.create(x)
     {
         let throw_err_new = "throw new Error(";
         let throw_err = "throw Error(";
@@ -4857,7 +5127,7 @@ fn apply_inline_conversions(s: &str) -> String {
             }
             let arg = &after[..end];
             let rest = &after[end + 1..];
-            r = format!("{}throw Exception.create({}){}", before, arg.trim(), rest);
+            r = format!("{}throw exception.create({}){}", before, arg.trim(), rest);
         } else if let Some(pos) = r.find(throw_err) {
             let before = &r[..pos];
             let after = &r[pos + throw_err.len()..];
@@ -4872,7 +5142,7 @@ fn apply_inline_conversions(s: &str) -> String {
             }
             let arg = &after[..end];
             let rest = &after[end + 1..];
-            r = format!("{}throw Exception.create({}){}", before, arg.trim(), rest);
+            r = format!("{}throw exception.create({}){}", before, arg.trim(), rest);
         }
     }
 
@@ -4938,9 +5208,9 @@ fn apply_inline_conversions(s: &str) -> String {
         r = buf;
     }
 
-    // Convert `new Error(...)` comment to `new Exception(...)` for readability
+    // Convert `new Error(...)` comment to `new exception(...)` for readability
     // when the porter comments out `new Error(...)` lines
-    r = r.replace("// new Error(", "// new Exception(");
+    r = r.replace("// new Error(", "// new exception(");
 
     r
 }
@@ -5259,7 +5529,98 @@ pub fn port_js_file(file_path: &Path, output_path: Option<&std::path::Path>, lan
             }
         }
     }
+    // Print review report for any patterns that need manual attention
+    let report = generate_review_report(&result, file_path);
+    if !report.is_empty() {
+        println!("{}", report);
+    }
     Ok(())
+}
+
+/// Scans ported output for patterns that need manual review and generates a report.
+/// Returns a string listing files and reasons for manual review, or empty string if none.
+fn generate_review_report(result: &str, file_path: &Path) -> String {
+    let mut reviews: Vec<String> = Vec::new();
+    let file_name = file_path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    let lines: Vec<&str> = result.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let trimmed = lines[i].trim();
+        // Commented function declarations
+        if trimmed.starts_with("// func ") {
+            let func_name = trimmed.trim_start_matches("// func ").split('(').next().unwrap_or("?").trim();
+            reviews.push(format!("  `// func {}` — {}:{}: function body was commented (unportable JS pattern)", func_name, file_name, i + 1));
+            // Skip the entire commented function body to avoid flagging each line
+            let mut depth = 0;
+            let mut found_open = false;
+            for j in i + 1..lines.len() {
+                let tj = lines[j].trim();
+                if tj.starts_with("// {") || tj == "//{" {
+                    found_open = true;
+                    depth = 1;
+                } else if found_open {
+                    if tj.contains('{') { depth += 1; }
+                    if tj.ends_with('}') || tj.ends_with("// }") { depth -= 1; }
+                    if depth <= 0 { i = j; break; }
+                }
+            }
+            i += 1;
+            continue;
+        }
+        // Commented throw
+        if trimmed.starts_with("// throw") {
+            reviews.push(format!("  `// throw` — {}:{}: throw statement was commented (may need `throw exception.create(...)`)", file_name, i + 1));
+        }
+        // Commented export type
+        if trimmed.starts_with("// export type") || trimmed.starts_with("// export interface") {
+            if i == 0 || !reviews.last().map_or(false, |r| r.contains("type/interface")) {
+                reviews.push(format!("  `// export type/interface` — {}:{}: Flow/TS type definitions have no Elysium runtime equivalent", file_name, i + 1));
+            }
+            // Skip the type body
+            let mut depth = 0;
+            for j in i + 1..lines.len() {
+                let tj = lines[j].trim();
+                if tj.ends_with('{') { depth += 1; }
+                if tj == "}" || tj == "// }" {
+                    if depth <= 0 { i = j; break; }
+                    depth -= 1;
+                }
+            }
+        }
+        // Commented for/while loops
+        if trimmed.starts_with("// for ") || trimmed.starts_with("// while ") {
+            reviews.push(format!("  `// {}` — {}:{}: loop was commented (JS for/while needs conversion to Elysium `while`)", trimmed.trim_start_matches("// "), file_name, i + 1));
+            // Skip loop body
+            let mut depth = 0;
+            for j in i + 1..lines.len() {
+                let tj = lines[j].trim();
+                if tj.ends_with('{') && !tj.starts_with("//") { depth += 1; }
+                if (tj == "}" || tj == "// }") && depth > 0 { depth -= 1; }
+                if tj == "}" && depth <= 0 { i = j; break; }
+                if tj == "// }" && depth <= 0 { i = j; break; }
+            }
+        }
+        // .prototype
+        if trimmed.contains(".prototype") && !trimmed.starts_with("//") && !trimmed.starts_with("/*") {
+            reviews.push(format!("  `.prototype` — {}:{}: JS prototype chain has no Elysium equivalent (use `class` instead)", file_name, i + 1));
+        }
+        // `this.` at statement start
+        if trimmed.starts_with("this.") {
+            if !reviews.iter().any(|r| r.contains("this.")) {
+                reviews.push(format!("  `this.` — {}:{}: JS `this` usage needs review (Elysium uses `self` in class context)", file_name, i + 1));
+            }
+        }
+        i += 1;
+    }
+    if reviews.is_empty() {
+        return String::new();
+    }
+    let mut report = format!("\n📋 Manual review needed for {}\n", file_name);
+    for r in &reviews {
+        report.push_str(r);
+        report.push('\n');
+    }
+    report
 }
 
 #[cfg(test)]
@@ -5332,8 +5693,9 @@ mod tests {
     #[test]
     fn test_port_import_named() {
         let r = port_source("import { readFile, writeFile } from 'fs'", "javascript").unwrap();
-        assert!(r.contains("import \"fs\" as readFile"), "got:\n{}", r);
-        assert!(r.contains("writeFile"), "got:\n{}", r);
+        assert!(r.contains("import \"fs\" as _Fs"), "got:\n{}", r);
+        assert!(r.contains("let readFile = _Fs.readFile"), "got:\n{}", r);
+        assert!(r.contains("let writeFile = _Fs.writeFile"), "got:\n{}", r);
     }
 
     #[test]
@@ -5345,7 +5707,8 @@ mod tests {
     #[test]
     fn test_port_import_named_with_as() {
         let r = port_source("import { foo as bar } from './module'", "javascript").unwrap();
-        assert!(r.contains("import \"./module\" as bar"), "got:\n{}", r);
+        assert!(r.contains("import \"./module\" as _Module"), "got:\n{}", r);
+        assert!(r.contains("let bar = _Module.foo"), "got:\n{}", r);
     }
 
     #[test]

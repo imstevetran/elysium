@@ -413,6 +413,7 @@ impl<'a> Lowerer<'a> {
                 let blocks = boxed.value.items.iter().map(|s| self.lower_block_inline(s)).collect();
                 HirStmt::Parallel { blocks, line }
             },
+            A::Stmt::LetDestruct(_) => unreachable!("LetDestruct should be desugared before HIR lowering"),
         }
     }
 

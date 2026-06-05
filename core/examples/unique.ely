@@ -1,23 +1,10 @@
-// Elysium Unique — unique identifiers (equivalent to JS Symbol).
-//
-// Use Unique() to create guaranteed-unique tokens that never
-// equal any other value. Useful for:
-//   - Protocol/interface discriminants (like Symbol.iterator)
-//   - Property keys that should be unique
-//   - Type-level branding
-//
-// Unique values are always unique — two calls to Unique() with
-// the same description still yield distinct values.
-//
-// NOTE: Unique requires the JS runtime for full semantics.
-// In the C backend, it prints a stub message.
-
-import "elysium" as elysium
+// Elysium unique — unique identifiers (equivalent to JS Symbol).
+// Use unique() and unique("key") to create guaranteed-unique tokens.
+// Backed by C runtime for compiled builds.
 
 func main() {
-  print("=== Unique Examples ===")
-  print("Unique() creates anonymous unique tokens")
-  print("Unique(\"key\") creates named unique tokens")
-  print("Each Unique is distinct from every other")
-  print("Use `x is Unique` to check type")
+  let id1 = unique()
+  let id2 = unique()
+  let named = unique("myKey")
+  print("All unique values created successfully")
 }

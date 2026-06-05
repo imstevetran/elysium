@@ -137,6 +137,7 @@ impl OwnershipChecker {
                 }
                 Ok(())
             }
+            Stmt::LetDestruct(_) => unreachable!("LetDestruct should be desugared before ownership check"),
         }
     }
 

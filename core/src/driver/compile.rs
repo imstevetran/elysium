@@ -15,7 +15,7 @@ use crate::ownership;
 use crate::parser;
 use crate::type_checker;
 
-use super::desugar::desugar_builtin_calls;
+use super::desugar::{desugar_builtin_calls, desugar_destructuring};
 use super::imports::{find_project_root, load_with_imports};
 use super::source::{has_imports, read_source};
 use super::stubs::{filter_stubs, filter_stubs_raw};
@@ -149,6 +149,7 @@ pub fn compile_file(file: &PathBuf, output: Option<PathBuf>, emit_ir: bool, debu
         let program = filter_stubs_raw(program, env);
         (source, program)
     };
+    desugar_destructuring(&mut program);
     desugar_builtin_calls(&mut program);
 
     compile_merged(&source, &program, &file_path, debug_enabled, emit_ir, output)
@@ -167,6 +168,7 @@ pub fn compile_and_run(file: &PathBuf, debug_enabled: bool, emit_ir: bool, env: 
         let program = filter_stubs_raw(program, env);
         (source, program)
     };
+    desugar_destructuring(&mut program);
     desugar_builtin_calls(&mut program);
 
     compile_merged(&source, &program, &file_path, debug_enabled, emit_ir, Some(PathBuf::from("output.bc")))?;
@@ -185,6 +187,7 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
         let program = filter_stubs_raw(program, env);
         (source, program)
     };
+    desugar_destructuring(&mut program);
     desugar_builtin_calls(&mut program);
 
     let mut type_checker = type_checker::TypeChecker::new();
