@@ -1470,7 +1470,7 @@ impl Codegen {
         &self,
         _result: &Option<String>,
         method: &str,
-        args: &[MirValue],
+        _args: &[MirValue],
         builder: &inkwell::builder::Builder<'static>,
     ) -> Result<()> {
         let printf_fn = self.get_printf();
@@ -1488,7 +1488,7 @@ impl Codegen {
         &self,
         _result: &Option<String>,
         method: &str,
-        args: &[MirValue],
+        _args: &[MirValue],
         builder: &inkwell::builder::Builder<'static>,
     ) -> Result<()> {
         let printf_fn = self.get_printf();

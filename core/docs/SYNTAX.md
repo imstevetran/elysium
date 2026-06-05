@@ -207,6 +207,10 @@ func area(shape: Shape) -> Float {
 
 ## 6. Classes / Records
 
+Elysium supports both named classes and inline record literals.
+
+### 6.1 Classes
+
 ```elysium
 class Car {
     let make
@@ -222,6 +226,21 @@ class Car {
     }
 }
 ```
+
+### 6.2 Record Literals (Dictionary-like Values)
+
+Inline key-value records can be created with `{ key: value }` syntax (desugared to `json.buildObject`):
+
+```elysium
+let point = { "x": 10, "y": 20 }
+let name = "Alice"
+let person = { "name": name, "age": 30 }
+
+// Access fields
+print(point["x"])    // "10"
+```
+
+Records are serialized to JSON strings at runtime. For mutable key-value storage backed by string handles, use the `dict` module (see §7.5).
 
 ---
 
@@ -302,6 +321,144 @@ match result {
 // Propagating error with ?
 let value = doRisky()?   // returns early if Result is err
 ```
+
+### 7.4 `Unique` — Unique Identifiers (like JS Symbol)
+
+The built-in `Unique` type represents a guaranteed-unique token, similar to JavaScript's `Symbol`:
+
+```elysium
+// Anonymous Unique (no description)
+let id = Unique()
+
+// Named Unique (like Symbol("myKey"))
+let key = Unique("myKey")
+```
+
+**Key properties**:
+
+| Feature                 | Description                                     |
+| ----------------------- | ----------------------------------------------- |
+| `Unique()`              | Create an anonymous unique token                |
+| `Unique("desc")`        | Create a named unique token                     |
+| `x is Unique`           | Check if a value is a Unique                    |
+
+- Every call to `Unique()` creates a brand-new, distinct token.
+- Two `Unique` values are **never equal**, even if created with the same description.
+- The `is` operator can check whether a value is a `Unique`.
+- Useful for protocol discriminants, property keys, and type-level branding.
+
+```elysium
+let a = Unique("key")
+let b = Unique("key")
+print(a == b)  // false — each Unique is distinct
+
+let iter = Unique("iterator")
+if iter is Unique {
+    print("iter is a Unique")
+}
+```
+
+In the C backend, `Unique` prints a stub message. For full semantics, use the JS runtime.
+
+### 7.5 Built-in Modules
+
+Elysium provides several built-in modules accessible via method-call syntax.
+
+#### `dict` — Mutable Key-Value Dictionary
+
+The `dict` module provides a mutable string-key dictionary backed by a string handle:
+
+```elysium
+let d = dict.create()            // Create a new dictionary
+dict.set(d, "name", "Alice")     // Set key-value pair
+let name = dict.get(d, "name")   // Get value by key ("Alice")
+let exists = dict.has(d, "name") // Check key exists ("true" or "false")
+let allKeys = dict.keys(d)       // Get all keys as JSON array ("["name"]")
+let size = dict.length(d)        // Number of entries ("1")
+dict.delete(d, "name")           // Delete a key
+dict.clear(d)                    // Clear all entries
+seal d                            // Freeze (prevent further modifications)
+```
+
+All values are strings. `dict` requires the JS runtime for full semantics.
+
+#### `console` — Unified Logging
+
+```elysium
+print("message")                  // Basic print
+console.debug("debug info")
+console.info("info")
+console.warn("warning")
+console.error("error")
+console.log("message")
+```
+
+#### `string` — String Utilities
+
+```elysium
+string.length("hello")          // "5"
+string.toUpper("hello")         // "HELLO"
+string.toLower("HELLO")         // "hello"
+string.isEmpty("")              // "true"
+string.indexOf("hello", "l")    // "2"
+string.lastIndexOf("hello", "l") // "3"
+string.charCodeAt("A", 0)       // "65"
+```
+
+#### `math` — Extended Math Operations
+
+```elysium
+math.sqrt(9)                    // "3"
+math.pow(2, 3)                  // "8"
+```
+
+#### `json` — JSON Utilities
+
+```elysium
+json.stringify(obj)             // Serialize to JSON string
+json.parse(str)                 // Parse JSON string
+```
+
+#### `fs` — File System (Node.js / Backend)
+
+```elysium
+fs.readFile("path/to/file.txt")
+fs.writeFile("path/to/file.txt", "content")
+fs.exists("path/to/file.txt")
+fs.remove("path/to/file.txt")
+```
+
+#### `http` — HTTP Client
+
+```elysium
+http.request("GET", "https://api.example.com/data")
+http.request("POST", "https://api.example.com/data", '{"Content-Type":"application/json"}', '{"key":"value"}')
+```
+
+#### `datetime` — Date/Time
+
+```elysium
+datetime.now()                  // Unix timestamp (seconds since epoch)
+datetime.fromTimestamp(ts)      // Human-readable string
+datetime.year(ts)               // Year component
+```
+
+#### `transport` — Networking (HTTP, WebSocket, MQTT)
+
+```elysium
+transport.get("https://api.example.com/data")
+transport.wsConnect("wss://echo.example.com")
+transport.mqttConnect("mqtt://broker.example.com", "clientId")
+```
+
+#### `env` — Environment Variables
+
+```elysium
+env.get("OPENAI_API_KEY")       // Get env var (or "" if not set)
+env.set("MY_VAR", "value")      // Set env var
+```
+
+**Note:** All built-in module calls require the JS runtime for full semantics. The C backend emits stub messages for modules that can't be mapped to C stdlib (dict, json, http, transport, datetime, regex, worker).
 
 ---
 
@@ -664,9 +821,11 @@ func discount(age: Int, purchases: [Float]) -> Float bc "Discount policy v3.2" {
 | Explain / assert     | `expr bc "reason"` / `bc cond, "msg"`          |
 | Guard                | `only cond do { }`                             |
 | Ownership            | `only let x = expr`                            |
+| Dict (mutable)       | `dict.create()`, `dict.set(...)`, `dict.get(...)` |
 | Seal object          | `seal expr`                                    |
 | Throw                | `throw expr`                                   |
 | Exception type       | `Exception(message)` with `.message`, `.stackTrace` |
+| Unique (like Symbol) | `Unique()` or `Unique("desc")`, `x is Unique`  |
 | Unsafe block         | `unsafe { }`                                   |
 | Component            | `component Name { state x = v; View { } }`     |
 | State declaration    | `state name = value`                           |
