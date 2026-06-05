@@ -1,0 +1,13 @@
+extension "jsreflect" {
+    keywords: [
+        "__jsreflect_typeOf",
+        "__jsreflect_properties",
+        "__jsreflect_methods",
+        "__jsreflect_annotations",
+        "__jsreflect_docs",
+        "__jsreflect_call",
+        "__jsreflect_create",
+        "__jsreflect_construct"
+    ],
+    runtime: { other: "./runtime/jsreflect.c" }
+}

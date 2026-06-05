@@ -142,6 +142,14 @@ pub enum MirStmt {
         args: Vec<MirValue>,
         dbg_line: u32,
     },
+    /// JavaScript Reflect API compatibility call via jsreflect extension.
+    /// Handles: typeOf, properties, methods, annotations, docs, call, create, construct.
+    JsReflectCall {
+        result: Option<String>,
+        method: String,
+        args: Vec<MirValue>,
+        dbg_line: u32,
+    },
     /// Transport call (HTTP, WebSocket, MQTT). When `result` is Some(name), the return
     /// value is stored into that alloca.
     TransportCall {
@@ -487,6 +495,17 @@ impl MirLowerer {
                                     });
                                     return;
                                 }
+                                if cname.starts_with("__jsreflect_") {
+                                    let method = cname.strip_prefix("__jsreflect_").unwrap_or(cname).to_string();
+                                    let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
+                                    stmts.push(MirStmt::JsReflectCall {
+                                        result: Some(name.clone()),
+                                        method,
+                                        args: mir_args,
+                                        dbg_line: line,
+                                    });
+                                    return;
+                                }
                                 if cname.starts_with("__transport_") {
                                     let method = cname.strip_prefix("__transport_").unwrap_or(cname).to_string();
                                     let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
@@ -725,6 +744,17 @@ impl MirLowerer {
                             let method = name.strip_prefix("__jsobject_").unwrap_or(name).to_string();
                             let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
                             stmts.push(MirStmt::JsObjectCall {
+                                result: None,
+                                method,
+                                args: mir_args,
+                                dbg_line: line,
+                            });
+                            return;
+                        }
+                        if name.starts_with("__jsreflect_") {
+                            let method = name.strip_prefix("__jsreflect_").unwrap_or(name).to_string();
+                            let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
+                            stmts.push(MirStmt::JsReflectCall {
                                 result: None,
                                 method,
                                 args: mir_args,

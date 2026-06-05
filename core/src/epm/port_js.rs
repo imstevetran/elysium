@@ -1531,6 +1531,9 @@ fn port_post_process(s: &str) -> String {
     // Phase 0b: debug
     let _ = std::fs::write("/tmp/debug_phase0_swc_out.ely", &s);
 
+    // Phase 0c: convert JS object literals to _dict() BEFORE any pattern commenting
+    let s = convert_object_literals(&s);
+
     // Phase 1: Fix import paths - shared/ -> ../shared/ for Elysium module resolution
     let s = s.replace("import \"shared/", "import \"../shared/")
         .replace("import \"jsx/", "import \"./");
@@ -2043,9 +2046,6 @@ fn port_post_process(s: &str) -> String {
 
     // Convert inline array-of-objects `[{key: val}]` to `[_dict()]` + property
     let result = convert_inline_array_objects(&result);
-
-    // Convert JS object literals to Elysium _dict() calls
-    let result = convert_object_literals(&result);
 
     // Split chained assignments: `a = b = expr` -> `b = expr` then `a = expr`
     let result = split_chained_assignments(&result);
@@ -3565,6 +3565,7 @@ fn split_chained_assignments(s: &str) -> String {
         let trimmed = line.trim();
         if trimmed.starts_with("let ") && trimmed.matches('=').count() > 1
             && !trimmed.starts_with("//") && !trimmed.contains("==")
+            && !trimmed.contains("_dict(") // _dict(...) has internal = for each property
         {
             let parts: Vec<&str> = trimmed.splitn(2, "let ").collect();
             let after = parts.last().unwrap_or(&trimmed);
@@ -5575,6 +5576,20 @@ fn apply_inline_conversions(s: &str) -> String {
         ];
         for &old in replacements {
             let new = old.replacen("Object.", "jsobject.", 1);
+            r = r.replace(old, &new);
+        }
+    }
+
+    // Reflect.xxx(...) → reflect.xxx(...) for all jsreflect methods.
+    // Supports: typeOf, properties, methods, annotations, docs, call, create, construct.
+    {
+        let replacements: &[&str] = &[
+            "Reflect.typeOf(", "Reflect.properties(", "Reflect.methods(",
+            "Reflect.annotations(", "Reflect.docs(",
+            "Reflect.call(", "Reflect.create(", "Reflect.construct(",
+        ];
+        for &old in replacements {
+            let new = old.replacen("Reflect.", "reflect.", 1);
             r = r.replace(old, &new);
         }
     }

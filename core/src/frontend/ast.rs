@@ -42,6 +42,8 @@ pub struct Function {
     pub is_async: bool,
     pub is_private: bool,
     pub is_lazy: bool,
+    pub is_getter: bool,
+    pub is_setter: bool,
     pub schedule_expr: Option<String>,
     pub doc_comment: Option<String>,
     pub bc_reason: Option<String>,

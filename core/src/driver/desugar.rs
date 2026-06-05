@@ -581,6 +581,11 @@ fn desugar_builtin_in_expr(expr: &mut ast::Expr) {
                 // the `Object` identifier here handles Elysium code that writes `object.meth()`
                 "object" => "__jsobject_",
                 "Object" => "__jsobject_",
+                // jsreflect.* / JsReflect.* — JavaScript Reflect API compatibility
+                "jsreflect" => "__jsreflect_",
+                "JsReflect" => "__jsreflect_",
+                "reflect" => "__jsreflect_",
+                "Reflect" => "__jsreflect_",
                 // exception.* / Exception.* with stack trace support (both C and JS runtime)
                 "exception" => "__exception_",
                 "Exception" => "__exception_",

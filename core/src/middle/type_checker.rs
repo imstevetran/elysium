@@ -630,6 +630,29 @@ impl TypeChecker {
                 );
             }
         }
+        // jsreflect.* builtins (JavaScript Reflect API compatibility)
+        {
+            let sigs: &[(&str, Vec<Type>)] = &[
+                ("__jsreflect_typeOf", vec![Type::String]),
+                ("__jsreflect_properties", vec![Type::String]),
+                ("__jsreflect_methods", vec![Type::String]),
+                ("__jsreflect_annotations", vec![Type::String]),
+                ("__jsreflect_docs", vec![Type::String]),
+                ("__jsreflect_call", vec![Type::String, Type::String, Type::String]),
+                ("__jsreflect_create", vec![Type::String, Type::String]),
+                ("__jsreflect_construct", vec![Type::String, Type::String, Type::String]),
+            ];
+            for (name, params) in sigs {
+                self.functions.insert(
+                    name.to_string(),
+                    FunctionSignature {
+                        param_types: params.clone(),
+                        return_type: Box::new(Type::String),
+                        is_async: false,
+                    },
+                );
+            }
+        }
         // json.* builtins (JSON parsing and serialization)
         {
             let string_sigs: &[(&str, Vec<Type>)] = &[

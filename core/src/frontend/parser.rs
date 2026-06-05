@@ -96,16 +96,18 @@ impl Parser {
                     params: vec![],
                     return_type: None,
                     body: Block { statements: top_stmts },
-                    is_async: false,
-                    is_private: false,
-                    is_lazy: false,
-                    schedule_expr: None,
-                    doc_comment: None,
-                    bc_reason: None,
-                    stub_envs: None,
-                    type_params: Vec::new(),
-                }),
-                saved_span,
+                is_async: false,
+                is_private: false,
+                is_lazy: false,
+                is_getter: false,
+                is_setter: false,
+                schedule_expr: None,
+                doc_comment: None,
+                bc_reason: None,
+                stub_envs: None,
+                type_params: Vec::new(),
+            }),
+            saved_span,
             ));
         }
 
@@ -207,6 +209,8 @@ impl Parser {
                 is_async: false,
                 is_private,
                 is_lazy,
+                is_getter: false,
+                is_setter: false,
                 schedule_expr,
                 doc_comment: None,
                 bc_reason,
@@ -561,6 +565,8 @@ impl Parser {
                     is_async: false,
                     is_private,
                     is_lazy,
+                    is_getter: false,
+                    is_setter: false,
                     schedule_expr: None,
                     doc_comment: None,
                     bc_reason: None,
@@ -569,6 +575,75 @@ impl Parser {
                 }),
                 crate::error::SourceSpan::new(0, end),
             ))
+        } else if self.pos < self.tokens.len() && matches!(&self.tokens[self.pos].1, Token::Identifier(s) if s == "get") {
+            // Detect getter: `get propName { body }` — must be followed by identifier and `{`
+            let next = self.pos + 1;
+            if next < self.tokens.len() && matches!(&self.tokens[next].1, Token::Identifier(_))
+                && next + 1 < self.tokens.len() && matches!(&self.tokens[next + 1].1, Token::LBrace)
+            {
+                self.advance(); // consume "get"
+                let name = self.expect_identifier()?;
+                let body = self.parse_block()?;
+                let (_, end) = self.last_span();
+                Ok(Node::new(
+                    Item::Function(Function {
+                        name,
+                        params: vec![],
+                        return_type: None,
+                        body,
+                        is_async: false,
+                        is_private,
+                        is_lazy,
+                        is_getter: true,
+                        is_setter: false,
+                        schedule_expr: None,
+                        doc_comment: None,
+                        bc_reason: None,
+                        stub_envs: None,
+                        type_params: Vec::new(),
+                    }),
+                    crate::error::SourceSpan::new(0, end),
+                ))
+            } else {
+                // Not a getter, parse as regular `func` with `get` as the function name
+                self.parse_func_def(is_private, is_lazy, None)
+            }
+        } else if self.pos < self.tokens.len() && matches!(&self.tokens[self.pos].1, Token::Identifier(s) if s == "set") {
+            // Detect setter: `set propName(param) { body }` — must be followed by identifier and `(`
+            let next = self.pos + 1;
+            if next < self.tokens.len() && matches!(&self.tokens[next].1, Token::Identifier(_))
+                && next + 1 < self.tokens.len() && matches!(&self.tokens[next + 1].1, Token::LParen)
+            {
+                self.advance(); // consume "set"
+                let name = self.expect_identifier()?;
+                self.expect(&Token::LParen)?;
+                let params = self.parse_params()?;
+                self.expect(&Token::RParen)?;
+                let body = self.parse_block()?;
+                let (_, end) = self.last_span();
+                Ok(Node::new(
+                    Item::Function(Function {
+                        name,
+                        params,
+                        return_type: None,
+                        body,
+                        is_async: false,
+                        is_private,
+                        is_lazy,
+                        is_getter: false,
+                        is_setter: true,
+                        schedule_expr: None,
+                        doc_comment: None,
+                        bc_reason: None,
+                        stub_envs: None,
+                        type_params: Vec::new(),
+                    }),
+                    crate::error::SourceSpan::new(0, end),
+                ))
+            } else {
+                // Not a setter, parse as regular `func` with `set` as the function name
+                self.parse_func_def(is_private, is_lazy, None)
+            }
         } else {
             self.parse_func_def(is_private, is_lazy, None)
         }
