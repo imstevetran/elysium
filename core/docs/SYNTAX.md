@@ -382,6 +382,36 @@ seal d                            // Freeze (prevent further modifications)
 
 All values are strings. `dict` requires the JS runtime for full semantics.
 
+#### `set` — Mutable Set of Strings
+
+The `set` module provides a mutable collection of unique strings backed by a hash table. Both the C backend and JS runtime are fully supported:
+
+```elysium
+let s = set.create()                 // Create a new empty set
+set.add(s, "apple")                  // Add a value
+set.add(s, "apple")                  // Duplicate — silently ignored
+let exists = set.has(s, "apple")     // Check membership ("true" or "false")
+set.delete(s, "apple")               // Remove a value
+let size = set.length(s)             // Number of elements ("3")
+let allValues = set.values(s)        // Get all values as JSON array ("["apple","banana"]")
+set.clear(s)                         // Remove all elements
+set.free(s)                          // Free memory (C backend) / release (JS)
+```
+
+**Set operations:**
+
+```elysium
+let s1 = set.create()
+set.add(s1, "a"); set.add(s1, "b"); set.add(s1, "c")
+let s2 = set.create()
+set.add(s2, "b"); set.add(s2, "c"); set.add(s2, "d")
+
+let u = set.union(s1, s2)            // Union: {"a", "b", "c", "d"}
+let i = set.intersection(s1, s2)     // Intersection: {"b", "c"}
+let d = set.difference(s1, s2)       // Difference: {"a"}
+let sub = set.subset(s1, s2)         // Subset check: "false"
+```
+
 #### `console` — Unified Logging
 
 ```elysium
@@ -822,6 +852,7 @@ func discount(age: Int, purchases: [Float]) -> Float bc "Discount policy v3.2" {
 | Guard                | `only cond do { }`                             |
 | Ownership            | `only let x = expr`                            |
 | Dict (mutable)       | `dict.create()`, `dict.set(...)`, `dict.get(...)` |
+| Set (mutable)        | `set.create()`, `set.add(...)`, `set.has(...)`   |
 | Seal object          | `seal expr`                                    |
 | Throw                | `throw expr`                                   |
 | Exception type       | `Exception(message)` with `.message`, `.stackTrace` |

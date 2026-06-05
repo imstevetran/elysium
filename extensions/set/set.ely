@@ -1,0 +1,17 @@
+extension "set" {
+    keywords: [
+        "__set_create",
+        "__set_add",
+        "__set_has",
+        "__set_delete",
+        "__set_values",
+        "__set_length",
+        "__set_clear",
+        "__set_free",
+        "__set_union",
+        "__set_intersection",
+        "__set_difference",
+        "__set_subset"
+    ],
+    runtime: { other: "./runtime/set.c" }
+}

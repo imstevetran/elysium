@@ -527,6 +527,33 @@ impl TypeChecker {
                 );
             }
         }
+        // set.* builtins (mutable string set backed by hash table)
+        {
+            let string_sigs: &[(&str, Vec<Type>)] = &[
+                ("__set_create", vec![]),
+                ("__set_add", vec![Type::String, Type::String]),
+                ("__set_has", vec![Type::String, Type::String]),
+                ("__set_delete", vec![Type::String, Type::String]),
+                ("__set_values", vec![Type::String]),
+                ("__set_length", vec![Type::String]),
+                ("__set_clear", vec![Type::String]),
+                ("__set_free", vec![Type::String]),
+                ("__set_union", vec![Type::String, Type::String]),
+                ("__set_intersection", vec![Type::String, Type::String]),
+                ("__set_difference", vec![Type::String, Type::String]),
+                ("__set_subset", vec![Type::String, Type::String]),
+            ];
+            for (name, param_types) in string_sigs {
+                self.functions.insert(
+                    name.to_string(),
+                    FunctionSignature {
+                        param_types: param_types.clone(),
+                        return_type: Box::new(Type::String),
+                        is_async: false,
+                    },
+                );
+            }
+        }
         // exception.* builtins (Exception.create, .message, .stackTrace)
         {
             self.functions.insert(

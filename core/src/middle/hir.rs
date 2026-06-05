@@ -33,6 +33,7 @@ pub struct HirFunction {
     pub is_lazy: bool,
     pub is_private: bool,
     pub schedule_expr: Option<String>,
+    pub type_params: Vec<String>,
     pub line: u32,
 }
 
@@ -229,6 +230,7 @@ impl<'a> Lowerer<'a> {
             is_lazy: f.is_lazy,
             is_private: f.is_private,
             schedule_expr: f.schedule_expr.clone(),
+            type_params: f.type_params.clone(),
             line,
         }
     }

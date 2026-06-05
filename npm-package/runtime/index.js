@@ -29,6 +29,7 @@ const envMod = require('./env');
 const httpMod = require('./http');
 const exceptionMod = require('./exception');
 const uniqueMod = require('./unique');
+const setMod = require('./set');
 
 module.exports = {
   // ARC
@@ -96,6 +97,9 @@ module.exports = {
   Unique: uniqueMod,
   createUnique: uniqueMod.create,
   createUniqueNil: uniqueMod.createNil,
+
+  // Set (mutable set of strings)
+  set: setMod,
 
   // Async/Await
   __await: asyncMod.__await,

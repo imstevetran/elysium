@@ -335,6 +335,7 @@ fn desugar_builtin_in_expr(expr: &mut ast::Expr) {
                 "langchain" => "__langchain_",
                 "langgraph" => "__langgraph_",
                 "dict" => "__dict_",
+                "set" => "__set_",
                 "json" => "__json_",
                 "math" => "__math_",
                 "env" => "__env_",

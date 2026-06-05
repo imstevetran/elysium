@@ -103,6 +103,7 @@ impl Parser {
                     doc_comment: None,
                     bc_reason: None,
                     stub_envs: None,
+                    type_params: Vec::new(),
                 }),
                 saved_span,
             ));
@@ -188,6 +189,8 @@ impl Parser {
     fn parse_func_def(&mut self, is_private: bool, is_lazy: bool, schedule_expr: Option<String>) -> Result<Node<Item>> {
         let start = self.advance_span_start(); // "func"
         let name = self.expect_identifier()?;
+        // Parse optional generic type params: `<T, U>`
+        let type_params = self.parse_type_params()?;
         self.expect(&Token::LParen)?;
         let params = self.parse_params()?;
         self.expect(&Token::RParen)?;
@@ -208,6 +211,7 @@ impl Parser {
                 doc_comment: None,
                 bc_reason,
                 stub_envs,
+                type_params,
             }),
             crate::error::SourceSpan::new(start, end - start),
         ))
@@ -217,6 +221,8 @@ impl Parser {
         let start = self.advance_span_start(); // "async"
         self.expect(&Token::Func)?;
         let name = self.expect_identifier()?;
+        // Parse optional generic type params: `<T, U>`
+        let type_params = self.parse_type_params()?;
         self.expect(&Token::LParen)?;
         let params = self.parse_params()?;
         self.expect(&Token::RParen)?;
@@ -236,6 +242,7 @@ impl Parser {
                 doc_comment: None,
                 bc_reason: None,
                 stub_envs,
+                type_params,
             }),
             crate::error::SourceSpan::new(start, end - start),
         ))
@@ -308,6 +315,30 @@ impl Parser {
             type_ann,
             is_rest,
         })
+    }
+
+    /// Parse optional generic type parameters: `<T, U>`
+    /// Returns an empty vec if no `<` follows the current position.
+    fn parse_type_params(&mut self) -> Result<Vec<String>> {
+        if !self.peek_is(&Token::Lt) {
+            return Ok(Vec::new());
+        }
+        self.advance(); // "<"
+        let mut params = Vec::new();
+        if !self.peek_is(&Token::Gt) {
+            let (_, name) = self.expect_identifier()?;
+            params.push(name);
+            while self.peek_is(&Token::Comma) {
+                self.advance(); // ","
+                if self.peek_is(&Token::Gt) {
+                    break;
+                }
+                let (_, name) = self.expect_identifier()?;
+                params.push(name);
+            }
+        }
+        self.expect(&Token::Gt)?;
+        Ok(params)
     }
 
     fn parse_return_type(&mut self) -> Result<Option<TypeExpr>> {
@@ -534,6 +565,7 @@ impl Parser {
                     doc_comment: None,
                     bc_reason: None,
                     stub_envs: None,
+                    type_params: Vec::new(),
                 }),
                 crate::error::SourceSpan::new(0, end),
             ))

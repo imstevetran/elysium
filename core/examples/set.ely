@@ -1,0 +1,63 @@
+// Elysium Set — a mutable set of strings backed by a hash table.
+//
+// Set provides a collection of unique strings with add, delete, membership
+// testing, and set-theoretic operations (union, intersection, difference).
+//
+// Both the C backend and JS runtime are fully supported.
+
+func main() {
+  // Create a new set
+  let s = set.create()
+
+  // Add values
+  set.add(s, "apple")
+  set.add(s, "banana")
+  set.add(s, "cherry")
+  set.add(s, "apple")  // duplicate — ignored
+
+  // Check membership
+  if set.has(s, "apple") == "true" {
+    print("apple is in the set")
+  }
+
+  // Check length
+  let len = set.length(s)
+  print("Set has " + len + " elements")
+
+  // Get all values
+  let vals = set.values(s)
+  print("Values: " + vals)
+
+  // Delete a value
+  set.delete(s, "banana")
+  print("After delete, values: " + set.values(s))
+
+  // Set operations
+  let s1 = set.create()
+  set.add(s1, "a")
+  set.add(s1, "b")
+  set.add(s1, "c")
+
+  let s2 = set.create()
+  set.add(s2, "b")
+  set.add(s2, "c")
+  set.add(s2, "d")
+
+  let union = set.union(s1, s2)
+  print("Union: " + set.values(union))
+
+  let intersection = set.intersection(s1, s2)
+  print("Intersection: " + set.values(intersection))
+
+  let difference = set.difference(s1, s2)
+  print("Difference (s1 - s2): " + set.values(difference))
+
+  let subset = set.subset(s1, s2)
+  print("s1 is subset of s2: " + subset)
+
+  // Free when done
+  set.free(s)
+  set.free(s1)
+  set.free(s2)
+  set.free(union)
+}

@@ -786,6 +786,9 @@ impl Codegen {
             MirStmt::DictCall { result, method, args, dbg_line: _ } => {
                 self.emit_dict_call(result, method, args, builder)?;
             }
+            MirStmt::SetCall { result, method, args, dbg_line: _ } => {
+                self.emit_set_call(result, method, args, builder)?;
+            }
             MirStmt::JsonCall { result, method, args, dbg_line: _ } => {
                 self.emit_json_call(result, method, args, builder)?;
             }
@@ -2937,6 +2940,72 @@ impl Codegen {
         ).expect("dict fmt");
         let _ = builder.build_call(printf_fn, &[fmt.as_pointer_value().into()], "__dict_call")
             .map_err(|e| crate::error::CompileError::new(format!("printf: {}", e)))?;
+        Ok(())
+    }
+
+    /// Emit a set call — calls into the Set C runtime (extensions/set/runtime/set.c).
+    fn emit_set_call(
+        &self,
+        result: &Option<String>,
+        method: &str,
+        args: &[MirValue],
+        builder: &inkwell::builder::Builder<'static>,
+    ) -> Result<()> {
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+
+        // Declare the C runtime function we need
+        let fn_name = format!("__set_{}", method);
+        let void_ty = self.context.void_type();
+        // Build arg types matching the C function signature
+        let num_args = match method {
+            "create" => 0,
+            "free" => 1,
+            "values" | "length" | "clear" => 1,
+            _ => 2,
+        };
+        let param_types: Vec<inkwell::types::BasicMetadataTypeEnum> = (0..num_args)
+            .map(|_| ptr_ty.into())
+            .collect();
+        let fn_type = if method == "free" {
+            void_ty.fn_type(&param_types, false)
+        } else {
+            ptr_ty.fn_type(&param_types, false)
+        };
+        let callee_fn = self.get_or_add_function(&fn_name, fn_type);
+
+        // Build LLVM call args
+        let mut llvm_args: Vec<inkwell::values::BasicMetadataValueEnum> = Vec::new();
+        if method != "create" {
+            for arg in args {
+                let val = self.mir_value_as_cstr_ptr(arg, builder);
+                if let Some(v) = val {
+                    llvm_args.push(v.into());
+                } else {
+                    // Fallback: empty string
+                    let empty = builder.build_global_string_ptr("", &format!("__set_{}_empty", method)).expect("empty str");
+                    llvm_args.push(empty.as_pointer_value().into());
+                }
+            }
+        }
+
+        // `free` returns void — call and return
+        if method == "free" {
+            let _ = builder.build_call(callee_fn, &llvm_args, &format!("__set_{}_call", method))
+                .map_err(|e| crate::error::CompileError::new(format!("__set_{}: {}", method, e)))?;
+            return Ok(());
+        }
+
+        let call_result = builder.build_call(callee_fn, &llvm_args, &format!("__set_{}_result", method))
+            .map_err(|e| crate::error::CompileError::new(format!("__set_{}: {}", method, e)))?
+            .as_any_value_enum();
+
+        // Store result if needed
+        if let Some(dest) = result {
+            let str_ptr = call_result.into_pointer_value();
+            let alloca = builder.build_alloca(ptr_ty, &format!("__set_result_{}", dest)).expect("alloca");
+            builder.build_store(alloca, str_ptr).expect("store set result");
+        }
+
         Ok(())
     }
 

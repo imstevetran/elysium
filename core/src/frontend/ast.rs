@@ -46,6 +46,7 @@ pub struct Function {
     pub doc_comment: Option<String>,
     pub bc_reason: Option<String>,
     pub stub_envs: Option<Vec<String>>,
+    pub type_params: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

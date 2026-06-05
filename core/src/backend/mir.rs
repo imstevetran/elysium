@@ -29,6 +29,7 @@ pub struct MirFunction {
     pub body: MirBlock,
     pub is_async: bool,
     pub schedule_expr: Option<String>,
+    pub type_params: Vec<String>,
     pub dbg_line: u32,
 }
 
@@ -192,6 +193,13 @@ pub enum MirStmt {
         args: Vec<MirValue>,
         dbg_line: u32,
     },
+    /// Set call (mutable string set backed by hash table).
+    SetCall {
+        result: Option<String>,
+        method: String,
+        args: Vec<MirValue>,
+        dbg_line: u32,
+    },
     /// JSON call (parsing and serialization).
     JsonCall {
         result: Option<String>,
@@ -336,6 +344,7 @@ impl MirLowerer {
             body,
             is_async: f.is_async,
             schedule_expr: f.schedule_expr.clone(),
+            type_params: f.type_params.clone(),
             dbg_line: f.line,
         }
     }
@@ -550,6 +559,17 @@ impl MirLowerer {
                                     let method = cname.strip_prefix("__dict_").unwrap_or(cname).to_string();
                                     let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
                                     stmts.push(MirStmt::DictCall {
+                                        result: Some(name.clone()),
+                                        method,
+                                        args: mir_args,
+                                        dbg_line: line,
+                                    });
+                                    return;
+                                }
+                                if cname.starts_with("__set_") {
+                                    let method = cname.strip_prefix("__set_").unwrap_or(cname).to_string();
+                                    let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
+                                    stmts.push(MirStmt::SetCall {
                                         result: Some(name.clone()),
                                         method,
                                         args: mir_args,
@@ -784,6 +804,17 @@ impl MirLowerer {
                             let method = name.strip_prefix("__dict_").unwrap_or(name).to_string();
                             let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
                             stmts.push(MirStmt::DictCall {
+                                result: None,
+                                method,
+                                args: mir_args,
+                                dbg_line: line,
+                            });
+                            return;
+                        }
+                        if name.starts_with("__set_") {
+                            let method = name.strip_prefix("__set_").unwrap_or(name).to_string();
+                            let mir_args: Vec<MirValue> = args.iter().map(|a| self.lower_expr(a)).collect();
+                            stmts.push(MirStmt::SetCall {
                                 result: None,
                                 method,
                                 args: mir_args,
@@ -1077,6 +1108,7 @@ mod tests {
                 is_lazy: false,
                 is_private: false,
                 schedule_expr: None,
+                type_params: vec![],
                 line: 1,
             })],
         };
