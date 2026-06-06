@@ -242,6 +242,8 @@ impl Parser {
                 is_async: true,
                 is_private,
                 is_lazy,
+                is_getter: false,
+                is_setter: false,
                 schedule_expr,
                 doc_comment: None,
                 bc_reason: None,
@@ -471,10 +473,11 @@ impl Parser {
         let mut fields = Vec::new();
         let mut methods = Vec::new();
         while !self.peek_is(&Token::RBrace) && self.pos < self.tokens.len() {
-            // Check if this looks like a method (private/lazy/init/func) or a field (let/var/private-field)
+            // Check if this looks like a method (private/lazy/init/func/getter/setter) or a field (let/var/private-field)
             let is_method_start = self.peek_is(&Token::Func)
                 || self.peek_is(&Token::Async)
-                || self.peek_is(&Token::Init);
+                || self.peek_is(&Token::Init)
+                || self.peek_is_getter_setter();
             let is_mod_before_method = (self.peek_is(&Token::Private) || self.peek_is(&Token::Lazy))
                 && {
                     let p2 = if self.pos + 1 < self.tokens.len() { Some(&self.tokens[self.pos + 1].1) } else { None };
@@ -2200,6 +2203,28 @@ impl Parser {
     fn is_identifier(&self) -> bool {
         if self.pos >= self.tokens.len() { return false; }
         matches!(self.tokens[self.pos].1, Token::Identifier(_))
+    }
+
+    /// Check if the current token is an identifier "get" or "set" followed by another identifier
+    /// and a `{` (for getter) or `(` (for setter). Only used in class context.
+    fn peek_is_getter_setter(&self) -> bool {
+        if self.pos >= self.tokens.len() { return false; }
+        match &self.tokens[self.pos].1 {
+            Token::Identifier(s) if s == "get" || s == "set" => {
+                let next = self.pos + 1;
+                if next < self.tokens.len() && matches!(&self.tokens[next].1, Token::Identifier(_)) {
+                    let next2 = next + 1;
+                    if next2 < self.tokens.len() {
+                        matches!(&self.tokens[next2].1, Token::LBrace | Token::LParen)
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
     }
 
     fn is_int_lit(&self) -> bool {

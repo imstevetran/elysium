@@ -50,15 +50,10 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
     } else {
         source.to_string()
     };
-    
+
     // Strip complex TS type annotations that cause SWC v61 parser to choke
     let cleaned = strip_bad_ts_types(&cleaned);
-    
-    // DEBUG: dump cleaned source for troubleshooting
-    if cleaned.len() <= 1024 {
-        eprintln!("DEBUG cleaned source:\n---\n{}\n---", cleaned);
-    }
-    
+
     let cm = Arc::new(SourceMap::default());
     let fm = cm.new_source_file(FileName::Anon.into(), cleaned.clone());
     let start_offset = fm.start_pos.0;
@@ -1528,10 +1523,7 @@ fn port_post_process(s: &str) -> String {
     // Phase 0a: convert module.exports / export { } blocks to let declarations
     let s = convert_exports_to_lets(s);
 
-    // Phase 0b: debug
-    let _ = std::fs::write("/tmp/debug_phase0_swc_out.ely", &s);
-
-    // Phase 0c: convert JS object literals to _dict() BEFORE any pattern commenting
+    // Phase 0b: convert JS object literals to _dict() BEFORE any pattern commenting
     let s = convert_object_literals(&s);
 
     // Phase 1: Fix import paths - shared/ -> ../shared/ for Elysium module resolution
@@ -1557,6 +1549,16 @@ fn port_post_process(s: &str) -> String {
     let s = fix_commented_block_bodies(&s);
 
     let mut out: Vec<String> = Vec::new();
+    let lines: Vec<&str> = s.lines().collect();
+    let n = lines.len();
+    let mut i = 0;
+    // Track switch body: when inside switch, comment return/break/continue lines
+    let mut in_switch_body = false;
+    let mut switch_brace_depth = 0i32;
+    // Track paren depth for multi-line function calls like console.error(...)
+    // When paren_depth > 0, continuation argument lines are part of a valid call
+    // and should not be flagged as JS-only patterns.
+    let mut paren_depth: i32 = 0;
     let lines: Vec<&str> = s.lines().collect();
     let n = lines.len();
     let mut i = 0;
@@ -1699,21 +1701,25 @@ fn port_post_process(s: &str) -> String {
         // (e.g. Object.prototype.hasOwnProperty), NOT prototype chain manipulation.
         // Also allow constructors like Uint8Array.prototype, etc. where .prototype
         // is a standard property, not chain manipulation.
+        // Also allow jsobject.xxx.prototype — Elysium JS runtime extension.
         let has_prototype = stripped.contains(".prototype")
             && !stripped.contains("Object.prototype")
             && !stripped.contains("Error.prototype")
-            && !stripped.contains("Function.prototype");
+            && !stripped.contains("Function.prototype")
+            && !stripped.starts_with("jsobject.");
 
         // Check for .length property access (JS runtime)
         let _has_js_length = stripped.contains(".length") && !stripped.contains("\"") && !stripped.starts_with("import");
 
         // Check for mismatched `} else` without matching if
-        let has_dangling_else = stripped.starts_with("} else ") && !stripped.contains("if") && !stripped.starts_with("//");
+        // `} else if (` has net +0 braces so not technically "dangling".
+        // `} else {` is self-balancing (closes one scope, opens another) — not dangling.
+        let has_dangling_else = stripped.starts_with("} else ") && !stripped.contains("if") && !stripped.starts_with("//")
+            && !stripped.ends_with('{');
 
         // Check for JS regex literal patterns
         let has_regex_or_or = stripped.starts_with('/') || stripped.contains(" = /") || stripped.contains("=  /")
-            || stripped.contains("= /") || stripped.contains("replace(/") || stripped.contains("match(/");
-
+            || stripped.contains("= /") || stripped.contains("replace(/");
         // Check for `let {` destructuring (Flow/JS pattern)
         // Check for `|` pipe at start of line (Flow union type continuation)
         let has_pipe_line = stripped.starts_with("| ");
@@ -1925,7 +1931,16 @@ fn port_post_process(s: &str) -> String {
         // Skip JS-only pattern checks for continuation lines inside multi-line function calls.
         // When paren_depth > 0, argument lines like strings, identifiers with commas, etc.
         // should pass through normally — they are arguments to a valid Elysium call, not JS constructs.
-        let skip_patterns = paren_depth > 0;
+        // Also skip for lines starting with valid Elysium control flow — these are correctly
+        // ported by SWC and match heuristics only bc they contain JS operators like `||`, `typeof`, `in`.
+        let skip_patterns = paren_depth > 0
+            || stripped.starts_with("if (")
+            || stripped.starts_with("while (")
+            || stripped.starts_with("for (")
+            || stripped.starts_with("do {")
+            || stripped.starts_with("func ")
+            || stripped.starts_with("switch (")
+            || stripped.starts_with("catch ");
 
         if !skip_patterns && (has_eslint || has_stack_trace || dangling_plus || dangling_or_and || has_arguments
             || has_object_dot || has_js_function || has_prototype || has_dangling_else
@@ -2779,7 +2794,12 @@ fn fix_broken_functions(s: &str) -> String {
             } else {
                 active_count += 1;
                 if sj.contains("function ") && !sj.contains("func ") { has_js_constructs = true; }
-                if sj.contains(".prototype") { has_js_constructs = true; }
+                // jsobject.* is the Elysium JS runtime extension — .prototype access is valid.
+                // Also allow simple .prototype reads (fn.prototype, obj.prototype) — these are
+                // property value accesses, not prototype chain manipulation.
+                if sj.contains(".prototype") && !sj.starts_with("jsobject.") && !sj.contains("// jsobject.")
+                    && !(sj.contains("fn.prototype") || sj.contains("Fake.prototype"))
+                { has_js_constructs = true; }
                 if sj.contains("Object.getOwnPropertySymbols(") || sj.contains("Object.setPrototypeOf(") || sj.contains("AggregateError(") || sj.contains("new WeakMap") || sj.contains("new Map") || sj.contains("new Set") || sj.contains("new WeakSet") || sj.contains("new Promise") || sj.contains("new ArrayBuffer") || sj.contains("new DataView") || sj.contains("new FinalizationRegistry") || sj.contains("new WeakRef") { has_js_constructs = true; }
             }
         }
@@ -2991,9 +3011,6 @@ fn fix_depth_sweep(s: &str) -> String {
             }
 
             // Skip commented lines — don't count their braces or parens.
-            // Previously this counted `// }` as brace closers, but that caused
-            // over-decrementing when multiple commented } lines appeared before
-            // the actual active } lines, making valid braces go negative.
             if cs.starts_with("//") || cs.starts_with("/*") || cs.starts_with("*") {
                 continue;
             }
@@ -3004,6 +3021,12 @@ fn fix_depth_sweep(s: &str) -> String {
             let closes_p = cs.matches(')').count() as i32;
 
             if brace_depth + opens_b - closes_b < 0 || paren_depth + opens_p - closes_p < 0 {
+                // Absorb the imbalance: clamp depth so subsequent valid brace
+                // lines don't also go negative (cascade commenting).
+                // The commented line will be skipped on the next pass, so the
+                // corresponding `{` opener will become the real problem found.
+                brace_depth = (brace_depth + opens_b - closes_b).max(0);
+                paren_depth = (paren_depth + opens_p - closes_p).max(0);
                 let trimmed = lines[i].trim_start().to_string();
                 let indent = lines[i][..lines[i].len().saturating_sub(trimmed.len())].to_string();
                 lines[i] = format!("{}// {}", indent, trimmed.trim());
@@ -3023,7 +3046,7 @@ fn fix_depth_sweep(s: &str) -> String {
                 }
                 let opens_b = cs.matches('{').count() as i32;
                 let closes_b = cs.matches('}').count() as i32;
-                if opens_b > closes_b && brace_depth > 0 && !cs.starts_with("func ") {
+                if opens_b > closes_b && brace_depth > 0 && !cs.starts_with("func ") && !cs.starts_with("if (") {
                     let trimmed = lines[i].trim_start().to_string();
                     let indent = lines[i][..lines[i].len().saturating_sub(trimmed.len())].to_string();
                     lines[i] = format!("{}// {}", indent, trimmed.trim());
@@ -3095,6 +3118,14 @@ fn fix_dangling_catch_else(s: &str) -> String {
         let is_active = !is_commented && !cs.is_empty();
 
         if is_active && is_catch_else(cs) {
+            // Determine which control flow header type this catch/else/finally matches.
+            // Only match against headers of the SAME logical type:
+            //   } catch/finally → try
+            //   } else → if, for, while, switch, do
+            //   } else if → if
+            let is_for_try = cs.starts_with("} catch") || cs.starts_with("} finally");
+            let is_for_if = cs.starts_with("} else if (");
+
             // Walk backward from this line to find if a commented control flow header exists
             // that this catch/else belongs to. Skip over active body lines between them.
             let mut found_commented_header = false;
@@ -3108,8 +3139,22 @@ fn fix_dangling_catch_else(s: &str) -> String {
 
                 if pj_commented {
                     if is_commented_header(pj) {
-                        found_commented_header = true;
-                        break;
+                        // Validate that it's the RIGHT TYPE of header for this catch/else/finally
+                        let content = pj.trim_start_matches('/').trim_start_matches('*').trim();
+                        let is_try_header = content.starts_with("try ");
+                        let is_if_header = content.starts_with("if (");
+                        let is_other_header = !is_try_header && !is_if_header;
+                        
+                        let type_match = (is_for_try && is_try_header)
+                            || (is_for_if && is_if_header)
+                            || (!is_for_try && !is_for_if && (is_if_header || is_other_header));
+                        
+                        if type_match {
+                            found_commented_header = true;
+                            break;
+                        }
+                        // Wrong type — keep looking (skip this commented header)
+                        continue;
                     }
                     continue;
                 }
@@ -3246,6 +3291,13 @@ fn fix_dangling_brace_blocks(s: &str) -> String {
         // Check if this active line has both `}` and `{` (like `} else {`)
         // Must start with `}` to distinguish from one-liner func bodies like `func noop() {}`
         if cs.starts_with('}') && cs.contains('{') {
+            // Skip valid Elysium control flow constructs — these are handled by
+            // fix_dangling_catch_else and should NOT be neighbor-dependent.
+            // } catch (...), } else {, } else if (...), } finally { are all valid.
+            if cs.starts_with("} else ") || cs.starts_with("} catch ") || cs.starts_with("} finally") {
+                out.push(lines[i].to_string());
+                continue;
+            }
             // Find previous non-empty line
             let mut prev_active = None;
             for j in (0..i).rev() {
@@ -3930,12 +3982,15 @@ fn convert_object_literals(s: &str) -> String {
             let mut j = i + 1;
             let mut body_lines: Vec<&str> = Vec::new();
             let mut can_convert = true;
+            let mut contains_code = false; // contains if/try/for/while/throw/return — DON'T comment
             while j < n && depth > 0 {
                 let tj = lines[j].trim();
-                // Stop at func declarations
-                if !tj.starts_with("//") && (tj.starts_with("func ") || tj.starts_with("// func ")) {
-                    can_convert = false;
-                    break;
+                // Check for code constructs that indicate a method body, not a data object
+                // Use trimmed version of tj since lines[j] is the raw line
+                if !tj.starts_with("//") {
+                    if tj.starts_with("if (") || tj.starts_with("try ") || tj.starts_with("for ") || tj.starts_with("while (") || tj.starts_with("throw ") || tj.starts_with("return ") || tj.starts_with("func ") {
+                        contains_code = true;
+                    }
                 }
                 if !tj.starts_with("//") && !tj.starts_with("/*") && !tj.starts_with("*") {
                     for b in lines[j].bytes() {
@@ -3945,6 +4000,15 @@ fn convert_object_literals(s: &str) -> String {
                     body_lines.push(lines[j]);
                 }
                 j += 1;
+            }
+
+            if contains_code {
+                // This is a JS object with method bodies — pass through unmodified
+                for k in i..j {
+                    out.push(lines[k].to_string());
+                }
+                i = j;
+                continue;
             }
             
             if can_convert && !body_lines.is_empty() {
@@ -5580,7 +5644,7 @@ fn apply_inline_conversions(s: &str) -> String {
         }
     }
 
-    // Reflect.xxx(...) → reflect.xxx(...) for all jsreflect methods.
+    // Reflect.xxx(...) → jsreflect.xxx(...) for all jsreflect methods.
     // Supports: typeOf, properties, methods, annotations, docs, call, create, construct.
     {
         let replacements: &[&str] = &[
@@ -5589,7 +5653,7 @@ fn apply_inline_conversions(s: &str) -> String {
             "Reflect.call(", "Reflect.create(", "Reflect.construct(",
         ];
         for &old in replacements {
-            let new = old.replacen("Reflect.", "reflect.", 1);
+            let new = old.replacen("Reflect.", "jsreflect.", 1);
             r = r.replace(old, &new);
         }
     }
@@ -5789,9 +5853,12 @@ fn convert_increments(s: &str) -> String {
                     p == '(' || p == ',' || p == '{' || p == ';' || p == ' ' || p == '\t' || p == '\n'
                 };
                 if preceded_by_boundary {
-                    // Remove the variable name and ++ from result, append "var = var + 1"
-                    let to_remove = i + 3 - var_start;
-                    result.truncate(result.len().saturating_sub(to_remove));
+                    // Only the already-pushed chars of var_name need removal.
+                    // chars[i] (last var_name char) and -- (chars[i+1..i+3]) are NOT pushed yet.
+                    let already_pushed = i - var_start;
+                    if already_pushed > 0 {
+                        result.truncate(result.len().saturating_sub(already_pushed));
+                    }
                     let var_name: String = chars[var_start..var_end].iter().collect();
                     result.push_str(&var_name);
                     result.push_str(" = ");
@@ -5818,8 +5885,10 @@ fn convert_increments(s: &str) -> String {
                     p == '(' || p == ',' || p == '{' || p == ';' || p == ' ' || p == '\t' || p == '\n'
                 };
                 if preceded_by_boundary {
-                    let to_remove = i + 3 - var_start;
-                    result.truncate(result.len().saturating_sub(to_remove));
+                    let already_pushed = i - var_start;
+                    if already_pushed > 0 {
+                        result.truncate(result.len().saturating_sub(already_pushed));
+                    }
                     let var_name: String = chars[var_start..var_end].iter().collect();
                     result.push_str(&var_name);
                     result.push_str(" = ");
