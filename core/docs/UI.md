@@ -245,12 +245,15 @@ func main() {
 | `game.keyDown(key)`, `game.keyPressed(key)` | A key held down, or pressed since the last frame. Keys use the web's names: `"ArrowLeft"`, `"Space"`, `"KeyA"`, `"Digit1"`, `"Enter"` |
 | `game.mouseX()`, `game.mouseY()`, `game.mouseDown()`, `game.mousePressed()` | The mouse; on phones, the finger |
 | `game.width()`, `game.height()`, `game.time()` | The game's size, and seconds since it started |
+| `game.tone(freq, seconds, volume?)` | Plays a beep: a square wave of `freq` Hz (volume 0–1, default 0.3). It doesn't wait for the sound to end |
 
 Colours are names (`"orange"`) or hex (`"#f5b041"`). The game keeps its size and is scaled to fit the window or screen.
 
 Each target draws with its own best tool. A native build draws with **wgpu** (Metal, Vulkan or DirectX) in a **winit** window; only programs that use `game` include them. The web draws on a `<canvas>`. Phones draw through Flutter (Impeller). With no screen (Node, `dart`, specs), input reads as idle and drawing does nothing. So the rules of a game can be tested with `spec` like any other code. To check what a native game draws without a window, set `ELYSIUM_GAME_CAPTURE=shot.bmp` (and `ELYSIUM_GAME_FRAMES=n`): it runs n frames of 1/60 s and saves the last one.
 
-Not yet: sound, images and multi-touch.
+A tone sounds the same everywhere: natively it's played through **cpal**, on the web through WebAudio, and on phones and Flutter desktops through a small plugin (`elysium_game/`, Swift and Kotlin) that the build adds to the project when the program uses `game`. Without a sound device, or in a test, the game plays on in silence.
+
+Not yet: recorded sounds, images and multi-touch.
 
 #### Rules every backend follows
 

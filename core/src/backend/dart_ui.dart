@@ -7,10 +7,12 @@ library;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/scheduler.dart' show Ticker;
-import 'package:flutter/services.dart' show KeyDownEvent, KeyUpEvent, PhysicalKeyboardKey;
+import 'package:flutter/services.dart' show KeyDownEvent, KeyUpEvent, MethodChannel, PhysicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import 'elysium_rt.dart' as ely;
+
+const _sound = MethodChannel('elysium/game');
 
 /// Run the program's setup, then show the root component.
 void start(dynamic Function() setup, Widget Function()? root) {
@@ -111,6 +113,16 @@ class _Game {
         )..layout();
         p.paint(cv, Offset(x, y + size * 0.1));
       });
+      return null;
+    },
+    'tone': (a) {
+      // The elysium_game plugin plays it (decision 28); with no plugin
+      // (a widget test) the game plays on in silence.
+      _sound.invokeMethod<void>('tone', {
+        'freq': _n(a[0]),
+        'secs': _n(a[1]),
+        'volume': a.length > 2 && a[2] != null ? _n(a[2]) : 0.3,
+      }).catchError((Object _) {});
       return null;
     },
     'keyDown': (a) => down.contains('${a[0]}'),

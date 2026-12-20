@@ -679,7 +679,7 @@ const __ely = (() => {
   // In a page it draws on a <canvas>; without one (Node, specs) the input
   // reads as idle and drawing does nothing, so game logic can be tested.
   const game = (() => {
-    let ctx = null, W = 0, H = 0, start = 0;
+    let ctx = null, W = 0, H = 0, start = 0, audio = null;
     const down = new Set(), pressed = new Set();
     let mx = 0, my = 0, mdown = false, mpressed = false;
     const col = (c) => (typeof c === "string" ? c : "#fff");
@@ -745,6 +745,23 @@ const __ely = (() => {
       // `size` is the line height; letters are monospace, 0.6 of it wide.
       text: (t, x, y, size, c) => {
         if (ctx) { ctx.fillStyle = col(c); ctx.textBaseline = "top"; ctx.font = `bold ${size}px ui-monospace, Menlo, Consolas, monospace`; ctx.fillText(show(t), x, y + size * 0.1); }
+        return null;
+      },
+      // A square wave, faded in and out over 5 ms (the same on every target).
+      tone: (freq, secs, volume) => {
+        if (!ctx || typeof AudioContext === "undefined") return null;
+        audio = audio || new AudioContext();
+        const t = audio.currentTime, end = t + Math.max(secs, 0.01), v = volume ?? 0.3;
+        const osc = audio.createOscillator(), gain = audio.createGain();
+        osc.type = "square";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0, t);
+        gain.gain.linearRampToValueAtTime(v * 0.5, t + 0.005);
+        gain.gain.setValueAtTime(v * 0.5, end - 0.005);
+        gain.gain.linearRampToValueAtTime(0, end);
+        osc.connect(gain).connect(audio.destination);
+        osc.start(t);
+        osc.stop(end);
         return null;
       },
       keyDown: (k) => down.has(k),

@@ -65,9 +65,11 @@ func update(dt: Float) {
         ballY = PADDLE_Y - BALL_R
         score = score + 1
         best = math.max(best, score)
+        game.tone(660.0, 0.06)
     }
     if ballY > H + BALL_R {
         over = true
+        game.tone(150.0, 0.3)
     }
 }
 

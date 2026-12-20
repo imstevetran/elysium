@@ -407,3 +407,73 @@ fn capture(path: &str, frames: u32, w: f64, h: f64, frame: &V) -> R {
     crate::value::write_out(&format!("Saved frame {} of the game to {} ({} ms)\n", frames, path, start.elapsed().as_millis()));
     Ok(V::Nil)
 }
+
+// ---------- sound ----------
+
+struct Voice {
+    step: f32,
+    phase: f32,
+    left: u32,
+    total: u32,
+    volume: f32,
+}
+
+type Voices = std::sync::Arc<std::sync::Mutex<Vec<Voice>>>;
+
+thread_local! {
+    /// The output stream (opened on the first tone) and what it's playing.
+    static AUDIO: std::cell::RefCell<Option<(cpal::Stream, Voices, f32)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn open_audio() -> Option<(cpal::Stream, Voices, f32)> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let device = cpal::default_host().default_output_device()?;
+    let supported = device.default_output_config().ok()?;
+    if supported.sample_format() != cpal::SampleFormat::F32 {
+        return None;
+    }
+    let config = supported.config();
+    let rate = config.sample_rate as f32;
+    let channels = config.channels as usize;
+    let voices: Voices = Default::default();
+    let mix = voices.clone();
+    let stream = device
+        .build_output_stream(
+            config,
+            move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                let mut voices = mix.lock().unwrap();
+                for frame in out.chunks_mut(channels) {
+                    let mut sample = 0.0;
+                    for v in voices.iter_mut().filter(|v| v.left > 0) {
+                        let done = v.total - v.left;
+                        let fade = (rate * 0.005).max(1.0);
+                        let env = (done as f32 / fade).min(v.left as f32 / fade).min(1.0);
+                        sample += if v.phase < 0.5 { v.volume } else { -v.volume } * env;
+                        v.phase = (v.phase + v.step) % 1.0;
+                        v.left -= 1;
+                    }
+                    frame.fill(sample.clamp(-1.0, 1.0));
+                }
+                voices.retain(|v| v.left > 0);
+            },
+            |e| eprintln!("sound: {}", e),
+            None,
+        )
+        .ok()?;
+    stream.play().ok()?;
+    Some((stream, voices, rate))
+}
+
+pub fn tone(freq: f32, secs: f32, volume: f32) {
+    AUDIO.with(|a| {
+        let mut a = a.borrow_mut();
+        if a.is_none() {
+            *a = open_audio();
+        }
+        // No sound device: the game plays on in silence.
+        if let Some((_, voices, rate)) = a.as_ref() {
+            let total = (secs * rate) as u32;
+            voices.lock().unwrap().push(Voice { step: freq / rate, phase: 0.0, left: total, total, volume });
+        }
+    });
+}

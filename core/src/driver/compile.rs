@@ -672,7 +672,58 @@ pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error:
     write_file(&dir.join("lib/main.dart"), &code)?;
     write_file(&dir.join("lib/elysium_rt.dart"), dart::RUNTIME)?;
     write_file(&dir.join("lib/elysium_ui.dart"), dart::UI_RUNTIME)?;
+    // A game gets its sound from a small plugin in the project (decision 28).
+    if code.contains("$ely.call(\"game\"") {
+        flutter_game_plugin(dir)?;
+    }
     Ok(dir.to_path_buf())
+}
+
+/// `elysium_game/`: a Flutter plugin with the platform code games need
+/// (sound). It starts from `flutter create --template=plugin`, so its build
+/// files match the installed Flutter, and gets Elysium's code in place of
+/// the template's.
+fn flutter_game_plugin(dir: &Path) -> error::Result<()> {
+    let plugin = dir.join("elysium_game");
+    if !plugin.join("pubspec.yaml").exists() {
+        let status = Command::new("flutter")
+            .args(["create", "--no-pub", "--template=plugin", "--org", "dev.elysium", "--platforms", "ios,android,macos", "elysium_game"])
+            .current_dir(dir)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .map_err(|e| error::CompileError::new(format!("couldn't start flutter: {}", e)))?;
+        if !status.success() {
+            return Err(error::CompileError::new("`flutter create --template=plugin` failed"));
+        }
+        // Keep only the build files: the template's example, tests and
+        // generated messages are replaced by the files below.
+        for gone in ["example", "test", "pigeon", "lib", "android/src/test"] {
+            let _ = fs::remove_dir_all(plugin.join(gone));
+        }
+        for os in ["ios", "macos"] {
+            let src = plugin.join(os).join("elysium_game/Sources/elysium_game");
+            let _ = fs::remove_file(src.join("Messages.g.swift"));
+        }
+        let _ = fs::remove_file(plugin.join("android/src/main/kotlin/dev/elysium/elysium_game/Messages.g.kt"));
+    }
+    write_file(&plugin.join("lib/elysium_game.dart"), include_str!("../backend/flutter_game/elysium_game.dart"))?;
+    write_file(
+        &plugin.join("android/src/main/kotlin/dev/elysium/elysium_game/ElysiumGamePlugin.kt"),
+        include_str!("../backend/flutter_game/ElysiumGamePlugin.kt"),
+    )?;
+    for os in ["ios", "macos"] {
+        write_file(
+            &plugin.join(os).join("elysium_game/Sources/elysium_game/ElysiumGamePlugin.swift"),
+            include_str!("../backend/flutter_game/ElysiumGamePlugin.swift"),
+        )?;
+    }
+    let pubspec_path = dir.join("pubspec.yaml");
+    let pubspec = fs::read_to_string(&pubspec_path).map_err(|e| error::CompileError::new(format!("couldn't read {}: {}", pubspec_path.display(), e)))?;
+    if !pubspec.contains("\n  elysium_game:") {
+        let pubspec = pubspec.replacen("\ndependencies:\n", "\ndependencies:\n  elysium_game:\n    path: elysium_game\n", 1);
+        write_file(&pubspec_path, &pubspec)?;
+    }
+    Ok(())
 }
 
 /// The core modules of a Flutter app (decision 24): each becomes a Rust

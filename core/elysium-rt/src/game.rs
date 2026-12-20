@@ -128,6 +128,13 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             let c = color(a.get(4).unwrap_or(&V::Nil));
             draw(|v| text(v, &t, x, y, size, c))
         }
+        "tone" => {
+            let freq = num_at(a, 0).max(1.0);
+            let secs = num_at(a, 1).max(0.0);
+            let volume = if a.len() > 2 && !matches!(a[2], V::Nil) { num_at(a, 2).clamp(0.0, 1.0) } else { 0.3 };
+            tone(freq, secs, volume);
+            Ok(V::Nil)
+        }
         "keyDown" => Ok(V::Bool(STATE.with(|s| s.borrow().down.contains(&show(a.first().unwrap_or(&V::Nil)))))),
         "keyPressed" => Ok(V::Bool(STATE.with(|s| s.borrow().pressed.contains(&show(a.first().unwrap_or(&V::Nil)))))),
         "mouseX" => Ok(V::Float(STATE.with(|s| s.borrow().mouse.0))),
@@ -140,6 +147,18 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         _ => return None,
     })
 }
+
+/// A square wave of `freq` Hz for `secs` seconds, faded in and out over
+/// 5 ms so it doesn't click. Every target plays the same wave.
+#[cfg(feature = "game")]
+fn tone(freq: f32, secs: f32, volume: f32) {
+    if std::env::var("ELYSIUM_GAME_CAPTURE").is_err() {
+        crate::game_window::tone(freq, secs, volume);
+    }
+}
+
+#[cfg(not(feature = "game"))]
+fn tone(_: f32, _: f32, _: f32) {}
 
 #[cfg(not(feature = "game"))]
 fn run(_: &[V]) -> R {
