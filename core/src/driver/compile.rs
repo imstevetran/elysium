@@ -146,6 +146,7 @@ pub fn compile_file(file: &PathBuf, output: Option<PathBuf>, emit_ir: bool, debu
         let program = filter_stubs_raw(program, env);
         (source, program)
     };
+    super::platform::select_platform(&mut program, Some("native"))?;
     desugar_destructuring(&mut program);
     desugar_contracts(&mut program);
     // Check the program as written, before the native backend's rewrites.
@@ -169,6 +170,7 @@ pub fn compile_and_run(file: &PathBuf, debug_enabled: bool, emit_ir: bool, env: 
         let program = filter_stubs_raw(program, env);
         (source, program)
     };
+    super::platform::select_platform(&mut program, Some("native"))?;
     desugar_destructuring(&mut program);
     desugar_contracts(&mut program);
     // Check the program as written, before the native backend's rewrites.
@@ -205,6 +207,7 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
         let program = filter_stubs_raw(program, env);
         (source, program)
     };
+    super::platform::select_platform(&mut program, None)?;
     desugar_destructuring(&mut program);
     desugar_contracts(&mut program);
 
@@ -258,6 +261,7 @@ pub fn build_js(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool) 
         let program = filter_stubs_raw(program, env);
         (source, program)
     };
+    super::platform::select_platform(&mut program, Some("js"))?;
     desugar_destructuring(&mut program);
     desugar_contracts(&mut program);
 

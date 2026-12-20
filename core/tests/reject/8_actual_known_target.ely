@@ -1,0 +1,3 @@
+// expect-error: `actual(ios)` names an unknown target
+expect func f() -> Int
+actual(ios) func f() -> Int { 1 }

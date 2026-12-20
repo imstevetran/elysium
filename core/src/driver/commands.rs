@@ -90,6 +90,7 @@ pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) 
             let p = filter_stubs_raw(p, env);
             (source, p)
         };
+        super::platform::select_platform(&mut program, Some("native"))?;
         desugar_destructuring(&mut program);
         desugar_contracts(&mut program);
         // The specs are type-checked as written (the native target doesn't run them).

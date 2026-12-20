@@ -51,6 +51,8 @@ pub struct Function {
     pub type_params: Vec<String>,
     /// Declared `throws`: the function may throw, and callers must handle it.
     pub is_throws: bool,
+    /// `expect func` / `actual(js) func` for platform code (decision 8).
+    pub platform: Platform,
 }
 
 #[derive(Debug, Clone)]
@@ -156,6 +158,18 @@ pub struct RuntimeEntry {
 #[derive(Debug, Clone)]
 pub struct Block {
     pub statements: Vec<Node<Stmt>>,
+}
+
+/// Where a function's body comes from.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Platform {
+    /// An ordinary function: one body for every target.
+    #[default]
+    Common,
+    /// `expect func f(...) -> T`: declared here, implemented per target.
+    Expect,
+    /// `actual(js, web) func f(...)`: the body for these targets.
+    Actual(Vec<String>),
 }
 
 /// A statement.

@@ -1,0 +1,29 @@
+/// Summary: Platform code — declare an API once with `expect`, implement it per target with `actual`.
+
+/// Where the program can keep its files.
+expect func storageDir() -> String
+
+/// The name of the target this program was built for.
+expect func targetName() -> String
+
+actual(js) func storageDir() -> String {
+    env.get("TMPDIR") ?? "/tmp"
+}
+
+actual(native) func storageDir() -> String {
+    "/tmp"
+}
+
+actual(js) func targetName() -> String {
+    "JavaScript"
+}
+
+actual(native) func targetName() -> String {
+    "native"
+}
+
+func main() {
+    // Shared code calls the API; it never checks the platform itself.
+    print("Built for: " + targetName())
+    print("Storage is set: " + (storageDir() != ""))
+}

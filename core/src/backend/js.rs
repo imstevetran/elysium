@@ -352,6 +352,7 @@ impl<'a> JsEmitter<'a> {
                         stub_envs: None,
                         type_params: vec![],
                         is_throws: false,
+                        platform: Platform::Common,
                     };
                     self.emit_function(&f, None);
                 }

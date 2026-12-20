@@ -1,0 +1,3 @@
+// expect-error: `actual(js) func f` doesn't match its `expect`: it returns String here but Int in the `expect`
+expect func f() -> Int
+actual(js) func f() -> String { "a" }

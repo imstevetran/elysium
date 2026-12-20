@@ -468,6 +468,34 @@ These are checked too: `[1, 2].push("a")` is an error.
 
 ---
 
+### 7.6 Platform Code: `expect` and `actual`
+
+An API that works differently on each target (files, Bluetooth, the camera)
+is declared once with `expect`, and given a body per target with `actual`.
+Shared code calls it like any function and never checks the platform itself.
+
+```elysium
+expect func storageDir() -> String
+
+actual(js) func storageDir() -> String {
+    env.get("TMPDIR") ?? "/tmp"
+}
+
+actual(native) func storageDir() -> String {
+    "/tmp"
+}
+```
+
+- Building for a target uses that target's `actual`. If there isn't one, the
+  build says which function is missing and for which target.
+- Each `actual` must match its `expect` exactly: the same parameter types,
+  return type, `async` and `throws`.
+- `actual(js, native)` gives one body to several targets.
+- `elysium check` checks every `actual` body.
+- The targets today are `native` and `js`.
+
+---
+
 ## 8. Memory Model
 
 - **Automatic Reference Counting (ARC)** with optional ownership annotations (like Swift / Val).

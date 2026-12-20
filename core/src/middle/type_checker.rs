@@ -1232,6 +1232,7 @@ impl TypeChecker {
                                 stub_envs: None,
                                 type_params: vec![],
                                 is_throws: true,
+                                platform: Platform::Common,
                             };
                             self.check_func_body(&f)?;
                         }

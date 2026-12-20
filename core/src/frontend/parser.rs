@@ -8,6 +8,8 @@ pub struct Parser {
     pos: usize,
     /// The source, for names after `.` that happen to be keywords.
     source: String,
+    /// Set by `expect` / `actual(...)` for the function definition that follows.
+    next_platform: Platform,
 }
 
 impl Parser {
@@ -17,6 +19,7 @@ impl Parser {
             source: input.to_string(),
             tokens,
             pos: 0,
+            next_platform: Platform::Common,
         }
     }
 
@@ -24,6 +27,11 @@ impl Parser {
         let mut items = Vec::new();
         let mut top_stmts = Vec::new();
         while self.pos < self.tokens.len() {
+            // Platform code: `expect func ...` and `actual(js) func ...`.
+            if let Some(item) = self.parse_platform_func()? {
+                items.push(item);
+                continue;
+            }
             // Check for modifiers (private, lazy) before items and statements
             let is_mod = self.peek_is(&Token::Private) || self.peek_is(&Token::Lazy);
 
@@ -115,6 +123,7 @@ impl Parser {
                 stub_envs: None,
                 type_params: Vec::new(),
                 is_throws: false,
+                platform: Platform::Common,
             }),
             saved_span,
             ));
@@ -209,7 +218,11 @@ impl Parser {
         let is_throws = self.parse_throws();
         let return_type = self.parse_return_type()?;
         let bc_reason = self.parse_bc_annotation()?;
-        let (stub_envs, body) = self.parse_stub_or_body()?;
+        let (stub_envs, body) = if self.next_platform == Platform::Expect {
+            (None, Block { statements: vec![] })
+        } else {
+            self.parse_stub_or_body()?
+        };
         let (_, end) = self.last_span();
         Ok(Node::new(
             Item::Function(Function {
@@ -228,6 +241,7 @@ impl Parser {
                 stub_envs,
                 type_params,
                 is_throws,
+                platform: std::mem::take(&mut self.next_platform),
             }),
             crate::error::SourceSpan::new(start, end - start),
         ))
@@ -244,7 +258,11 @@ impl Parser {
         self.expect(&Token::RParen)?;
         let is_throws = self.parse_throws();
         let return_type = self.parse_return_type()?;
-        let (stub_envs, body) = self.parse_stub_or_body()?;
+        let (stub_envs, body) = if self.next_platform == Platform::Expect {
+            (None, Block { statements: vec![] })
+        } else {
+            self.parse_stub_or_body()?
+        };
         let (_, end) = self.last_span();
         Ok(Node::new(
             Item::Function(Function {
@@ -263,9 +281,60 @@ impl Parser {
                 stub_envs,
                 type_params,
                 is_throws,
+                platform: std::mem::take(&mut self.next_platform),
             }),
             crate::error::SourceSpan::new(start, end - start),
         ))
+    }
+
+    /// `expect func f(x: Int) -> T` (no body) or `actual(js, web) func f(x: Int) -> T { ... }`.
+    fn parse_platform_func(&mut self) -> Result<Option<Node<Item>>> {
+        let tok = |p: &Self, i: usize| p.tokens.get(p.pos + i).map(|t| t.1.clone());
+        let is_func = |t: Option<Token>| matches!(t, Some(Token::Func) | Some(Token::Async));
+        if self.peek_is(&Token::Expect) && is_func(tok(self, 1)) {
+            self.advance(); // "expect"
+            self.next_platform = Platform::Expect;
+            return Ok(Some(if self.peek_is(&Token::Async) {
+                self.parse_async_func_def(false, false, None)?
+            } else {
+                self.parse_func_def(false, false, None)?
+            }));
+        }
+        let is_actual = matches!(tok(self, 0), Some(Token::Identifier(ref n)) if n == "actual")
+            && matches!(tok(self, 1), Some(Token::LParen));
+        if !is_actual {
+            return Ok(None);
+        }
+        // Find the matching `)` and make sure a function follows.
+        let mut i = 2;
+        while let Some(t) = tok(self, i) {
+            if matches!(t, Token::RParen) {
+                break;
+            }
+            i += 1;
+        }
+        if !is_func(tok(self, i + 1)) {
+            return Ok(None);
+        }
+        self.advance(); // "actual"
+        self.advance(); // "("
+        let mut targets = Vec::new();
+        while !self.peek_is(&Token::RParen) {
+            targets.push(self.expect_member_name()?);
+            if self.peek_is(&Token::Comma) {
+                self.advance();
+            }
+        }
+        self.advance(); // ")"
+        if targets.is_empty() {
+            return Err(self.error("`actual(...)` needs at least one target, for example `actual(js)`"));
+        }
+        self.next_platform = Platform::Actual(targets);
+        Ok(Some(if self.peek_is(&Token::Async) {
+            self.parse_async_func_def(false, false, None)?
+        } else {
+            self.parse_func_def(false, false, None)?
+        }))
     }
 
     /// Parse `stub` or `stub: [env1, env2]` which replaces the function body.
@@ -639,6 +708,7 @@ impl Parser {
                     stub_envs: None,
                     type_params: Vec::new(),
                     is_throws: is_throws,
+                    platform: Platform::Common,
                 }),
                 crate::error::SourceSpan::new(0, end),
             ))
@@ -669,6 +739,7 @@ impl Parser {
                         stub_envs: None,
                         type_params: Vec::new(),
                         is_throws: false,
+                        platform: Platform::Common,
                     }),
                     crate::error::SourceSpan::new(0, end),
                 ))
@@ -706,6 +777,7 @@ impl Parser {
                         stub_envs: None,
                         type_params: Vec::new(),
                         is_throws: false,
+                        platform: Platform::Common,
                     }),
                     crate::error::SourceSpan::new(0, end),
                 ))
