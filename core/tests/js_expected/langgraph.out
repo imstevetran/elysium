@@ -1,0 +1,14 @@
+registry: dict_1
+graph_01
+nodes added: graph_01
+edge added: graph_01
+compiled: graph_01_compiled
+state updated: graph_01
+snapshot: active
+result: {"state":"idle","executed":true}
+streamed: {"steps":[{"event":"complete","state":{"state":"idle","executed":true}}],"finalState":{"state":"idle","executed":true}}
+conditional edges: graph_01
+branch added: graph_01
+interrupted: graph_01
+resumed: {"state":"human review needed","executed":true}
+langgraph operations completed

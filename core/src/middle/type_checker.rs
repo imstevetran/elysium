@@ -157,6 +157,8 @@ pub struct TypeChecker {
     runtime_checks: Vec<String>,
     /// Parameter names of functions with contracts, for messages.
     param_names: HashMap<String, Vec<String>>,
+    /// The type of each checked expression, by address (see `type_of`).
+    expr_types: HashMap<usize, Type>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -223,6 +225,7 @@ impl TypeChecker {
             facts: Vec::new(),
             runtime_checks: Vec::new(),
             param_names: HashMap::new(),
+            expr_types: HashMap::new(),
         };
         tc.register_builtins();
         tc
@@ -1306,8 +1309,7 @@ impl TypeChecker {
         t
     }
 
-    /// Replace every bound variable, all the way down (for the typed IR).
-    #[allow(dead_code)]
+    /// Replace every bound variable, all the way down.
     pub(crate) fn resolve(&self, t: &Type) -> Type {
         match self.shallow(t) {
             Type::Array(i) => Type::Array(Box::new(self.resolve(&i))),
@@ -2436,6 +2438,23 @@ impl TypeChecker {
     }
 
     fn check_expr(&mut self, expr: &Expr) -> Type {
+        let t = self.check_expr_inner(expr);
+        // Remember each expression's type for the backends (keyed by address:
+        // valid while the checked program isn't changed).
+        self.expr_types.insert(expr as *const Expr as usize, t.clone());
+        t
+    }
+
+    /// The type the checker worked out for an expression of the checked
+    /// program, with every inferred part filled in. `Unknown` if not typed.
+    pub fn type_of(&self, expr: &Expr) -> Type {
+        match self.expr_types.get(&(expr as *const Expr as usize)) {
+            Some(t) => self.resolve(t),
+            None => Type::Unknown,
+        }
+    }
+
+    fn check_expr_inner(&mut self, expr: &Expr) -> Type {
         match expr {
             Expr::Literal(lit) => match &lit.value {
                 Literal::Int(_) => Type::Int,

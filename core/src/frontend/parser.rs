@@ -1130,6 +1130,8 @@ impl Parser {
     /// Parse destructuring let: `let {X, Y, ...} = expr` or `let [a, b, ...] = expr`
     fn parse_let_destruct(&mut self, start: usize, is_private: bool, is_lazy: bool) -> Result<Node<Stmt>> {
         let mut names = Vec::new();
+        let is_array = !self.peek_is(&Token::LBrace);
+        let mut has_rest = false;
 
         if self.peek_is(&Token::LBrace) {
             // Object destructuring: `let {X, Y} = obj`
@@ -1159,6 +1161,7 @@ impl Parser {
                     self.advance(); // "…"
                     let rest_name = self.expect_identifier()?;
                     names.push(rest_name);
+                    has_rest = true;
                 } else {
                     let name = self.expect_identifier()?;
                     names.push(name);
@@ -1176,7 +1179,7 @@ impl Parser {
         let (_, end) = self.last_span();
         Ok(Node::new(
             Stmt::LetDestruct(Box::new(Node::new(
-                LetDestruct { names, value },
+                LetDestruct { names, is_array, has_rest, value },
                 crate::error::SourceSpan::new(start, end - start),
             ))),
             crate::error::SourceSpan::new(start, end - start),

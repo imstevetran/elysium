@@ -422,10 +422,22 @@ fn desugar_destruct_in_block(block: &mut ast::Block) {
                 // Convert `let {X, Y} = expr` into individual let bindings
                 let span = boxed.span.clone();
                 let obj_expr = boxed.value.value.value.clone();
-                for name in &boxed.value.names {
-                    let access = ast::Expr::MemberAccess {
-                        target: Box::new(ast::Node::new(obj_expr.clone(), span.clone())),
-                        field: name.clone(),
+                let d = &boxed.value;
+                for (i, name) in d.names.iter().enumerate() {
+                    let target = Box::new(ast::Node::new(obj_expr.clone(), span.clone()));
+                    let index_lit = |n: usize| {
+                        Box::new(ast::Node::new(
+                            ast::Expr::Literal(ast::Node::new(ast::Literal::Int(n as i64), span.clone())),
+                            span.clone(),
+                        ))
+                    };
+                    let access = if d.is_array && d.has_rest && i + 1 == d.names.len() {
+                        // `let [first, ...rest] = list`: rest is the list from here on.
+                        ast::Expr::MethodCall { object: target, method: "slice".into(), args: vec![*index_lit(i)] }
+                    } else if d.is_array {
+                        ast::Expr::Index { target, index: index_lit(i) }
+                    } else {
+                        ast::Expr::MemberAccess { target, field: name.clone() }
                     };
                     let let_node = ast::Node::new(
                         ast::Stmt::Let(Box::new(ast::Node::new(

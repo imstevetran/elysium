@@ -9,17 +9,25 @@ fn main() {
     let cli = cli::Cli::parse();
 
     let result = match &cli.command {
-        cli::Commands::Build { file, output, emit_ir, debug, env } => {
+        cli::Commands::Build { file, output, emit_ir, debug, env, target } => {
             let env = driver::resolve_env_alias(file, env);
-            if driver::is_elyx_file(file) {
+            if target == "js" {
+                driver::build_js(file, output.clone(), &env, false).map(|_| ())
+            } else if target != "native" {
+                Err(elysium::error::CompileError::new(format!("unknown target `{}`: use native or js", target)))
+            } else if driver::is_elyx_file(file) {
                 driver::build_elyx(file, output.clone(), *emit_ir)
             } else {
                 driver::compile_file(file, output.clone(), *emit_ir, *debug, &env)
             }
         }
-        cli::Commands::Run { file, debug, emit_ir, env } => {
+        cli::Commands::Run { file, debug, emit_ir, env, target } => {
             let env = driver::resolve_env_alias(file, env);
-            if driver::is_elyx_file(file) {
+            if target == "js" {
+                driver::run_js(file, &env, false)
+            } else if target != "native" {
+                Err(elysium::error::CompileError::new(format!("unknown target `{}`: use native or js", target)))
+            } else if driver::is_elyx_file(file) {
                 driver::build_elyx(file, None, false)
             } else {
                 driver::compile_and_run(file, *debug, *emit_ir, &env)
@@ -49,7 +57,10 @@ fn main() {
         cli::Commands::DepGraph { file, format, output } => {
             driver::dep_graph_file(file, format, output)
         }
-        cli::Commands::Test { path, dry_run, env } => driver::cmd_test(
+        cli::Commands::Test { path: Some(p), dry_run: false, env, target } if target == "js" => {
+            driver::run_js(p, &driver::resolve_env_alias(p, env), true)
+        }
+        cli::Commands::Test { path, dry_run, env, .. } => driver::cmd_test(
             path,
             *dry_run,
             &driver::resolve_env_alias(

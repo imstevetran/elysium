@@ -1,0 +1,4 @@
+task a
+task b
+task c
+all parallel tasks done

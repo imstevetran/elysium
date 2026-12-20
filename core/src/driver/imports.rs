@@ -45,6 +45,16 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
                     p.parse_program()?
                 };
 
+                // The module's own top-level names, which get the alias prefix.
+                let own_names: std::collections::HashSet<String> = imported_program
+                    .items
+                    .iter()
+                    .filter_map(|it| match &it.value {
+                        ast::Item::Function(f) => Some(f.name.clone()),
+                        ast::Item::Class(c) => Some(c.name.clone()),
+                        _ => None,
+                    })
+                    .collect();
                 // Add all items from the imported file (skip its own imports for now)
                 for imported_item in &imported_program.items {
                     if !matches!(imported_item.value, ast::Item::Import(..)) {
@@ -67,6 +77,27 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
                                 }
                                 ast::Item::Component(c) => {
                                     c.name = format!("{}_{}", alias_name, c.name);
+                                }
+                                _ => {}
+                            }
+                        }
+                        // Calls inside the module to its own functions follow the rename.
+                        if let Some(alias_name) = alias {
+                            let mut rename = |e: &mut ast::Expr| {
+                                if let ast::Expr::Call { callee, .. } = e {
+                                    if let ast::Expr::Identifier(n) = &mut callee.value {
+                                        if own_names.contains(n.as_str()) {
+                                            *n = format!("{}_{}", alias_name, n);
+                                        }
+                                    }
+                                }
+                            };
+                            match &mut renamed.value {
+                                ast::Item::Function(f) => ast::walk_block_exprs_mut(&mut f.body, &mut rename),
+                                ast::Item::Class(c) => {
+                                    for m in &mut c.methods {
+                                        ast::walk_block_exprs_mut(&mut m.body, &mut rename);
+                                    }
                                 }
                                 _ => {}
                             }

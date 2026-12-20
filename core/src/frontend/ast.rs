@@ -348,6 +348,10 @@ pub struct Throw {
 #[derive(Debug, Clone)]
 pub struct LetDestruct {
     pub names: Vec<String>,
+    /// `let [a, b] = list` (true) or `let {a, b} = record` (false).
+    pub is_array: bool,
+    /// `let [first, ...rest] = list`: the last name takes the rest.
+    pub has_rest: bool,
     pub value: Box<Node<Expr>>,
 }
 
@@ -473,4 +477,137 @@ pub enum TypeExpr {
     Tuple(Vec<TypeExpr>),
     Record(Vec<(String, TypeExpr)>),
     Infer,
+}
+
+// ==================== Walking ====================
+
+/// Call `f` on every expression in a block, children first, including those
+/// inside nested blocks, lambdas and match arms.
+pub fn walk_block_exprs_mut(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
+    for stmt in &mut block.statements {
+        walk_stmt_exprs_mut(&mut stmt.value, f);
+    }
+}
+
+pub fn walk_stmt_exprs_mut(stmt: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
+    match stmt {
+        Stmt::Let(l) => {
+            if let Some(v) = &mut l.value.value {
+                walk_expr_mut(v, f);
+            }
+        }
+        Stmt::LetDestruct(d) => walk_expr_mut(&mut d.value.value.value, f),
+        Stmt::Expr(e) => walk_expr_mut(&mut e.value, f),
+        Stmt::Return(Some(e)) => walk_expr_mut(&mut e.value, f),
+        Stmt::Return(None) => {}
+        Stmt::Assign(a) => {
+            walk_expr_mut(&mut a.value.target.value, f);
+            walk_expr_mut(&mut a.value.value.value, f);
+        }
+        Stmt::BcAssert(b) => walk_expr_mut(&mut b.value.condition.value, f),
+        Stmt::If(i) => {
+            walk_expr_mut(&mut i.value.condition.value, f);
+            walk_block_exprs_mut(&mut i.value.then_block, f);
+            if let Some(b) = &mut i.value.else_block {
+                walk_block_exprs_mut(b, f);
+            }
+        }
+        Stmt::For(x) => {
+            walk_expr_mut(&mut x.value.iterable.value, f);
+            walk_block_exprs_mut(&mut x.value.body, f);
+        }
+        Stmt::While(w) => {
+            walk_expr_mut(&mut w.value.condition.value, f);
+            walk_block_exprs_mut(&mut w.value.body, f);
+        }
+        Stmt::Match(m) => {
+            walk_expr_mut(&mut m.value.value.value, f);
+            for arm in &mut m.value.arms {
+                walk_block_exprs_mut(&mut arm.body, f);
+            }
+        }
+        Stmt::TryCatch(t) => {
+            walk_block_exprs_mut(&mut t.value.try_block, f);
+            walk_block_exprs_mut(&mut t.value.catch_block, f);
+            if let Some(b) = &mut t.value.finally_block {
+                walk_block_exprs_mut(b, f);
+            }
+        }
+        Stmt::OnlyGuard(g) => {
+            walk_expr_mut(&mut g.value.condition.value, f);
+            walk_block_exprs_mut(&mut g.value.body, f);
+        }
+        Stmt::UnsafeBlock(u) => walk_block_exprs_mut(&mut u.value.body, f),
+        Stmt::Expect(e) => walk_expr_mut(&mut e.value.expr.value, f),
+        Stmt::Bench(b) => walk_block_exprs_mut(&mut b.value.body, f),
+        Stmt::Parallel(p) => {
+            for s in &mut p.value.items {
+                walk_stmt_exprs_mut(&mut s.value, f);
+            }
+        }
+        Stmt::Seal(s) => walk_expr_mut(&mut s.value.value.value, f),
+        Stmt::Throw(t) => walk_expr_mut(&mut t.value.value.value, f),
+        Stmt::Todo(_) | Stmt::Question(_) | Stmt::Wait(_) | Stmt::Break(_) | Stmt::Continue(_) => {}
+    }
+}
+
+pub fn walk_expr_mut(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+    match expr {
+        Expr::Literal(_) | Expr::Identifier(_) => {}
+        Expr::BinaryOp { left, right, .. } => {
+            walk_expr_mut(&mut left.value, f);
+            walk_expr_mut(&mut right.value, f);
+        }
+        Expr::UnaryOp { operand, .. } => walk_expr_mut(&mut operand.value, f),
+        Expr::Call { callee, args } => {
+            walk_expr_mut(&mut callee.value, f);
+            for a in args {
+                walk_expr_mut(&mut a.value, f);
+            }
+        }
+        Expr::MethodCall { object, args, .. } => {
+            walk_expr_mut(&mut object.value, f);
+            for a in args {
+                walk_expr_mut(&mut a.value, f);
+            }
+        }
+        Expr::IfThenElse { condition, then_expr, else_expr } => {
+            walk_expr_mut(&mut condition.value, f);
+            walk_expr_mut(&mut then_expr.value, f);
+            if let Some(e) = else_expr {
+                walk_expr_mut(&mut e.value, f);
+            }
+        }
+        Expr::Lambda { body, .. } => walk_expr_mut(&mut body.value, f),
+        Expr::Block(b) => walk_block_exprs_mut(b, f),
+        Expr::Array(xs) | Expr::Tuple(xs) => {
+            for x in xs {
+                walk_expr_mut(&mut x.value, f);
+            }
+        }
+        Expr::Record(fields) => {
+            for (_, x) in fields {
+                walk_expr_mut(&mut x.value, f);
+            }
+        }
+        Expr::Index { target, index } => {
+            walk_expr_mut(&mut target.value, f);
+            walk_expr_mut(&mut index.value, f);
+        }
+        Expr::MemberAccess { target, .. } => walk_expr_mut(&mut target.value, f),
+        Expr::Range { start, end, .. } => {
+            walk_expr_mut(&mut start.value, f);
+            walk_expr_mut(&mut end.value, f);
+        }
+        Expr::Spread(x) | Expr::ErrorPropagate(x) | Expr::Await(x) => walk_expr_mut(&mut x.value, f),
+        Expr::BcAnnotation { expr, .. } => walk_expr_mut(&mut expr.value, f),
+        Expr::MatchExpression { value, arms } => {
+            walk_expr_mut(&mut value.value, f);
+            for arm in arms {
+                walk_block_exprs_mut(&mut arm.body, f);
+            }
+        }
+        Expr::Is { value, .. } => walk_expr_mut(&mut value.value, f),
+    }
+    f(expr);
 }

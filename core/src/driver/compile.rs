@@ -230,3 +230,48 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
     println!("Type check passed.");
     Ok(())
 }
+
+// ==================== JavaScript target (Phase 6) ====================
+
+/// Load, desugar and check a program for the JavaScript backend, then write
+/// it out. Returns the path written. Checking happens before the native-only
+/// rewrites, so the backend sees `for` loops, records and module calls as
+/// written.
+pub fn build_js(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool) -> error::Result<PathBuf> {
+    let (_source, mut program) = if has_imports(file)? {
+        let (src, p, aliases) = load_with_imports(file)?;
+        (src, filter_stubs(p, &aliases, env))
+    } else {
+        let source = read_source(file)?;
+        let mut parser = parser::Parser::new(&source);
+        let program = parser.parse_program()?;
+        let program = filter_stubs_raw(program, env);
+        (source, program)
+    };
+    desugar_destructuring(&mut program);
+    desugar_contracts(&mut program);
+
+    let mut type_checker = type_checker::TypeChecker::new();
+    type_checker.check_program(&program)?;
+
+    let mode = if test { crate::backend::js::JsMode::Test } else { crate::backend::js::JsMode::Run };
+    let js = crate::backend::js::emit_program(&program, Some(&type_checker), mode);
+    let out = output.unwrap_or_else(|| file.with_extension("js"));
+    fs::write(&out, js).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", out.display(), e)))?;
+    Ok(out)
+}
+
+/// Build for JavaScript and run it with Node, passing on its exit code.
+pub fn run_js(file: &PathBuf, env: &str, test: bool) -> error::Result<()> {
+    let out = std::env::temp_dir().join(format!("elysium-run-{}.js", std::process::id()));
+    build_js(file, Some(out.clone()), env, test)?;
+    let status = Command::new("node")
+        .arg(&out)
+        .status()
+        .map_err(|e| error::CompileError::new(format!("couldn't start node (is Node.js installed?): {}", e)))?;
+    let _ = fs::remove_file(&out);
+    if !status.success() {
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    Ok(())
+}

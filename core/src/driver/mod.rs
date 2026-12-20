@@ -13,7 +13,7 @@ mod stubs;
 pub use commands::{
     cmd_test, dep_graph_file, doc_file, gen_test_file, highlight_file, lint_file, port_js_file,
 };
-pub use compile::{check_file, compile_and_run, compile_file};
+pub use compile::{build_js, check_file, compile_and_run, compile_file, run_js};
 pub use elyx_cmd::{build_elyx, check_elyx};
 pub use source::is_elyx_file;
 pub use stubs::resolve_env_alias;

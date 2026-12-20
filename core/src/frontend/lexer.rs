@@ -1,5 +1,45 @@
 use logos::Logos;
 
+/// Turn the escapes in a double-quoted string into the characters they stand for:
+/// `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\u{1F600}`. Unknown escapes stay as written.
+pub fn unescape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some('0') => out.push('\0'),
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some('\'') => out.push('\''),
+            Some('u') if chars.peek() == Some(&'{') => {
+                chars.next();
+                let hex: String = chars.by_ref().take_while(|c| *c != '}').collect();
+                match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                    Some(ch) => out.push(ch),
+                    None => {
+                        out.push_str("\\u{");
+                        out.push_str(&hex);
+                        out.push('}');
+                    }
+                }
+            }
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
 #[derive(Logos, Debug, Clone, PartialEq)]
 pub enum Token {
     // Keywords
@@ -131,9 +171,9 @@ pub enum Token {
     IntLiteral(i64),
     #[regex("[0-9]+\\.[0-9]+", |lex| lex.slice().parse().ok())]
     FloatLiteral(f64),
-    #[regex(r#""[^"]*""#, |lex| {
+    #[regex(r#""([^"\\]|\\.)*""#, |lex| {
         let s = lex.slice();
-        Some(s[1..s.len()-1].to_string())
+        Some(unescape(&s[1..s.len()-1]))
     })]
     StringLiteral(String),
     /// Backtick strings: multi-line, can contain " but not backticks.

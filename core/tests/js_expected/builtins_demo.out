@@ -1,0 +1,5 @@
+Backtick JSON: {"key": "value", "nested": [1, 2, 3]}Multi-line: {
+  "name": "Elysium",
+  "version": 1,
+  "features": ["backtick", "json", "builtins"]
+}Hello, worldPerson: {"name": "Alice", "age": "30"}Response: {"status": "ok", "data": {"id": "123", "type": "user"}}Dict name: ElysiumCity: Tokyosqrt(2) = 1.4142135623730951, sum = 15HOME: /Users/stevetranTrimmed + Uppercase: 'ELYSIUM LANG' length: 12Items: ["a", "b", "c"]

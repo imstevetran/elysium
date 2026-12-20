@@ -26,6 +26,9 @@ pub enum Commands {
         /// Target environment for stub resolution (default: local)
         #[arg(long, default_value = "local")]
         env: String,
+        /// What to build for: native (default) or js
+        #[arg(long, default_value = "native")]
+        target: String,
     },
     /// Run an Elysium source file (compile and execute)
     Run {
@@ -40,6 +43,9 @@ pub enum Commands {
         /// Target environment for stub resolution (default: local)
         #[arg(long, default_value = "local")]
         env: String,
+        /// What to run on: native (default) or js (Node)
+        #[arg(long, default_value = "native")]
+        target: String,
     },
     /// Type-check an Elysium source file without compiling
     Check {
@@ -109,6 +115,9 @@ pub enum Commands {
         /// Target environment for stub resolution (default: test)
         #[arg(long, default_value = "test")]
         env: String,
+        /// What to run the tests on: native (default) or js (Node)
+        #[arg(long, default_value = "native")]
+        target: String,
     },
     /// Update package dependencies to latest compatible versions
     Update {

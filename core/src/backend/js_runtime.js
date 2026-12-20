@@ -1,0 +1,648 @@
+// ==== Elysium runtime for JavaScript (Node and browsers) ====
+const __ely = (() => {
+  const isNode = typeof process !== "undefined" && process.versions && process.versions.node;
+  const nodeRequire = isNode ? (typeof require === "function" ? require : (globalThis.process.getBuiltinModule || (() => null))) : null;
+  const nodeFs = isNode ? nodeRequire("fs") : null;
+
+  // ---------- output ----------
+  let pending = "";
+  function write(text) {
+    if (nodeFs) {
+      nodeFs.writeSync(1, text);
+    } else {
+      pending += text;
+      const lines = pending.split("\n");
+      pending = lines.pop();
+      for (const l of lines) console.log(l);
+    }
+  }
+  function writeErr(text) {
+    if (nodeFs) nodeFs.writeSync(2, text);
+    else console.error(text.replace(/\n$/, ""));
+  }
+  function flush() {
+    if (!nodeFs && pending) { console.log(pending); pending = ""; }
+  }
+
+  // ---------- errors ----------
+  // A panic is a bug found while running (a failed check, an index outside a
+  // list, division by zero). `catch` doesn't catch it: the program stops.
+  class Panic extends Error {}
+  // An Elysium `throw` of any value.
+  class Thrown extends Error {
+    constructor(value) { super(typeof value === "string" ? value : messageOf(value)); this.value = value; }
+  }
+  // `x?` on an `err` / `nil`: returns it from the enclosing function.
+  class Propagate { constructor(result) { this.result = result; } }
+  class ExpectFailed extends Error {}
+
+  function panic(msg) { throw new Panic(String(msg)); }
+  function isPanic(e) { return e instanceof Panic || e instanceof ExpectFailed || e instanceof RangeError && /call stack/.test(e.message); }
+
+  function messageOf(v) {
+    if (v && v.$exception) return v.message;
+    if (v instanceof Error) return v.message;
+    return show(v);
+  }
+
+  // ---------- showing values ----------
+  function showFloat(n) {
+    if (Number.isFinite(n) && Number.isInteger(n)) return n.toFixed(1);
+    return String(n);
+  }
+  // `shape` says where floats are: "f", [shape], {ok,err}, {t:[...]}, {r:{...}}.
+  function show(v, shape, nested) {
+    if (v === null || v === undefined) return "nil";
+    if (typeof v === "number") return shape === "f" ? showFloat(v) : String(v);
+    if (typeof v === "string") return nested ? JSON.stringify(v) : v;
+    if (typeof v === "boolean") return String(v);
+    if (typeof v === "function") return "<function>";
+    if (Array.isArray(v)) {
+      const inner = Array.isArray(shape) ? shape[0] : (shape && shape.t ? null : undefined);
+      return "[" + v.map((x, i) => show(x, shape && shape.t ? shape.t[i] : inner, true)).join(", ") + "]";
+    }
+    if (v.$result) {
+      return v.$result === "ok" ? "ok(" + show(v.value, shape && shape.ok, true) + ")" : "err(" + show(v.error, shape && shape.err, true) + ")";
+    }
+    if (v.$tag) {
+      return v.$v.length ? v.$tag + "(" + v.$v.map((x) => show(x, undefined, true)).join(", ") + ")" : v.$tag;
+    }
+    if (v.$exception) return "Exception: " + v.message;
+    if (v instanceof Set) return "{" + [...v].map((x) => show(x, undefined, true)).join(", ") + "}";
+    if (v instanceof Map) return "{" + [...v].map(([k, x]) => show(k, undefined, true) + ": " + show(x, undefined, true)).join(", ") + "}";
+    if (v.$unique) return "unique(" + (v.description ?? "") + ")";
+    const keys = Object.keys(v);
+    const fields = keys.map((k) => k + ": " + show(v[k], shape && shape.r ? shape.r[k] : undefined, true)).join(", ");
+    const ctor = v.constructor && v.constructor !== Object ? v.constructor.name : "";
+    if (ctor) return ctor + "(" + fields + ")";
+    // Records print like JSON, as on the native target.
+    return "{" + keys.map((k) => JSON.stringify(k) + ": " + show(v[k], shape && shape.r ? shape.r[k] : undefined, true)).join(", ") + "}";
+  }
+
+  function print(...args) { write(args.map((a) => show(a)).join("")); }
+
+  // ---------- whole numbers ----------
+  // Whole numbers are exact up to 2^53 on this target; past that is a panic
+  // rather than a silently wrong answer.
+  function checkInt(n) {
+    if (!Number.isSafeInteger(n)) panic("whole number too big for this target: " + n);
+    return n;
+  }
+  const iadd = (a, b) => checkInt(a + b);
+  const isub = (a, b) => checkInt(a - b);
+  const imul = (a, b) => checkInt(a * b);
+  function idiv(a, b) { if (b === 0) panic("division by zero"); return Math.trunc(a / b); }
+  function imod(a, b) { if (b === 0) panic("division by zero"); return a % b; }
+  function div(a, b) {
+    if (Number.isInteger(a) && Number.isInteger(b)) return idiv(a, b);
+    return a / b;
+  }
+  function mod(a, b) {
+    if (Number.isInteger(a) && Number.isInteger(b)) return imod(a, b);
+    return a % b;
+  }
+  function add(a, b, sa, sb) {
+    if (typeof a === "string" || typeof b === "string") {
+      return (typeof a === "string" ? a : show(a, sa)) + (typeof b === "string" ? b : show(b, sb));
+    }
+    if (Array.isArray(a) && Array.isArray(b)) return a.concat(b);
+    return a + b;
+  }
+
+  // ---------- equality and types ----------
+  function eq(a, b) {
+    if (a === b) return true;
+    if (a === null || b === null || a === undefined || b === undefined) return a == b;
+    if (typeof a !== "object" || typeof b !== "object") return false;
+    if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => eq(x, b[i]));
+    if (a.$unique || b.$unique) return false;
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k) => eq(a[k], b[k]));
+  }
+  function typeName(v) {
+    if (v === null || v === undefined) return "Nil";
+    if (typeof v === "number") return Number.isInteger(v) ? "Int" : "Float";
+    if (typeof v === "string") return "String";
+    if (typeof v === "boolean") return "Bool";
+    if (typeof v === "function") return "Function";
+    if (Array.isArray(v)) return "Array";
+    if (v.$result) return "Result";
+    if (v.$enum) return v.$enum;
+    if (v.$exception) return "exception";
+    if (v.constructor && v.constructor !== Object) return v.constructor.name;
+    return "Record";
+  }
+  function is(v, t) {
+    switch (t) {
+      case "Int": return Number.isInteger(v);
+      case "Float": return typeof v === "number";
+      case "Number": return typeof v === "number";
+      case "String": return typeof v === "string";
+      case "Bool": return typeof v === "boolean";
+      case "Nil": return v === null || v === undefined;
+      case "Array": return Array.isArray(v);
+      case "Function": return typeof v === "function";
+      case "Record": case "Object": return v !== null && typeof v === "object" && !Array.isArray(v);
+      case "exception": case "Exception": return !!(v && v.$exception) || v instanceof Error;
+    }
+    if (v === null || v === undefined || typeof v !== "object") return false;
+    if (v.$enum === t || v.$tag === t) return true;
+    for (let p = Object.getPrototypeOf(v); p; p = Object.getPrototypeOf(p)) {
+      if (p.constructor && p.constructor.name === t) return true;
+    }
+    return false;
+  }
+
+  // ---------- collections ----------
+  function length(x) {
+    if (x === null || x === undefined) panic("can't take the length of nil");
+    if (typeof x === "string" || Array.isArray(x)) return x.length;
+    if (x instanceof Set || x instanceof Map) return x.size;
+    return Object.keys(x).length;
+  }
+  function at(t, i) {
+    if (t === null || t === undefined) panic("can't read [" + show(i, undefined, true) + "] of nil");
+    if (Array.isArray(t) || typeof t === "string") {
+      if (!Number.isInteger(i)) panic("a position must be a whole number, not " + show(i, undefined, true));
+      if (i < 0 || i >= t.length) panic("position " + i + " is outside the " + (typeof t === "string" ? "text" : "list") + " (it has " + t.length + (typeof t === "string" ? " characters)" : " items)"));
+      return t[i];
+    }
+    if (t instanceof Map) return t.has(i) ? t.get(i) : null;
+    const v = t[i];
+    return v === undefined ? null : v;
+  }
+  function setAt(t, i, v) {
+    if (t === null || t === undefined) panic("can't set [" + show(i, undefined, true) + "] of nil");
+    if (Array.isArray(t)) {
+      if (!Number.isInteger(i) || i < 0 || i >= t.length) panic("position " + i + " is outside the list (it has " + t.length + " items)");
+    }
+    if (t instanceof Map) t.set(i, v); else t[i] = v;
+    return v;
+  }
+  function member(t, f) {
+    if (t === null || t === undefined) panic("can't read `" + f + "` of nil");
+    const v = t[f];
+    if (typeof v === "function" && !Object.prototype.hasOwnProperty.call(t, f)) return v.bind(t);
+    return v === undefined ? null : v;
+  }
+  function range(a, b, inclusive) {
+    const out = [];
+    for (let i = a; inclusive ? i <= b : i < b; i++) out.push(i);
+    return out;
+  }
+  function iter(x) {
+    if (x === null || x === undefined) panic("can't loop over nil");
+    if (Array.isArray(x) || typeof x === "string") return x;
+    if (x instanceof Set) return [...x];
+    if (x instanceof Map) return [...x.keys()];
+    if (typeof x === "number") return range(0, x, false);
+    return Object.keys(x);
+  }
+  function enumerate(x) { return [...iter(x)].map((v, i) => [i, v]); }
+  function destruct(v, i, name) {
+    if (Array.isArray(v)) return at(v, i);
+    return member(v, name);
+  }
+
+  // Methods on built-in values: "abc".length(), list.push(4), ...
+  const stringMethods = {
+    length: (s) => s.length,
+    isEmpty: (s) => s.length === 0,
+    startsWith: (s, p) => s.startsWith(p),
+    endsWith: (s, p) => s.endsWith(p),
+    contains: (s, p) => s.includes(p),
+    includes: (s, p) => s.includes(p),
+    toUpper: (s) => s.toUpperCase(),
+    toLower: (s) => s.toLowerCase(),
+    toUpperCase: (s) => s.toUpperCase(),
+    toLowerCase: (s) => s.toLowerCase(),
+    trim: (s) => s.trim(),
+    trimStart: (s) => s.trimStart(),
+    trimEnd: (s) => s.trimEnd(),
+    charAt: (s, i) => s.charAt(i),
+    charCodeAt: (s, i) => s.charCodeAt(i),
+    indexOf: (s, p) => s.indexOf(p),
+    lastIndexOf: (s, p) => s.lastIndexOf(p),
+    slice: (s, a, b) => s.slice(a, b),
+    substring: (s, a, b) => s.substring(a, b),
+    replace: (s, a, b) => s.split(a).join(b),
+    replaceAll: (s, a, b) => s.split(a).join(b),
+    split: (s, sep) => s.split(sep),
+    padStart: (s, n, c) => s.padStart(n, c),
+    padEnd: (s, n, c) => s.padEnd(n, c),
+    repeat: (s, n) => s.repeat(n),
+    concat: (s, ...xs) => s.concat(...xs),
+    search: (s, p) => s.search(p),
+    match: (s, p) => s.match(p),
+    toString: (s) => s,
+    toInt: (s) => toInt(s),
+    toFloat: (s) => toFloat(s),
+  };
+  const arrayMethods = {
+    length: (a) => a.length,
+    count: (a) => a.length,
+    isEmpty: (a) => a.length === 0,
+    push: (a, ...xs) => { a.push(...xs); return null; },
+    append: (a, ...xs) => { a.push(...xs); return null; },
+    pop: (a) => (a.length ? a.pop() : null),
+    first: (a) => (a.length ? a[0] : null),
+    last: (a) => (a.length ? a[a.length - 1] : null),
+    contains: (a, x) => a.some((y) => eq(x, y)),
+    includes: (a, x) => a.some((y) => eq(x, y)),
+    indexOf: (a, x) => a.findIndex((y) => eq(x, y)),
+    map: (a, f) => a.map((x) => f(x)),
+    filter: (a, f) => a.filter((x) => f(x)),
+    reduce: (a, f, init) => a.reduce((acc, x) => f(acc, x), init),
+    forEach: (a, f) => { a.forEach((x) => f(x)); return null; },
+    find: (a, f) => { const r = a.find((x) => f(x)); return r === undefined ? null : r; },
+    any: (a, f) => a.some((x) => f(x)),
+    all: (a, f) => a.every((x) => f(x)),
+    join: (a, sep) => a.map((x) => show(x)).join(sep ?? ","),
+    reversed: (a) => [...a].reverse(),
+    reverse: (a) => a.reverse(),
+    sorted: (a, f) => [...a].sort(f ? (x, y) => f(x, y) : (x, y) => (x < y ? -1 : x > y ? 1 : 0)),
+    sort: (a, f) => a.sort(f ? (x, y) => f(x, y) : (x, y) => (x < y ? -1 : x > y ? 1 : 0)),
+    slice: (a, s, e) => a.slice(s, e),
+    concat: (a, ...xs) => a.concat(...xs),
+    insert: (a, i, x) => { a.splice(i, 0, x); return null; },
+    remove: (a, i) => at(a, i) && a.splice(i, 1)[0],
+    toString: (a) => show(a),
+  };
+  function method(o, name, ...args) {
+    if (o === null || o === undefined) panic("can't call `" + name + "` on nil");
+    if (typeof o === "string" && stringMethods[name]) return stringMethods[name](o, ...args);
+    if (Array.isArray(o) && arrayMethods[name]) return arrayMethods[name](o, ...args);
+    const f = o[name];
+    if (typeof f === "function") {
+      const r = f.apply(o, args);
+      return r === undefined ? null : r;
+    }
+    if (name === "toString") return show(o);
+    if (name === "length" || name === "count") return length(o);
+    panic("a " + typeName(o) + " has no `" + name + "`");
+  }
+
+  // ---------- Result and Option ----------
+  const ok = (value) => ({ $result: "ok", value: value === undefined ? null : value });
+  const err = (error) => ({ $result: "err", error: error === undefined ? null : error });
+  const isOk = (r) => r !== null && typeof r === "object" && r.$result === "ok";
+  const isErr = (r) => r !== null && typeof r === "object" && r.$result === "err";
+  function propagate(r) {
+    if (r === null || r === undefined) throw new Propagate(null);
+    if (isErr(r)) throw new Propagate(r);
+    if (isOk(r)) return r.value;
+    return r;
+  }
+
+  // ---------- exceptions ----------
+  function createException(message) {
+    const stack = new Error().stack.split("\n").slice(3).map((l) => l.trim()).join("\n");
+    return { $exception: true, message: String(message ?? ""), stack };
+  }
+  function toThrow(v) { return v instanceof Error ? v : new Thrown(v); }
+  function caught(e) {
+    if (e instanceof Thrown) return e.value;
+    if (e instanceof Error) return { $exception: true, message: e.message, stack: e.stack || "" };
+    return e;
+  }
+  function checkFailed(message) { panic("check failed: " + message); }
+  function noMatch(v) { panic("no case matched " + show(v, undefined, true)); }
+
+  // ---------- tests ----------
+  function expect(cond) { if (cond !== true) throw new ExpectFailed("expected true, got " + show(cond, undefined, true)); }
+  function todo(msg) { writeErr("TODO" + (msg ? ": " + msg : "") + "\n"); }
+  function question(msg) { writeErr("QUESTION" + (msg ? ": " + msg : "") + "\n"); }
+  function runSpecs(specs) {
+    let passed = 0, failed = 0;
+    for (const [name, feats] of specs) {
+      write(name + "\n");
+      for (const [feat, body] of feats) {
+        try {
+          body();
+          passed++;
+          write("  ✓ " + feat + "\n");
+        } catch (e) {
+          failed++;
+          write("  ✗ " + feat + ": " + (e instanceof Thrown ? "threw " + messageOf(e.value) : e.message) + "\n");
+        }
+      }
+    }
+    write(passed + " passed, " + failed + " failed\n");
+    flush();
+    if (isNode && failed > 0) process.exitCode = 1;
+  }
+
+  // ---------- time ----------
+  function sleep(ms) {
+    if (typeof SharedArrayBuffer !== "undefined" && typeof Atomics !== "undefined" && isNode) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    } else {
+      const end = Date.now() + ms;
+      while (Date.now() < end) { /* browsers' main thread can't block */ }
+    }
+  }
+  const sleepAsync = (ms) => new Promise((r) => setTimeout(r, ms));
+  const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+  function benchStart() { return now(); }
+  function benchEnd(t) { write("bench: " + ((now() - t) / 1000).toFixed(6) + " s\n"); }
+
+  function intervalMs(spec) {
+    const s = spec.trim().toLowerCase();
+    const units = { second: 1e3, seconds: 1e3, minute: 6e4, minutes: 6e4, hour: 36e5, hours: 36e5, day: 864e5, days: 864e5, week: 6048e5, weeks: 6048e5 };
+    let m = s.match(/^every\s+(\d+)?\s*(second|seconds|minute|minutes|hour|hours|day|days|week|weeks)$/);
+    if (m) return (m[1] ? Number(m[1]) : 1) * units[m[2]];
+    const aliases = { minutely: 6e4, hourly: 36e5, daily: 864e5, weekly: 6048e5, monthly: 2592e6, "every month": 2592e6 };
+    if (aliases[s]) return aliases[s];
+    m = s.match(/^\*\/(\d+) \* \* \* \*$/);
+    if (m) return Number(m[1]) * 6e4;
+    if (s === "* * * * *") return 6e4;
+    m = s.match(/^0 \*\/(\d+) \* \* \*$/);
+    if (m) return Number(m[1]) * 36e5;
+    return 864e5; // time-of-day and weekday schedules: check daily
+  }
+  // Scheduled functions run in the background; like the native target, they
+  // don't keep the program alive once `main` is done.
+  function schedule(spec, fn) {
+    const t = setInterval(() => { try { fn(); } catch (e) { report(e); } }, intervalMs(spec));
+    if (t && t.unref) t.unref();
+  }
+
+  // ---------- conversions ----------
+  function toInt(v) {
+    if (typeof v === "number") return Math.trunc(v);
+    const n = parseInt(String(v), 10);
+    return Number.isNaN(n) ? null : n;
+  }
+  function toFloat(v) {
+    const n = typeof v === "number" ? v : parseFloat(String(v));
+    return Number.isNaN(n) ? null : n;
+  }
+  const str = (v) => show(v);
+
+  // ---------- running ----------
+  function report(e) {
+    flush();
+    if (e instanceof Panic) writeErr("error: " + e.message + "\n");
+    else if (e instanceof Thrown) writeErr("Uncaught: " + messageOf(e.value) + "\n");
+    else if (e instanceof RangeError && /call stack/.test(e.message)) writeErr("error: too many nested calls (stack overflow)\n");
+    else writeErr("Uncaught: " + (e && e.message ? e.message : String(e)) + "\n");
+    if (isNode) process.exitCode = 1;
+  }
+  function runMain(main) {
+    try {
+      const r = main();
+      if (r && typeof r.then === "function") r.then(flush, report);
+      else flush();
+    } catch (e) {
+      report(e);
+    }
+  }
+
+  // ---------- modules ----------
+  const needNode = (what) => { if (!nodeFs) panic(what + " isn't available in the browser"); };
+  const console_ = {
+    print, log: (...a) => print(...a, "\n"),
+    info: (...a) => print(...a, "\n"),
+    debug: (...a) => print(...a, "\n"),
+    warn: (...a) => writeErr(a.map((x) => show(x)).join("") + "\n"),
+    error: (...a) => writeErr(a.map((x) => show(x)).join("") + "\n"),
+  };
+  const fs = {
+    readFile: (p) => { needNode("fs"); try { return nodeFs.readFileSync(p, "utf8"); } catch { return null; } },
+    writeFile: (p, s) => { needNode("fs"); nodeFs.writeFileSync(p, String(s)); return true; },
+    appendFile: (p, s) => { needNode("fs"); nodeFs.appendFileSync(p, String(s)); return true; },
+    exists: (p) => { needNode("fs"); return nodeFs.existsSync(p); },
+    removeFile: (p) => { needNode("fs"); try { nodeFs.unlinkSync(p); return true; } catch { return false; } },
+    createDir: (p) => { needNode("fs"); nodeFs.mkdirSync(p, { recursive: true }); return true; },
+    removeDir: (p) => { needNode("fs"); try { nodeFs.rmSync(p, { recursive: true }); return true; } catch { return false; } },
+    rename: (a, b) => { needNode("fs"); try { nodeFs.renameSync(a, b); return true; } catch { return false; } },
+    copyFile: (a, b) => { needNode("fs"); try { nodeFs.copyFileSync(a, b); return true; } catch { return false; } },
+    listDir: (p) => { needNode("fs"); return nodeFs.readdirSync(p); },
+  };
+  const string = {};
+  for (const k of Object.keys(stringMethods)) string[k] = (s, ...a) => stringMethods[k](String(s), ...a);
+  const regex = {
+    test: (s, p) => new RegExp(p).test(s),
+    match: (s, p) => { const m = String(s).match(new RegExp(p)); return m ? m[0] : null; },
+    matchAll: (s, p) => [...String(s).matchAll(new RegExp(p, "g"))].map((m) => m[0]),
+    search: (s, p) => String(s).search(new RegExp(p)),
+    replace: (s, p, r) => String(s).replace(new RegExp(p, "g"), r),
+    split: (s, p) => String(s).split(new RegExp(p)),
+  };
+  const pad = (n) => String(n).padStart(2, "0");
+  // datetime: whole seconds since 1970 (Unix time), read in local time,
+  // as on the native target.
+  const D = (t) => new Date(t * 1000);
+  const datetime = {
+    now: () => Math.floor(Date.now() / 1000),
+    parse: (s) => { const t = Date.parse(s); return Number.isNaN(t) ? null : Math.floor(t / 1000); },
+    fromTimestamp: (secs) => secs,
+    timestamp: (t) => t,
+    year: (t) => D(t).getFullYear(),
+    month: (t) => D(t).getMonth() + 1,
+    day: (t) => D(t).getDate(),
+    hour: (t) => D(t).getHours(),
+    minute: (t) => D(t).getMinutes(),
+    second: (t) => D(t).getSeconds(),
+    weekday: (t) => D(t).getDay(),
+    addDays: (t, n) => t + n * 86400,
+    addHours: (t, n) => t + n * 3600,
+    diffSeconds: (a, b) => a - b,
+    format: (t, f) => {
+      const d = D(t);
+      const map = { "%Y": d.getFullYear(), "%m": pad(d.getMonth() + 1), "%d": pad(d.getDate()), "%H": pad(d.getHours()), "%M": pad(d.getMinutes()), "%S": pad(d.getSeconds()) };
+      return String(f ?? "%Y-%m-%d %H:%M:%S").replace(/%[YmdHMS]/g, (k) => map[k]);
+    },
+    toString: (t) => D(t).toISOString(),
+  };
+
+  const math = {
+    sqrt: Math.sqrt, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, round: Math.round,
+    pow: Math.pow, min: Math.min, max: Math.max, sin: Math.sin, cos: Math.cos, tan: Math.tan,
+    log: Math.log, exp: Math.exp, random: Math.random, pi: Math.PI, e: Math.E,
+    square: (x) => x * x, double: (x) => x + x,
+    sum: (xs) => asArray(xs).reduce((a, b) => a + Number(b), 0),
+    cosineSimilarity: (a, b) => {
+      a = asArray(a); b = asArray(b);
+      let dot = 0, na = 0, nb = 0;
+      for (let i = 0; i < Math.min(a.length, b.length); i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+      return na && nb ? dot / Math.sqrt(na * nb) : 0;
+    },
+  };
+  const asArray = (v) => (typeof v === "string" ? (json.parse(v) || []) : Array.isArray(v) ? v : []);
+  const json = {
+    buildArray: (...items) => items,
+    free: () => null,
+    parse: (s) => { try { return JSON.parse(s); } catch { return null; } },
+    stringify: (v) => JSON.stringify(v),
+    get: (v, k) => { const o = typeof v === "string" ? JSON.parse(v) : v; return o == null || o[k] === undefined ? null : o[k]; },
+    buildObject: (...kv) => { const o = {}; for (let i = 0; i + 1 < kv.length; i += 2) o[kv[i]] = kv[i + 1]; return o; },
+    buildMessage: (...kv) => { const o = {}; for (let i = 0; i + 1 < kv.length; i += 2) o[kv[i]] = kv[i + 1]; return JSON.stringify(o); },
+  };
+  // set: the same string-based API as the native target.
+  const set = {
+    create: () => new Set(),
+    add: (s, v) => { s.add(v); return null; },
+    has: (s, v) => (s.has(v) ? "true" : "false"),
+    delete: (s, v) => { s.delete(v); return null; },
+    values: (s) => [...s].join(", "),
+    length: (s) => s.size,
+    clear: (s) => { s.clear(); return null; },
+    free: () => null,
+    union: (a, b) => new Set([...a, ...b]),
+    intersection: (a, b) => new Set([...a].filter((x) => b.has(x))),
+    difference: (a, b) => new Set([...a].filter((x) => !b.has(x))),
+    subset: (a, b) => ([...a].every((x) => b.has(x)) ? "true" : "false"),
+  };
+  // dict: values are handles (strings), as on the native target.
+  const dicts = new Map();
+  let dictCount = 0;
+  const dictOf = (h) => { const d = dicts.get(h); if (!d) panic("no dict " + show(h, undefined, true) + " (it was freed or never created)"); return d; };
+  const dict = {
+    create: () => { const h = "dict_" + (++dictCount); dicts.set(h, new Map()); return h; },
+    set: (h, k, v) => { dictOf(h).set(k, v); return null; },
+    get: (h, k) => { const d = dictOf(h); return d.has(k) ? d.get(k) : null; },
+    has: (h, k) => dictOf(h).has(k),
+    delete: (h, k) => dictOf(h).delete(k),
+    keys: (h) => [...dictOf(h).keys()],
+    values: (h) => [...dictOf(h).values()],
+    length: (h) => dictOf(h).size,
+    free: (h) => { dicts.delete(h); return null; },
+  };
+  const env = {
+    get: (k) => (isNode ? process.env[k] ?? null : null),
+    has: (k) => (isNode ? k in process.env : false),
+  };
+  const exception = {
+    create: createException,
+    message: (e) => (e && e.$exception ? e.message : messageOf(e)),
+    stackTrace: (e) => (e && e.stack) || "",
+    print: (e) => writeErr("Exception: " + (e ? exception.message(e) : "nil") + "\n"),
+  };
+  let uniqueCount = 0;
+  const unique = {
+    create: (description) => Object.freeze({ $unique: ++uniqueCount, description: description ?? null }),
+    create_nil: () => unique.create(null),
+    description: (u) => u.description,
+    toString: (u) => show(u),
+    equals: (a, b) => a === b,
+  };
+  const jsobject = {
+    freeze: (o) => Object.freeze(o), keys: (o) => Object.keys(o), values: (o) => Object.values(o),
+    entries: (o) => Object.entries(o), assign: (...o) => Object.assign(...o), create: (p) => Object.create(p ?? null),
+    is: (a, b) => Object.is(a, b), hasOwn: (o, k) => Object.prototype.hasOwnProperty.call(o, k),
+  };
+  const jsreflect = {
+    get: (o, k) => member(o, k), set: (o, k, v) => { o[k] = v; return true; }, has: (o, k) => k in o,
+    ownKeys: (o) => Reflect.ownKeys(o), deleteProperty: (o, k) => delete o[k],
+  };
+  let crypto = null;
+  const hash = (alg, s) => { needNode("hashing"); crypto = crypto || nodeRequire("crypto"); return crypto.createHash(alg).update(String(s)).digest("hex"); };
+  const hmac = (key, msg, enc) => { needNode("hashing"); crypto = crypto || nodeRequire("crypto"); return crypto.createHmac("sha256", String(key)).update(String(msg)).digest(enc || "hex"); };
+  const b64url = (s) => Buffer.from(s).toString("base64url");
+  // Sign-in helpers. Everything here lives in memory for the run.
+  const sessions = new Map(), roles = new Map(), perms = new Map(), apiKeys = new Map(), tenants = new Map();
+  let idCount = 0;
+  const newId = (p) => p + "_" + (++idCount).toString(36) + Math.random().toString(36).slice(2, 8);
+  const setOf = (m, k) => { if (!m.has(k)) m.set(k, new Set()); return m.get(k); };
+  const auth = {
+    sha256: (s) => hash("sha256", s), md5: (s) => hash("md5", s),
+    hashPassword: (s) => hash("sha256", s), verifyPassword: (s, h) => hash("sha256", s) === h,
+    jwtSign: (secret, payload) => {
+      const head = b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+      const body = b64url(typeof payload === "string" ? payload : JSON.stringify(payload));
+      return head + "." + body + "." + hmac(secret, head + "." + body, "base64url");
+    },
+    jwtVerify: (secret, token) => {
+      const parts = String(token).split(".");
+      return parts.length === 3 && hmac(secret, parts[0] + "." + parts[1], "base64url") === parts[2];
+    },
+    jwtDecode: (token) => { const p = String(token).split(".")[1]; return p ? Buffer.from(p, "base64url").toString() : null; },
+    createSession: (user) => { const id = newId("session"); sessions.set(id, user); return id; },
+    getSession: (id) => sessions.get(id) ?? null,
+    destroySession: (id) => sessions.delete(id),
+    grantRole: (u, r) => { setOf(roles, u).add(r); return true; },
+    revokeRole: (u, r) => setOf(roles, u).delete(r),
+    hasRole: (u, r) => setOf(roles, u).has(r),
+    setRoles: (u, ...rs) => { roles.set(u, new Set(rs.flat())); return true; },
+    grantPermission: (u, p) => { setOf(perms, u).add(p); return true; },
+    revokePermission: (u, p) => setOf(perms, u).delete(p),
+    checkPermission: (u, p) => setOf(perms, u).has(p),
+    checkAccess: (u, p) => setOf(perms, u).has(p) || [...setOf(roles, u)].some((r) => setOf(perms, r).has(p)),
+    setPermissions: (u, ...ps) => { perms.set(u, new Set(ps.flat())); return true; },
+    hasScope: (scopes, s) => String(scopes).split(/[ ,]+/).includes(s),
+    generateApiKey: (owner) => { const k = newId("key"); apiKeys.set(k, owner ?? null); return k; },
+    validateApiKey: (k) => apiKeys.has(k),
+    createTenant: (name) => { const id = newId("tenant"); tenants.set(id, name); return id; },
+    getTenant: (id) => tenants.get(id) ?? null,
+    listTenants: () => [...tenants.keys()],
+    tenantContext: (id) => (tenants.has(id) ? id : null),
+    passkeyRegister: () => panic("auth.passkeyRegister needs a browser with passkeys"),
+    passkeyAuthenticate: () => panic("auth.passkeyAuthenticate needs a browser with passkeys"),
+  };
+  Object.assign(string, { sha256: auth.sha256, md5: auth.md5,
+    hmac: (s, key) => hmac(key, s),
+    hexEncode: (s) => [...new TextEncoder().encode(String(s))].map((b) => b.toString(16).padStart(2, "0")).join(""),
+    hexDecode: (s) => new TextDecoder().decode(new Uint8Array((String(s).match(/../g) || []).map((h) => parseInt(h, 16)))),
+    base64Encode: (s) => (isNode ? Buffer.from(String(s)).toString("base64") : btoa(s)),
+    base64Decode: (s) => (isNode ? Buffer.from(String(s), "base64").toString() : atob(s)) });
+  Object.assign(stringMethods, { sha256: string.sha256, md5: string.md5, base64Encode: string.base64Encode, base64Decode: string.base64Decode, hexEncode: string.hexEncode, hexDecode: string.hexDecode, hmac: string.hmac });
+
+  // HTTP, made synchronous like the native target by running the request in a
+  // child Node process. A failed request gives "" and a note on stderr.
+  function httpSync(method, url, body, headers) {
+    needNode("http");
+    // Packages reach devices through addresses like `__ble__/scan`; the
+    // native target bridges those, this one can't.
+    const dev = String(url).match(/^__([a-z]+)__\//);
+    if (dev) panic(dev[1].toUpperCase() + " devices can't be reached from the JavaScript target; use --target native");
+    const cp = nodeRequire("child_process");
+    const script = "const [m,u,b,h]=JSON.parse(process.argv[1]);fetch(u,{method:m,body:b??undefined,headers:h??undefined}).then(r=>r.text()).then(t=>process.stdout.write(t),e=>{process.stderr.write(String(e&&e.cause?e.cause.message||e.cause:e));process.exit(3)})";
+    try {
+      return cp.execFileSync(process.execPath, ["-e", script, JSON.stringify([method, String(url), body == null ? null : String(body), headers || null])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+      writeErr("http " + method + " " + url + " failed: " + String(e.stderr || e.message).trim() + "\n");
+      return "";
+    }
+  }
+  const unavailable = (what) => () => panic(what + " isn't available on the JavaScript target yet");
+  const transport = {
+    get: (u, h) => httpSync("GET", u, null, h), post: (u, b, h) => httpSync("POST", u, b, h),
+    put: (u, b, h) => httpSync("PUT", u, b, h), delete: (u, h) => httpSync("DELETE", u, null, h),
+    patch: (u, b, h) => httpSync("PATCH", u, b, h),
+    mqttConnect: unavailable("MQTT"), mqttPublish: unavailable("MQTT"), mqttSubscribe: unavailable("MQTT"), mqttDisconnect: unavailable("MQTT"),
+    wsConnect: unavailable("WebSocket"), wsSend: unavailable("WebSocket"), wsClose: unavailable("WebSocket"),
+  };
+  const http = { request: (m, u, b, h) => httpSync(String(m).toUpperCase(), u, b, h), get: transport.get, post: transport.post };
+
+  // worker: the portable worker API. Each worker echoes what it's sent.
+  const workers = new Map();
+  let workerCount = 0;
+  const workerOf = (id) => { const w = workers.get(id); if (!w) panic("no running worker " + show(id, undefined, true)); return w; };
+  const worker = {
+    create: (label) => { const id = "worker_" + (++workerCount); workers.set(id, { label, queue: [] }); return id; },
+    isRunning: (id) => workers.has(id),
+    post: (id, msg) => { workerOf(id).queue.push(msg); return true; },
+    receive: (id) => { const w = workerOf(id); return w.queue.length ? w.queue.shift() : ""; },
+    send: (id, msg) => { workerOf(id); return msg; },
+    wait: (id) => { const w = workerOf(id); return w.queue.length ? w.queue.shift() : ""; },
+    activeCount: () => workers.size,
+    terminate: (id) => { workers.delete(id); return null; },
+    terminateAll: () => { workers.clear(); return null; },
+  };
+  const notYet = (mod) => new Proxy({}, { get: (_, k) => () => panic(mod + "." + String(k) + " isn't available on the JavaScript target yet") });
+  const seal = (v) => { if (v !== null && typeof v === "object") Object.freeze(v); return v; };
+
+  return {
+    Panic, Propagate, print, show, write, iadd, isub, imul, idiv, imod, div, mod, add, eq, is, typeName,
+    length, at, setAt, member, range, iter, enumerate, destruct, method, ok, err, isOk, isErr, propagate,
+    toThrow, caught, isPanic, checkFailed, noMatch, panic, expect, todo, question, runSpecs, sleep, sleepAsync,
+    benchStart, benchEnd, schedule, toInt, toFloat, str, runMain, seal,
+    floor: Math.floor, ceil: Math.ceil, round: Math.round,
+    assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
+    console: console_, fs, string, regex, datetime, math, json, set, dict, env, exception, unique, jsobject, jsreflect, auth,
+    transport, http, worker, webworker: worker,
+    langchain: notYet("langchain"), langgraph: notYet("langgraph"),
+  };
+})();
+// ==== end of Elysium runtime ====
