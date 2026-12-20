@@ -35,7 +35,7 @@ pub enum StdType {
 /// Modules whose every function is listed here: any other name is a mistake.
 pub const COMPLETE_MODULES: &[&str] = &[
     "console", "fs", "string", "regex", "datetime", "math", "json", "set", "dict", "env", "exception",
-    "worker", "game",
+    "worker", "game", "js",
 ];
 
 const TABLE: &[(&str, &str, &str)] = &[
@@ -150,6 +150,19 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("math", "cosineSimilarity", "(Any, Any) -> Float"),
     ("math", "euclidean", "(Any, Any) -> Float"),
     // json: parsed values are records, lists and plain values
+    // js: JavaScript's meaning, for code ported from JavaScript
+    ("js", "typeof", "(Any) -> String"),
+    ("js", "truthy", "(Any) -> Bool"),
+    ("js", "str", "(Any) -> String"),
+    ("js", "number", "(Any) -> Float"),
+    ("js", "add", "(Any, Any) -> Any"),
+    ("js", "div", "(Any, Any) -> Float"),
+    ("js", "mod", "(Any, Any) -> Float"),
+    ("js", "parseFloat", "(Any) -> Float"),
+    ("js", "isFinite", "(Any) -> Bool"),
+    ("js", "isNaN", "(Any) -> Bool"),
+    ("js", "round", "(Any) -> Float"),
+    ("js", "exec", "(Any, Any, Any) -> Any"),
     ("json", "parse", "(String) -> Any"),
     ("json", "stringify", "(Any) -> String"),
     ("json", "get", "(Any, Any) -> Any"),

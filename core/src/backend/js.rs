@@ -21,7 +21,7 @@ pub const UI_RUNTIME: &str = include_str!("js_ui.js");
 
 /// Built-in modules: `fs.readFile(...)` → `__ely.fs.readFile(...)`.
 const MODULES: &[&str] = &[
-    "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json",
+    "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js",
     "math", "env", "http", "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain",
     "langgraph", "game",
 ];

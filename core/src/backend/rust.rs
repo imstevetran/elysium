@@ -11,7 +11,7 @@ use crate::type_checker::{Type, TypeChecker};
 use std::collections::{HashMap, HashSet};
 
 pub const MODULES: &[&str] = &[
-    "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "math", "env", "http",
+    "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js", "math", "env", "http",
     "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game",
 ];
 
@@ -24,6 +24,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("src/game.rs", include_str!("../../elysium-rt/src/game.rs")),
     ("src/game_window.rs", include_str!("../../elysium-rt/src/game_window.rs")),
     ("src/spawn.rs", include_str!("../../elysium-rt/src/spawn.rs")),
+    ("src/jscompat.rs", include_str!("../../elysium-rt/src/jscompat.rs")),
     ("src/video.rs", include_str!("../../elysium-rt/src/video.rs")),
     ("src/host.rs", include_str!("../../elysium-rt/src/host.rs")),
     ("src/modules.rs", include_str!("../../elysium-rt/src/modules.rs")),

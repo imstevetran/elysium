@@ -660,6 +660,35 @@ const __ely = (() => {
     entries: (o) => Object.entries(o), assign: (...o) => Object.assign(...o), create: (p) => Object.create(p ?? null),
     is: (a, b) => Object.is(a, b), hasOwn: (o, k) => Object.prototype.hasOwnProperty.call(o, k),
   };
+  // `js`: JavaScript's own meaning, for code ported from JavaScript (the
+  // native and Dart runtimes give the same results).
+  const jsNum = (v) => (v === null || v === undefined ? NaN : Number(v));
+  const jsStr = (v) => {
+    if (v === null || v === undefined) return "undefined";
+    if (Array.isArray(v)) return v.map((x) => (x === null || x === undefined ? "" : jsStr(x))).join(",");
+    if (typeof v === "object") return "[object Object]";
+    return String(v);
+  };
+  const jsm = {
+    typeof: (v) => (v === null || v === undefined ? "undefined" : typeof v === "object" ? "object" : typeof v),
+    truthy: (v) => !!v,
+    str: jsStr,
+    number: jsNum,
+    add: (a, b) => {
+      const texty = (v) => typeof v === "string" || (v !== null && typeof v === "object");
+      return texty(a) || texty(b) ? jsStr(a) + jsStr(b) : jsNum(a) + jsNum(b);
+    },
+    div: (a, b) => jsNum(a) / jsNum(b),
+    mod: (a, b) => jsNum(a) % jsNum(b),
+    parseFloat: (v) => parseFloat(jsStr(v)),
+    isFinite: (v) => Number.isFinite(jsNum(v)),
+    isNaN: (v) => Number.isNaN(jsNum(v)),
+    round: (v) => Math.floor(jsNum(v) + 0.5),
+    exec: (pattern, flags, text) => {
+      const m = new RegExp(jsStr(pattern), jsStr(flags).replace(/[gy]/g, "")).exec(jsStr(text));
+      return m ? Array.from(m, (g) => (g === undefined ? null : g)) : null;
+    },
+  };
   const jsreflect = {
     get: (o, k) => member(o, k), set: (o, k, v) => { o[k] = v; return true; }, has: (o, k) => k in o,
     ownKeys: (o) => Reflect.ownKeys(o), deleteProperty: (o, k) => delete o[k],
@@ -999,7 +1028,7 @@ const __ely = (() => {
     floor: Math.floor, ceil: Math.ceil, round: Math.round,
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
-    console: console_, fs, string, regex, datetime, math, json, set, dict, env, exception, unique, jsobject, jsreflect, auth,
+    console: console_, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth,
     transport, http, worker, webworker: worker, game,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };

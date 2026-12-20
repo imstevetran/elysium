@@ -1031,6 +1031,34 @@ final Map<String, Map<String, Fn>> modules = {
       return na != 0 && nb != 0 ? dot / math_.sqrt(na * nb) : 0.0;
     },
   },
+  // `js`: JavaScript's own meaning, for code ported from JavaScript (the
+  // native and JavaScript runtimes give the same results).
+  'js': {
+    'typeof': (a) => _jsTypeof(_arg(a, 0)),
+    'truthy': (a) => _jsTruthy(_arg(a, 0)),
+    'str': (a) => _jsStr(_arg(a, 0)),
+    'number': (a) => _jsNum(_arg(a, 0)),
+    'add': (a) {
+      final (x, y) = (_arg(a, 0), _arg(a, 1));
+      bool texty(dynamic v) => v is String || v is List || v is Map;
+      if (texty(x) || texty(y)) return _jsStr(x) + _jsStr(y);
+      if (x is int && y is int) return x + y;
+      return _jsNum(x) + _jsNum(y);
+    },
+    'div': (a) => _jsNum(_arg(a, 0)) / _jsNum(_arg(a, 1)),
+    'mod': (a) => _jsNum(_arg(a, 0)).remainder(_jsNum(_arg(a, 1))),
+    'parseFloat': (a) => _jsParseFloat(_jsStr(_arg(a, 0))),
+    'isFinite': (a) => _jsNum(_arg(a, 0)).isFinite,
+    'isNaN': (a) => _jsNum(_arg(a, 0)).isNaN,
+    'round': (a) => (_jsNum(_arg(a, 0)) + 0.5).floorToDouble(),
+    'exec': (a) {
+      final flags = _jsStr(_arg(a, 1));
+      final re = RegExp(_jsStr(_arg(a, 0)), caseSensitive: !flags.contains('i'), multiLine: flags.contains('m'), dotAll: flags.contains('s'));
+      final m = re.firstMatch(_jsStr(_arg(a, 2)));
+      if (m == null) return null;
+      return <dynamic>[for (var i = 0; i <= m.groupCount; i++) m.group(i)];
+    },
+  },
   'json': {
     'buildArray': (a) => <dynamic>[...a],
     'free': (a) => null,
@@ -1578,3 +1606,68 @@ final Map<String, Fn> _worker = {
   },
 };
 // ==== end of Elysium runtime ====
+
+// ---------- `js`: JavaScript's meaning for ported code ----------
+
+String _jsTypeof(dynamic v) {
+  if (v == null) return 'undefined';
+  if (v is bool) return 'boolean';
+  if (v is num) return 'number';
+  if (v is String) return 'string';
+  if (v is Function) return 'function';
+  return 'object';
+}
+
+bool _jsTruthy(dynamic v) {
+  if (v == null) return false;
+  if (v is bool) return v;
+  if (v is num) return v != 0 && !v.isNaN;
+  if (v is String) return v.isNotEmpty;
+  return true;
+}
+
+/// A number as JavaScript writes it: `100`, `1.5`, `1e+21`, `NaN`.
+String _jsNumber(num x) {
+  if (x is int) return x.toString();
+  if (x.isNaN) return 'NaN';
+  if (x.isInfinite) return x > 0 ? 'Infinity' : '-Infinity';
+  if (x == 0) return '0';
+  final t = x.toString();
+  return t.endsWith('.0') ? t.substring(0, t.length - 2) : t;
+}
+
+String _jsStr(dynamic v) {
+  if (v == null) return 'undefined';
+  if (v is num) return _jsNumber(v);
+  if (v is List) return v.map((x) => x == null ? '' : _jsStr(x)).join(',');
+  if (v is Map) return '[object Object]';
+  return v.toString();
+}
+
+double _jsNum(dynamic v) {
+  if (v == null) return double.nan;
+  if (v is num) return v.toDouble();
+  if (v is bool) return v ? 1.0 : 0.0;
+  if (v is String) {
+    final t = v.trim();
+    if (t.isEmpty) return 0.0;
+    if (t == 'Infinity' || t == '+Infinity') return double.infinity;
+    if (t == '-Infinity') return double.negativeInfinity;
+    if (RegExp(r'[a-df-zA-DF-Z]').hasMatch(t)) return double.nan;
+    return double.tryParse(t) ?? double.nan;
+  }
+  if (v is List) {
+    if (v.isEmpty) return 0.0;
+    if (v.length == 1) return _jsNum(_jsStr(v[0]));
+  }
+  return double.nan;
+}
+
+double _jsParseFloat(String text) {
+  final m = RegExp(r'^[+-]?(Infinity|(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)').firstMatch(text.trimLeft());
+  if (m == null) return double.nan;
+  var t = m.group(0)!;
+  if (t.endsWith('Infinity')) return t.startsWith('-') ? double.negativeInfinity : double.infinity;
+  if (t.endsWith('.')) t = '${t}0';
+  return double.parse(t.replaceFirst('.e', '.0e').replaceFirst('.E', '.0E'));
+}

@@ -61,6 +61,7 @@ pub fn try_call(module: &str, name: &str, a: Vec<V>) -> Option<R> {
         "regex" => regex_mod(name, &a),
         "datetime" => datetime(name, &a),
         "math" => math(name, &a),
+        "js" => crate::jscompat::call(name, &a),
         "json" => json(name, &a),
         "set" => set(name, &a),
         "dict" => dict(name, &a),

@@ -18,6 +18,7 @@ mod game_window;
 pub mod host;
 pub mod modules;
 pub mod spawn;
+pub mod jscompat;
 pub mod task;
 #[cfg(feature = "game")]
 pub(crate) mod video;

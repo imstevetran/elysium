@@ -2487,6 +2487,10 @@ impl Parser {
             if is_string && is_colon {
                 return self.parse_record_literal();
             }
+            // `{}` as a value is an empty record (an empty block would be nil).
+            if matches!(next, Token::RBrace) {
+                return self.parse_record_literal();
+            }
         }
         let block = self.parse_block()?;
         Ok(Expr::Block(block))

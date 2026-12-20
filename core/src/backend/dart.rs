@@ -20,7 +20,7 @@ pub const UI_RUNTIME: &str = include_str!("dart_ui.dart");
 
 /// Built-in modules: `fs.readFile(p)` → `$ely.call("fs", "readFile", [p])`.
 const MODULES: &[&str] = &[
-    "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "math", "env", "http",
+    "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js", "math", "env", "http",
     "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game",
 ];
 

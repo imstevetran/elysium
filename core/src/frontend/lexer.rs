@@ -171,7 +171,8 @@ pub enum Token {
     // Literals
     #[regex("[0-9]+", |lex| lex.slice().parse().ok())]
     IntLiteral(i64),
-    #[regex("[0-9]+\\.[0-9]+", |lex| lex.slice().parse().ok())]
+    #[regex("[0-9]+\\.[0-9]+([eE][+-]?[0-9]+)?", |lex| lex.slice().parse().ok())]
+    #[regex("[0-9]+[eE][+-]?[0-9]+", |lex| lex.slice().parse().ok())]
     FloatLiteral(f64),
     #[regex(r#""([^"\\]|\\.)*""#, |lex| {
         let s = lex.slice();
