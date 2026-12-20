@@ -1,15 +1,19 @@
-//! Elysium's standard modules on the native target: `console`, `math`,
-//! `string`, ... Each function takes its arguments as a list, like the
-//! other targets' runtimes.
+//! Elysium's standard modules on the native target: `console`, `fs`,
+//! `string`, `regex`, `json`, `auth`, ... Each function takes its arguments
+//! as a list, and behaves like the JavaScript reference runtime.
 
 use crate::value::*;
+use base64::Engine as _;
+use sha2::Digest as _;
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// `module.name(args)`.
 pub fn call_mod(module: &str, name: &str, args: Vec<V>) -> R {
     match try_call(module, name, args) {
         Some(r) => r,
-        None => panic(format!("`{}.{}` isn't available on the native target yet", module, name)),
+        None => panic(format!("{}.{} isn't available on the native target yet", module, name)),
     }
 }
 
@@ -33,25 +37,423 @@ fn f(a: &[V], i: usize) -> Result<f64, Ctl> {
     }
 }
 
+/// Argument `i` as text (`${a[i]}` on the other targets).
+fn text(a: &[V], i: usize) -> String {
+    show(&arg(a, i))
+}
+
+fn opt(a: &[V], i: usize) -> Option<V> {
+    match a.get(i) {
+        None | Some(V::Nil) => None,
+        Some(v) => Some(v.clone()),
+    }
+}
+
+fn bool_v(x: bool) -> R {
+    Ok(V::Bool(x))
+}
+
 pub fn try_call(module: &str, name: &str, a: Vec<V>) -> Option<R> {
-    Some(match (module, name) {
-        ("console", "print" | "log" | "info" | "debug") => print(a),
-        ("console", "write") => {
+    match module {
+        "console" => console(name, &a),
+        "fs" => fs(name, &a),
+        "string" => string_mod(name, &a),
+        "regex" => regex_mod(name, &a),
+        "datetime" => datetime(name, &a),
+        "math" => math(name, &a),
+        "json" => json(name, &a),
+        "set" => set(name, &a),
+        "dict" => dict(name, &a),
+        "env" => env(name, &a),
+        "exception" => exception(name, &a),
+        "unique" => unique(name, &a),
+        "auth" => auth(name, &a),
+        "transport" => match name {
+            "get" | "delete" => Some(http_sync(&name.to_uppercase(), &text(&a, 0), None, opt(&a, 1))),
+            "post" | "put" | "patch" => Some(http_sync(&name.to_uppercase(), &text(&a, 0), opt(&a, 1), opt(&a, 2))),
+            _ => None,
+        },
+        "http" => match name {
+            "request" => Some(http_sync(&text(&a, 0).to_uppercase(), &text(&a, 1), opt(&a, 2), opt(&a, 3))),
+            "get" => Some(http_sync("GET", &text(&a, 0), None, opt(&a, 1))),
+            "post" => Some(http_sync("POST", &text(&a, 0), opt(&a, 1), opt(&a, 2))),
+            _ => None,
+        },
+        "worker" | "webworker" => worker(name, &a),
+        _ => None,
+    }
+}
+
+// ---------- console ----------
+
+fn console(name: &str, a: &[V]) -> Option<R> {
+    Some(match name {
+        "print" | "log" | "info" | "debug" => print(a.to_vec()),
+        "write" => {
             write_out(&a.iter().map(show).collect::<String>());
             Ok(V::Nil)
         }
-        ("console", "warn" | "error") => {
+        "warn" | "error" => {
             write_err(&format!("{}\n", a.iter().map(show).collect::<String>()));
             Ok(V::Nil)
         }
-        ("math", _) => math(name, &a),
         _ => return None,
     })
 }
 
-fn math(name: &str, a: &[V]) -> R {
+// ---------- fs ----------
+
+fn fs(name: &str, a: &[V]) -> Option<R> {
+    use std::fs as sfs;
+    let p = text(a, 0);
+    Some(match name {
+        "readFile" => Ok(sfs::read_to_string(&p).map(string).unwrap_or(V::Nil)),
+        "writeFile" => bool_v(sfs::write(&p, show(&arg(a, 1))).is_ok()),
+        "appendFile" => {
+            use std::io::Write as _;
+            let ok = sfs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&p)
+                .and_then(|mut file| file.write_all(show(&arg(a, 1)).as_bytes()))
+                .is_ok();
+            bool_v(ok)
+        }
+        "exists" => bool_v(std::path::Path::new(&p).exists()),
+        "remove" => {
+            let path = std::path::Path::new(&p);
+            bool_v(if path.is_dir() { sfs::remove_dir_all(path).is_ok() } else { sfs::remove_file(path).is_ok() })
+        }
+        "removeFile" => bool_v(sfs::remove_file(&p).is_ok()),
+        "createDir" => bool_v(sfs::create_dir_all(&p).is_ok()),
+        "removeDir" => bool_v(sfs::remove_dir_all(&p).is_ok()),
+        "rename" => bool_v(sfs::rename(&p, text(a, 1)).is_ok()),
+        "copyFile" => bool_v(sfs::copy(&p, text(a, 1)).is_ok()),
+        "listDir" => match sfs::read_dir(&p) {
+            Ok(entries) => {
+                let mut names: Vec<String> =
+                    entries.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect();
+                names.sort();
+                Ok(list(names.into_iter().map(string).collect()))
+            }
+            Err(_) => Ok(list(vec![])),
+        },
+        _ => return None,
+    })
+}
+
+// ---------- bytes ----------
+// Strings are text (UTF-8 when encoded). Decoding bytes that aren't text
+// gives a string of byte values (one char per byte), which the encoders
+// write back as those bytes.
+
+thread_local! {
+    static BINARY: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+pub fn bytes_of(v: &V) -> Vec<u8> {
+    let t = show(v);
+    if BINARY.with(|b| b.borrow().contains(&t)) {
+        return t.chars().map(|c| c as u32 as u8).collect();
+    }
+    t.into_bytes()
+}
+
+pub fn from_bytes(b: Vec<u8>) -> V {
+    match String::from_utf8(b) {
+        Ok(t) => string(t),
+        Err(e) => {
+            let t: String = e.into_bytes().into_iter().map(|x| x as char).collect();
+            BINARY.with(|set| {
+                let mut set = set.borrow_mut();
+                if set.len() > 10000 {
+                    set.clear();
+                }
+                set.insert(t.clone());
+            });
+            string(t)
+        }
+    }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{:02x}", x)).collect()
+}
+
+fn encode(b: &[u8], enc: &str) -> String {
+    match enc {
+        "hex" => hex(b),
+        "base64url" => base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b),
+        _ => base64::engine::general_purpose::STANDARD.encode(b),
+    }
+}
+
+fn from_b64(v: &V) -> Option<Vec<u8>> {
+    let t = show(v).replace('-', "+").replace('_', "/");
+    let body = t.trim_end_matches('=');
+    if t.len() - body.len() > 2 || !body.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/') {
+        return None;
+    }
+    let padded = format!("{}{}", body, "=".repeat((4 - body.len() % 4) % 4));
+    base64::engine::general_purpose::STANDARD.decode(padded).ok()
+}
+
+fn sha256(b: &[u8]) -> Vec<u8> {
+    sha2::Sha256::digest(b).to_vec()
+}
+
+fn md5(b: &[u8]) -> Vec<u8> {
+    md5::Md5::digest(b).to_vec()
+}
+
+fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
+    use hmac::Mac as _;
+    let mut m = <hmac::Hmac<sha2::Sha256> as hmac::Mac>::new_from_slice(key).expect("any key length");
+    m.update(data);
+    m.finalize().into_bytes().to_vec()
+}
+
+fn pbkdf2_hex(password: &[u8], salt: &[u8], rounds: u32) -> String {
+    let mut out = [0u8; 32];
+    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(password, salt, rounds, &mut out);
+    hex(&out)
+}
+
+fn random_bytes(n: usize) -> Vec<u8> {
+    // /dev/urandom where there is one; otherwise the runtime's generator.
+    use std::io::Read as _;
+    let mut b = vec![0u8; n];
+    if std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut b)).is_ok() {
+        return b;
+    }
+    b.iter_mut().for_each(|x| *x = (random() * 256.0) as u8);
+    b
+}
+
+pub fn uuid() -> String {
+    let mut b = random_bytes(16);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h = hex(&b);
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
+// ---------- string ----------
+
+fn string_mod(name: &str, a: &[V]) -> Option<R> {
+    let first = arg(a, 0);
+    Some(match name {
+        "sha256" => Ok(string(hex(&sha256(&bytes_of(&first))))),
+        "md5" => Ok(string(hex(&md5(&bytes_of(&first))))),
+        "hmac" => {
+            let enc = opt(a, 2).map(|v| show(&v)).unwrap_or_else(|| "hex".into());
+            if !matches!(enc.as_str(), "hex" | "base64" | "base64url") {
+                return Some(panic(format!("string.hmac gives hex, base64 or base64url, not {}", json_quote(&enc))));
+            }
+            Ok(string(encode(&hmac_sha256(&bytes_of(&arg(a, 1)), &bytes_of(&first)), &enc)))
+        }
+        "hexEncode" => Ok(string(hex(&bytes_of(&first)))),
+        "hexDecode" => {
+            let t = show(&first);
+            if t.len() % 2 != 0 || !t.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Some(Ok(V::Nil));
+            }
+            let b: Vec<u8> = (0..t.len()).step_by(2).map(|i| u8::from_str_radix(&t[i..i + 2], 16).unwrap()).collect();
+            Ok(from_bytes(b))
+        }
+        "base64Encode" => Ok(string(encode(&bytes_of(&first), "base64"))),
+        "base64urlEncode" => Ok(string(encode(&bytes_of(&first), "base64url"))),
+        "base64Decode" | "base64urlDecode" => Ok(from_b64(&first).map(from_bytes).unwrap_or(V::Nil)),
+        "pbkdf2" => {
+            let rounds = match opt(a, 2) {
+                Some(V::Int(n)) => n.max(1) as u32,
+                _ => 100000,
+            };
+            Ok(string(pbkdf2_hex(&bytes_of(&first), &bytes_of(&arg(a, 1)), rounds)))
+        }
+        "uuid" => Ok(string(uuid())),
+        // Every string method, with the string first: string.trim(s).
+        _ => return string_method(&show(&first), name, &a[1.min(a.len())..]),
+    })
+}
+
+// ---------- regex ----------
+
+thread_local! {
+    static REGEXES: RefCell<HashMap<String, Rc<regex::Regex>>> = RefCell::new(HashMap::new());
+}
+
+fn re(pattern: &str) -> Result<Rc<regex::Regex>, Ctl> {
+    if let Some(r) = REGEXES.with(|m| m.borrow().get(pattern).cloned()) {
+        return Ok(r);
+    }
+    match regex::Regex::new(pattern) {
+        Ok(r) => {
+            let r = Rc::new(r);
+            REGEXES.with(|m| m.borrow_mut().insert(pattern.to_string(), r.clone()));
+            Ok(r)
+        }
+        Err(e) => panic(format!("bad regular expression {}: {}", json_quote(pattern), e)),
+    }
+}
+
+fn regex_mod(name: &str, a: &[V]) -> Option<R> {
+    if !matches!(name, "test" | "match" | "matchAll" | "search" | "replace" | "split") {
+        return None;
+    }
+    let r = match re(&text(a, 0)) {
+        Ok(r) => r,
+        Err(e) => return Some(Err(e)),
+    };
+    let subject = text(a, 1);
+    Some(match name {
+        "test" => bool_v(r.is_match(&subject)),
+        "match" => Ok(r.find(&subject).map(|m| s(m.as_str())).unwrap_or(V::Nil)),
+        "matchAll" => Ok(list(r.find_iter(&subject).map(|m| s(m.as_str())).collect())),
+        "search" => Ok(V::Int(r.find(&subject).map(|m| subject[..m.start()].encode_utf16().count() as i64).unwrap_or(-1))),
+        // JavaScript's `$1` is Rust's `${1}`.
+        "replace" => Ok(string(r.replace_all(&subject, js_replacement(&text(a, 2)).as_str()).into_owned())),
+        _ => Ok(list(r.split(&subject).map(s).collect())),
+    })
+}
+
+fn js_replacement(t: &str) -> String {
+    let mut out = String::new();
+    let mut chars = t.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '$' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some(d) if d.is_ascii_digit() => {
+                let mut n = String::new();
+                while let Some(d) = chars.peek().filter(|d| d.is_ascii_digit()) {
+                    n.push(*d);
+                    chars.next();
+                }
+                out.push_str(&format!("${{{}}}", n));
+            }
+            Some('&') => {
+                chars.next();
+                out.push_str("${0}");
+            }
+            Some('$') => {
+                chars.next();
+                out.push_str("$$");
+            }
+            _ => out.push_str("$$"),
+        }
+    }
+    out
+}
+
+// ---------- datetime ----------
+
+fn secs(t: &V) -> Result<i64, Ctl> {
+    match t {
+        V::Int(n) => Ok(*n),
+        V::Float(x) => Ok(*x as i64),
+        other => panic(format!("a time is a whole number of seconds, not {}", type_name(other))),
+    }
+}
+
+fn local(t: &V) -> Result<chrono::DateTime<chrono::Local>, Ctl> {
+    use chrono::TimeZone as _;
+    let n = secs(t)?;
+    match chrono::Local.timestamp_opt(n, 0) {
+        chrono::LocalResult::Single(d) | chrono::LocalResult::Ambiguous(d, _) => Ok(d),
+        chrono::LocalResult::None => panic(format!("{} isn't a time", n)),
+    }
+}
+
+fn iso(t: &V) -> R {
+    let n = secs(t)?;
+    match chrono::DateTime::from_timestamp(n, 0) {
+        Some(d) => Ok(string(d.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())),
+        None => panic(format!("{} isn't a time", n)),
+    }
+}
+
+fn datetime(name: &str, a: &[V]) -> Option<R> {
+    use chrono::{Datelike as _, Timelike as _};
+    let plus = |k: i64| -> R { Ok(V::Int(secs(&arg(a, 0))? + secs(&arg(a, 1))? * k)) };
+    let part = |g: fn(&chrono::DateTime<chrono::Local>) -> i64| -> R { Ok(V::Int(g(&local(&arg(a, 0))?))) };
+    Some(match name {
+        "now" => Ok(V::Int(chrono::Utc::now().timestamp())),
+        "parse" => {
+            let t = text(a, 0);
+            let parsed = chrono::DateTime::parse_from_rfc3339(&t)
+                .map(|d| d.timestamp())
+                .or_else(|_| chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%dT%H:%M:%S").map(|d| d.and_utc().timestamp()))
+                .or_else(|_| chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%d %H:%M:%S").map(|d| d.and_utc().timestamp()))
+                .or_else(|_| {
+                    chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d").map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp())
+                });
+            Ok(parsed.map(V::Int).unwrap_or(V::Nil))
+        }
+        "fromTimestamp" | "toString" => iso(&arg(a, 0)),
+        "addSeconds" => plus(1),
+        "addMinutes" => plus(60),
+        "addHours" => plus(3600),
+        "addDays" => plus(86400),
+        "diffSeconds" => plus(-1),
+        "timestamp" => Ok(arg(a, 0)),
+        "year" => part(|d| d.year() as i64),
+        "month" => part(|d| d.month() as i64),
+        "day" => part(|d| d.day() as i64),
+        "hour" => part(|d| d.hour() as i64),
+        "minute" => part(|d| d.minute() as i64),
+        "second" => part(|d| d.second() as i64),
+        "weekday" => part(|d| d.weekday().num_days_from_sunday() as i64),
+        "format" => (|| {
+            let d = local(&arg(a, 0))?;
+            let pattern = opt(a, 1).map(|v| show(&v)).unwrap_or_else(|| "%Y-%m-%d %H:%M:%S".into());
+            let mut out = String::new();
+            let mut chars = pattern.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '%' {
+                    let piece = match chars.peek() {
+                        Some('Y') => Some(format!("{}", d.year())),
+                        Some('m') => Some(format!("{:02}", d.month())),
+                        Some('d') => Some(format!("{:02}", d.day())),
+                        Some('H') => Some(format!("{:02}", d.hour())),
+                        Some('M') => Some(format!("{:02}", d.minute())),
+                        Some('S') => Some(format!("{:02}", d.second())),
+                        _ => None,
+                    };
+                    if let Some(p) = piece {
+                        chars.next();
+                        out.push_str(&p);
+                        continue;
+                    }
+                }
+                out.push(c);
+            }
+            Ok(string(out))
+        })(),
+        _ => return None,
+    })
+}
+
+// ---------- math ----------
+
+fn nums_of(v: &V) -> Result<Vec<f64>, Ctl> {
+    let items = match v {
+        V::Str(t) => match json_parse(t) {
+            V::List(l) => l.borrow().clone(),
+            _ => vec![],
+        },
+        V::List(l) => l.borrow().clone(),
+        _ => vec![],
+    };
+    items.iter().map(|x| f(std::slice::from_ref(x), 0)).collect()
+}
+
+fn math(name: &str, a: &[V]) -> Option<R> {
     let one = |g: fn(f64) -> f64| -> R { Ok(V::Float(g(f(a, 0)?))) };
-    match name {
+    let two = |g: fn(f64, f64) -> f64| -> R { Ok(V::Float(g(f(a, 0)?, f(a, 1)?))) };
+    Some(match name {
         "sqrt" => one(f64::sqrt),
         "sin" => one(f64::sin),
         "cos" => one(f64::cos),
@@ -61,22 +463,49 @@ fn math(name: &str, a: &[V]) -> R {
         "log" => one(f64::ln),
         "log10" => one(f64::log10),
         "log2" => one(f64::log2),
-        "atan2" => Ok(V::Float(f(a, 0)?.atan2(f(a, 1)?))),
-        "pow" => Ok(V::Float(f(a, 0)?.powf(f(a, 1)?))),
-        "hypot" => Ok(V::Float(f(a, 0)?.hypot(f(a, 1)?))),
-        "floor" => Ok(V::Int(f(a, 0)?.floor() as i64)),
-        "ceil" => Ok(V::Int(f(a, 0)?.ceil() as i64)),
-        "round" => Ok(V::Int((f(a, 0)? + 0.5).floor() as i64)),
-        "trunc" => Ok(V::Int(f(a, 0)?.trunc() as i64)),
-        "abs" | "min" | "max" => builtin(name, a.to_vec()),
+        "atan2" => two(f64::atan2),
+        "pow" => two(f64::powf),
+        "hypot" => two(f64::hypot),
+        "floor" | "ceil" | "round" | "abs" | "min" | "max" => builtin(name, a.to_vec()),
+        "trunc" => f(a, 0).map(|x| V::Int(x.trunc() as i64)),
         "random" => Ok(V::Float(random())),
-        "clamp" => {
-            let (x, lo, hi) = (f(a, 0)?, f(a, 1)?, f(a, 2)?);
-            Ok(V::Float(x.max(lo).min(hi)))
-        }
-        "pi" => Ok(V::Float(std::f64::consts::PI)),
-        _ => panic(format!("`math.{}` isn't available on the native target yet", name)),
-    }
+        "square" => mul(arg(a, 0), arg(a, 0)),
+        "double" => add(arg(a, 0), arg(a, 0)),
+        "clamp" => (|| Ok(V::Float(f(a, 0)?.max(f(a, 1)?).min(f(a, 2)?))))(),
+        "mean" => nums_of(&arg(a, 0)).map(|l| V::Float(if l.is_empty() { 0.0 } else { l.iter().sum::<f64>() / l.len() as f64 })),
+        "sum" => match arg(a, 0) {
+            V::List(l) => (|| {
+                let mut acc = V::Int(0);
+                for x in l.borrow().clone() {
+                    acc = add(acc, x)?;
+                }
+                Ok(acc)
+            })(),
+            other => nums_of(&other).map(|l| V::Float(l.iter().sum())),
+        },
+        "dot" | "euclidean" | "cosineSimilarity" => (|| {
+            let (x, y) = (nums_of(&arg(a, 0))?, nums_of(&arg(a, 1))?);
+            let pairs = x.iter().zip(y.iter());
+            Ok(V::Float(match name {
+                "dot" => pairs.map(|(p, q)| p * q).sum(),
+                "euclidean" => pairs.map(|(p, q)| (p - q) * (p - q)).sum::<f64>().sqrt(),
+                _ => {
+                    let (mut dot, mut na, mut nb) = (0.0, 0.0, 0.0);
+                    for (p, q) in pairs {
+                        dot += p * q;
+                        na += p * p;
+                        nb += q * q;
+                    }
+                    if na != 0.0 && nb != 0.0 {
+                        dot / (na * nb).sqrt()
+                    } else {
+                        0.0
+                    }
+                }
+            }))
+        })(),
+        _ => return None,
+    })
 }
 
 thread_local! {
@@ -87,13 +516,691 @@ thread_local! {
 
 /// A number in [0, 1) (xorshift; not for secrets).
 pub fn random() -> f64 {
-    SEED.with(|s| {
-        let mut x = *s.borrow();
+    SEED.with(|seed| {
+        let mut x = *seed.borrow();
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
-        *s.borrow_mut() = x;
+        *seed.borrow_mut() = x;
         (x >> 11) as f64 / (1u64 << 53) as f64
+    })
+}
+
+// ---------- JSON ----------
+// Hand-written so object keys keep their order, as in JavaScript.
+
+pub fn json_parse(t: &str) -> V {
+    let mut p = JsonParser { b: t.as_bytes(), i: 0 };
+    match p.value() {
+        Some(v) => {
+            p.ws();
+            if p.i == p.b.len() {
+                v
+            } else {
+                V::Nil
+            }
+        }
+        None => V::Nil,
+    }
+}
+
+struct JsonParser<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn ws(&mut self) {
+        while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\n' | b'\r') {
+            self.i += 1;
+        }
+    }
+
+    fn eat(&mut self, word: &str) -> bool {
+        if self.b[self.i..].starts_with(word.as_bytes()) {
+            self.i += word.len();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn value(&mut self) -> Option<V> {
+        self.ws();
+        match *self.b.get(self.i)? {
+            b'{' => {
+                self.i += 1;
+                let mut fields: Vec<(Str, V)> = Vec::new();
+                self.ws();
+                if !self.eat("}") {
+                    loop {
+                        self.ws();
+                        let k = self.string()?;
+                        self.ws();
+                        if !self.eat(":") {
+                            return None;
+                        }
+                        let v = self.value()?;
+                        match fields.iter_mut().find(|(key, _)| **key == *k) {
+                            Some(slot) => slot.1 = v,
+                            None => fields.push((Rc::from(k.as_str()), v)),
+                        }
+                        self.ws();
+                        if self.eat(",") {
+                            continue;
+                        }
+                        if self.eat("}") {
+                            break;
+                        }
+                        return None;
+                    }
+                }
+                Some(V::Rec(Rc::new(RefCell::new(fields))))
+            }
+            b'[' => {
+                self.i += 1;
+                let mut items = Vec::new();
+                self.ws();
+                if !self.eat("]") {
+                    loop {
+                        items.push(self.value()?);
+                        self.ws();
+                        if self.eat(",") {
+                            continue;
+                        }
+                        if self.eat("]") {
+                            break;
+                        }
+                        return None;
+                    }
+                }
+                Some(list(items))
+            }
+            b'"' => self.string().map(string),
+            b't' => self.eat("true").then_some(V::Bool(true)),
+            b'f' => self.eat("false").then_some(V::Bool(false)),
+            b'n' => self.eat("null").then_some(V::Nil),
+            _ => self.number(),
+        }
+    }
+
+    fn number(&mut self) -> Option<V> {
+        let start = self.i;
+        while self.i < self.b.len() && matches!(self.b[self.i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') {
+            self.i += 1;
+        }
+        let t = std::str::from_utf8(&self.b[start..self.i]).ok()?;
+        if t.is_empty() {
+            return None;
+        }
+        if !t.contains(['.', 'e', 'E']) {
+            if let Ok(n) = t.parse::<i64>() {
+                return Some(V::Int(n));
+            }
+        }
+        t.parse::<f64>().ok().map(V::Float)
+    }
+
+    fn string(&mut self) -> Option<String> {
+        if !self.eat("\"") {
+            return None;
+        }
+        let mut out = String::new();
+        loop {
+            let c = *self.b.get(self.i)?;
+            match c {
+                b'"' => {
+                    self.i += 1;
+                    return Some(out);
+                }
+                b'\\' => {
+                    let e = *self.b.get(self.i + 1)?;
+                    self.i += 2;
+                    match e {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{8}'),
+                        b'f' => out.push('\u{c}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let mut code = self.hex4()?;
+                            if (0xD800..0xDC00).contains(&code) && self.eat("\\u") {
+                                let low = self.hex4()?;
+                                code = 0x10000 + ((code - 0xD800) << 10) + (low.wrapping_sub(0xDC00) & 0x3ff);
+                            }
+                            out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => {
+                    // Copy the whole UTF-8 sequence.
+                    let len = match c {
+                        0x00..=0x7f => 1,
+                        0xc0..=0xdf => 2,
+                        0xe0..=0xef => 3,
+                        _ => 4,
+                    };
+                    out.push_str(std::str::from_utf8(self.b.get(self.i..self.i + len)?).ok()?);
+                    self.i += len;
+                }
+            }
+        }
+    }
+
+    fn hex4(&mut self) -> Option<u32> {
+        let t = std::str::from_utf8(self.b.get(self.i..self.i + 4)?).ok()?;
+        self.i += 4;
+        u32::from_str_radix(t, 16).ok()
+    }
+}
+
+fn json_fields<'a>(it: impl Iterator<Item = (&'a str, &'a V)>) -> String {
+    format!("{{{}}}", it.map(|(k, v)| format!("{}:{}", json_quote(k), json_stringify(v))).collect::<Vec<_>>().join(","))
+}
+
+pub fn json_stringify(v: &V) -> String {
+    match v {
+        V::Nil => "null".into(),
+        V::Bool(b) => b.to_string(),
+        V::Int(n) => n.to_string(),
+        V::Float(x) => {
+            if !x.is_finite() {
+                "null".into()
+            } else if *x == x.trunc() && x.abs() < 1e21 {
+                format!("{}", *x as i64)
+            } else {
+                show_float(*x)
+            }
+        }
+        V::Str(t) => json_quote(t),
+        V::List(l) | V::Set(l) => format!("[{}]", l.borrow().iter().map(json_stringify).collect::<Vec<_>>().join(",")),
+        V::Rec(r) => json_fields(r.borrow().iter().map(|(k, v)| (&**k, v)).collect::<Vec<_>>().into_iter()),
+        V::Obj(o) => json_fields(o.fields.borrow().iter().map(|(k, v)| (*k, v)).collect::<Vec<_>>().into_iter()),
+        V::Res(r) => {
+            if r.ok {
+                format!("{{\"$result\":\"ok\",\"value\":{}}}", json_stringify(&r.value))
+            } else {
+                format!("{{\"$result\":\"err\",\"error\":{}}}", json_stringify(&r.value))
+            }
+        }
+        V::Var(x) => format!("{{\"$enum\":{},\"$tag\":{}}}", json_quote(x.enum_name), json_quote(x.tag)),
+        V::Exc(e) => format!("{{\"$exception\":true,\"message\":{}}}", json_quote(&e.message)),
+        _ => "null".into(),
+    }
+}
+
+fn json(name: &str, a: &[V]) -> Option<R> {
+    Some(match name {
+        "buildArray" => Ok(list(a.to_vec())),
+        "free" => Ok(V::Nil),
+        "parse" => Ok(json_parse(&text(a, 0))),
+        "stringify" => Ok(string(json_stringify(&arg(a, 0)))),
+        "get" => {
+            let mut o = match arg(a, 0) {
+                V::Str(t) => json_parse(&t),
+                other => other,
+            };
+            let path: Vec<String> = match arg(a, 1) {
+                V::Str(t) if t.contains('.') => t.split('.').map(String::from).collect(),
+                other => vec![show(&other)],
+            };
+            for p in path {
+                let next = match &o {
+                    V::Rec(r) => r.borrow().iter().find(|(key, _)| **key == *p).map(|(_, v)| v.clone()),
+                    V::List(l) => p.parse::<usize>().ok().and_then(|i| l.borrow().get(i).cloned()),
+                    _ => None,
+                };
+                match next {
+                    Some(v) => o = v,
+                    None => return Some(Ok(V::Nil)),
+                }
+            }
+            Ok(o)
+        }
+        "buildObject" => {
+            let fields: Vec<(Str, V)> = a.chunks_exact(2).map(|kv| (Rc::from(show(&kv[0]).as_str()), kv[1].clone())).collect();
+            Ok(V::Rec(Rc::new(RefCell::new(fields))))
+        }
+        "buildMessage" => Ok(rec(vec![("role", arg(a, 0)), ("content", arg(a, 1))])),
+        _ => return None,
+    })
+}
+
+// ---------- set ----------
+
+fn set_items(v: &V) -> Result<List, Ctl> {
+    match v {
+        V::Set(l) => Ok(l.clone()),
+        other => panic(format!("expected a set, got {}", type_name(other))),
+    }
+}
+
+fn set_of(items: Vec<V>) -> V {
+    let mut out: Vec<V> = Vec::new();
+    for x in items {
+        if !out.iter().any(|y| eq(&x, y)) {
+            out.push(x);
+        }
+    }
+    V::Set(Rc::new(RefCell::new(out)))
+}
+
+fn set(name: &str, a: &[V]) -> Option<R> {
+    let s0 = || set_items(&arg(a, 0));
+    let x = arg(a, 1);
+    Some(match name {
+        "create" => Ok(set_of(vec![])),
+        "free" => Ok(V::Nil),
+        "add" => s0().map(|l| {
+            if !l.borrow().iter().any(|y| eq(&x, y)) {
+                l.borrow_mut().push(x.clone());
+            }
+            V::Nil
+        }),
+        "has" => s0().map(|l| V::Bool(l.borrow().iter().any(|y| eq(&x, y)))),
+        "delete" => s0().map(|l| {
+            let pos = l.borrow().iter().position(|y| eq(&x, y));
+            if let Some(i) = pos {
+                l.borrow_mut().remove(i);
+            }
+            V::Bool(pos.is_some())
+        }),
+        "values" => s0().map(|l| list(l.borrow().clone())),
+        "length" | "size" => s0().map(|l| V::Int(l.borrow().len() as i64)),
+        "clear" => s0().map(|l| {
+            l.borrow_mut().clear();
+            V::Nil
+        }),
+        "union" | "intersection" | "difference" | "subset" => (|| {
+            let (p, q) = (set_items(&arg(a, 0))?, set_items(&arg(a, 1))?);
+            let (p, q) = (p.borrow().clone(), q.borrow().clone());
+            let in_q = |v: &V| q.iter().any(|w| eq(v, w));
+            Ok(match name {
+                "union" => set_of(p.iter().chain(q.iter()).cloned().collect()),
+                "intersection" => set_of(p.iter().filter(|v| in_q(v)).cloned().collect()),
+                "difference" => set_of(p.iter().filter(|v| !in_q(v)).cloned().collect()),
+                _ => V::Bool(p.iter().all(|v| in_q(v))),
+            })
+        })(),
+        _ => return None,
+    })
+}
+
+// ---------- dict: values are handles (strings), as on the other targets ----------
+
+thread_local! {
+    static DICTS: RefCell<HashMap<String, Vec<(V, V)>>> = RefCell::new(HashMap::new());
+    static COUNTS: RefCell<HashMap<&'static str, u64>> = RefCell::new(HashMap::new());
+}
+
+fn next(kind: &'static str) -> u64 {
+    COUNTS.with(|c| {
+        let mut c = c.borrow_mut();
+        let n = c.entry(kind).or_insert(0);
+        *n += 1;
+        *n
+    })
+}
+
+fn with_dict<T>(h: &V, f: impl FnOnce(&mut Vec<(V, V)>) -> T) -> Result<T, Ctl> {
+    let key = show(h);
+    let found = DICTS.with(|d| d.borrow_mut().get_mut(&key).map(f));
+    match found {
+        Some(t) => Ok(t),
+        None => panic(format!("no dict {} (it was freed or never created)", show_in(h, true))),
+    }
+}
+
+fn dict(name: &str, a: &[V]) -> Option<R> {
+    let h = arg(a, 0);
+    let k = arg(a, 1);
+    Some(match name {
+        "create" => {
+            let id = format!("dict_{}", next("dict"));
+            DICTS.with(|d| d.borrow_mut().insert(id.clone(), Vec::new()));
+            Ok(string(id))
+        }
+        "set" => with_dict(&h, |d| {
+            let v = arg(a, 2);
+            match d.iter_mut().find(|(key, _)| eq(key, &k)) {
+                Some(slot) => slot.1 = v,
+                None => d.push((k.clone(), v)),
+            }
+            V::Nil
+        }),
+        "get" => with_dict(&h, |d| d.iter().find(|(key, _)| eq(key, &k)).map(|(_, v)| v.clone()).unwrap_or(V::Nil)),
+        "has" => with_dict(&h, |d| V::Bool(d.iter().any(|(key, _)| eq(key, &k)))),
+        "delete" => with_dict(&h, |d| {
+            let pos = d.iter().position(|(key, _)| eq(key, &k));
+            if let Some(i) = pos {
+                d.remove(i);
+            }
+            V::Bool(pos.is_some())
+        }),
+        "keys" => with_dict(&h, |d| list(d.iter().map(|(key, _)| key.clone()).collect())),
+        "values" => with_dict(&h, |d| list(d.iter().map(|(_, v)| v.clone()).collect())),
+        "length" => with_dict(&h, |d| V::Int(d.len() as i64)),
+        "clear" => with_dict(&h, |d| {
+            d.clear();
+            V::Nil
+        }),
+        "free" => {
+            DICTS.with(|d| d.borrow_mut().remove(&show(&h)));
+            Ok(V::Nil)
+        }
+        _ => return None,
+    })
+}
+
+// ---------- env ----------
+
+thread_local! {
+    static ENV: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+}
+
+fn env(name: &str, a: &[V]) -> Option<R> {
+    let k = text(a, 0);
+    let own = ENV.with(|e| e.borrow().get(&k).cloned());
+    Some(match name {
+        "get" => Ok(own.or_else(|| std::env::var(&k).ok()).map(string).unwrap_or(V::Nil)),
+        "has" => bool_v(own.is_some() || std::env::var(&k).is_ok()),
+        "set" => {
+            ENV.with(|e| e.borrow_mut().insert(k, show(&arg(a, 1))));
+            Ok(V::Nil)
+        }
+        _ => return None,
+    })
+}
+
+// ---------- exception ----------
+
+fn exception(name: &str, a: &[V]) -> Option<R> {
+    let x = arg(a, 0);
+    Some(match name {
+        "create" => Ok(V::Exc(Rc::new(Exc { message: if x.is_nil() { String::new() } else { show(&x) }, stack: String::new() }))),
+        "message" => Ok(string(message_of(&x))),
+        "stackTrace" => Ok(match &x {
+            V::Exc(e) => s(&e.stack),
+            _ => s(""),
+        }),
+        "print" => {
+            write_err(&format!("Exception: {}\n", if x.is_nil() { "nil".into() } else { message_of(&x) }));
+            Ok(V::Nil)
+        }
+        _ => return None,
+    })
+}
+
+// ---------- unique ----------
+
+fn unique(name: &str, a: &[V]) -> Option<R> {
+    Some(match name {
+        "create" => Ok(V::Uniq(Rc::new(Uniq { id: next("unique"), description: arg(a, 0) }))),
+        "create_nil" => Ok(V::Uniq(Rc::new(Uniq { id: next("unique"), description: V::Nil }))),
+        "description" => match arg(a, 0) {
+            V::Uniq(u) => Ok(u.description.clone()),
+            other => panic(format!("expected a unique value, got {}", type_name(&other))),
+        },
+        "toString" => Ok(string(show(&arg(a, 0)))),
+        "equals" => Ok(V::Bool(match (arg(a, 0), arg(a, 1)) {
+            (V::Uniq(x), V::Uniq(y)) => Rc::ptr_eq(&x, &y),
+            _ => false,
+        })),
+        _ => return None,
+    })
+}
+
+// ---------- auth (everything lives in memory for the run) ----------
+
+#[derive(Default)]
+struct AuthState {
+    sessions: Vec<(String, V)>,
+    api_keys: Vec<(String, V)>,
+    tenants: Vec<(String, V)>,
+    roles: Vec<(V, Vec<V>)>,
+    perms: Vec<(V, Vec<V>)>,
+}
+
+thread_local! {
+    static AUTH: RefCell<AuthState> = RefCell::new(AuthState::default());
+}
+
+fn new_id(prefix: &str) -> String {
+    let n = next("auth_id");
+    let r = (random() * (1u64 << 30) as f64) as u64;
+    format!("{}_{}{}", prefix, radix36(n), radix36(r))
+}
+
+fn radix36(mut n: u64) -> String {
+    if n == 0 {
+        return "0".into();
+    }
+    let digits = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut out = Vec::new();
+    while n > 0 {
+        out.push(digits[(n % 36) as usize]);
+        n /= 36;
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap()
+}
+
+fn entry<'a>(m: &'a mut Vec<(V, Vec<V>)>, k: &V) -> &'a mut Vec<V> {
+    let i = match m.iter().position(|(key, _)| eq(key, k)) {
+        Some(i) => i,
+        None => {
+            m.push((k.clone(), Vec::new()));
+            m.len() - 1
+        }
+    };
+    &mut m[i].1
+}
+
+fn flatten(a: &[V]) -> Vec<V> {
+    let mut out: Vec<V> = Vec::new();
+    for x in a {
+        let items = match x {
+            V::List(l) => l.borrow().clone(),
+            other => vec![other.clone()],
+        };
+        for i in items {
+            if !out.iter().any(|y| eq(y, &i)) {
+                out.push(i);
+            }
+        }
+    }
+    out
+}
+
+fn lookup(m: &[(String, V)], k: &str) -> V {
+    m.iter().find(|(i, _)| i == k).map(|(_, v)| v.clone()).unwrap_or(V::Nil)
+}
+
+fn auth(name: &str, a: &[V]) -> Option<R> {
+    let x = arg(a, 0);
+    let y = arg(a, 1);
+    let has = |l: &Vec<V>, v: &V| l.iter().any(|w| eq(w, v));
+    let sign = |key: &V, data: &str| encode(&hmac_sha256(&bytes_of(key), data.as_bytes()), "base64url");
+    Some(match name {
+        "sha256" | "hashPassword" => Ok(string(hex(&sha256(&bytes_of(&x))))),
+        "md5" => Ok(string(hex(&md5(&bytes_of(&x))))),
+        "verifyPassword" => bool_v(hex(&sha256(&bytes_of(&x))) == show(&y)),
+        "jwtSign" => {
+            let head = encode(b"{\"alg\":\"HS256\",\"typ\":\"JWT\"}", "base64url");
+            let payload = match &y {
+                V::Str(t) => t.to_string(),
+                other => json_stringify(other),
+            };
+            let body = encode(payload.as_bytes(), "base64url");
+            let sig = sign(&x, &format!("{}.{}", head, body));
+            Ok(string(format!("{}.{}.{}", head, body, sig)))
+        }
+        "jwtVerify" => {
+            let t = show(&y);
+            let p: Vec<&str> = t.split('.').collect();
+            bool_v(p.len() == 3 && sign(&x, &format!("{}.{}", p[0], p[1])) == p[2])
+        }
+        "jwtDecode" => {
+            let t = show(&x);
+            let p: Vec<&str> = t.split('.').collect();
+            Ok(if p.len() < 2 { V::Nil } else { from_b64(&s(p[1])).map(from_bytes).unwrap_or(V::Nil) })
+        }
+        "createSession" => {
+            let id = new_id("session");
+            AUTH.with(|st| st.borrow_mut().sessions.push((id.clone(), x)));
+            Ok(string(id))
+        }
+        "getSession" => Ok(AUTH.with(|st| lookup(&st.borrow().sessions, &show(&x)))),
+        "destroySession" => {
+            let k = show(&x);
+            AUTH.with(|st| {
+                let mut st = st.borrow_mut();
+                let before = st.sessions.len();
+                st.sessions.retain(|(i, _)| *i != k);
+                bool_v(st.sessions.len() != before)
+            })
+        }
+        "grantRole" | "grantPermission" => AUTH.with(|st| {
+            let mut st = st.borrow_mut();
+            let m = if name == "grantRole" { &mut st.roles } else { &mut st.perms };
+            let l = entry(m, &x);
+            if !l.iter().any(|w| eq(w, &y)) {
+                l.push(y.clone());
+            }
+            bool_v(true)
+        }),
+        "revokeRole" | "revokePermission" => AUTH.with(|st| {
+            let mut st = st.borrow_mut();
+            let m = if name == "revokeRole" { &mut st.roles } else { &mut st.perms };
+            let l = entry(m, &x);
+            let before = l.len();
+            l.retain(|w| !eq(w, &y));
+            bool_v(l.len() != before)
+        }),
+        "hasRole" => AUTH.with(|st| bool_v(has(entry(&mut st.borrow_mut().roles, &x), &y))),
+        "checkPermission" => AUTH.with(|st| bool_v(has(entry(&mut st.borrow_mut().perms, &x), &y))),
+        "checkAccess" => AUTH.with(|st| {
+            let mut st = st.borrow_mut();
+            if has(entry(&mut st.perms, &x), &y) {
+                return bool_v(true);
+            }
+            let roles = entry(&mut st.roles, &x).clone();
+            bool_v(roles.iter().any(|r| has(entry(&mut st.perms, r), &y)))
+        }),
+        "setRoles" | "setPermissions" => AUTH.with(|st| {
+            let mut st = st.borrow_mut();
+            let m = if name == "setRoles" { &mut st.roles } else { &mut st.perms };
+            *entry(m, &x) = flatten(&a[1.min(a.len())..]);
+            bool_v(true)
+        }),
+        "hasScope" => {
+            let want = show(&y);
+            bool_v(show(&x).split([' ', ',']).filter(|p| !p.is_empty()).any(|p| p == want))
+        }
+        "generateApiKey" => {
+            let k = new_id("key");
+            AUTH.with(|st| st.borrow_mut().api_keys.push((k.clone(), x)));
+            Ok(string(k))
+        }
+        "validateApiKey" => {
+            let k = show(&x);
+            AUTH.with(|st| bool_v(st.borrow().api_keys.iter().any(|(i, _)| *i == k)))
+        }
+        "createTenant" => {
+            let id = new_id("tenant");
+            AUTH.with(|st| st.borrow_mut().tenants.push((id.clone(), x)));
+            Ok(string(id))
+        }
+        "getTenant" => Ok(AUTH.with(|st| lookup(&st.borrow().tenants, &show(&x)))),
+        "listTenants" => Ok(AUTH.with(|st| list(st.borrow().tenants.iter().map(|(i, _)| s(i)).collect()))),
+        "tenantContext" => {
+            let k = show(&x);
+            Ok(AUTH.with(|st| if st.borrow().tenants.iter().any(|(i, _)| *i == k) { x.clone() } else { V::Nil }))
+        }
+        _ => return None,
+    })
+}
+
+// ---------- http ----------
+// Synchronous, like the other targets: it runs `curl`.
+
+fn http_sync(method: &str, url: &str, body: Option<V>, headers: Option<V>) -> R {
+    if let Some(rest) = url.strip_prefix("__") {
+        if let Some((dev, _)) = rest.split_once("__/") {
+            return panic(format!("{} devices can't be reached from the native target yet", dev.to_uppercase()));
+        }
+    }
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(["-sS", "-X", method, url]);
+    if let Some(V::Rec(h)) = &headers {
+        for (k, v) in h.borrow().iter() {
+            cmd.args(["-H", &format!("{}: {}", k, show(v))]);
+        }
+    }
+    if let Some(b) = &body {
+        cmd.args(["--data-binary", &show(b)]);
+    }
+    match cmd.output() {
+        Ok(out) if out.status.success() => Ok(string(String::from_utf8_lossy(&out.stdout).to_string())),
+        Ok(out) => {
+            write_err(&format!("http {} {} failed: {}\n", method, url, String::from_utf8_lossy(&out.stderr).trim()));
+            Ok(V::Nil)
+        }
+        Err(e) => {
+            write_err(&format!("http {} {} failed: {}\n", method, url, e));
+            Ok(V::Nil)
+        }
+    }
+}
+
+// ---------- workers: each worker echoes what it's sent ----------
+
+thread_local! {
+    static WORKERS: RefCell<Vec<(String, Vec<V>)>> = RefCell::new(Vec::new());
+}
+
+fn with_worker<T>(id: &V, f: impl FnOnce(&mut Vec<V>) -> T) -> Result<T, Ctl> {
+    let key = show(id);
+    let found = WORKERS.with(|w| w.borrow_mut().iter_mut().find(|(k, _)| *k == key).map(|(_, q)| f(q)));
+    match found {
+        Some(t) => Ok(t),
+        None => panic(format!("no running worker {}", show_in(id, true))),
+    }
+}
+
+fn worker(name: &str, a: &[V]) -> Option<R> {
+    let id = arg(a, 0);
+    Some(match name {
+        "create" => {
+            let k = format!("worker_{}", next("worker"));
+            WORKERS.with(|w| w.borrow_mut().push((k.clone(), Vec::new())));
+            Ok(string(k))
+        }
+        "isRunning" => {
+            let k = show(&id);
+            bool_v(WORKERS.with(|w| w.borrow().iter().any(|(i, _)| *i == k)))
+        }
+        "post" => with_worker(&id, |q| {
+            q.push(arg(a, 1));
+            V::Bool(true)
+        }),
+        "receive" | "wait" => with_worker(&id, |q| if q.is_empty() { s("") } else { q.remove(0) }),
+        "send" => with_worker(&id, |_| arg(a, 1)),
+        "activeCount" => Ok(V::Int(WORKERS.with(|w| w.borrow().len() as i64))),
+        "terminate" => {
+            let k = show(&id);
+            WORKERS.with(|w| w.borrow_mut().retain(|(i, _)| *i != k));
+            Ok(V::Nil)
+        }
+        "terminateAll" => {
+            WORKERS.with(|w| w.borrow_mut().clear());
+            Ok(V::Nil)
+        }
+        _ => return None,
     })
 }
 

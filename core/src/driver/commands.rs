@@ -12,10 +12,7 @@ use crate::parser;
 use crate::port_js;
 use crate::test_runner;
 
-use super::desugar::{desugar_contracts, desugar_destructuring};
-use super::imports::load_with_imports;
-use super::source::{has_imports, read_source};
-use super::stubs::{filter_stubs, filter_stubs_raw};
+use super::source::read_source;
 
 pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) -> error::Result<()> {
     if target != "js" && target != "native" && target != "dart" {
@@ -59,50 +56,25 @@ pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) 
         println!("[{}]", file.display());
         let source = read_source(file)?;
 
-        if target == "js" || target == "dart" {
-            // Run the specs for real on the reference backend.
-            let has_specs = parser::Parser::new(&source)
-                .parse_program()
-                .map(|p| p.items.iter().any(|i| matches!(i.value, crate::ast::Item::Spec(_))))
-                .unwrap_or(true);
-            if !has_specs {
-                println!("  (no specs found)");
-                continue;
-            }
-            let run = if target == "js" { super::compile::run_js_status(file, env, true) } else { super::compile::run_dart_status(file, env, true) };
-            match run {
-                Ok(0) => {}
-                Ok(_) => all_passed = false,
-                Err(e) => {
-                    eprintln!("  {}", e.message);
-                    all_passed = false;
-                }
-            }
+        // Run the specs for real, built for the target.
+        let has_specs = parser::Parser::new(&source)
+            .parse_program()
+            .map(|p| p.items.iter().any(|i| matches!(i.value, crate::ast::Item::Spec(_))))
+            .unwrap_or(true);
+        if !has_specs {
+            println!("  (no specs found)");
             continue;
         }
-
-        // Parse with imports
-        let (source, mut program) = if has_imports(file)? {
-            let (src, p, aliases) = load_with_imports(file)?;
-            (src, filter_stubs(p, &aliases, env))
-        } else {
-            let mut parser = parser::Parser::new(&source);
-            let p = parser.parse_program()?;
-            let p = filter_stubs_raw(p, env);
-            (source, p)
+        let run = match target {
+            "js" => super::compile::run_js_status(file, env, true),
+            "dart" => super::compile::run_dart_status(file, env, true),
+            _ => super::compile::run_native_status(file, env, true),
         };
-        super::platform::select_platform(&mut program, Some("native"))?;
-        desugar_destructuring(&mut program);
-        desugar_contracts(&mut program);
-        // The specs are type-checked as written (the native target doesn't run them).
-        match test_runner::run_tests_in_file(&source, &mut program) {
-            Ok(passed) => {
-                if !passed {
-                    all_passed = false;
-                }
-            }
+        match run {
+            Ok(0) => {}
+            Ok(_) => all_passed = false,
             Err(e) => {
-                eprintln!("  Error checking tests: {}", e.message);
+                eprintln!("  {}", e.message);
                 all_passed = false;
             }
         }

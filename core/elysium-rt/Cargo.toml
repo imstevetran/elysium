@@ -5,3 +5,10 @@ edition = "2021"
 description = "Runtime library for Elysium 2.0 - ARC, async scheduler, channels, UI engine"
 
 [dependencies]
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
+sha2 = "0.10"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+md-5 = "0.10"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

@@ -822,7 +822,7 @@ fn index_of(text: &str, needle: &str) -> i64 {
     }
 }
 
-fn string_method(t: &str, name: &str, a: &[V]) -> Option<R> {
+pub fn string_method(t: &str, name: &str, a: &[V]) -> Option<R> {
     let n = char_count(t);
     Some(Ok(match name {
         "length" => V::Int(n as i64),

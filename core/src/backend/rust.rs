@@ -387,7 +387,10 @@ impl<'a> RustEmitter<'a> {
                     for feat in &s.feats {
                         self.line(&format!("({}, Box::new(|| -> R {{", rust_str(&feat.name)));
                         self.indent += 1;
+                        self.prepare_function(&feat.body);
+                        self.push_scope();
                         self.function_body(&[], &feat.body, false);
+                        self.pop_scope();
                         self.indent -= 1;
                         self.line("}) as Box<dyn Fn() -> R>),");
                     }
