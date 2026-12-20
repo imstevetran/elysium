@@ -14,6 +14,6 @@ spec "Calculator" {
     }
     feat "returns Int" {
         let result = add(10, 20)
-        expect result
+        expect result == 30
     }
 }

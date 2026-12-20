@@ -159,6 +159,8 @@ pub struct TypeChecker {
     param_names: HashMap<String, Vec<String>>,
     /// The type of each checked expression, by address (see `type_of`).
     expr_types: HashMap<usize, Type>,
+    /// Top-level `let`/`var` of each file: name → (type, kind).
+    globals: HashMap<String, (Type, BindKind)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -226,6 +228,7 @@ impl TypeChecker {
             runtime_checks: Vec::new(),
             param_names: HashMap::new(),
             expr_types: HashMap::new(),
+            globals: HashMap::new(),
         };
         tc.register_builtins();
         tc
@@ -1129,6 +1132,30 @@ impl TypeChecker {
                             self.check_func_body(method)?;
                         }
                     }
+                    // Each test is checked like a function; a throw in a test
+                    // fails that test, so tests may throw.
+                    Item::Spec(spec) => {
+                        for feat in &spec.feats {
+                            let f = Function {
+                                name: format!("test '{}'", feat.name),
+                                params: vec![],
+                                return_type: None,
+                                body: feat.body.clone(),
+                                is_async: false,
+                                is_private: false,
+                                is_lazy: false,
+                                is_getter: false,
+                                is_setter: false,
+                                schedule_expr: None,
+                                doc_comment: None,
+                                bc_reason: None,
+                                stub_envs: None,
+                                type_params: vec![],
+                                is_throws: true,
+                            };
+                            self.check_func_body(&f)?;
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -1141,8 +1168,16 @@ impl TypeChecker {
         if self.errors.is_empty() {
             Ok(())
         } else {
-            Err(self.errors.remove(0))
+            // Each mistake once, in the order found.
+            let mut seen = std::collections::HashSet::new();
+            self.errors.retain(|e| seen.insert(e.message.clone()));
+            Err(self.errors[0].clone())
         }
+    }
+
+    /// Every error from the last `check_program`, not just the first.
+    pub fn errors(&self) -> &[CompileError] {
+        &self.errors
     }
 
     fn check_func_body(&mut self, f: &Function) -> Result<()> {
@@ -1203,16 +1238,21 @@ impl TypeChecker {
         }
 
         let inferred_ret = self.check_block(&f.body).unwrap_or(Type::Nil);
+        if crate::frontend::ast::is_module_main(&f.name) {
+            self.collect_globals(&f.body);
+        }
 
         if let Some(ret_type_expr) = &f.return_type {
             // Validate the annotation against the block's final value.
-            if let Err(_msg) = self.unify(&inferred_ret, ret_type_expr) {
+            if let Err(msg) = self.unify(&inferred_ret, ret_type_expr) {
                 let annotated_t = self.resolve_type_expr(ret_type_expr);
+                let why = if matches!(self.shallow(&inferred_ret), Type::Option(_)) { format!(" ({})", msg) } else { String::new() };
                 self.errors.push(CompileError::new(format!(
-                    "return type mismatch in '{}': expected {}, got {}",
+                    "return type mismatch in '{}': expected {}, got {}{}",
                     f.name,
                     self.type_display(&annotated_t),
-                    self.type_display(&inferred_ret)
+                    self.type_display(&inferred_ret),
+                    why
                 )));
             }
         } else if !self.saw_return {
@@ -1627,6 +1667,10 @@ impl TypeChecker {
                 if let Some(t) = self.generic_scope.get(name) {
                     return t.clone();
                 }
+                // `Any`: a value the compiler doesn't check (JSON from outside).
+                if name == "Any" && !self.types.contains_key(name) {
+                    return Type::Unknown;
+                }
                 self.types.get(name).cloned().unwrap_or(Type::Named(name.clone(), vec![]))
             }
             TypeExpr::Generic(name, params) => {
@@ -1730,7 +1774,8 @@ impl TypeChecker {
                 return Some((*kind, i));
             }
         }
-        None
+        // A file's top-level variable, from inside one of its functions.
+        self.globals.get(name).map(|(_, k)| (*k, 0))
     }
 
     /// Decision 17: a moved `only` value can't be used again.
@@ -1791,7 +1836,8 @@ impl TypeChecker {
             .kinds
             .iter()
             .rev()
-            .find_map(|k| k.get(name).copied());
+            .find_map(|k| k.get(name).copied())
+            .or_else(|| self.globals.get(name).map(|(_, k)| *k));
         let msg = match kind {
             None | Some(BindKind::Var) => return,
             Some(BindKind::Let) | Some(BindKind::Only { .. }) => format!(
@@ -1902,12 +1948,14 @@ impl TypeChecker {
                 }
                 if let Some(expected) = self.expected_return.clone() {
                     self.saw_return = true;
-                    if self.check_type_equality(&ty, &expected).is_err() {
+                    if let Err(msg) = self.check_type_equality(&ty, &expected) {
+                        let why = if matches!(self.shallow(&ty), Type::Option(_)) { format!(" ({})", msg) } else { String::new() };
                         self.errors.push(CompileError::new(format!(
-                            "return type mismatch in '{}': expected {}, got {}",
+                            "return type mismatch in '{}': expected {}, got {}{}",
                             self.current_fn,
                             self.type_display(&expected),
-                            self.type_display(&ty)
+                            self.type_display(&ty),
+                            why
                         )));
                     }
                 }
@@ -1964,20 +2012,34 @@ impl TypeChecker {
                 let mark = self.facts.len();
                 let cond_facts = self.facts_from(&ifs.condition.value);
                 self.facts.extend(cond_facts.clone());
+                // `if name != nil { ... }`: inside, `name` isn't optional.
+                let present = self.nil_checks(&ifs.condition.value, true);
+                let absent = self.nil_checks(&ifs.condition.value, false);
+                self.push_scope();
+                self.narrow(&present);
                 let then_ty = self.check_block(&ifs.then_block);
+                self.pop_scope();
                 self.facts.truncate(mark);
                 let after_then = std::mem::replace(&mut self.moved, before);
+                self.push_scope();
+                self.narrow(&absent);
                 let _else_ty = ifs
                     .else_block
                     .as_ref()
                     .map(|b| self.check_block(b))
                     .unwrap_or(None);
+                self.pop_scope();
                 self.moved.extend(after_then);
                 // `if x < 0 { return }`: afterwards, x >= 0.
                 let exits = matches!(
                     ifs.then_block.statements.last().map(|s| &s.value),
                     Some(Stmt::Return(_)) | Some(Stmt::Throw(_))
                 );
+                // `if name == nil { return }`: afterwards, `name` isn't optional.
+                if exits && ifs.else_block.is_none() {
+                    let after = self.nil_checks(&ifs.condition.value, false);
+                    self.narrow(&after);
+                }
                 if exits && ifs.else_block.is_none() && cond_facts.len() == 1 {
                     let (n, op, v) = cond_facts[0].clone();
                     if let Some(neg) = negate_op(op) {
@@ -2073,7 +2135,9 @@ impl TypeChecker {
                 Type::Unknown
             }
             Stmt::Expect(boxed) => {
-                let _ = self.check_expr(&boxed.value.expr.value);
+                // A test checks a fact: `expect total == 30`, not `expect total`.
+                let t = self.check_expr(&boxed.value.expr.value);
+                self.expect_bool(&t, "`expect`");
                 Type::Nil
             }
             Stmt::Todo(_) | Stmt::Question(_) => Type::Nil,
@@ -2111,6 +2175,297 @@ impl TypeChecker {
                 Type::Never
             }
             Stmt::LetDestruct(_) => unreachable!("LetDestruct should be desugared before type checking"),
+        }
+    }
+
+    /// `a == b` with values that can never be equal (a Bool and a String) is a mistake.
+    fn check_comparable(&mut self, l: &Type, r: &Type) {
+        let (ls, rs) = (self.shallow(l), self.shallow(r));
+        let concrete = |t: &Type| matches!(t, Type::Int | Type::Float | Type::Bool | Type::String | Type::Char | Type::Array(_) | Type::Named(..) | Type::Record(_) | Type::Result(..));
+        if !concrete(&ls) || !concrete(&rs) {
+            return; // nil, optionals, unknowns and inferred types compare freely
+        }
+        let numeric = |t: &Type| matches!(t, Type::Int | Type::Float);
+        if numeric(&ls) && numeric(&rs) {
+            return;
+        }
+        if self.try_unify(&ls, &rs).is_err() && self.try_unify(&rs, &ls).is_err() {
+            self.errors.push(CompileError::new(format!(
+                "comparing {} with {} is always false; they're different types",
+                self.type_display(&ls),
+                self.type_display(&rs)
+            )));
+        }
+    }
+
+    /// Remember a file's top-level variables for its functions to use.
+    fn collect_globals(&mut self, body: &Block) {
+        for stmt in &body.statements {
+            if let Stmt::Let(l) = &stmt.value {
+                let l = &l.value;
+                if l.name == "_" {
+                    continue;
+                }
+                let ty = match (&l.type_ann, &l.value) {
+                    (Some(t), _) => self.resolve_type_expr(t),
+                    (None, Some(v)) => {
+                        let t = self.type_of(v);
+                        match self.shallow(&t) {
+                            Type::Nil => Type::Unknown,
+                            t => t,
+                        }
+                    }
+                    (None, None) => Type::Unknown,
+                };
+                let kind = if l.is_mutable { BindKind::Var } else { BindKind::Let };
+                self.globals.insert(l.name.clone(), (ty, kind));
+            }
+        }
+    }
+
+    // ----- Nil checks -----
+
+    /// Names a true condition proves present (`want_present`) or a false one
+    /// proves present (`!want_present`): `x != nil`, `x != nil && y != nil`,
+    /// and for the false case `x == nil`, `x == nil || y == nil`.
+    fn nil_checks(&self, cond: &Expr, want_present: bool) -> Vec<(String, Type)> {
+        let is_nil = |e: &Expr| matches!(e, Expr::Literal(l) if matches!(l.value, Literal::Nil))
+            || matches!(e, Expr::Identifier(n) if n == "nil");
+        match cond {
+            Expr::BinaryOp { op, left, right } => {
+                let joined = if want_present { BinaryOpKind::And } else { BinaryOpKind::Or };
+                if *op == joined {
+                    let mut v = self.nil_checks(&left.value, want_present);
+                    v.extend(self.nil_checks(&right.value, want_present));
+                    return v;
+                }
+                let test = if want_present { BinaryOpKind::Ne } else { BinaryOpKind::Eq };
+                if *op != test {
+                    return vec![];
+                }
+                let name = match (&left.value, &right.value) {
+                    (Expr::Identifier(n), r) if is_nil(r) => n,
+                    (l, Expr::Identifier(n)) if is_nil(l) => n,
+                    _ => return vec![],
+                };
+                match self.lookup(name).map(|t| self.shallow(&t)) {
+                    Some(Type::Option(inner)) => vec![(name.clone(), *inner)],
+                    _ => vec![],
+                }
+            }
+            _ => vec![],
+        }
+    }
+
+    /// Give each name its present (non-optional) type in the current scope.
+    fn narrow(&mut self, names: &[(String, Type)]) {
+        for (name, ty) in names {
+            let kind = self.lookup_kind(name).map(|(k, _)| k).unwrap_or(BindKind::Let);
+            self.scopes.last_mut().unwrap().insert(name.clone(), ty.clone());
+            self.kinds.last_mut().unwrap().insert(name.clone(), kind);
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<Type> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|s| s.get(name).cloned())
+            .or_else(|| self.globals.get(name).map(|(t, _)| t.clone()))
+    }
+
+    // ----- Standard library (decision 22) -----
+
+    fn is_module_name(&self, name: &str) -> bool {
+        super::stdlib::is_module(name) && self.lookup(name).is_none()
+    }
+
+    /// `fs.readFile(path)` and the rest: check arguments against the table.
+    fn check_std_call(&mut self, module: &str, func: &str, args: &[Node<Expr>]) -> Type {
+        use super::stdlib::{StdType, COMPLETE_MODULES};
+        let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
+        let Some(sig) = super::stdlib::signature(module, func) else {
+            if COMPLETE_MODULES.contains(&module) {
+                self.errors.push(CompileError::new(format!(
+                    "`{}` has no function `{}`. It has: {}",
+                    module,
+                    func,
+                    super::stdlib::functions_of(module).join(", ")
+                )));
+                return Type::Error;
+            }
+            return Type::Unknown;
+        };
+        let required = sig.params.iter().filter(|p| !p.optional && !p.rest).count();
+        let has_rest = sig.params.iter().any(|p| p.rest);
+        let max = if has_rest { usize::MAX } else { sig.params.len() };
+        if arg_tys.len() < required || arg_tys.len() > max {
+            let want = if required == max {
+                format!("{} argument{}", required, if required == 1 { "" } else { "s" })
+            } else if has_rest {
+                format!("at least {}", required)
+            } else {
+                format!("{} to {} arguments", required, max)
+            };
+            self.errors.push(CompileError::new(format!(
+                "`{}.{}` takes {}, but this call gives {}",
+                module, func, want, arg_tys.len()
+            )));
+        }
+        let mut num: Option<Type> = None;
+        for (i, t) in arg_tys.iter().enumerate() {
+            let p = match sig.params.get(i).or_else(|| sig.params.last().filter(|p| p.rest)) {
+                Some(p) => p.clone(),
+                None => continue,
+            };
+            match &p.ty {
+                StdType::Num => {
+                    let st = self.shallow(t);
+                    match st {
+                        Type::Int | Type::Float => {
+                            if num.is_none() {
+                                num = Some(st);
+                            }
+                        }
+                        Type::Unknown | Type::Error | Type::Never => {}
+                        Type::Var(_) => {}
+                        other => self.errors.push(CompileError::new(format!(
+                            "argument {} of `{}.{}` must be a number, but this is {}",
+                            i,
+                            module,
+                            func,
+                            self.type_display(&other)
+                        ))),
+                    }
+                }
+                StdType::Plain(Type::Unknown) => {}
+                StdType::Plain(pt) => {
+                    if let Err(msg) = self.check_type_equality(t, pt) {
+                        self.errors.push(CompileError::new(format!(
+                            "argument {} of `{}.{}`: {}",
+                            i, module, func, msg
+                        )));
+                    }
+                }
+            }
+        }
+        match sig.ret {
+            StdType::Num => num.unwrap_or(Type::Unknown),
+            StdType::Plain(t) => t,
+        }
+    }
+
+    /// Methods on built-in values: `"abc".length()`, `items.push(4)`.
+    fn check_value_method(&mut self, obj_ty: &Type, method: &str, args: &[Node<Expr>]) -> Option<Type> {
+        match self.shallow(obj_ty) {
+            Type::String => {
+                // The string module's functions, with the string first.
+                let sig = super::stdlib::signature("string", method);
+                if sig.is_none() {
+                    for a in args {
+                        self.check_expr(&a.value);
+                    }
+                    self.errors.push(CompileError::new(format!(
+                        "a String has no method `{}`. It has: {}",
+                        method,
+                        super::stdlib::functions_of("string").join(", ")
+                    )));
+                    return Some(Type::Error);
+                }
+                let receiver = Node::new(Expr::Literal(Node::new(Literal::String(String::new()), crate::error::SourceSpan::new(0, 0))), crate::error::SourceSpan::new(0, 0));
+                let mut all = vec![receiver];
+                all.extend(args.iter().cloned());
+                Some(self.check_std_call("string", method, &all))
+            }
+            Type::Array(elem) => Some(self.check_array_method(&elem, method, args)),
+            _ => None,
+        }
+    }
+
+    fn check_array_method(&mut self, elem: &Type, method: &str, args: &[Node<Expr>]) -> Type {
+        let elem = *Box::new(elem.clone());
+        let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
+        let arity = |this: &mut Self, n: std::ops::RangeInclusive<usize>| {
+            if !n.contains(&arg_tys.len()) {
+                this.errors.push(CompileError::new(format!(
+                    "a list's `{}` takes {}, but this call gives {}",
+                    method,
+                    if n.start() == n.end() { format!("{} argument{}", n.start(), if *n.start() == 1 { "" } else { "s" }) } else { format!("{} to {} arguments", n.start(), n.end()) },
+                    arg_tys.len()
+                )));
+            }
+        };
+        let fits = |this: &mut Self, i: usize, want: &Type| {
+            if let Some(t) = arg_tys.get(i) {
+                if let Err(msg) = this.check_type_equality(t, want) {
+                    this.errors.push(CompileError::new(format!("argument {} of `{}`: {}", i, method, msg)));
+                }
+            }
+        };
+        let arr = Type::Array(Box::new(elem.clone()));
+        match method {
+            "length" | "count" => { arity(self, 0..=0); Type::Int }
+            "isEmpty" => { arity(self, 0..=0); Type::Bool }
+            "push" | "append" => {
+                arity(self, 1..=usize::MAX);
+                for i in 0..arg_tys.len() { fits(self, i, &elem); }
+                Type::Nil
+            }
+            "pop" | "first" | "last" => { arity(self, 0..=0); Type::Option(Box::new(elem)) }
+            "contains" | "includes" => { arity(self, 1..=1); fits(self, 0, &elem); Type::Bool }
+            "indexOf" => { arity(self, 1..=1); fits(self, 0, &elem); Type::Int }
+            "map" => {
+                arity(self, 1..=1);
+                let out = self.fresh();
+                fits(self, 0, &Type::Function(vec![elem], Box::new(out.clone())));
+                Type::Array(Box::new(out))
+            }
+            "filter" => {
+                arity(self, 1..=1);
+                fits(self, 0, &Type::Function(vec![elem], Box::new(Type::Bool)));
+                arr
+            }
+            "find" => {
+                arity(self, 1..=1);
+                fits(self, 0, &Type::Function(vec![elem.clone()], Box::new(Type::Bool)));
+                Type::Option(Box::new(elem))
+            }
+            "any" | "all" => {
+                arity(self, 1..=1);
+                fits(self, 0, &Type::Function(vec![elem], Box::new(Type::Bool)));
+                Type::Bool
+            }
+            "forEach" => {
+                arity(self, 1..=1);
+                let out = self.fresh();
+                fits(self, 0, &Type::Function(vec![elem], Box::new(out)));
+                Type::Nil
+            }
+            "reduce" => {
+                arity(self, 2..=2);
+                let acc = arg_tys.get(1).cloned().unwrap_or(Type::Unknown);
+                fits(self, 0, &Type::Function(vec![acc.clone(), elem], Box::new(acc.clone())));
+                acc
+            }
+            "join" => { arity(self, 0..=1); fits(self, 0, &Type::String); Type::String }
+            "reversed" | "reverse" => { arity(self, 0..=0); arr }
+            "sorted" | "sort" => {
+                arity(self, 0..=1);
+                fits(self, 0, &Type::Function(vec![elem.clone(), elem], Box::new(Type::Int)));
+                arr
+            }
+            "slice" => { arity(self, 1..=2); fits(self, 0, &Type::Int); fits(self, 1, &Type::Int); arr }
+            "concat" => { arity(self, 1..=usize::MAX); for i in 0..arg_tys.len() { fits(self, i, &arr); } arr }
+            "insert" => { arity(self, 2..=2); fits(self, 0, &Type::Int); fits(self, 1, &elem); Type::Nil }
+            "remove" => { arity(self, 1..=1); fits(self, 0, &Type::Int); elem }
+            "toString" => { arity(self, 0..=0); Type::String }
+            _ => {
+                self.errors.push(CompileError::new(format!(
+                    "a list has no method `{}`. It has: length, isEmpty, push, pop, first, last, contains, indexOf, map, filter, find, any, all, forEach, reduce, join, reversed, sorted, slice, concat, insert, remove",
+                    method
+                )));
+                Type::Error
+            }
         }
     }
 
@@ -2480,8 +2835,30 @@ impl TypeChecker {
                         return Type::Named(en.clone(), vec![]);
                     }
                 }
-                // Imports, globals, classes and modules aren't typed yet.
+                if let Some((ty, _)) = self.globals.get(name) {
+                    return ty.clone();
+                }
+                // Imports, classes and modules aren't typed yet.
                 Type::Unknown
+            }
+            Expr::BinaryOp { op: BinaryOpKind::Coalesce, left, right } => {
+                // `a ?? b`: a's value, or b when a is nil.
+                let l = self.check_expr(&left.value);
+                let r = self.check_expr(&right.value);
+                match self.shallow(&l) {
+                    Type::Option(inner) => {
+                        if let Err(msg) = self.check_type_equality(&r, &inner) {
+                            self.errors.push(CompileError::new(format!(
+                                "the default after `??` must fit the value before it: {}",
+                                msg
+                            )));
+                        }
+                        // `a ?? b` may still be nil when b may be.
+                        if matches!(self.shallow(&r), Type::Option(_) | Type::Nil) { l } else { *inner }
+                    }
+                    Type::Nil => r,
+                    _ => l,
+                }
             }
             Expr::BinaryOp { op, left, right } => {
                 let l = self.check_expr(&left.value);
@@ -2495,6 +2872,9 @@ impl TypeChecker {
                     | BinaryOpKind::Ge
                     | BinaryOpKind::And
                     | BinaryOpKind::Or => {
+                        if matches!(op, BinaryOpKind::Eq | BinaryOpKind::Ne) {
+                            self.check_comparable(&l, &r);
+                        }
                         if matches!(op, BinaryOpKind::And | BinaryOpKind::Or) {
                             let word = if *op == BinaryOpKind::And { "`and`" } else { "`or`" };
                             self.expect_bool(&l, word);
@@ -2615,12 +2995,20 @@ impl TypeChecker {
                     _ => Type::Unknown,
                 }
             }
-            Expr::MethodCall { object, method: _, args } => {
-                let _obj_ty = self.check_expr(&object.value);
+            Expr::MethodCall { object, method, args } => {
+                if let Expr::Identifier(m) = &object.value {
+                    if self.is_module_name(m) {
+                        return self.check_std_call(m, method, args);
+                    }
+                }
+                let obj_ty = self.check_expr(&object.value);
+                if let Some(t) = self.check_value_method(&obj_ty, method, args) {
+                    return t;
+                }
                 for arg in args {
                     self.check_expr(&arg.value);
                 }
-                // Methods aren't typed yet.
+                // Class methods aren't typed yet.
                 Type::Unknown
             }
             Expr::IfThenElse {
@@ -2705,8 +3093,14 @@ impl TypeChecker {
                 }
             }
             Expr::MemberAccess { target, field } => {
+                if let Expr::Identifier(m) = &target.value {
+                    if self.is_module_name(m) {
+                        return Type::Unknown; // `math.pi`
+                    }
+                }
                 let target_ty = self.check_expr(&target.value);
                 match self.shallow(&target_ty) {
+                    Type::String | Type::Array(_) if field == "length" => Type::Int,
                     Type::Record(fields) => match fields.get(field) {
                         Some(t) => t.clone(),
                         None => {
@@ -2798,7 +3192,7 @@ mod tests {
 
     #[test]
     fn test_type_check_spec_is_ok() {
-        assert_ok(r##"spec "math" { feat "add" { expect 1 + 1 } }"##);
+        assert_ok(r##"spec "math" { feat "add" { expect 1 + 1 == 2 } }"##);
     }
 
     #[test]
@@ -2833,7 +3227,7 @@ mod tests {
 
     #[test]
     fn test_type_check_expect_is_ok() {
-        assert_ok("func f() { expect 1 + 2 }");
+        assert_ok("func f() { expect 1 + 2 == 3 }");
     }
 
     #[test]
@@ -3141,6 +3535,12 @@ mod tests {
     }
 
     #[test]
+    fn test_expect_needs_bool() {
+        assert_err("spec \"s\" { feat \"f\" { expect 1 + 1 } }", "the condition of `expect` must be true or false");
+        assert_ok("spec \"s\" { feat \"f\" { expect 1 + 1 == 2 } }");
+    }
+
+    #[test]
     fn test_conditions_are_bool() {
         assert_err("func f(n: Int) { if n { print(1) } }", "must be true or false (Bool), but this is Int");
         assert_err("func f(s: String) { while s { print(1) } }", "this is String");
@@ -3244,7 +3644,45 @@ mod tests {
 
     #[test]
     fn test_unknown_still_lenient() {
-        // Method calls aren't typed yet: they stay compatible with anything.
-        assert_ok("func f(xs: [Int]) { let n: Int = xs.count()  let s: String = xs.first() }");
+        // Class methods aren't typed yet: they stay compatible with anything.
+        assert_ok("func f(u: User) { let n: Int = u.count()  let s: String = u.first() }");
+    }
+
+    #[test]
+    fn test_list_and_string_methods_are_typed() {
+        assert_ok("func f(xs: [Int]) -> Int { xs.count() }");
+        assert_err("func f(xs: [Int]) { let s: String = xs.first() }", "this may be nil");
+        assert_err("func f(xs: [Int]) { xs.push(\"a\") }", "argument 0 of `push`");
+        assert_err("func f(xs: [Int]) { xs.frobnicate() }", "a list has no method `frobnicate`");
+        assert_ok("func f(xs: [Int]) -> [Int] { xs.map(x -> x * 2) }");
+        assert_err("func f(s: String) -> Bool { s.length() }", "type mismatch");
+        assert_err("func f(s: String) { s.shout() }", "a String has no method `shout`");
+    }
+
+    #[test]
+    fn test_standard_library_is_typed() {
+        assert_err("func f() -> Bool { set.has(set.create(), \"a\") == \"true\" }", "comparing Bool with String is always false");
+        assert_err("func f() { fs.readFil(\"a\") }", "`fs` has no function `readFil`");
+        assert_err("func f() { fs.readFile() }", "`fs.readFile` takes 1 argument, but this call gives 0");
+        assert_err("func f() -> String { fs.readFile(\"a\") }", "this may be nil");
+        assert_ok("func f() -> String { fs.readFile(\"a\") ?? \"\" }");
+        assert_ok("func f() -> Int { math.abs(-3) }");
+        assert_ok("func f() -> Float { math.abs(-3.5) }");
+    }
+
+    #[test]
+    fn test_top_level_variables_are_typed() {
+        assert_ok("var visits = 0\nfunc visit() { visits = visits + 1 }");
+        assert_err("var visits = 0\nfunc f() { visits = \"x\" }", "can't assign String to `visits`");
+        assert_err("let limit = 3\nfunc f() { limit = 4 }", "limit");
+        assert_ok("var visits = 0\nfunc main() { print(visits) }");
+    }
+
+    #[test]
+    fn test_nil_checks_narrow() {
+        assert_ok("func f(name: String?) -> String { if name != nil { name } else { \"anon\" } }");
+        assert_ok("func f(name: String?) -> String { if name == nil { return \"anon\" }\n name }");
+        assert_ok("func f(a: String?, b: String?) -> String { if a != nil && b != nil { a + b } else { \"\" } }");
+        assert_err("func f(name: String?) -> String { name }", "this may be nil");
     }
 }

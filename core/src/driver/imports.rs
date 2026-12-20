@@ -21,6 +21,7 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
     // Resolve imports by loading referenced files
     let mut all_items: Vec<ast::Node<ast::Item>> = Vec::new();
     let mut module_aliases = std::collections::HashSet::new();
+    let mut init_count = 0usize;
 
     for item in &root_program.items {
         match &item.value {
@@ -55,9 +56,32 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
                         _ => None,
                     })
                     .collect();
+                // The file's setup: its top-level code (`__init_main` when it also
+                // has a `func main()`, which then isn't run on import).
+                let has_setup = imported_program
+                    .items
+                    .iter()
+                    .any(|it| matches!(&it.value, ast::Item::Function(f) if f.name == "__init_main"));
+                let setup_name = if has_setup { "__init_main" } else { "main" };
+                let is_setup = |it: &ast::Item| matches!(it, ast::Item::Function(f) if f.name == setup_name);
+                // The module's top-level variables, which also get the prefix.
+                let module_vars: std::collections::HashSet<String> = imported_program
+                    .items
+                    .iter()
+                    .find_map(|it| match &it.value {
+                        ast::Item::Function(f) if f.name == setup_name => Some(ast::module_var_names(&f.body)),
+                        _ => None,
+                    })
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+                let init_name = format!("__init_{}", init_count);
+                init_count += 1;
                 // Add all items from the imported file (skip its own imports for now)
                 for imported_item in &imported_program.items {
-                    if !matches!(imported_item.value, ast::Item::Import(..)) {
+                    let skipped_main = has_setup
+                        && matches!(&imported_item.value, ast::Item::Function(f) if f.name == "main");
+                    if !matches!(imported_item.value, ast::Item::Import(..)) && !skipped_main {
                         let mut renamed = imported_item.clone();
                         // If alias is present, prefix all item names with `{alias}_`
                         if let Some(alias_name) = alias {
@@ -81,25 +105,61 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
                                 _ => {}
                             }
                         }
-                        // Calls inside the module to its own functions follow the rename.
+                        // Calls inside the module to its own functions follow the
+                        // rename, and so do uses of its top-level variables (except
+                        // in a function with a local of the same name).
                         if let Some(alias_name) = alias {
-                            let mut rename = |e: &mut ast::Expr| {
-                                if let ast::Expr::Call { callee, .. } = e {
-                                    if let ast::Expr::Identifier(n) = &mut callee.value {
-                                        if own_names.contains(n.as_str()) {
+                            let rename_in = |body: &mut ast::Block, params: &[ast::Param], is_main: bool| {
+                                let mut locals = std::collections::HashSet::new();
+                                if !is_main {
+                                    ast::declared_names(body, &mut locals);
+                                    locals.extend(params.iter().map(|p| p.name.clone()));
+                                }
+                                let mut rename = |e: &mut ast::Expr| match e {
+                                    ast::Expr::Call { callee, .. } => {
+                                        if let ast::Expr::Identifier(n) = &mut callee.value {
+                                            if own_names.contains(n.as_str()) {
+                                                *n = format!("{}_{}", alias_name, n);
+                                            }
+                                        }
+                                    }
+                                    ast::Expr::Identifier(n) => {
+                                        if module_vars.contains(n.as_str()) && !locals.contains(n.as_str()) {
                                             *n = format!("{}_{}", alias_name, n);
+                                        }
+                                    }
+                                    _ => {}
+                                };
+                                ast::walk_block_exprs_mut(body, &mut rename);
+                                if is_main {
+                                    for s in &mut body.statements {
+                                        if let ast::Stmt::Let(l) = &mut s.value {
+                                            if module_vars.contains(&l.value.name) {
+                                                l.value.name = format!("{}_{}", alias_name, l.value.name);
+                                            }
                                         }
                                     }
                                 }
                             };
                             match &mut renamed.value {
-                                ast::Item::Function(f) => ast::walk_block_exprs_mut(&mut f.body, &mut rename),
+                                ast::Item::Function(f) => {
+                                    let is_main = is_setup(&imported_item.value);
+                                    let params = f.params.clone();
+                                    rename_in(&mut f.body, &params, is_main);
+                                }
                                 ast::Item::Class(c) => {
                                     for m in &mut c.methods {
-                                        ast::walk_block_exprs_mut(&mut m.body, &mut rename);
+                                        let params = m.params.clone();
+                                        rename_in(&mut m.body, &params, false);
                                     }
                                 }
                                 _ => {}
+                            }
+                        }
+                        // An imported file's top-level code is its initializer.
+                        if let ast::Item::Function(f) = &mut renamed.value {
+                            if is_setup(&imported_item.value) {
+                                f.name = init_name.clone();
                             }
                         }
                         all_items.push(renamed);
@@ -140,6 +200,11 @@ fn legacy_package_alias(name: &str) -> &str {
 ///   import "#/package"        — package in the project's packages/ directory
 pub fn find_import_file(from_dir: &std::path::Path, import_path: &str) -> std::result::Result<PathBuf, String> {
     let clean = import_path.trim().trim_matches('"');
+    // Walk up from the real folder, even when the file was named relatively
+    // (`examples/a.ely` has the parent `examples`, which has no parent of its own).
+    let absolute = if from_dir.as_os_str().is_empty() { std::path::PathBuf::from(".") } else { from_dir.to_path_buf() };
+    let absolute = absolute.canonicalize().unwrap_or(absolute);
+    let from_dir = absolute.as_path();
 
     // Resolve @/ prefix: relative to project root
     if let Some(rest) = clean.strip_prefix("@/") {

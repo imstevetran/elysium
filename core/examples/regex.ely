@@ -1,12 +1,12 @@
-// Test regex operations via the regex package
-// Uses regex.test, match, search, replace, split
+// Regex operations: the pattern comes first, then the text.
 
 func main() {
-    regex.test("\\d+", "hello 123 world")
-    regex.match("\\d+", "abc 456 def")
-    regex.search("\\d+", "abc 789 def")
-    regex.replace("foo", "hello foo world", "bar")
-    regex.split(",", "a,b,c")
-
-    print("regex operations completed\n")
+    print("test: " + regex.test("\\d+", "hello 123 world"))
+    print("match: " + (regex.match("\\d+", "abc 456 def") ?? "(none)"))
+    print("no match: " + (regex.match("\\d+", "no digits") ?? "(none)"))
+    print("search: " + regex.search("\\d+", "abc 789 def"))
+    print("replace: " + regex.replace("foo", "hello foo world foo", "bar"))
+    print("split: " + regex.split(",\\s*", "a, b,c").join(" | "))
+    print("all: " + regex.matchAll("[a-z]+", "one 2 three 4 five").join(", "))
+    print("regex operations completed")
 }

@@ -12,5 +12,5 @@ func main() {
         seal obj
     }
 
-    print("sealed\n")
+    print("sealed")
 }

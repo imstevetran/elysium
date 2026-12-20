@@ -1,105 +1,111 @@
 /// Summary: Zigbee Home Automation operations, pure Elysium.
 /// Uses transport.post() to delegate to the JS runtime (zigbee.js).
 /// Survives both UI and backend builds — no compiler-level builtins.
+/// A device that doesn't answer gives "" (text), 0 (numbers) or false.
+
+/// Send one request to the device bridge; "" when there's no answer.
+func _call(op: String, arg: String) -> String {
+    transport.post("__zigbee__/" + op, arg) ?? ""
+}
 
 /// Start the Zigbee coordinator / network.
 func start() {
-    transport.post("__zigbee__/start", "")
+    _call("start", "")
 }
 
 /// Shut down the Zigbee coordinator.
 func shutdown() {
-    transport.post("__zigbee__/shutdown", "")
+    _call("shutdown", "")
 }
 
 /// Permit devices to join the network for N seconds.
 func permitJoin(seconds: Int) {
-    transport.post("__zigbee__/permitJoin", seconds)
+    _call("permitJoin", "" + seconds)
 }
 
 /// Scan for nearby Zigbee networks.
 func scan() {
-    transport.post("__zigbee__/scan", "")
+    _call("scan", "")
 }
 
 /// Turn on a Zigbee device/cluster.
 /// deviceId: IEEE address, endpoint: endpoint number, cluster: cluster name
 func on(deviceId: String, endpoint: Int, cluster: String) {
-    transport.post("__zigbee__/on", deviceId + "|||" + endpoint + "|||" + cluster)
+    _call("on", deviceId + "|||" + endpoint + "|||" + cluster)
 }
 
 /// Turn off a Zigbee device/cluster.
 func off(deviceId: String, endpoint: Int, cluster: String) {
-    transport.post("__zigbee__/off", deviceId + "|||" + endpoint + "|||" + cluster)
+    _call("off", deviceId + "|||" + endpoint + "|||" + cluster)
 }
 
 /// Toggle a Zigbee device/cluster.
 func toggle(deviceId: String, endpoint: Int, cluster: String) {
-    transport.post("__zigbee__/toggle", deviceId + "|||" + endpoint + "|||" + cluster)
+    _call("toggle", deviceId + "|||" + endpoint + "|||" + cluster)
 }
 
 /// Read an attribute from a Zigbee device.
 /// Returns the attribute value as a string.
 func readAttribute(deviceId: String, endpoint: Int, cluster: String, attribute: String) -> String {
-    transport.post("__zigbee__/readAttribute", deviceId + "|||" + endpoint + "|||" + cluster + "|||" + attribute)
+    _call("readAttribute", deviceId + "|||" + endpoint + "|||" + cluster + "|||" + attribute)
 }
 
 /// Write an attribute to a Zigbee device.
 func writeAttribute(deviceId: String, endpoint: Int, cluster: String, attribute: String, value: String) {
-    transport.post("__zigbee__/writeAttribute", deviceId + "|||" + endpoint + "|||" + cluster + "|||" + attribute + "|||" + value)
+    _call("writeAttribute", deviceId + "|||" + endpoint + "|||" + cluster + "|||" + attribute + "|||" + value)
 }
 
 /// Add a device to a group.
 func addToGroup(deviceId: String, groupId: Int) {
-    transport.post("__zigbee__/addToGroup", deviceId + "|||" + groupId)
+    _call("addToGroup", deviceId + "|||" + groupId)
 }
 
 /// Remove a device from a group.
 func removeFromGroup(deviceId: String, groupId: Int) {
-    transport.post("__zigbee__/removeFromGroup", deviceId + "|||" + groupId)
+    _call("removeFromGroup", deviceId + "|||" + groupId)
 }
 
 /// Bind two Zigbee devices together.
 func bind(sourceDevId: String, sourceEp: Int, destDevId: String, destEp: Int) {
-    transport.post("__zigbee__/bind", sourceDevId + "|||" + sourceEp + "|||" + destDevId + "|||" + destEp)
+    _call("bind", sourceDevId + "|||" + sourceEp + "|||" + destDevId + "|||" + destEp)
 }
 
 /// Get the human-readable name of a Zigbee device.
 func getDeviceName(deviceId: String) -> String {
-    transport.post("__zigbee__/getDeviceName", deviceId)
+    _call("getDeviceName", deviceId)
 }
 
 /// Get the manufacturer name of a Zigbee device.
 func getManufacturer(deviceId: String) -> String {
-    transport.post("__zigbee__/getManufacturer", deviceId)
+    _call("getManufacturer", deviceId)
 }
 
 /// Get the number of paired Zigbee devices.
 func getDeviceCount() -> Int {
-    transport.post("__zigbee__/getDeviceCount", "")
+    string.toInt(_call("getDeviceCount", "")) ?? 0
 }
 
 /// Get the current PAN (Personal Area Network) ID.
 func getPanId() -> Int {
-    transport.post("__zigbee__/getPanId", "")
+    string.toInt(_call("getPanId", "")) ?? 0
 }
 
 /// Get the current Zigbee channel number.
 func getChannel() -> Int {
-    transport.post("__zigbee__/getChannel", "")
+    string.toInt(_call("getChannel", "")) ?? 0
 }
 
 /// Check if the coordinator is joined to a Zigbee network.
-func isJoined() -> String {
-    transport.post("__zigbee__/isJoined", "")
+func isJoined() -> Bool {
+    _call("isJoined", "") == "true"
 }
 
 /// Check if a Zigbee device is currently online.
-func isOnline(deviceId: String) -> String {
-    transport.post("__zigbee__/isOnline", deviceId)
+func isOnline(deviceId: String) -> Bool {
+    _call("isOnline", deviceId) == "true"
 }
 
 /// Check if join is currently permitted.
-func isPermittingJoin() -> String {
-    transport.post("__zigbee__/isPermittingJoin", "")
+func isPermittingJoin() -> Bool {
+    _call("isPermittingJoin", "") == "true"
 }

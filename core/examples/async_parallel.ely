@@ -17,17 +17,17 @@ async func fetchData() -> String {
 func main() {
     // Parallel block — each statement runs in its own thread
     parallel {
-        print("task a\n")
-        print("task b\n")
-        print("task c\n")
+        print("task a")
+        print("task b")
+        print("task c")
     }
-    print("all parallel tasks done\n")
+    print("all parallel tasks done")
 }
 
 // Multiple parallel blocks can be used in a program
 func processBatch() {
     parallel {
-        print("batch item 1\n")
-        print("batch item 2\n")
+        print("batch item 1")
+        print("batch item 2")
     }
 }

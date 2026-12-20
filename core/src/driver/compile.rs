@@ -42,6 +42,7 @@ pub fn compile_c_file(c_path: &Path) -> error::Result<PathBuf> {
 }
 
 /// Compile the merged program (root + all imports) through the full pipeline.
+/// The caller type-checks the program as written, before the native rewrites.
 pub fn compile_merged(
     source: &str,
     program: &ast::Program,
@@ -50,10 +51,6 @@ pub fn compile_merged(
     emit_ir: bool,
     output: Option<PathBuf>,
 ) -> error::Result<()> {
-    // Type check
-    let mut type_checker = type_checker::TypeChecker::new();
-    type_checker.check_program(program)?;
-
     // Ownership check
     let mut ownership = ownership::OwnershipChecker::new();
     ownership.check_program(program)?;
@@ -151,6 +148,8 @@ pub fn compile_file(file: &PathBuf, output: Option<PathBuf>, emit_ir: bool, debu
     };
     desugar_destructuring(&mut program);
     desugar_contracts(&mut program);
+    // Check the program as written, before the native backend's rewrites.
+    type_checker::TypeChecker::new().check_program(&program)?;
     desugar_for_loops(&mut program);
     desugar_builtin_calls(&mut program);
 
@@ -172,6 +171,8 @@ pub fn compile_and_run(file: &PathBuf, debug_enabled: bool, emit_ir: bool, env: 
     };
     desugar_destructuring(&mut program);
     desugar_contracts(&mut program);
+    // Check the program as written, before the native backend's rewrites.
+    type_checker::TypeChecker::new().check_program(&program)?;
     desugar_for_loops(&mut program);
     desugar_builtin_calls(&mut program);
 
@@ -206,11 +207,20 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
     };
     desugar_destructuring(&mut program);
     desugar_contracts(&mut program);
-    desugar_for_loops(&mut program);
-    desugar_builtin_calls(&mut program);
 
+    // Check the program as written, before the native backend's rewrites.
     let mut type_checker = type_checker::TypeChecker::new();
-    type_checker.check_program(&program)?;
+    if let Err(first) = type_checker.check_program(&program) {
+        let all = type_checker.errors();
+        if all.len() > 1 {
+            eprintln!("{} problems:", all.len());
+            for e in all.iter().skip(1) {
+                eprintln!("  - {}", e.message);
+            }
+            eprintln!("and first:");
+        }
+        return Err(first);
+    }
 
     let mut ownership = ownership::OwnershipChecker::new();
     ownership.check_program(&program)?;
@@ -263,6 +273,15 @@ pub fn build_js(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool) 
 
 /// Build for JavaScript and run it with Node, passing on its exit code.
 pub fn run_js(file: &PathBuf, env: &str, test: bool) -> error::Result<()> {
+    let code = run_js_status(file, env, test)?;
+    if code != 0 {
+        std::process::exit(code);
+    }
+    Ok(())
+}
+
+/// Build for JavaScript, run it with Node, and return its exit code.
+pub fn run_js_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32> {
     let out = std::env::temp_dir().join(format!("elysium-run-{}.js", std::process::id()));
     build_js(file, Some(out.clone()), env, test)?;
     let status = Command::new("node")
@@ -270,8 +289,5 @@ pub fn run_js(file: &PathBuf, env: &str, test: bool) -> error::Result<()> {
         .status()
         .map_err(|e| error::CompileError::new(format!("couldn't start node (is Node.js installed?): {}", e)))?;
     let _ = fs::remove_file(&out);
-    if !status.success() {
-        std::process::exit(status.code().unwrap_or(1));
-    }
-    Ok(())
+    Ok(status.code().unwrap_or(1))
 }

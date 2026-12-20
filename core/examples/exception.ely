@@ -56,18 +56,18 @@ func main() throws {
 
     // --- 7. try/catch ---
     try {
-        print("trying...\n")
+        print("trying...")
     } catch {
-        print("caught\n")
+        print("caught")
     }
 
     // --- 8. try/catch/finally ---
     try {
-        print("try block\n")
+        print("try block")
     } catch {
-        print("catch block\n")
+        print("catch block")
     } finally {
-        print("finally: always runs\n")
+        print("finally: always runs")
     }
 
     // --- 9. throw keyword: raise an exception ---
@@ -77,5 +77,5 @@ func main() throws {
     throw critical
 
     // Unreachable after throw
-    print("done\n")
+    print("done")
 }

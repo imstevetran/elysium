@@ -253,6 +253,9 @@ pub enum Token {
     Pipe,
     #[token("?")]
     Question,
+    /// `a ?? b`: a, or b when a is nil.
+    #[token("??")]
+    QuestionQuestion,
     #[token("...")]
     Ellipsis,
     #[token("…")]

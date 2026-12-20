@@ -446,6 +446,8 @@ pub enum BinaryOpKind {
     Ge,
     And,
     Or,
+    /// `a ?? b`: `a`, or `b` when `a` is nil.
+    Coalesce,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -483,6 +485,53 @@ pub enum TypeExpr {
 
 /// Call `f` on every expression in a block, children first, including those
 /// inside nested blocks, lambdas and match arms.
+/// A file's top-level `let`/`var` names: they live in its `main` (or, for an
+/// imported file, its `__init_N`), and every function of the file can use them.
+pub fn module_var_names(main_body: &Block) -> Vec<String> {
+    let mut names = Vec::new();
+    for s in &main_body.statements {
+        match &s.value {
+            Stmt::Let(l) if l.value.name != "_" => names.push(l.value.name.clone()),
+            Stmt::LetDestruct(d) => names.extend(d.value.names.iter().cloned()),
+            _ => {}
+        }
+    }
+    names
+}
+
+/// Whether a function is a file's top-level code.
+pub fn is_module_main(name: &str) -> bool {
+    name == "main" || name.starts_with("__init_")
+}
+
+/// Names a block declares with `let`/`var` anywhere inside it (not counting closures' params).
+pub fn declared_names(block: &Block, out: &mut std::collections::HashSet<String>) {
+    for s in &block.statements {
+        match &s.value {
+            Stmt::Let(l) => {
+                out.insert(l.value.name.clone());
+            }
+            Stmt::LetDestruct(d) => out.extend(d.value.names.iter().cloned()),
+            Stmt::If(i) => {
+                declared_names(&i.value.then_block, out);
+                if let Some(e) = &i.value.else_block {
+                    declared_names(e, out);
+                }
+            }
+            Stmt::For(f) => {
+                out.extend(f.value.variables.iter().cloned());
+                declared_names(&f.value.body, out);
+            }
+            Stmt::While(w) => declared_names(&w.value.body, out),
+            Stmt::TryCatch(t) => {
+                declared_names(&t.value.try_block, out);
+                declared_names(&t.value.catch_block, out);
+            }
+            _ => {}
+        }
+    }
+}
+
 pub fn walk_block_exprs_mut(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {
     for stmt in &mut block.statements {
         walk_stmt_exprs_mut(&mut stmt.value, f);

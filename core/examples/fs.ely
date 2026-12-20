@@ -32,5 +32,5 @@ func main() {
     // Remove the directory
     fs.removeDir("test_dir")
 
-    print("fs operations completed\n")
+    print("fs operations completed")
 }

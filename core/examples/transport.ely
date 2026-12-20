@@ -22,5 +22,5 @@ func main() {
     transport.mqttSubscribe(client, "topic/#")
     transport.mqttDisconnect(client)
 
-    print("transport operations completed\n")
+    print("transport operations completed")
 }

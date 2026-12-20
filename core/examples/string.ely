@@ -23,5 +23,5 @@ func main() {
     let hex = "hello".hexEncode()
     let signature = "message".hmac("secret")
 
-    print("string operations completed\n")
+    print("string operations completed")
 }

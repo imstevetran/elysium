@@ -5,54 +5,54 @@ import "#/@elysium/langgraph" as langgraph
 func main() {
     // Create a new state graph registry
     let registry = langgraph.createRegistry()
-    print("registry: " + registry + "\n")
+    print("registry: " + registry)
 
     // Create a new state graph
     let gid = langgraph.graph(registry, "simple_agent")
-    print(gid + "\n")
+    print(gid)
 
     // Add nodes to the graph
     let gid2 = langgraph.addNode(registry, gid, "input_node", "function node")
-    print("nodes added: " + gid2 + "\n")
+    print("nodes added: " + gid2)
 
     // Add edges between nodes
     let gid3 = langgraph.addEdge(registry, gid, "input_node", "output_node")
-    print("edge added: " + gid3 + "\n")
+    print("edge added: " + gid3)
 
     // Compile the graph
     let compiled = langgraph.compile(registry, gid)
-    print("compiled: " + compiled + "\n")
+    print("compiled: " + compiled)
 
     // Update graph state
     let gid4 = langgraph.updateState(registry, gid, "active")
-    print("state updated: " + gid4 + "\n")
+    print("state updated: " + gid4)
 
     // Get current state
     let snap = langgraph.getState(registry, gid)
-    print("snapshot: " + snap + "\n")
+    print("snapshot: " + snap)
 
     // Invoke the graph with initial state
     let result = langgraph.invoke(registry, gid, "idle")
-    print("result: " + result + "\n")
+    print("result: " + result)
 
     // Stream execution (get intermediate states)
     let streamed = langgraph.stream(registry, gid, "idle")
-    print("streamed: " + streamed + "\n")
+    print("streamed: " + streamed)
 
     // Add conditional edges (branching)
     let gid5 = langgraph.addConditionalEdges(registry, gid, "input_node", "route", "continue, end")
-    print("conditional edges: " + gid5 + "\n")
+    print("conditional edges: " + gid5)
 
     // Add parallel branching
     let gid6 = langgraph.branch(registry, gid, "parallel tasks")
-    print("branch added: " + gid6 + "\n")
+    print("branch added: " + gid6)
 
     // Interrupt and resume
     let gid7 = langgraph.interrupt(registry, gid, "human review needed")
-    print("interrupted: " + gid7 + "\n")
+    print("interrupted: " + gid7)
 
     let resumed = langgraph.resume(registry, gid)
-    print("resumed: " + resumed + "\n")
+    print("resumed: " + resumed)
 
-    print("langgraph operations completed\n")
+    print("langgraph operations completed")
 }

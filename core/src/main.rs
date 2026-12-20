@@ -57,10 +57,7 @@ fn main() {
         cli::Commands::DepGraph { file, format, output } => {
             driver::dep_graph_file(file, format, output)
         }
-        cli::Commands::Test { path: Some(p), dry_run: false, env, target } if target == "js" => {
-            driver::run_js(p, &driver::resolve_env_alias(p, env), true)
-        }
-        cli::Commands::Test { path, dry_run, env, .. } => driver::cmd_test(
+        cli::Commands::Test { path, dry_run, env, target } => driver::cmd_test(
             path,
             *dry_run,
             &driver::resolve_env_alias(
@@ -70,6 +67,7 @@ fn main() {
                     .unwrap_or_else(|| PathBuf::from("core/examples/")),
                 env,
             ),
+            target,
         ),
         cli::Commands::Update { package, apply, latest, force } => {
             update::cmd_update(package.as_deref(), *apply, *latest, *force)

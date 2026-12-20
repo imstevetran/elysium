@@ -1,0 +1,33 @@
+JWT Token:
+eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiAidXNlcjEyMyIsICJuYW1lIjogIkFsaWNlIiwgInNjb3BlIjogInJlYWQgd3JpdGUifQ.rup2GTSWP3IZWRbPM1aRKliOSs6L2H1iDC8ElX0kpn8
+Verified payload:
+{"sub": "user123", "name": "Alice", "scope": "read write"}
+With the wrong secret:
+(not valid)
+Decoded (no verify):
+{"sub": "user123", "name": "Alice", "scope": "read write"}
+Has scope `read`: true
+Has scope `admin`: false
+Session data: {"role": "admin", "prefs": {"theme": "dark"}}
+Session user: user123
+Session ended: true
+After ending: (none)
+Password hash starts with: $pbkdf2-sha256$100000$
+Right password matches: true
+Wrong password matches: false
+Has role `editor`: true
+Has permission `documents:write`: true
+May write documents: true
+May delete in the admin panel: false
+As admin, may delete in the admin panel: true
+After the admin role is taken away: false
+OAuth2 URL starts with: http://localhost:3000/callback?code=ac_
+Code gives tokens: true
+Code works only once: true
+Passkey registration for: Alice
+Passkey sign-in asks for: preferred
+API key belongs to: user123
+Unknown key belongs to: (nobody)
+Current tenant: acme-corp
+All tenants: acme-corp
+--- All auth operations completed ---

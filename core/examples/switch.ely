@@ -15,29 +15,29 @@ func describe_score(score: Int) -> String {
 func main() {
     let s1 = describe_score(100)
     print(s1)
-    print("\n")
+    print("")
 
     // switch as a statement
     let x = 3
     switch x {
-        case 1 then { print("one\n") }
-        case 2 then { print("two\n") }
-        case 3 then { print("three\n") }
-        else { print("many\n") }
+        case 1 then { print("one") }
+        case 2 then { print("two") }
+        case 3 then { print("three") }
+        else { print("many") }
     }
 
     // with _ wildcard
     let y = 42
     switch y {
-        case 0 then { print("zero\n") }
-        case _ then { print("non-zero\n") }
+        case 0 then { print("zero") }
+        case _ then { print("non-zero") }
     }
 
     // string patterns
     let name = "bob"
     switch name {
-        case "alice" then { print("hi alice\n") }
-        case "bob" then { print("hi bob\n") }
-        else { print("hi stranger\n") }
+        case "alice" then { print("hi alice") }
+        case "bob" then { print("hi bob") }
+        else { print("hi stranger") }
     }
 }

@@ -1,1 +1,9 @@
-Worker created: worker_1Is running: truePosted: trueReply: Hello from ElysiumEcho result: pingReceived: Active workers: 1Worker terminatedAll workers terminated
+Worker created: worker_1
+Is running: true
+Posted: true
+Reply: Hello from Elysium
+Echo result: ping
+Received: 
+Active workers: 1
+Worker terminated
+All workers terminated

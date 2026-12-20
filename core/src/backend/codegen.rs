@@ -1213,15 +1213,21 @@ impl Codegen {
     }
 
     pub fn write_to_file(&self, path: &str) -> Result<()> {
-        if self.module.verify().is_ok() {
-            self.module.print_to_file(path).map_err(|e| {
-                crate::error::CompileError::new(format!("Failed to write bitcode: {}", e))
-            })?;
-            Ok(())
-        } else {
-            Err(crate::error::CompileError::new(
-                "LLVM module verification failed — cannot write bitcode",
-            ))
+        match self.module.verify() {
+            Ok(()) => {
+                self.module.print_to_file(path).map_err(|e| {
+                    crate::error::CompileError::new(format!("Failed to write bitcode: {}", e))
+                })?;
+                Ok(())
+            }
+            Err(why) => {
+                let why = why.to_string();
+                let first: Vec<&str> = why.lines().take(6).collect();
+                Err(crate::error::CompileError::new(format!(
+                    "the native backend made invalid code (a compiler bug; --target js runs it):\n{}",
+                    first.join("\n")
+                )))
+            }
         }
     }
 

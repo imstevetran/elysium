@@ -17,7 +17,7 @@ impl SourceSpan {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CompileError {
     pub message: String,
     pub span: Option<SourceSpan>,

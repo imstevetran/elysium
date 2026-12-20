@@ -1,5 +1,6 @@
 debug message
 info message
 log message
-bare printHello, Elysium
+bare print
+Hello, Elysium
 Goodbye, Elysium

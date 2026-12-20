@@ -6,12 +6,15 @@ use crate::lexer::{Token, TokenStream};
 pub struct Parser {
     tokens: Vec<(usize, Token, usize)>,
     pos: usize,
+    /// The source, for names after `.` that happen to be keywords.
+    source: String,
 }
 
 impl Parser {
     pub fn new(input: &str) -> Self {
         let tokens: Vec<_> = TokenStream::new(input).collect();
         Self {
+            source: input.to_string(),
             tokens,
             pos: 0,
         }
@@ -87,12 +90,17 @@ impl Parser {
             }
         }
 
-        // If there are top-level statements, wrap them in a synthetic main function
+        // If there are top-level statements, wrap them in a synthetic main function.
+        // With a `func main()` of its own, they're the file's setup instead, run first.
         if !top_stmts.is_empty() {
             let saved_span = top_stmts.first().unwrap().span.clone();
+            let has_main = items
+                .iter()
+                .any(|i| matches!(&i.value, Item::Function(f) if f.name == "main"));
+            let name = if has_main { "__init_main" } else { "main" };
             items.push(Node::new(
                 Item::Function(Function {
-                    name: "main".to_string(),
+                    name: name.to_string(),
                     params: vec![],
                     return_type: None,
                     body: Block { statements: top_stmts },
@@ -1304,12 +1312,28 @@ impl Parser {
     }
 
     fn parse_if_stmt(&mut self) -> Result<Node<Stmt>> {
+        let if_pos = self.pos;
         let start = self.advance_span_start(); // "if"
-        let condition = self.parse_expr()?;
+        let condition = self.parse_or_expr()?;
+        if self.peek_is(&Token::Then) {
+            // `if c then a else b` on its own line: an expression (often the
+            // value a function returns).
+            self.pos = if_pos;
+            let expr = self.parse_expr()?;
+            let (_, end) = self.last_span();
+            let span = crate::error::SourceSpan::new(start, end - start);
+            return Ok(Node::new(Stmt::Expr(Box::new(Node::new(expr, span.clone()))), span));
+        }
         let then_block = self.parse_block()?;
         let else_block = if self.peek_is(&Token::Else) {
             self.advance(); // "else"
-            Some(self.parse_block()?)
+            if self.peek_is(&Token::If) {
+                // `else if ...`: an else block holding the next if.
+                let nested = self.parse_if_stmt()?;
+                Some(Block { statements: vec![nested] })
+            } else {
+                Some(self.parse_block()?)
+            }
         } else {
             None
         };
@@ -1709,7 +1733,9 @@ impl Parser {
                 let then_expr = self.parse_or_expr()?;
                 let else_expr = if self.peek_is(&Token::Else) {
                     self.advance(); // "else"
-                    Some(Box::new(Node::new(self.parse_or_expr()?, crate::error::SourceSpan::new(0,0))))
+                    // `else if ... then ...` chains
+                    let e = if self.peek_is(&Token::If) { self.parse_if_then_else()? } else { self.parse_or_expr()? };
+                    Some(Box::new(Node::new(e, crate::error::SourceSpan::new(0,0))))
                 } else {
                     None
                 };
@@ -1720,15 +1746,20 @@ impl Parser {
                     else_expr,
                 });
             }
-            // Not an if-then-else, rewind? For now, fall through to or_expr
-            // Actually we consumed "if" already. If no "then" follows, it's an if-stmt not expression.
-            // We need to backtrack. Since we already consumed "if", handle this:
-            // Reconstruct the condition and parse the rest
+            // The block form as a value: `let x = if c { 1 } else { 2 }`.
+            let then_block = self.parse_block()?;
+            let else_expr = if self.peek_is(&Token::Else) {
+                self.advance(); // "else"
+                let e = if self.peek_is(&Token::If) { self.parse_if_then_else()? } else { Expr::Block(self.parse_block()?) };
+                Some(Box::new(Node::new(e, crate::error::SourceSpan::new(0, 0))))
+            } else {
+                None
+            };
             let (_, end) = self.last_span();
             return Ok(Expr::IfThenElse {
                 condition: Box::new(Node::new(condition, crate::error::SourceSpan::new(start, end - start))),
-                then_expr: Box::new(Node::new(Expr::Literal(Node::new(Literal::Nil, crate::error::SourceSpan::new(start, end - start))), crate::error::SourceSpan::new(start, end - start))),
-                else_expr: None,
+                then_expr: Box::new(Node::new(Expr::Block(then_block), crate::error::SourceSpan::new(start, end - start))),
+                else_expr,
             });
         }
         self.parse_or_expr()
@@ -1764,11 +1795,27 @@ impl Parser {
         Ok(left)
     }
 
-    fn parse_cmp_expr(&mut self) -> Result<Expr> {
+    /// `a ?? b`, binding tighter than comparisons (`x ?? 0 > 3` is `(x ?? 0) > 3`)
+    /// and grouping to the right (`a ?? b ?? c` is `a ?? (b ?? c)`).
+    fn parse_coalesce_expr(&mut self) -> Result<Expr> {
         let left = self.parse_add_expr()?;
+        if self.peek_is(&Token::QuestionQuestion) {
+            self.advance();
+            let right = self.parse_coalesce_expr()?;
+            return Ok(Expr::BinaryOp {
+                op: BinaryOpKind::Coalesce,
+                left: Box::new(Node::new(left, crate::error::SourceSpan::new(0, 0))),
+                right: Box::new(Node::new(right, crate::error::SourceSpan::new(0, 0))),
+            });
+        }
+        Ok(left)
+    }
+
+    fn parse_cmp_expr(&mut self) -> Result<Expr> {
+        let left = self.parse_coalesce_expr()?;
         if self.peek_is(&Token::EqEq) {
             self.advance();
-            let right = self.parse_add_expr()?;
+            let right = self.parse_coalesce_expr()?;
             Ok(Expr::BinaryOp {
                 op: BinaryOpKind::Eq,
                 left: Box::new(Node::new(left, crate::error::SourceSpan::new(0, 0))),
@@ -1776,7 +1823,7 @@ impl Parser {
             })
         } else if self.peek_is(&Token::NotEq) {
             self.advance();
-            let right = self.parse_add_expr()?;
+            let right = self.parse_coalesce_expr()?;
             Ok(Expr::BinaryOp {
                 op: BinaryOpKind::Ne,
                 left: Box::new(Node::new(left, crate::error::SourceSpan::new(0, 0))),
@@ -1784,7 +1831,7 @@ impl Parser {
             })
         } else if self.peek_is(&Token::Lt) {
             self.advance();
-            let right = self.parse_add_expr()?;
+            let right = self.parse_coalesce_expr()?;
             Ok(Expr::BinaryOp {
                 op: BinaryOpKind::Lt,
                 left: Box::new(Node::new(left, crate::error::SourceSpan::new(0, 0))),
@@ -1792,7 +1839,7 @@ impl Parser {
             })
         } else if self.peek_is(&Token::Gt) {
             self.advance();
-            let right = self.parse_add_expr()?;
+            let right = self.parse_coalesce_expr()?;
             Ok(Expr::BinaryOp {
                 op: BinaryOpKind::Gt,
                 left: Box::new(Node::new(left, crate::error::SourceSpan::new(0, 0))),
@@ -1800,7 +1847,7 @@ impl Parser {
             })
         } else if self.peek_is(&Token::LtEq) {
             self.advance();
-            let right = self.parse_add_expr()?;
+            let right = self.parse_coalesce_expr()?;
             Ok(Expr::BinaryOp {
                 op: BinaryOpKind::Le,
                 left: Box::new(Node::new(left, crate::error::SourceSpan::new(0, 0))),
@@ -1808,7 +1855,7 @@ impl Parser {
             })
         } else if self.peek_is(&Token::GtEq) {
             self.advance();
-            let right = self.parse_add_expr()?;
+            let right = self.parse_coalesce_expr()?;
             Ok(Expr::BinaryOp {
                 op: BinaryOpKind::Ge,
                 left: Box::new(Node::new(left, crate::error::SourceSpan::new(0, 0))),
@@ -1919,7 +1966,7 @@ impl Parser {
                 };
             } else if self.peek_is(&Token::Dot) {
                 self.advance(); // "."
-                let method = self.expect_identifier()?;
+                let method = self.expect_member_name()?;
                 if self.peek_is(&Token::LParen) {
                     // Method call
                     self.advance(); // "("
@@ -2202,6 +2249,7 @@ impl Parser {
             (Token::If, Token::If) => true,
             (Token::Else, Token::Else) => true,
             (Token::Then, Token::Then) => true,
+            (Token::QuestionQuestion, Token::QuestionQuestion) => true,
             (Token::For, Token::For) => true,
             (Token::In, Token::In) => true,
             (Token::While, Token::While) => true,
@@ -2449,7 +2497,7 @@ impl Parser {
             | (Token::LParen, Token::LParen) | (Token::RParen, Token::RParen)
             | (Token::LBracket, Token::LBracket) | (Token::RBracket, Token::RBracket)
             | (Token::LBrace, Token::LBrace) | (Token::RBrace, Token::RBrace)
-            | (Token::Pipe, Token::Pipe) | (Token::Question, Token::Question)
+            | (Token::Pipe, Token::Pipe) | (Token::Question, Token::Question) | (Token::QuestionQuestion, Token::QuestionQuestion)
             | (Token::Ellipsis, Token::Ellipsis) | (Token::Ellipsis2, Token::Ellipsis2) | (Token::DotDot, Token::DotDot)
             | (Token::LeftArrow, Token::LeftArrow) | (Token::Error, Token::Error) => true,
             (Token::Identifier(_), Token::Identifier(_))
@@ -2465,6 +2513,20 @@ impl Parser {
     fn expect(&mut self, expected: &Token) -> Result<()> {
         self.expect_token(expected)?;
         Ok(())
+    }
+
+    /// A name after `.`: any word, keywords included (`regex.match`, `list.for`).
+    fn expect_member_name(&mut self) -> Result<String> {
+        if let Some((start, _, end)) = self.tokens.get(self.pos) {
+            if let Some(text) = self.source.get(*start..*end) {
+                if !text.is_empty() && text.chars().all(|c| c.is_alphanumeric() || c == '_') && !text.chars().next().unwrap().is_ascii_digit() {
+                    let text = text.to_string();
+                    self.pos += 1;
+                    return Ok(text);
+                }
+            }
+        }
+        self.expect_identifier()
     }
 
     fn expect_identifier(&mut self) -> Result<String> {

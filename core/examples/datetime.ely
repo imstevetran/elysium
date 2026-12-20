@@ -16,5 +16,5 @@ func main() {
     let diff = datetime.diffSeconds(tomorrow, now)
     let formatted = datetime.format(now, "%Y-%m-%d %H:%M:%S")
 
-    print("datetime operations completed\n")
+    print("datetime operations completed")
 }

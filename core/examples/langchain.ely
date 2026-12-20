@@ -5,43 +5,43 @@ import "#/@elysium/langchain" as langchain
 func main() {
     // Simple LLM completion
     let response = langchain.llm("gpt-4o-mini", "What is the capital of France?")
-    print(response + "\n")
+    print(response)
 
     // Chat with system prompt
     let reply = langchain.chat("gpt-4o", "You are a helpful assistant.", "Tell me a short joke.")
-    print(reply + "\n")
+    print(reply)
 
     // Embeddings
     let vec = langchain.embed("Elysium programming language")
-    print(vec + "\n")
+    print(vec)
 
     // Prompt template
     let greeting = langchain.template("Hello, {name}! Today is {day}.", "plain text vars")
-    print(greeting + "\n")
+    print(greeting)
 
     // RAG: answer with context
     let answer = langchain.rag("What is Elysium?", "Elysium is a human-friendly programming language.")
-    print(answer + "\n")
+    print(answer)
 
     // Summarize text
     let summary = langchain.summarize("A modern programming language with AI-native features.")
-    print(summary + "\n")
+    print(summary)
 
     // Analyze text with custom instruction
     let sentiment = langchain.analyze("I love this new language!", "Determine the sentiment.")
-    print(sentiment + "\n")
+    print(sentiment)
 
     // Classify text into categories
     let category = langchain.classify("Buy now! Limited offer!", "spam, promotional, informational")
-    print(category + "\n")
+    print(category)
 
     // Translate text
     let translated = langchain.translate("Hello, how are you?", "Spanish")
-    print(translated + "\n")
+    print(translated)
 
     // Similarity between embedding vectors
-    let sim = langchain.similarity("[0.1, 0.2, 0.3]", "[0.4, 0.5, 0.6]")
-    print(sim + "\n")
+    let sim = langchain.similarity([0.1, 0.2, 0.3], [0.4, 0.5, 0.6])
+    print(sim)
 
-    print("langchain operations completed\n")
+    print("langchain operations completed")
 }

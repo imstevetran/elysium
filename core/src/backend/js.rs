@@ -52,10 +52,14 @@ pub struct JsEmitter<'a> {
     classes: HashMap<String, Vec<String>>,
     /// Fields of the class whose methods are being emitted.
     class_fields: Option<HashSet<String>>,
-    /// Local names in scope (to tell `name` the field from `name` the local).
-    locals: Vec<HashSet<String>>,
+    /// Local names in scope (to tell `name` the field from `name` the local),
+    /// each with its JavaScript name: a `let` that redeclares a name in the
+    /// same scope (`let x = x + 1`) gets a fresh one, `x$2`.
+    locals: Vec<HashMap<String, String>>,
     in_async: bool,
     tmp: usize,
+    /// The top-level `let`s of files: emitted as assignments to module variables.
+    module_lets: HashSet<*const Let>,
 }
 
 pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: JsMode) -> String {
@@ -66,9 +70,10 @@ pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: JsMode) -
         variants: HashMap::new(),
         classes: HashMap::new(),
         class_fields: None,
-        locals: vec![HashSet::new()],
+        locals: vec![HashMap::new()],
         in_async: false,
         tmp: 0,
+        module_lets: HashSet::new(),
     };
     e.emit(program, mode);
     e.out
@@ -211,7 +216,7 @@ impl<'a> JsEmitter<'a> {
     }
 
     fn push_scope(&mut self) {
-        self.locals.push(HashSet::new());
+        self.locals.push(HashMap::new());
     }
 
     fn pop_scope(&mut self) {
@@ -220,12 +225,31 @@ impl<'a> JsEmitter<'a> {
 
     fn declare(&mut self, name: &str) {
         if let Some(s) = self.locals.last_mut() {
-            s.insert(name.to_string());
+            s.insert(name.to_string(), mangle(name));
         }
     }
 
+    /// Declare a `let`'s name and return its JavaScript name.
+    fn declare_let(&mut self, name: &str) -> String {
+        let js = match self.locals.last() {
+            Some(s) if s.contains_key(name) => {
+                self.tmp += 1;
+                format!("{}${}", mangle(name), self.tmp)
+            }
+            _ => mangle(name),
+        };
+        if let Some(s) = self.locals.last_mut() {
+            s.insert(name.to_string(), js.clone());
+        }
+        js
+    }
+
     fn is_local(&self, name: &str) -> bool {
-        self.locals.iter().any(|s| s.contains(name))
+        self.locals.iter().any(|s| s.contains_key(name))
+    }
+
+    fn local_js_name(&self, name: &str) -> Option<&String> {
+        self.locals.iter().rev().find_map(|s| s.get(name))
     }
 
     // ----- program -----
@@ -254,6 +278,39 @@ impl<'a> JsEmitter<'a> {
                 }
                 _ => {}
             }
+        }
+
+        // Top-level variables of every file are module variables.
+        let mut module_vars = Vec::new();
+        let mut inits = Vec::new();
+        let mut root_main: Option<&Function> = None;
+        for item in &program.items {
+            if let Item::Function(f) = &item.value {
+                if is_module_main(&f.name) {
+                    module_vars.extend(module_var_names(&f.body));
+                    for s in &f.body.statements {
+                        if let Stmt::Let(l) = &s.value {
+                            self.module_lets.insert(&l.value as *const Let);
+                        }
+                    }
+                    if f.name == "main" {
+                        root_main = Some(f);
+                    } else {
+                        inits.push(mangle(&f.name));
+                    }
+                }
+            }
+        }
+        if !module_vars.is_empty() {
+            // A name set twice at the top level is one module variable.
+            let mut names: Vec<String> = Vec::new();
+            for n in &module_vars {
+                let m = mangle(n);
+                if !names.contains(&m) {
+                    names.push(m);
+                }
+            }
+            self.line(&format!("let {};", names.join(", ")));
         }
 
         let mut has_main = false;
@@ -304,13 +361,38 @@ impl<'a> JsEmitter<'a> {
             }
         }
 
+        // Imported files set themselves up first, in import order.
+        let init_call = |inits: &[String]| -> String {
+            inits.iter().map(|i| format!("{}();", i)).collect::<Vec<_>>().join(" ")
+        };
         match mode {
             JsMode::Run => {
                 if has_main {
-                    self.line("__ely.runMain(main);");
+                    if inits.is_empty() {
+                        self.line("__ely.runMain(main);");
+                    } else {
+                        let calls = init_call(&inits);
+                        let a = if self.in_async_main(program) { "async " } else { "" };
+                        self.line(&format!("__ely.runMain({}() => {{ {} return main(); }});", a, calls));
+                    }
+                } else if !inits.is_empty() {
+                    let calls = init_call(&inits);
+                    self.line(&format!("__ely.runMain(() => {{ {} }});", calls));
                 }
             }
             JsMode::Test => {
+                // Tests see the files' top-level variables, but don't run the program.
+                if !inits.is_empty() {
+                    let calls = init_call(&inits);
+                    self.line(&calls);
+                }
+                if let Some(m) = root_main {
+                    for s in &m.body.statements {
+                        if matches!(s.value, Stmt::Let(_)) {
+                            self.emit_stmt(&s.value, false);
+                        }
+                    }
+                }
                 self.line("__ely.runSpecs([");
                 self.indent += 1;
                 for s in specs {
@@ -332,6 +414,10 @@ impl<'a> JsEmitter<'a> {
                 self.line("]);");
             }
         }
+    }
+
+    fn in_async_main(&self, program: &Program) -> bool {
+        program.items.iter().any(|i| matches!(&i.value, Item::Function(f) if f.name == "main" && f.is_async))
     }
 
     fn emit_enum(&mut self, en: &Enum) {
@@ -480,14 +566,17 @@ impl<'a> JsEmitter<'a> {
             Stmt::Let(l) => {
                 let l = &l.value;
                 let name = mangle(&l.name);
-                match &l.value {
-                    Some(v) => {
-                        let v = self.expr(v);
-                        self.line(&format!("let {} = {};", name, v));
-                    }
-                    None => self.line(&format!("let {} = null;", name)),
+                if self.module_lets.contains(&(l as *const Let)) {
+                    // Declared at the top of the program; set here, in order.
+                    let v = l.value.as_ref().map(|v| self.expr(v)).unwrap_or_else(|| "null".into());
+                    self.line(&format!("{} = {};", name, v));
+                    return;
                 }
-                self.declare(&l.name);
+                // The value first: in `let x = x + 1` it reads the old `x`.
+                let v = l.value.as_ref().map(|v| self.expr(v)).unwrap_or_else(|| "null".into());
+                let _ = name;
+                let js = self.declare_let(&l.name);
+                self.line(&format!("let {} = {};", js, v));
             }
             Stmt::LetDestruct(d) => {
                 let d = &d.value;
@@ -1020,10 +1109,11 @@ impl<'a> JsEmitter<'a> {
                 return format!("this.{}", mangle(name));
             }
         }
-        if !self.is_local(name) {
-            if let Some(b) = builtin_value(name) {
-                return b.to_string();
-            }
+        if let Some(js) = self.local_js_name(name) {
+            return js.clone();
+        }
+        if let Some(b) = builtin_value(name) {
+            return b.to_string();
         }
         mangle(name)
     }
@@ -1069,6 +1159,7 @@ impl<'a> JsEmitter<'a> {
             Ge => format!("({} >= {})", a, b),
             And => format!("({} && {})", a, b),
             Or => format!("({} || {})", a, b),
+            Coalesce => format!("({} ?? {})", a, b),
         }
     }
 

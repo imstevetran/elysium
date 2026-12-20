@@ -1,175 +1,87 @@
 /// Summary: Demonstrate the auth package — JWT, sessions, passwords, OAuth2, passkey, authorization, and multi-tenant support.
-/// Note: This example requires Node.js runtime for the JS backend.
+/// Uses the @elysium/auth package; run it with `elysium run --target js examples/auth.ely`.
+import "#/@elysium/auth" as auth
 
 // ─── JWT ──────────────────────────────────────────────────────────────────────
 
-/// Summary: Sign a JWT token with a payload and expiration.
-let token = auth.jwtSign('{"sub": "user123", "name": "Alice"}', "1h")
+/// Summary: Sign a JWT with a payload; the secret "" means AUTH_JWT_SECRET (or a dev default).
+let token = auth.jwtSign("demo-secret", `{"sub": "user123", "name": "Alice", "scope": "read write"}`)
 print("JWT Token:")
 print(token)
 
-/// Summary: Verify a JWT token and decode its payload.
-let verified = auth.jwtVerify(token)
-print("Verified:")
-print(verified)
+/// Summary: Verify a JWT: its payload when the signature checks out, nil otherwise.
+print("Verified payload:")
+print(auth.jwtVerify("demo-secret", token) ?? "(not valid)")
+print("With the wrong secret:")
+print(auth.jwtVerify("wrong-secret", token) ?? "(not valid)")
 
-/// Summary: Decode a JWT token without verification.
-let decoded = auth.jwtDecode(token)
+/// Summary: Decode a JWT without verifying it (don't trust what it says).
 print("Decoded (no verify):")
-print(decoded)
+print(auth.jwtDecode(token) ?? "(not a JWT)")
 
-/// Summary: Check if a JWT token contains a specific scope.
-let scopeCheck = auth.hasScope(token, "read")
-print("Has scope 'read':")
-print(scopeCheck)
+/// Summary: Check the token's scopes.
+print("Has scope `read`: " + auth.hasScope("demo-secret", token, "read"))
+print("Has scope `admin`: " + auth.hasScope("demo-secret", token, "admin"))
 
 // ─── Session Management ───────────────────────────────────────────────────────
 
-/// Summary: Create a new session for a user with associated data.
-let session = auth.createSession("user123", '{"role": "admin", "prefs": {"theme": "dark"}}')
-print("Created Session:")
-print(session)
-
-/// Summary: Retrieve session data by session ID (parse JSON to find sessionId).
-let sessionId = "test_session_id_placeholder"
-bc false, "In real usage, parse session JSON for sessionId"
-let sessionData = auth.getSession("some_session_id")
-print("Session Lookup:")
-print(sessionData)
-
-/// Summary: Destroy a session by ID (void return).
-auth.destroySession("some_session_id")
-print("Session destroyed")
+/// Summary: Create a session, read it back, and end it.
+let sessionId = auth.createSession("user123", `{"role": "admin", "prefs": {"theme": "dark"}}`)
+print("Session data: " + (auth.getSession(sessionId) ?? "(none)"))
+print("Session user: " + (auth.sessionUser(sessionId) ?? "(none)"))
+print("Session ended: " + auth.destroySession(sessionId))
+print("After ending: " + (auth.getSession(sessionId) ?? "(none)"))
 
 // ─── Password Hashing & Verification ──────────────────────────────────────────
 
-/// Summary: Hash a password with PBKDF2-SHA256 (salted).
+/// Summary: Hash a password with PBKDF2-SHA256 (salted) and check it.
 let hashed = auth.hashPassword("my-secure-password")
-print("Password Hash:")
-print(hashed)
+print("Password hash starts with: " + hashed.substring(0, 22))
+print("Right password matches: " + auth.verifyPassword("my-secure-password", hashed))
+print("Wrong password matches: " + auth.verifyPassword("wrong-password", hashed))
 
-/// Summary: Verify a password against a hash.
-let match = auth.verifyPassword("my-secure-password", hashed)
-print("Password Match:")
-print(match)
+// ─── Roles, Permissions and Access ────────────────────────────────────────────
 
-let noMatch = auth.verifyPassword("wrong-password", hashed)
-print("Password Mismatch:")
-print(noMatch)
+auth.setRoles("user123", ["editor", "viewer"])
+auth.setPermissions("user123", ["documents:read", "documents:write", "users:read"])
+print("Has role `editor`: " + auth.hasRole("user123", "editor"))
+print("Has permission `documents:write`: " + auth.checkPermission("user123", "documents:write"))
+print("May write documents: " + auth.checkAccess("user123", "documents", "write"))
+print("May delete in the admin panel: " + auth.checkAccess("user123", "admin-panel", "delete"))
 
-// ─── Authorization ────────────────────────────────────────────────────────────
-
-/// Summary: Check if a user has a specific permission.
-let hasPerm = auth.checkPermission("user123", "delete:documents")
-print("Has permission 'delete:documents':")
-print(hasPerm)
-
-/// Summary: Check if a user has a specific role.
-let roleCheck = auth.hasRole("user123", "admin")
-print("Has role 'admin':")
-print(roleCheck)
-
-// ─── RBAC Access Control ──────────────────────────────────────────────────────
-
-/// Summary: Set roles for a user (JSON array of role names).
-let setRoles = auth.setRoles("user123", '["admin", "editor", "viewer"]')
-print("Set Roles:")
-print(setRoles)
-
-/// Summary: Set permissions for a user (JSON array of permission strings).
-let setPerms = auth.setPermissions("user123", '["documents:read", "documents:write", "users:read"]')
-print("Set Permissions:")
-print(setPerms)
-
-/// Summary: Check if a user has access to a resource with a specific action.
-let access = auth.checkAccess("user123", "documents", "write")
-print("Access Check (documents:write):")
-print(access)
-
-let denied = auth.checkAccess("user123", "admin-panel", "delete")
-print("Access Check (admin-panel:delete) — likely denied:")
-print(denied)
+auth.grantRole("user123", "admin")
+print("As admin, may delete in the admin panel: " + auth.checkAccess("user123", "admin-panel", "delete"))
+auth.revokeRole("user123", "admin")
+print("After the admin role is taken away: " + auth.checkAccess("user123", "admin-panel", "delete"))
 
 // ─── OAuth2 ───────────────────────────────────────────────────────────────────
 
-/// Summary: Generate an OAuth2 authorization URL.
+/// Summary: Start an OAuth2 authorization and exchange its one-time code.
 let authUrl = auth.oauth2Authorize("my-app", "http://localhost:3000/callback", "openid profile email")
-print("OAuth2 Authorization URL:")
-print(authUrl)
-
-/// Summary: Exchange an authorization code for tokens.
-let tokens = auth.oauth2Token("auth_code_placeholder", "my-app", "client_secret_here")
-print("OAuth2 Token Exchange:")
-print(tokens)
-
-/// Summary: Refresh an access token using a refresh token.
-let refreshed = auth.oauth2Refresh("refresh_token_placeholder", "my-app")
-print("OAuth2 Refresh:")
-print(refreshed)
+print("OAuth2 URL starts with: " + authUrl.substring(0, 39))
+let code = authUrl.split("code=")[1].split("&")[0]
+print("Code gives tokens: " + (auth.oauth2Token(code, "my-app", "client-secret") != nil))
+print("Code works only once: " + (auth.oauth2Token(code, "my-app", "client-secret") == nil))
 
 // ─── Passkey (WebAuthn) ───────────────────────────────────────────────────────
 
-/// Summary: Generate passkey registration options for a user.
-let regOpts = auth.passkeyRegister("user123", "Alice")
-print("Passkey Registration Options:")
-print(regOpts)
+/// Summary: Options to hand to the browser's passkey API.
+let regOpts = json.parse(auth.passkeyRegister("user123", "Alice"))
+print("Passkey registration for: " + json.get(regOpts, "user.name"))
+let signInOpts = json.parse(auth.passkeyAuthenticate("user123"))
+print("Passkey sign-in asks for: " + json.get(signInOpts, "userVerification"))
 
-/// Summary: Generate passkey authentication options for a user.
-let authOpts = auth.passkeyAuthenticate("user123")
-print("Passkey Authentication Options:")
-print(authOpts)
+// ─── API Keys ─────────────────────────────────────────────────────────────────
 
-// ─── API Key Auth ─────────────────────────────────────────────────────────────
-
-/// Summary: Generate a new API key for a user.
-let apiKeyResult = auth.generateApiKey("user123")
-print("Generated API Key:")
-print(apiKeyResult)
-
-/// Summary: Validate an API key (using the raw key from generateApiKey).
-/// In real usage, parse the generated key and validate it.
-let validResult = auth.validateApiKey("ely_test_key_placeholder")
-print("API Key Validation:")
-print(validResult)
+let apiKey = auth.generateApiKey("user123")
+print("API key belongs to: " + (auth.validateApiKey(apiKey) ?? "(nobody)"))
+print("Unknown key belongs to: " + (auth.validateApiKey("ely_made_up") ?? "(nobody)"))
 
 // ─── Multi-tenant ─────────────────────────────────────────────────────────────
 
-/// Summary: Create a new tenant with a configuration.
-let newTenant = auth.createTenant("acme-corp", '{"plan": "enterprise", "seats": 100}')
-print("Created Tenant:")
-print(newTenant)
-
-/// Summary: Set and retrieve tenant context. Creates tenant if not exists.
-let ctx = auth.tenantContext("acme-corp")
-print("Tenant Context:")
-print(ctx)
-
-/// Summary: Get the current default tenant ID.
-let currentTenant = auth.getTenant()
-print("Current Tenant:")
-print(currentTenant)
-
-/// Summary: List all registered tenants.
-let allTenants = auth.listTenants()
-print("All Tenants:")
-print(allTenants)
-
-// ─── Role & Permission Management ─────────────────────────────────────────────
-
-/// Summary: Grant a role to a user.
-auth.grantRole("newuser", "editor")
-print("Granted role 'editor' to newuser")
-
-/// Summary: Grant a permission to a user.
-auth.grantPermission("newuser", "reports:read")
-print("Granted permission 'reports:read' to newuser")
-
-/// Summary: Revoke a role from a user.
-auth.revokeRole("newuser", "editor")
-print("Revoked role 'editor' from newuser")
-
-/// Summary: Revoke a permission from a user.
-auth.revokePermission("newuser", "reports:read")
-print("Revoked permission 'reports:read' from newuser")
+auth.createTenant("acme-corp", `{"plan": "enterprise", "seats": 100}`)
+auth.tenantContext("acme-corp")
+print("Current tenant: " + auth.getTenant())
+print("All tenants: " + auth.listTenants().join(", "))
 
 print("--- All auth operations completed ---")

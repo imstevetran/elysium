@@ -16,7 +16,7 @@ func main() {
   set.add(s, "apple")  // duplicate — ignored
 
   // Check membership
-  if set.has(s, "apple") == "true" {
+  if set.has(s, "apple") {
     print("apple is in the set")
   }
 
@@ -26,11 +26,11 @@ func main() {
 
   // Get all values
   let vals = set.values(s)
-  print("Values: " + vals)
+  print("Values: " + vals.join(", "))
 
   // Delete a value
   set.delete(s, "banana")
-  print("After delete, values: " + set.values(s))
+  print("After delete, values: " + set.values(s).join(", "))
 
   // Set operations
   let s1 = set.create()
@@ -44,13 +44,13 @@ func main() {
   set.add(s2, "d")
 
   let union = set.union(s1, s2)
-  print("Union: " + set.values(union))
+  print("Union: " + set.values(union).join(", "))
 
   let intersection = set.intersection(s1, s2)
-  print("Intersection: " + set.values(intersection))
+  print("Intersection: " + set.values(intersection).join(", "))
 
   let difference = set.difference(s1, s2)
-  print("Difference (s1 - s2): " + set.values(difference))
+  print("Difference (s1 - s2): " + set.values(difference).join(", "))
 
   let subset = set.subset(s1, s2)
   print("s1 is subset of s2: " + subset)

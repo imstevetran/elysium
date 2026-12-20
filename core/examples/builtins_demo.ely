@@ -54,13 +54,13 @@ func main() {
     print("City: " + city)
     
     // ========== 5. Math Operations ==========
-    let sqrt2 = math.sqrt("2.0")
-    let sum = math.sum(`[1, 2, 3, 4, 5]`)
+    let sqrt2 = math.sqrt(2.0)
+    let sum = math.sum([1, 2, 3, 4, 5])
     print("sqrt(2) = " + sqrt2 + ", sum = " + sum)
     
     // ========== 6. Environment Variables ==========
-    let home = env.get("HOME")
-    print("HOME: " + home)
+    let demoGreeting = env.get("ELYSIUM_DEMO_GREETING") ?? "(not set)"
+    print("ELYSIUM_DEMO_GREETING: " + demoGreeting)
     
     // ========== 7. HTTP Operations ==========
     // Note: HTTP operations are async by nature.

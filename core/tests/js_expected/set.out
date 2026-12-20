@@ -1,1 +1,8 @@
-apple is in the setSet has 3 elementsValues: apple, banana, cherryAfter delete, values: apple, cherryUnion: a, b, c, dIntersection: b, cDifference (s1 - s2): as1 is subset of s2: false
+apple is in the set
+Set has 3 elements
+Values: apple, banana, cherry
+After delete, values: apple, cherry
+Union: a, b, c, d
+Intersection: b, c
+Difference (s1 - s2): a
+s1 is subset of s2: false

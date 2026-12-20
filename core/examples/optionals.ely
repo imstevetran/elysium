@@ -1,0 +1,25 @@
+/// Summary: Optional values (`??`, nil checks), typed library calls, and a file's top-level variables.
+var visits = 0
+func visit() { visits = visits + 1 }
+
+func greet(name: String?) -> String {
+    if name == nil {
+        return "Hello!"
+    }
+    "Hello, " + name + "!"
+}
+
+func both(a: String?, b: String?) -> String {
+    if a != nil && b != nil { a + b } else { "" }
+}
+
+func main() {
+    let port = env.get("ELYSIUM_EXAMPLE_PORT") ?? "8080"
+    let text = fs.readFile("/nonexistent/file.txt") ?? "(none)"
+    let n: Int = math.abs(-3)
+    let f: Float = math.abs(-3.5)
+    visit()
+    visit()
+    print(greet(nil) + " " + greet("Ann") + " " + both("a", "b") + " " + port + " " + text + " " + n + " " + f + " " + visits)
+    print([1, 2, 3].map(x -> x * 2).join(","))
+}

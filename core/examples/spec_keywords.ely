@@ -2,18 +2,18 @@
 
 spec "Math Tests" {
     feat "addition" {
-        expect 1 + 1
-        expect 2 + 2
+        expect 1 + 1 == 2
+        expect 2 + 2 == 4
     }
     feat "subtraction" {
-        expect 5 - 3
+        expect 5 - 3 == 2
     }
 }
 
 describe "Other Tests" {
     it "boolean" {
         expect true
-        expect false
+        expect not(false)
     }
     it "todo markers" {
         todo

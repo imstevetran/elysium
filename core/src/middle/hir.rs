@@ -190,8 +190,10 @@ struct Lowerer<'a> {
 
 impl<'a> Lowerer<'a> {
     fn line_of(&self, span: &SourceSpan) -> u32 {
+        // Count line breaks by bytes: a span from an imported file can land
+        // inside a character of this file's text (its line is approximate).
         let offset = span.offset.min(self.source.len());
-        self.source[..offset].lines().count() as u32 + 1
+        self.source.as_bytes()[..offset].iter().filter(|&&b| b == b'\n').count() as u32 + 1
     }
     fn lower_program(&mut self, program: &A::Program) -> HirProgram {
         let mut items = Vec::new();

@@ -38,33 +38,33 @@
 
 // Interval: every 10 minutes
 schedule "every 10 minutes" func everyTenMinutes() {
-    print("tick every 10 minutes\n")
+    print("tick every 10 minutes")
 }
 
 // Time-of-day: daily at 08:00 (uses runtime time() for initial offset)
 schedule "daily at 08:00" func morningRoutine() {
-    print("good morning\n")
+    print("good morning")
 }
 
 // Cron-style: every 5 minutes
 schedule "*/5 * * * *" func cronEveryFive() {
-    print("cron: tick every 5 minutes\n")
+    print("cron: tick every 5 minutes")
 }
 
 // Friendly day-of-week + time: every Monday at 09:00
 schedule "every Monday at 09:00" func mondayMorning() {
-    print("monday morning task\n")
+    print("monday morning task")
 }
 
 // Short aliases work too:
 schedule "hourly" func eachHour() {
-    print("once per hour\n")
+    print("once per hour")
 }
 
 func main() {
-    print("main program started\n")
+    print("main program started")
     // Scheduled functions run in background threads.
     // The main program must keep running (e.g. via event loop or
     // infinite sleep) since threads are detached.
-    print("main program done\n")
+    print("main program done")
 }

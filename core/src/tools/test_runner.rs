@@ -34,13 +34,15 @@ pub fn run_tests_in_file(_source: &str, program: &mut Program) -> error::Result<
 
     match type_result {
         Ok(()) => {
+            // The native target can't run programs correctly yet (Phase 8), so
+            // this only checks the tests; say so instead of reporting passes.
             for (name, feats) in &specs {
-                println!("    ✓ \"{}\"", name);
+                println!("    \"{}\"", name);
                 for feat in feats {
-                    println!("      ✓ {}", feat);
+                    println!("      - {} (checked, not run)", feat);
                 }
             }
-            println!("  All tests passed. ✓");
+            println!("  Checked; the native target doesn't run tests yet. Run them with --target js.");
             Ok(true)
         }
         Err(e) => {

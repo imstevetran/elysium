@@ -1,1 +1,5 @@
-=== JWT ===token:eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyMTIzIiwicm9sZSI6ImFkbWluIn0.fvNcVfbNZdhu8D61roYxlRUsQfZF9sWCpNP3pUyroaIverified:truedecoded:{"sub":"user123","role":"admin"}=== done ===
+=== JWT ===
+token:eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyMTIzIiwicm9sZSI6ImFkbWluIn0.fvNcVfbNZdhu8D61roYxlRUsQfZF9sWCpNP3pUyroaI
+verified:true
+decoded:{"sub":"user123","role":"admin"}
+=== done ===

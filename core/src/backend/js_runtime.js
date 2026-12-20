@@ -79,7 +79,9 @@ const __ely = (() => {
     return "{" + keys.map((k) => JSON.stringify(k) + ": " + show(v[k], shape && shape.r ? shape.r[k] : undefined, true)).join(", ") + "}";
   }
 
-  function print(...args) { write(args.map((a) => show(a)).join("")); }
+  // `print` writes one line; `console.write` writes without the line break.
+  function print(...args) { write(args.map((a) => show(a)).join("") + "\n"); }
+  function writeOut(...args) { write(args.map((a) => show(a)).join("")); }
 
   // ---------- whole numbers ----------
   // Whole numbers are exact up to 2^53 on this target; past that is a panic
@@ -401,14 +403,13 @@ const __ely = (() => {
   // ---------- modules ----------
   const needNode = (what) => { if (!nodeFs) panic(what + " isn't available in the browser"); };
   const console_ = {
-    print, log: (...a) => print(...a, "\n"),
-    info: (...a) => print(...a, "\n"),
-    debug: (...a) => print(...a, "\n"),
+    print, write: writeOut, log: print, info: print, debug: print,
     warn: (...a) => writeErr(a.map((x) => show(x)).join("") + "\n"),
     error: (...a) => writeErr(a.map((x) => show(x)).join("") + "\n"),
   };
   const fs = {
     readFile: (p) => { needNode("fs"); try { return nodeFs.readFileSync(p, "utf8"); } catch { return null; } },
+    remove: (p) => { needNode("fs"); try { nodeFs.rmSync(p, { recursive: true }); return true; } catch { return false; } },
     writeFile: (p, s) => { needNode("fs"); nodeFs.writeFileSync(p, String(s)); return true; },
     appendFile: (p, s) => { needNode("fs"); nodeFs.appendFileSync(p, String(s)); return true; },
     exists: (p) => { needNode("fs"); return nodeFs.existsSync(p); },
@@ -421,13 +422,14 @@ const __ely = (() => {
   };
   const string = {};
   for (const k of Object.keys(stringMethods)) string[k] = (s, ...a) => stringMethods[k](String(s), ...a);
+  // regex: the pattern comes first.
   const regex = {
-    test: (s, p) => new RegExp(p).test(s),
-    match: (s, p) => { const m = String(s).match(new RegExp(p)); return m ? m[0] : null; },
-    matchAll: (s, p) => [...String(s).matchAll(new RegExp(p, "g"))].map((m) => m[0]),
-    search: (s, p) => String(s).search(new RegExp(p)),
-    replace: (s, p, r) => String(s).replace(new RegExp(p, "g"), r),
-    split: (s, p) => String(s).split(new RegExp(p)),
+    test: (p, s) => new RegExp(p).test(s),
+    match: (p, s) => { const m = String(s).match(new RegExp(p)); return m ? m[0] : null; },
+    matchAll: (p, s) => [...String(s).matchAll(new RegExp(p, "g"))].map((m) => m[0]),
+    search: (p, s) => String(s).search(new RegExp(p)),
+    replace: (p, s, r) => String(s).replace(new RegExp(p, "g"), r),
+    split: (p, s) => String(s).split(new RegExp(p)),
   };
   const pad = (n) => String(n).padStart(2, "0");
   // datetime: whole seconds since 1970 (Unix time), read in local time,
@@ -436,7 +438,9 @@ const __ely = (() => {
   const datetime = {
     now: () => Math.floor(Date.now() / 1000),
     parse: (s) => { const t = Date.parse(s); return Number.isNaN(t) ? null : Math.floor(t / 1000); },
-    fromTimestamp: (secs) => secs,
+    fromTimestamp: (t) => D(t).toISOString(),
+    addMinutes: (t, n) => t + n * 60,
+    addSeconds: (t, n) => t + n,
     timestamp: (t) => t,
     year: (t) => D(t).getFullYear(),
     month: (t) => D(t).getMonth() + 1,
@@ -461,6 +465,10 @@ const __ely = (() => {
     pow: Math.pow, min: Math.min, max: Math.max, sin: Math.sin, cos: Math.cos, tan: Math.tan,
     log: Math.log, exp: Math.exp, random: Math.random, pi: Math.PI, e: Math.E,
     square: (x) => x * x, double: (x) => x + x,
+    log2: Math.log2, log10: Math.log10,
+    mean: (xs) => { const a = asArray(xs); return a.length ? a.reduce((p, b) => p + Number(b), 0) / a.length : 0; },
+    dot: (a, b) => { a = asArray(a); b = asArray(b); let d = 0; for (let i = 0; i < Math.min(a.length, b.length); i++) d += a[i] * b[i]; return d; },
+    euclidean: (a, b) => { a = asArray(a); b = asArray(b); let d = 0; for (let i = 0; i < Math.min(a.length, b.length); i++) d += (a[i] - b[i]) ** 2; return Math.sqrt(d); },
     sum: (xs) => asArray(xs).reduce((a, b) => a + Number(b), 0),
     cosineSimilarity: (a, b) => {
       a = asArray(a); b = asArray(b);
@@ -475,24 +483,29 @@ const __ely = (() => {
     free: () => null,
     parse: (s) => { try { return JSON.parse(s); } catch { return null; } },
     stringify: (v) => JSON.stringify(v),
-    get: (v, k) => { const o = typeof v === "string" ? JSON.parse(v) : v; return o == null || o[k] === undefined ? null : o[k]; },
+    // `json.get(v, "choices.0.message.content")` walks a path; missing is nil.
+    get: (v, k) => {
+      let o = typeof v === "string" ? json.parse(v) : v;
+      const path = typeof k === "string" && k.includes(".") ? k.split(".") : [k];
+      for (const p of path) { if (o == null || typeof o !== "object" || o[p] === undefined) return null; o = o[p]; }
+      return o;
+    },
     buildObject: (...kv) => { const o = {}; for (let i = 0; i + 1 < kv.length; i += 2) o[kv[i]] = kv[i + 1]; return o; },
-    buildMessage: (...kv) => { const o = {}; for (let i = 0; i + 1 < kv.length; i += 2) o[kv[i]] = kv[i + 1]; return JSON.stringify(o); },
+    buildMessage: (role, content) => ({ role, content }),
   };
-  // set: the same string-based API as the native target.
   const set = {
     create: () => new Set(),
     add: (s, v) => { s.add(v); return null; },
-    has: (s, v) => (s.has(v) ? "true" : "false"),
-    delete: (s, v) => { s.delete(v); return null; },
-    values: (s) => [...s].join(", "),
+    has: (s, v) => s.has(v),
+    delete: (s, v) => s.delete(v),
+    values: (s) => [...s],
     length: (s) => s.size,
     clear: (s) => { s.clear(); return null; },
     free: () => null,
     union: (a, b) => new Set([...a, ...b]),
     intersection: (a, b) => new Set([...a].filter((x) => b.has(x))),
     difference: (a, b) => new Set([...a].filter((x) => !b.has(x))),
-    subset: (a, b) => ([...a].every((x) => b.has(x)) ? "true" : "false"),
+    subset: (a, b) => [...a].every((x) => b.has(x)),
   };
   // dict: values are handles (strings), as on the native target.
   const dicts = new Map();
@@ -507,11 +520,13 @@ const __ely = (() => {
     keys: (h) => [...dictOf(h).keys()],
     values: (h) => [...dictOf(h).values()],
     length: (h) => dictOf(h).size,
+    clear: (h) => { dictOf(h).clear(); return null; },
     free: (h) => { dicts.delete(h); return null; },
   };
   const env = {
     get: (k) => (isNode ? process.env[k] ?? null : null),
     has: (k) => (isNode ? k in process.env : false),
+    set: (k, v) => { if (isNode) process.env[k] = String(v); return null; },
   };
   const exception = {
     create: createException,
@@ -580,13 +595,40 @@ const __ely = (() => {
     passkeyRegister: () => panic("auth.passkeyRegister needs a browser with passkeys"),
     passkeyAuthenticate: () => panic("auth.passkeyAuthenticate needs a browser with passkeys"),
   };
+  // Strings are text (UTF-8 when encoded). Decoding bytes that aren't text
+  // (hexDecode of a hash, say) gives a string of byte values, which the
+  // encoders then write back as those same bytes.
+  const binary = new Set();
+  const bytesOf = (s) => (binary.has(s) ? Uint8Array.from(s, (c) => c.charCodeAt(0)) : new TextEncoder().encode(String(s)));
+  const fromBytes = (bytes) => {
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch {
+      const s = String.fromCharCode(...bytes);
+      if (binary.size > 10000) binary.clear();
+      binary.add(s);
+      return s;
+    }
+  };
+  const toB64 = (bytes) => (isNode ? Buffer.from(bytes).toString("base64") : btoa(String.fromCharCode(...bytes)));
+  const fromB64 = (s) => {
+    const clean = String(s).replace(/-/g, "+").replace(/_/g, "/");
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) return null;
+    return isNode ? new Uint8Array(Buffer.from(clean, "base64")) : Uint8Array.from(atob(clean.padEnd(Math.ceil(clean.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
+  };
   Object.assign(string, { sha256: auth.sha256, md5: auth.md5,
-    hmac: (s, key) => hmac(key, s),
-    hexEncode: (s) => [...new TextEncoder().encode(String(s))].map((b) => b.toString(16).padStart(2, "0")).join(""),
-    hexDecode: (s) => new TextDecoder().decode(new Uint8Array((String(s).match(/../g) || []).map((h) => parseInt(h, 16)))),
-    base64Encode: (s) => (isNode ? Buffer.from(String(s)).toString("base64") : btoa(s)),
-    base64Decode: (s) => (isNode ? Buffer.from(String(s), "base64").toString() : atob(s)) });
-  Object.assign(stringMethods, { sha256: string.sha256, md5: string.md5, base64Encode: string.base64Encode, base64Decode: string.base64Decode, hexEncode: string.hexEncode, hexDecode: string.hexDecode, hmac: string.hmac });
+    hmac: (data, key, enc) => {
+      const e = enc ?? "hex";
+      if (e !== "hex" && e !== "base64" && e !== "base64url") panic("string.hmac gives hex, base64 or base64url, not " + show(e, undefined, true));
+      return hmac(key, data, e);
+    },
+    hexEncode: (s) => [...bytesOf(s)].map((b) => b.toString(16).padStart(2, "0")).join(""),
+    hexDecode: (s) => (/^([0-9a-fA-F]{2})*$/.test(String(s)) ? fromBytes(new Uint8Array((String(s).match(/../g) || []).map((h) => parseInt(h, 16)))) : null),
+    base64Encode: (s) => toB64(bytesOf(s)),
+    base64Decode: (s) => { const b = fromB64(s); return b ? fromBytes(b) : null; },
+    base64urlEncode: (s) => toB64(bytesOf(s)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+    base64urlDecode: (s) => { const b = fromB64(s); return b ? fromBytes(b) : null; },
+    pbkdf2: (password, salt, iterations) => { needNode("hashing"); crypto = crypto || nodeRequire("crypto"); return crypto.pbkdf2Sync(String(password), String(salt), iterations ?? 100000, 32, "sha256").toString("hex"); },
+    uuid: () => (globalThis.crypto && globalThis.crypto.randomUUID ? globalThis.crypto.randomUUID() : (nodeRequire ? nodeRequire("crypto").randomUUID() : panic("no random source"))) });
+  for (const k of ["sha256", "md5", "base64Encode", "base64Decode", "base64urlEncode", "base64urlDecode", "hexEncode", "hexDecode", "hmac", "uuid"]) stringMethods[k] = string[k];
 
   // HTTP, made synchronous like the native target by running the request in a
   // child Node process. A failed request gives "" and a note on stderr.
@@ -602,7 +644,7 @@ const __ely = (() => {
       return cp.execFileSync(process.execPath, ["-e", script, JSON.stringify([method, String(url), body == null ? null : String(body), headers || null])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     } catch (e) {
       writeErr("http " + method + " " + url + " failed: " + String(e.stderr || e.message).trim() + "\n");
-      return "";
+      return null;
     }
   }
   const unavailable = (what) => () => panic(what + " isn't available on the JavaScript target yet");

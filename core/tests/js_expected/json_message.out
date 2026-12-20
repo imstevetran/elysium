@@ -1,1 +1,1 @@
-{"user":"hello from json ext"}
+{"role": "user", "content": "hello from json ext"}

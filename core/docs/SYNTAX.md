@@ -32,6 +32,16 @@ only let data = readFile("data.txt")   // exclusive ownership (no aliasing)
 | `var`   | Mutable binding                        |
 | `only`  | Exclusive ownership (compile‑time checked) |
 
+A `let` or `var` at the top of a file belongs to the whole file: its
+functions can use it, and it's set up when the program starts (for an
+imported file, before the importing file's code runs). The file's other
+top-level statements are its program; `elysium test` doesn't run them.
+
+```elysium
+var visits = 0
+func visit() { visits = visits + 1 }
+```
+
 ---
 
 ## 3. Functions
@@ -380,133 +390,56 @@ In the C backend, `unique` is backed by a C runtime for compiled builds.
 
 ### 7.5 Built-in Modules
 
-Elysium provides several built-in modules accessible via method-call syntax.
+Elysium has built-in modules called with dot syntax: `fs.readFile(path)`,
+`math.sqrt(2.0)`. Every function has a real type, and the compiler checks
+each call, on every target:
 
-#### `dict` — Mutable Key-Value Dictionary
+- Yes/no answers are `Bool`: `set.has(s, "apple")`, `fs.exists(path)`.
+- Lists are lists: `set.values(s)` is a `[String]`, `string.split(s, ",")` a `[String]`.
+- Something that may be missing is optional (`T?`): `env.get("HOME")` is a
+  `String?`, `fs.readFile(path)` is `nil` when the file can't be read,
+  `string.toInt("12")` is an `Int?`. Give a default with `??`, or check for `nil`.
+- `math` takes and gives numbers: `math.abs(-3)` is an `Int`, `math.abs(-3.5)` a `Float`.
 
-The `dict` module provides a mutable string-key dictionary backed by a string handle:
-
-```elysium
-let d = dict.create()            // Create a new dictionary
-dict.set(d, "name", "Alice")     // Set key-value pair
-let name = dict.get(d, "name")   // Get value by key ("Alice")
-let exists = dict.has(d, "name") // Check key exists ("true" or "false")
-let allKeys = dict.keys(d)       // Get all keys as JSON array ("["name"]")
-let size = dict.length(d)        // Number of entries ("1")
-dict.delete(d, "name")           // Delete a key
-dict.clear(d)                    // Clear all entries
-seal d                            // Freeze (prevent further modifications)
-```
-
-All values are strings. `dict` requires the JS runtime for full semantics.
-
-#### `set` — Mutable Set of Strings
-
-The `set` module provides a mutable collection of unique strings backed by a hash table. Both the C backend and JS runtime are fully supported:
+A misspelled function, a wrong argument or a wrong count is an error that
+lists what the module has:
 
 ```elysium
-let s = set.create()                 // Create a new empty set
-set.add(s, "apple")                  // Add a value
-set.add(s, "apple")                  // Duplicate — silently ignored
-let exists = set.has(s, "apple")     // Check membership ("true" or "false")
-set.delete(s, "apple")               // Remove a value
-let size = set.length(s)             // Number of elements ("3")
-let allValues = set.values(s)        // Get all values as JSON array ("["apple","banana"]")
-set.clear(s)                         // Remove all elements
-set.free(s)                          // Free memory (C backend) / release (JS)
+fs.readFil("a.txt")     // error: `fs` has no function `readFil`. It has: readFile, writeFile, ...
+fs.readFile()           // error: `fs.readFile` takes 1 argument, but this call gives 0
+let text: String = fs.readFile("a.txt")         // error: this may be nil (String?)
+let text = fs.readFile("a.txt") ?? ""           // fine
 ```
 
-**Set operations:**
+The complete list of functions and their types is in
+`core/src/middle/stdlib.rs`. The common ones:
 
-```elysium
-let s1 = set.create()
-set.add(s1, "a"); set.add(s1, "b"); set.add(s1, "c")
-let s2 = set.create()
-set.add(s2, "b"); set.add(s2, "c"); set.add(s2, "d")
+| Module | Functions |
+|--------|-----------|
+| `console` | `print`, `write` (no line break), `log`, `info`, `debug`, `warn`, `error` |
+| `string` | `length`, `toUpper`, `toLower`, `trim`, `contains`, `startsWith`, `endsWith`, `indexOf`, `substring`, `replace`, `replaceAll`, `split → [String]`, `toInt → Int?`, `toFloat → Float?`, `sha256`, `hmac(data, key, "hex" \| "base64" \| "base64url")`, `base64Encode`/`base64Decode → String?`, `base64urlEncode`/`base64urlDecode → String?`, `hexEncode`/`hexDecode → String?`, `pbkdf2(password, salt, rounds)`, `uuid` |
+| `regex` | the pattern comes first: `test(p, s) → Bool`, `match(p, s) → String?`, `matchAll → [String]`, `search → Int`, `replace(p, s, with)`, `split → [String]` |
+| `math` | `abs`, `min`, `max`, `floor`, `ceil`, `round`, `sqrt`, `pow`, `log`, `log2`, `log10`, `sin`, `cos`, `random`, `sum([…])`, `mean([…])`, `dot`, `cosineSimilarity`, `euclidean` |
+| `fs` | `readFile → String?`, `writeFile`, `exists → Bool`, `remove → Bool` |
+| `env` | `get → String?`, `has → Bool`, `set` |
+| `datetime` | `now → Int` (Unix seconds), `fromTimestamp → String`, `year`, `month`, `day`, … |
+| `set` | `create`, `add`, `has → Bool`, `delete → Bool`, `values → [String]`, `length → Int`, `union`, `intersection`, `difference`, `subset → Bool` |
+| `dict` | `create → Dict`, `set`, `get`, `has → Bool`, `delete → Bool`, `keys → [String]`, `values`, `length → Int`, `clear` |
+| `json` | `parse(text)`, `stringify(value) → String`, `get(value, "a.0.b")` (a path; `nil` when missing), `buildObject(k, v, …)`, `buildArray(…)`, `buildMessage(role, content)` |
+| `http`, `transport` | `request(method, url, headers?, body?) → String?`, `get`, `post`, …; `nil` when the request fails |
 
-let u = set.union(s1, s2)            // Union: {"a", "b", "c", "d"}
-let i = set.intersection(s1, s2)     // Intersection: {"b", "c"}
-let d = set.difference(s1, s2)       // Difference: {"a"}
-let sub = set.subset(s1, s2)         // Subset check: "false"
-```
+Values from outside the program (parsed JSON, a `dict` entry) have the type
+`Any`: the compiler doesn't check what's inside, so give them a type when you
+use them (`let n: Int = dict.get(d, "count")`).
 
-#### `console` — Unified Logging
+#### Strings and lists have methods
 
-```elysium
-print("message")                  // Basic print
-console.debug("debug info")
-console.info("info")
-console.warn("warning")
-console.error("error")
-console.log("message")
-```
-
-#### `string` — String Utilities
-
-```elysium
-string.length("hello")          // "5"
-string.toUpper("hello")         // "HELLO"
-string.toLower("HELLO")         // "hello"
-string.isEmpty("")              // "true"
-string.indexOf("hello", "l")    // "2"
-string.lastIndexOf("hello", "l") // "3"
-string.charCodeAt("A", 0)       // "65"
-```
-
-#### `math` — Extended Math Operations
-
-```elysium
-math.sqrt(9)                    // "3"
-math.pow(2, 3)                  // "8"
-```
-
-#### `json` — JSON Utilities
-
-```elysium
-json.stringify(obj)             // Serialize to JSON string
-json.parse(str)                 // Parse JSON string
-```
-
-#### `fs` — File System (Node.js / Backend)
-
-```elysium
-fs.readFile("path/to/file.txt")
-fs.writeFile("path/to/file.txt", "content")
-fs.exists("path/to/file.txt")
-fs.remove("path/to/file.txt")
-```
-
-#### `http` — HTTP Client
-
-```elysium
-http.request("GET", "https://api.example.com/data")
-http.request("POST", "https://api.example.com/data", '{"Content-Type":"application/json"}', '{"key":"value"}')
-```
-
-#### `datetime` — Date/Time
-
-```elysium
-datetime.now()                  // Unix timestamp (seconds since epoch)
-datetime.fromTimestamp(ts)      // Human-readable string
-datetime.year(ts)               // Year component
-```
-
-#### `transport` — Networking (HTTP, WebSocket, MQTT)
-
-```elysium
-transport.get("https://api.example.com/data")
-transport.wsConnect("wss://echo.example.com")
-transport.mqttConnect("mqtt://broker.example.com", "clientId")
-```
-
-#### `env` — Environment Variables
-
-```elysium
-env.get("OPENAI_API_KEY")       // Get env var (or "" if not set)
-env.set("MY_VAR", "value")      // Set env var
-```
-
-**Note:** All built-in module calls require the JS runtime for full semantics. The C backend emits stub messages for modules that can't be mapped to C stdlib (dict, json, http, transport, datetime, regex, worker).
+The `string` functions are also methods, with the string first:
+`name.trim()`, `line.split(",")`, `token.startsWith("ely_")`. Lists have
+`length`, `isEmpty`, `push`, `pop → T?`, `first → T?`, `last → T?`,
+`contains`, `indexOf`, `map`, `filter`, `find → T?`, `any`, `all`, `forEach`,
+`reduce`, `join`, `reversed`, `sorted`, `slice`, `concat`, `insert`, `remove`.
+These are checked too: `[1, 2].push("a")` is an error.
 
 ---
 
@@ -934,6 +867,8 @@ are for what the program should do, not for these.
 | An `only` value has one owner | using `data` after `let copy = data` | make a copy first |
 | `parallel` tasks don't share a `var` | two tasks both changing `total` | a `let`, or one `var` per task |
 | Contracts hold | `setAge(-1)` when `age: Int only >= 0` | a value that meets the rule |
+| Library calls fit their types | `fs.readFil(p)`, `math.sqrt("2")`, `set.has(s, x) == "true"` | `fs.readFile(p)`, `math.sqrt(2.0)`, `set.has(s, x)` |
+| `==` compares values of one type | `count == "3"` (always false) | `count == 3` |
 
 ### Optional values
 
@@ -941,6 +876,22 @@ are for what the program should do, not for these.
 is expected; a `T?` doesn't fit where a plain `T` is expected until it's been
 checked. `var x = nil` makes `x` optional, with its type learned from what's
 assigned to it later.
+
+Check it, and inside the check it's a plain `T`:
+
+```elysium
+func greet(name: String?) -> String {
+    if name == nil {
+        return "Hello!"
+    }
+    "Hello, " + name + "!"          // name is a String here
+}
+
+if a != nil && b != nil { a + b }   // both are checked
+```
+
+Or give a default with `??`: `env.get("PORT") ?? "8080"` is a `String`.
+`a ?? b ?? c` tries each in turn.
 
 ### `only let` — one owner
 

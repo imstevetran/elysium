@@ -5,8 +5,10 @@
 /// Usage:
 ///   import "#/@elysium/auth" as auth
 ///   let token = auth.jwtSign("my-secret", `{"sub":"user123","role":"admin"}`)
-///   let decoded = auth.jwtVerify("my-secret", token)
-///   let payload = auth.jwtDecode(token)
+///   let payload = auth.jwtVerify("my-secret", token) ?? ""   // nil when the token isn't valid
+///   if auth.verifyPassword(typed, stored) { ... }
+///
+/// Questions answer with Bool; lookups that can miss give an optional (`String?`).
 ///
 /// Environment variables:
 ///   AUTH_JWT_SECRET  — Default secret for JWT when secret is ""
@@ -16,105 +18,81 @@
 
 /// Get the default JWT secret from environment.
 func _defaultSecret() -> String {
-    let s = env.get("AUTH_JWT_SECRET")
-    if s == "" then "elysium-dev-secret" else s
+    env.get("AUTH_JWT_SECRET") ?? "elysium-dev-secret"
 }
 
-/// Base64url-encode: base64 → URL-safe (replace + → -, / → _, strip =).
-func _base64url(s: String) -> String {
-    let a = s.replace("+", "-")
-    let b = a.replace("/", "_")
-    b.replace("=", "")
-}
-
-/// Encode plain text to base64url.
-func _b64urlEncode(s: String) -> String {
-    _base64url(string.base64Encode(s))
-}
-
-/// Compute HMAC-SHA256 and return base64url-encoded signature.
-/// hmac returns hex → hexDecode → base64Encode → base64url.
-func _hmacB64url(data: String, secret: String) -> String {
-    let hexResult = string.hmac(data, secret)
-    let rawBytes = string.hexDecode(hexResult)
-    let b64 = string.base64Encode(rawBytes)
-    _base64url(b64)
-}
-
-/// Parse a dot-delimited string into a JSON array.
-/// Uses string.split which returns comma-joined parts, then wraps in brackets.
-func _splitToJson(s: String, delim: String) -> String {
-    let parts = string.split(s, delim)
-    "[" + parts + "]"
-}
-
-/// Generate a pseudo-random ID using SHA256 chaining.
-var _counter = "0"
+/// A new random id with a prefix, such as `sess_3f2a…`.
 func _genId(prefix: String) -> String {
-    _counter = string.sha256(_counter)
-    // First 16 hex chars (8 bytes) of hash as id
-    prefix + string.substring(_counter, 0, 16)
+    prefix + string.uuid().replaceAll("-", "")
+}
+
+/// HMAC-SHA256 of `data`, base64url-encoded (the JWT signature).
+func _sign(data: String, secret: String) -> String {
+    string.hmac(data, secret, "base64url")
 }
 
 /// ─── JWT ─────────────────────────────────────────────────────────
 
 /// Sign a JSON payload and return a JWT string.
 /// secret: HMAC secret (pass "" to use AUTH_JWT_SECRET env var).
-/// payload: JSON string of claims (e.g. `{"sub":"user123"}`).
+/// payload: JSON string of claims (e.g. `{"sub":"user123"}`); an `exp` claim
+/// (Unix seconds) makes the token expire.
 func jwtSign(secret: String, payload: String) -> String {
     let sk = if secret == "" then _defaultSecret() else secret
-    let headerB64 = _b64urlEncode(`{"alg":"HS256","typ":"JWT"}`)
-    let payloadB64 = _b64urlEncode(payload)
+    let headerB64 = string.base64urlEncode(`{"alg":"HS256","typ":"JWT"}`)
+    let payloadB64 = string.base64urlEncode(payload)
     let signingInput = headerB64 + "." + payloadB64
-    let sigB64 = _hmacB64url(signingInput, sk)
-    signingInput + "." + sigB64
+    signingInput + "." + _sign(signingInput, sk)
 }
 
-/// Verify a JWT and return the decoded payload (or error JSON).
-/// secret: HMAC secret used for verification (pass "" to use AUTH_JWT_SECRET env var).
-/// token: full JWT string to verify.
-func jwtVerify(secret: String, token: String) -> String {
-    if token == "" { return `{"error":"empty token"}` }
+/// The payload of a JWT whose signature checks out and which hasn't expired;
+/// nil otherwise. secret: pass "" to use AUTH_JWT_SECRET.
+func jwtVerify(secret: String, token: String) -> String? {
+    let parts = token.split(".")
+    if parts.length != 3 {
+        return nil
+    }
     let sk = if secret == "" then _defaultSecret() else secret
-
-    let jsonArr = _splitToJson(token, ".")
-    let partsParsed = json.parse(jsonArr)
-    let headerB64 = json.get(partsParsed, "0")
-    let payloadB64 = json.get(partsParsed, "1")
-    let sigB64 = json.get(partsParsed, "2")
-    json.free(partsParsed)
-
-    if headerB64 == "" || payloadB64 == "" || sigB64 == "" {
-        return `{"error":"invalid token format"}`
+    let signingInput = parts[0] + "." + parts[1]
+    if _sign(signingInput, sk) != parts[2] {
+        return nil
     }
-
-    let signingInput = headerB64 + "." + payloadB64
-    let expectedSigB64 = _hmacB64url(signingInput, sk)
-
-    if sigB64 != expectedSigB64 {
-        return `{"error":"signature mismatch"}`
+    let payload = string.base64urlDecode(parts[1])
+    if payload == nil {
+        return nil
     }
-
-    let payloadDecoded = string.base64Decode(payloadB64)
-    json.buildObject("valid", "true", "payload", payloadDecoded)
+    let exp = json.get(json.parse(payload), "exp")
+    if exp != nil && exp < datetime.now() {
+        return nil
+    }
+    payload
 }
 
-/// Decode a JWT without verifying its signature.
-/// Returns the JSON payload string.
-func jwtDecode(token: String) -> String {
-    if token == "" { return "{}" }
-
-    let jsonArr = _splitToJson(token, ".")
-    let partsParsed = json.parse(jsonArr)
-    let payloadB64 = json.get(partsParsed, "1")
-    json.free(partsParsed)
-
-    if payloadB64 == "" { return "{}" }
-
-    string.base64Decode(payloadB64)
+/// The payload of a JWT without checking its signature (nil if it isn't a JWT).
+/// Don't trust what it says; use jwtVerify for that.
+func jwtDecode(token: String) -> String? {
+    let parts = token.split(".")
+    if parts.length != 3 {
+        return nil
+    }
+    string.base64urlDecode(parts[1])
 }
 
-/// ─── In-Memory State (dict handles) ──────────────────────────────
+/// Whether a verified JWT's `scope` claim (space-separated) has this scope.
+func hasScope(secret: String, token: String, scope: String) -> Bool {
+    let payload = jwtVerify(secret, token)
+    if payload == nil {
+        return false
+    }
+    let scopes = json.get(json.parse(payload), "scope")
+    if scopes == nil {
+        return false
+    }
+    let list: [String] = string.split(scopes, " ")
+    list.contains(scope)
+}
+
+/// ─── In-Memory State ─────────────────────────────────────────────
 
 var _sessionStore = dict.create()
 var _tenantStore = dict.create()
@@ -122,379 +100,301 @@ var _roleStore = dict.create()
 var _permStore = dict.create()
 var _apiKeyStore = dict.create()
 var _oauthCodeStore = dict.create()
-var _currentTenant = "default"
+var _currentTenant = env.get("AUTH_TENANT_ID") ?? "default"
 
 /// ─── Sessions ────────────────────────────────────────────────────
 
-/// Create a new session for a user. data is a JSON string.
+/// Create a new session for a user. data is a JSON string. Returns the session id.
 func createSession(userId: String, data: String) -> String {
     let sid = _genId("sess_")
-    let entry = json.buildObject("sessionId", sid, "userId", userId, "data", data)
-    dict.set(_sessionStore, sid, entry)
-    json.free(entry)
-    json.buildObject("sessionId", sid)
+    dict.set(_sessionStore, sid, json.buildObject("userId", userId, "data", data))
+    sid
 }
 
-/// Get session data by session ID.
-func getSession(sessionId: String) -> String {
+/// The data stored with a session, or nil if there's no such session.
+func getSession(sessionId: String) -> String? {
     let entry = dict.get(_sessionStore, sessionId)
-    if entry == "" then `{"error":"session not found"}` else entry
+    if entry == nil {
+        return nil
+    }
+    json.get(entry, "data")
 }
 
-/// Destroy a session.
-func destroySession(sessionId: String) -> String {
+/// The user a session belongs to, or nil.
+func sessionUser(sessionId: String) -> String? {
+    let entry = dict.get(_sessionStore, sessionId)
+    if entry == nil {
+        return nil
+    }
+    json.get(entry, "userId")
+}
+
+/// End a session. Returns whether there was one.
+func destroySession(sessionId: String) -> Bool {
     dict.delete(_sessionStore, sessionId)
-    ""
 }
 
 /// ─── Password Hashing ────────────────────────────────────────────
 
-/// Hash a password with a random salt. Returns "$sha256$<salt>$<hash_b64>".
+/// Hash a password with a random salt (PBKDF2-SHA256, 100000 rounds).
+/// Returns "$pbkdf2-sha256$100000$<salt>$<hash>".
 func hashPassword(password: String) -> String {
-    if password == "" { return "" }
-    let salt = string.substring(string.sha256(password + _genId("pwsalt")), 0, 22)
-    let hashHex = (password + salt).sha256()
-    let hashB64 = string.base64Encode(string.hexDecode(hashHex))
-    "$sha256$" + salt + "$" + hashB64
+    let salt = _genId("")
+    "$pbkdf2-sha256$100000$" + salt + "$" + string.pbkdf2(password, salt, 100000)
 }
 
-/// Verify a password against a hash string ($sha256$salt$hash_b64 format).
-func verifyPassword(password: String, hash: String) -> String {
-    if password == "" || hash == "" { return `{"verified":false}` }
-    if !hash.startsWith("$sha256$") { return `{"verified":false}` }
-
-    // Split by $ -> parts[0]="", parts[1]="sha256", parts[2]="salt", parts[3]="hash"
-    let splitResult = string.split(hash, "$")
-    let partsArr = "[" + splitResult + "]"
-    let partsParsed = json.parse(partsArr)
-    let salt = json.get(partsParsed, "2")
-    let storedHashB64 = json.get(partsParsed, "3")
-    json.free(partsParsed)
-
-    if salt == "" || storedHashB64 == "" { return `{"verified":false}` }
-
-    let hashHex = (password + salt).sha256()
-    let computedB64 = string.base64Encode(string.hexDecode(hashHex))
-
-    if computedB64 == storedHashB64 then `{"verified":true}` else `{"verified":false}`
+/// Whether a password matches a hash from hashPassword.
+func verifyPassword(password: String, hash: String) -> Bool {
+    let parts = hash.split("$")
+    // "", "pbkdf2-sha256", rounds, salt, hash
+    if parts.length != 5 || parts[1] != "pbkdf2-sha256" {
+        return false
+    }
+    let rounds = string.toInt(parts[2])
+    if rounds == nil {
+        return false
+    }
+    string.pbkdf2(password, parts[3], rounds) == parts[4]
 }
 
 /// ─── RBAC (Role/Permission) ──────────────────────────────────────
 
-/// Check if a user has a specific permission.
-func checkPermission(user: String, permission: String) -> String {
-    if user == "" { return `{"has":false}` }
-    let val = dict.get(_permStore, user + ":" + permission)
-    if val == "" then `{"has":false}` else `{"has":true}`
+func _rolesOf(user: String) -> [String] {
+    dict.get(_roleStore, user) ?? []
 }
 
-/// Check if a user has a specific role.
-func hasRole(user: String, role: String) -> String {
-    if user == "" { return `{"has":false}` }
-    let val = dict.get(_roleStore, user + ":role:" + role)
-    if val == "" then `{"has":false}` else `{"has":true}`
+func _permsOf(user: String) -> [String] {
+    dict.get(_permStore, user) ?? []
 }
 
-/// Check if a JWT has a specific scope claim.
-func hasScope(token: String, scope: String) -> String {
-    let payload = jwtDecode(token)
-    if payload == "{}" { return `{"has":false}` }
-    let parsed = json.parse(payload)
-    let scopes = json.get(parsed, "scope")
-    json.free(parsed)
-    if scopes == "" then `{"has":false}` else
-        if scopes.contains(scope) then `{"has":true}` else `{"has":false}`
+/// Whether a user has a permission, such as "documents:write".
+func checkPermission(user: String, permission: String) -> Bool {
+    _permsOf(user).contains(permission)
 }
 
-/// Grant a role to a user.
-func grantRole(user: String, role: String) -> String {
-    if user == "" || role == "" { return "" }
-    dict.set(_roleStore, user + ":role:" + role, "1")
-    ""
+/// Whether a user has a role.
+func hasRole(user: String, role: String) -> Bool {
+    _rolesOf(user).contains(role)
 }
 
-/// Grant a permission to a user.
-func grantPermission(user: String, perm: String) -> String {
-    if user == "" || perm == "" { return "" }
-    dict.set(_permStore, user + ":" + perm, "1")
-    ""
-}
-
-/// Revoke a role from a user.
-func revokeRole(user: String, role: String) -> String {
-    if user == "" || role == "" { return "" }
-    dict.delete(_roleStore, user + ":role:" + role)
-    ""
-}
-
-/// Revoke a permission from a user.
-func revokePermission(user: String, perm: String) -> String {
-    if user == "" || perm == "" { return "" }
-    dict.delete(_permStore, user + ":" + perm)
-    ""
-}
-
-/// Set roles for a user from a JSON array of role strings.
-func setRoles(userId: String, rolesJson: String) -> String {
-    if userId == "" { return "" }
-    dict.set(_roleStore, userId + ":roles", rolesJson)
-    ""
-}
-
-/// Set permissions for a user from a JSON array of permission strings.
-func setPermissions(userId: String, permsJson: String) -> String {
-    if userId == "" { return "" }
-    dict.set(_permStore, userId + ":perms", permsJson)
-    ""
-}
-
-/// Check if a user has access to a resource with a specific action.
-func checkAccess(userId: String, resource: String, action: String) -> String {
-    let adminCheck = hasRole(userId, "admin")
-    if adminCheck == `{"has":true}` {
-        return `{"access":true,"reason":"admin"}`
+/// Give a user a role.
+func grantRole(user: String, role: String) {
+    if not(hasRole(user, role)) {
+        dict.set(_roleStore, user, _rolesOf(user).concat([role]))
     }
-    let permKey = resource + ":" + action
-    let result = checkPermission(userId, permKey)
-    if result == `{"has":true}` {
-        `{"access":true,"reason":"permission"}`
-    } else {
-        `{"access":false}`
+}
+
+/// Give a user a permission.
+func grantPermission(user: String, perm: String) {
+    if not(checkPermission(user, perm)) {
+        dict.set(_permStore, user, _permsOf(user).concat([perm]))
     }
+}
+
+/// Take a role away from a user.
+func revokeRole(user: String, role: String) {
+    dict.set(_roleStore, user, _rolesOf(user).filter(r -> r != role))
+}
+
+/// Take a permission away from a user.
+func revokePermission(user: String, perm: String) {
+    dict.set(_permStore, user, _permsOf(user).filter(p -> p != perm))
+}
+
+/// Replace a user's roles.
+func setRoles(userId: String, roles: [String]) {
+    dict.set(_roleStore, userId, roles)
+}
+
+/// Replace a user's permissions.
+func setPermissions(userId: String, perms: [String]) {
+    dict.set(_permStore, userId, perms)
+}
+
+/// Whether a user may do `action` on `resource`: admins may do anything;
+/// others need the permission "resource:action".
+func checkAccess(userId: String, resource: String, action: String) -> Bool {
+    hasRole(userId, "admin") || checkPermission(userId, resource + ":" + action)
 }
 
 /// ─── OAuth2 ──────────────────────────────────────────────────────
 
-/// Generate an OAuth2 authorization code and URL.
+/// Start an OAuth2 authorization: returns the URL to send the user to,
+/// carrying a new one-time code.
 func oauth2Authorize(clientId: String, redirectUri: String, scope: String) -> String {
     let code = _genId("ac_")
-    let entry = json.buildObject("code", code, "clientId", clientId, "redirectUri", redirectUri, "scope", scope)
-    dict.set(_oauthCodeStore, code, entry)
-    json.free(entry)
-    let authUrl = redirectUri + "?code=" + code + "&state=elysium"
-    json.buildObject("authorizationUrl", authUrl)
+    dict.set(_oauthCodeStore, code, json.buildObject("clientId", clientId, "redirectUri", redirectUri, "scope", scope))
+    redirectUri + "?code=" + code + "&state=elysium"
 }
 
-/// Exchange an authorization code for access/refresh tokens.
-func oauth2Token(code: String, clientId: String, clientSecret: String) -> String {
+func _tokens() -> String {
+    json.stringify(json.buildObject("accessToken", _genId("at_"), "refreshToken", _genId("rt_"), "tokenType", "Bearer", "expiresIn", 3600))
+}
+
+/// Exchange a one-time code for access and refresh tokens (JSON), or nil
+/// when the code is unknown, used, or for another client.
+func oauth2Token(code: String, clientId: String, clientSecret: String) -> String? {
     let entry = dict.get(_oauthCodeStore, code)
-    if entry == "" { return `{"error":"invalid code"}` }
+    if entry == nil || json.get(entry, "clientId") != clientId {
+        return nil
+    }
     dict.delete(_oauthCodeStore, code)
-    let at = _genId("at_")
-    let rt = _genId("rt_")
-    json.buildObject("accessToken", at, "refreshToken", rt, "tokenType", "Bearer", "expiresIn", "3600")
+    _tokens()
 }
 
-/// Refresh an access token.
-func oauth2Refresh(refreshToken: String, clientId: String) -> String {
-    if refreshToken == "" { return `{"error":"invalid refresh token"}` }
-    let at = _genId("at_")
-    let rt = _genId("rt_")
-    json.buildObject("accessToken", at, "refreshToken", rt, "tokenType", "Bearer", "expiresIn", "3600")
+/// New tokens for a refresh token (JSON), or nil for an empty one.
+func oauth2Refresh(refreshToken: String, clientId: String) -> String? {
+    if refreshToken == "" {
+        return nil
+    }
+    _tokens()
 }
 
 /// ─── Passkey (WebAuthn) ──────────────────────────────────────────
 
-/// Generate passkey registration options.
+/// Passkey registration options (JSON) for the browser.
 func passkeyRegister(userId: String, userName: String) -> String {
-    let challenge = _genId("challenge_")
-    json.buildObject(
-        "challenge", challenge,
-        "rp", `{"name":"Elysium"}`,
+    json.stringify(json.buildObject(
+        "challenge", _genId("challenge_"),
+        "rp", json.buildObject("name", "Elysium"),
         "user", json.buildObject("id", userId, "name", userName),
-        "pubKeyCredParams", `[{"type":"public-key","alg":-7}]`,
-        "timeout", "60000"
-    )
+        "pubKeyCredParams", [json.buildObject("type", "public-key", "alg", -7)],
+        "timeout", 60000
+    ))
 }
 
-/// Generate passkey authentication options.
+/// Passkey sign-in options (JSON) for the browser.
 func passkeyAuthenticate(userId: String) -> String {
-    let challenge = _genId("challenge_")
-    json.buildObject(
-        "challenge", challenge,
+    json.stringify(json.buildObject(
+        "challenge", _genId("challenge_"),
         "rpId", "elysium",
-        "timeout", "60000",
+        "timeout", 60000,
         "userVerification", "preferred"
-    )
+    ))
 }
 
 /// ─── Multi-tenant ────────────────────────────────────────────────
 
-/// Set and return the current tenant context.
+/// Make a tenant the current one. Returns its id.
 func tenantContext(tenantId: String) -> String {
     _currentTenant = tenantId
-    json.buildObject("tenantId", tenantId)
+    tenantId
 }
 
-/// Get the current tenant ID.
+/// The current tenant's id.
 func getTenant() -> String {
-    json.buildObject("tenantId", _currentTenant)
+    _currentTenant
 }
 
-/// List all tenants as a JSON array.
-func listTenants() -> String {
+/// The ids of every tenant created.
+func listTenants() -> [String] {
     dict.keys(_tenantStore)
 }
 
-/// Create a new tenant.
-func createTenant(tenantId: String, config: String) -> String {
+/// Create a tenant with its configuration (JSON).
+func createTenant(tenantId: String, config: String) {
     dict.set(_tenantStore, tenantId, config)
-    `{"success":true}`
 }
 
 /// ─── API Keys ────────────────────────────────────────────────────
 
-/// Generate a new API key for a user.
+/// A new API key for a user.
 func generateApiKey(userId: String) -> String {
     let key = _genId("ely_")
-    let entry = json.buildObject("apiKey", key, "userId", userId)
-    dict.set(_apiKeyStore, key, entry)
-    json.free(entry)
-    json.buildObject("apiKey", key)
+    dict.set(_apiKeyStore, key, userId)
+    key
 }
 
-/// Validate an API key and return the associated user.
-func validateApiKey(apiKey: String) -> String {
-    let entry = dict.get(_apiKeyStore, apiKey)
-    if entry == "" { return `{"valid":false}` }
-    let parsed = json.parse(entry)
-    let userId = json.get(parsed, "userId")
-    json.free(parsed)
-    json.buildObject("valid", "true", "userId", userId)
+/// The user an API key belongs to, or nil if the key isn't known.
+func validateApiKey(apiKey: String) -> String? {
+    dict.get(_apiKeyStore, apiKey)
+}
+
+/// Stop an API key from working. Returns whether it existed.
+func revokeApiKey(apiKey: String) -> Bool {
+    dict.delete(_apiKeyStore, apiKey)
 }
 
 /// ─── Spec Tests ──────────────────────────────────────────────────
 
 spec "Auth" {
-    feat "jwtSign returns a JWT string with three dot-separated parts" {
-        let token = jwtSign("test-secret", `{"sub":"user1"}`)
-        expect token
+    feat "a signed token verifies and gives back its payload" {
+        let token = jwtSign("s3cret", `{"sub":"user123"}`)
+        expect jwtVerify("s3cret", token) == `{"sub":"user123"}`
     }
-    feat "jwtVerify returns valid JSON for correct token" {
-        let token = jwtSign("test-secret", `{"sub":"user1"}`)
-        let result = jwtVerify("test-secret", token)
-        expect result
+    feat "a token signed with another secret doesn't verify" {
+        let token = jwtSign("s3cret", `{"sub":"user123"}`)
+        expect jwtVerify("other", token) == nil
     }
-    feat "jwtVerify returns error for wrong secret" {
-        let token = jwtSign("secret1", `{"sub":"user1"}`)
-        let result = jwtVerify("wrong-secret", token)
-        expect result
+    feat "a changed payload doesn't verify" {
+        let parts = jwtSign("s3cret", `{"sub":"user123"}`).split(".")
+        let forged = parts[0] + "." + string.base64urlEncode(`{"sub":"admin"}`) + "." + parts[2]
+        expect jwtVerify("s3cret", forged) == nil
     }
-    feat "jwtVerify returns error for empty token" {
-        let result = jwtVerify("test-secret", "")
-        expect result
+    feat "an expired token doesn't verify" {
+        let token = jwtSign("s3cret", `{"sub":"u","exp":1000}`)
+        expect jwtVerify("s3cret", token) == nil
     }
-    feat "jwtDecode returns payload string" {
-        let token = jwtSign("test-secret", `{"sub":"user1"}`)
-        let decoded = jwtDecode(token)
-        expect decoded
+    feat "the signature is the standard HS256 one" {
+        // From jwt.io's example token, with the secret "your-256-bit-secret".
+        let token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        expect jwtVerify("your-256-bit-secret", token) == `{"sub":"1234567890","name":"John Doe","iat":1516239022}`
     }
-    feat "hashPassword returns non-empty string" {
-        let hash = hashPassword("mypassword")
-        expect hash
+    feat "jwtDecode reads without verifying" {
+        expect jwtDecode(jwtSign("a", `{"x":1}`)) == `{"x":1}`
+        expect jwtDecode("not a token") == nil
     }
-    feat "verifyPassword returns verified:true for correct password" {
-        let hash = hashPassword("mypassword")
-        let result = verifyPassword("mypassword", hash)
-        expect result
+    feat "scopes" {
+        let token = jwtSign("k", `{"scope":"read write"}`)
+        expect hasScope("k", token, "read")
+        expect not(hasScope("k", token, "admin"))
+        expect not(hasScope("wrong", token, "read"))
     }
-    feat "verifyPassword returns verified:false for wrong password" {
-        let hash = hashPassword("mypassword")
-        let result = verifyPassword("wrongpassword", hash)
-        expect result
+    feat "passwords" {
+        let hash = hashPassword("my-secure-password")
+        expect hash.startsWith("$pbkdf2-sha256$100000$")
+        expect verifyPassword("my-secure-password", hash)
+        expect not(verifyPassword("wrong-password", hash))
+        expect hashPassword("same") != hashPassword("same")
+        expect not(verifyPassword("x", "garbage"))
     }
-    feat "createSession returns session JSON with sessionId" {
-        let sess = createSession("user1", `{"role":"admin"}`)
-        expect sess
+    feat "sessions" {
+        let sid = createSession("user123", `{"theme":"dark"}`)
+        expect getSession(sid) == `{"theme":"dark"}`
+        expect sessionUser(sid) == "user123"
+        expect destroySession(sid)
+        expect getSession(sid) == nil
+        expect not(destroySession(sid))
     }
-    feat "getSession returns session data for valid session" {
-        let sess = createSession("user1", `{"role":"admin"}`)
-        let parsed = json.parse(sess)
-        let sid = json.get(parsed, "sessionId")
-        json.free(parsed)
-        let result = getSession(sid)
-        expect result
+    feat "roles and permissions" {
+        grantRole("ann", "editor")
+        expect hasRole("ann", "editor")
+        revokeRole("ann", "editor")
+        expect not(hasRole("ann", "editor"))
+        grantPermission("ann", "docs:read")
+        expect checkAccess("ann", "docs", "read")
+        expect not(checkAccess("ann", "docs", "delete"))
+        setRoles("bo", ["admin"])
+        expect checkAccess("bo", "anything", "delete")
     }
-    feat "destroySession removes session" {
-        let sess = createSession("user1", "{}")
-        let parsed = json.parse(sess)
-        let sid = json.get(parsed, "sessionId")
-        json.free(parsed)
-        destroySession(sid)
-        let result = getSession(sid)
-        expect result
+    feat "oauth2 codes work once, for their own client" {
+        let url = oauth2Authorize("app", "http://localhost/cb", "openid")
+        let code = url.split("code=")[1].split("&")[0]
+        expect oauth2Token(code, "other-app", "s") == nil
+        expect oauth2Token(code, "app", "s") != nil
+        expect oauth2Token(code, "app", "s") == nil
     }
-    feat "grantRole and hasRole return has:true" {
-        grantRole("alice", "admin")
-        let result = hasRole("alice", "admin")
-        expect result
+    feat "api keys" {
+        let key = generateApiKey("user123")
+        expect key.startsWith("ely_")
+        expect validateApiKey(key) == "user123"
+        expect revokeApiKey(key)
+        expect validateApiKey(key) == nil
     }
-    feat "hasRole returns false for non-granted role" {
-        let result = hasRole("unknown", "admin")
-        expect result
-    }
-    feat "grantPermission and checkPermission" {
-        grantPermission("bob", "read:files")
-        let result = checkPermission("bob", "read:files")
-        expect result
-    }
-    feat "revokePermission removes permission" {
-        grantPermission("charlie", "write:db")
-        revokePermission("charlie", "write:db")
-        let result = checkPermission("charlie", "write:db")
-        expect result
-    }
-    feat "generateApiKey returns key JSON" {
-        let result = generateApiKey("user1")
-        expect result
-    }
-    feat "validateApiKey returns valid for correct key" {
-        let keyResult = generateApiKey("user1")
-        let parsed = json.parse(keyResult)
-        let key = json.get(parsed, "apiKey")
-        json.free(parsed)
-        let result = validateApiKey(key)
-        expect result
-    }
-    feat "checkAccess returns access for admin user" {
-        grantRole("adminUser", "admin")
-        let result = checkAccess("adminUser", "any-resource", "any-action")
-        expect result
-    }
-    feat "tenantContext returns tenant JSON" {
-        let result = tenantContext("my-org")
-        expect result
-    }
-    feat "createTenant returns success" {
-        let result = createTenant("org1", `{"plan":"enterprise"}`)
-        expect result
-    }
-    feat "oauth2Authorize returns authorization URL" {
-        let result = oauth2Authorize("client1", "https://app.example.com/callback", "read write")
-        expect result
-    }
-    feat "oauth2Token returns token JSON" {
-        let authResult = oauth2Authorize("client1", "https://app.example.com/callback", "read")
-        let parsed = json.parse(authResult)
-        let authUrl = json.get(parsed, "authorizationUrl")
-        json.free(parsed)
-        let codeStart = string.indexOf(authUrl, "code=") + 5
-        let codeEnd = string.indexOf(authUrl, "&state=")
-        let code = string.substring(authUrl, codeStart, codeEnd)
-        let result = oauth2Token(code, "client1", "secret")
-        expect result
-    }
-    feat "passkeyRegister returns registration options" {
-        let result = passkeyRegister("user1", "Alice")
-        expect result
-    }
-    feat "passkeyAuthenticate returns authentication options" {
-        let result = passkeyAuthenticate("user1")
-        expect result
-    }
-    feat "hasScope returns has:true when scope matches" {
-        let token = jwtSign("test-secret", `{"sub":"user1","scope":"read write"}`)
-        let result = hasScope(token, "read")
-        expect result
+    feat "tenants" {
+        createTenant("acme", `{"plan":"enterprise"}`)
+        expect listTenants().contains("acme")
+        expect tenantContext("acme") == "acme"
+        expect getTenant() == "acme"
     }
 }

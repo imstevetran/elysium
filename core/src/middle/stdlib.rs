@@ -1,0 +1,300 @@
+//! The standard library's signatures (decision 22: a typed standard library).
+//!
+//! Every built-in module function has a real type: numbers are `Int` or
+//! `Float`, flags are `Bool`, lists are arrays, and a missing value is `nil`.
+//! The checker uses these to type `fs.readFile(path)` and friends; every
+//! backend implements exactly these.
+//!
+//! Signatures are written in a small notation:
+//! - `Int`, `Float`, `Bool`, `String`, `Nil`, `Any` (anything; not checked)
+//! - `Num`: an `Int` or a `Float`. As a result, it's the type of the first
+//!   `Num` argument (`math.abs(-3)` is an `Int`, `math.abs(-3.5)` a `Float`).
+//! - `T?` may be nil, `[T]` a list, `Set` / `Dict` / `exception` handles
+//! - a trailing `=` marks an optional parameter, a leading `...` the rest.
+
+use super::type_checker::Type;
+
+pub struct StdSig {
+    pub params: Vec<StdParam>,
+    pub ret: StdType,
+}
+
+#[derive(Clone)]
+pub struct StdParam {
+    pub ty: StdType,
+    pub optional: bool,
+    pub rest: bool,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum StdType {
+    Num,
+    Plain(Type),
+}
+
+/// Modules whose every function is listed here: any other name is a mistake.
+pub const COMPLETE_MODULES: &[&str] = &[
+    "console", "fs", "string", "regex", "datetime", "math", "json", "set", "dict", "env", "exception",
+    "worker",
+];
+
+const TABLE: &[(&str, &str, &str)] = &[
+    // console
+    ("console", "print", "(...Any) -> Nil"),
+    ("console", "write", "(...Any) -> Nil"),
+    ("console", "log", "(...Any) -> Nil"),
+    ("console", "info", "(...Any) -> Nil"),
+    ("console", "debug", "(...Any) -> Nil"),
+    ("console", "warn", "(...Any) -> Nil"),
+    ("console", "error", "(...Any) -> Nil"),
+    // fs
+    ("fs", "readFile", "(String) -> String?"),
+    ("fs", "writeFile", "(String, Any) -> Bool"),
+    ("fs", "appendFile", "(String, Any) -> Bool"),
+    ("fs", "exists", "(String) -> Bool"),
+    ("fs", "removeFile", "(String) -> Bool"),
+    ("fs", "remove", "(String) -> Bool"),
+    ("fs", "createDir", "(String) -> Bool"),
+    ("fs", "removeDir", "(String) -> Bool"),
+    ("fs", "rename", "(String, String) -> Bool"),
+    ("fs", "copyFile", "(String, String) -> Bool"),
+    ("fs", "listDir", "(String) -> [String]"),
+    // string
+    ("string", "length", "(String) -> Int"),
+    ("string", "isEmpty", "(String) -> Bool"),
+    ("string", "startsWith", "(String, String) -> Bool"),
+    ("string", "endsWith", "(String, String) -> Bool"),
+    ("string", "contains", "(String, String) -> Bool"),
+    ("string", "includes", "(String, String) -> Bool"),
+    ("string", "toUpper", "(String) -> String"),
+    ("string", "toLower", "(String) -> String"),
+    ("string", "trim", "(String) -> String"),
+    ("string", "trimStart", "(String) -> String"),
+    ("string", "trimEnd", "(String) -> String"),
+    ("string", "charAt", "(String, Int) -> String"),
+    ("string", "charCodeAt", "(String, Int) -> Int"),
+    ("string", "indexOf", "(String, String) -> Int"),
+    ("string", "lastIndexOf", "(String, String) -> Int"),
+    ("string", "slice", "(String, Int, Int=) -> String"),
+    ("string", "substring", "(String, Int, Int=) -> String"),
+    ("string", "replace", "(String, String, String) -> String"),
+    ("string", "replaceAll", "(String, String, String) -> String"),
+    ("string", "split", "(String, String) -> [String]"),
+    ("string", "padStart", "(String, Int, String=) -> String"),
+    ("string", "padEnd", "(String, Int, String=) -> String"),
+    ("string", "repeat", "(String, Int) -> String"),
+    ("string", "concat", "(String, ...String) -> String"),
+    ("string", "search", "(String, String) -> Int"),
+    ("string", "match", "(String, String) -> String?"),
+    ("string", "toString", "(Any) -> String"),
+    ("string", "toInt", "(String) -> Int?"),
+    ("string", "toFloat", "(String) -> Float?"),
+    ("string", "sha256", "(String) -> String"),
+    ("string", "md5", "(String) -> String"),
+    ("string", "hmac", "(String, String, String=) -> String"),
+    ("string", "base64Encode", "(String) -> String"),
+    ("string", "base64Decode", "(String) -> String?"),
+    ("string", "base64urlEncode", "(String) -> String"),
+    ("string", "base64urlDecode", "(String) -> String?"),
+    ("string", "hexEncode", "(String) -> String"),
+    ("string", "hexDecode", "(String) -> String?"),
+    ("string", "uuid", "() -> String"),
+    ("string", "pbkdf2", "(String, String, Int=) -> String"),
+    // regex: the pattern comes first
+    ("regex", "test", "(String, String) -> Bool"),
+    ("regex", "match", "(String, String) -> String?"),
+    ("regex", "matchAll", "(String, String) -> [String]"),
+    ("regex", "search", "(String, String) -> Int"),
+    ("regex", "replace", "(String, String, String) -> String"),
+    ("regex", "split", "(String, String) -> [String]"),
+    // datetime: whole seconds since 1970 (Unix time), read in local time
+    ("datetime", "now", "() -> Int"),
+    ("datetime", "parse", "(String) -> Int?"),
+    ("datetime", "fromTimestamp", "(Int) -> String"),
+    ("datetime", "toString", "(Int) -> String"),
+    ("datetime", "format", "(Int, String=) -> String"),
+    ("datetime", "year", "(Int) -> Int"),
+    ("datetime", "month", "(Int) -> Int"),
+    ("datetime", "day", "(Int) -> Int"),
+    ("datetime", "hour", "(Int) -> Int"),
+    ("datetime", "minute", "(Int) -> Int"),
+    ("datetime", "second", "(Int) -> Int"),
+    ("datetime", "weekday", "(Int) -> Int"),
+    ("datetime", "addDays", "(Int, Int) -> Int"),
+    ("datetime", "addHours", "(Int, Int) -> Int"),
+    ("datetime", "addMinutes", "(Int, Int) -> Int"),
+    ("datetime", "addSeconds", "(Int, Int) -> Int"),
+    ("datetime", "diffSeconds", "(Int, Int) -> Int"),
+    // math
+    ("math", "sqrt", "(Num) -> Float"),
+    ("math", "pow", "(Num, Num) -> Float"),
+    ("math", "abs", "(Num) -> Num"),
+    ("math", "floor", "(Num) -> Int"),
+    ("math", "ceil", "(Num) -> Int"),
+    ("math", "round", "(Num) -> Int"),
+    ("math", "min", "(Num, Num) -> Num"),
+    ("math", "max", "(Num, Num) -> Num"),
+    ("math", "sin", "(Num) -> Float"),
+    ("math", "cos", "(Num) -> Float"),
+    ("math", "tan", "(Num) -> Float"),
+    ("math", "log", "(Num) -> Float"),
+    ("math", "log2", "(Num) -> Float"),
+    ("math", "log10", "(Num) -> Float"),
+    ("math", "exp", "(Num) -> Float"),
+    ("math", "random", "() -> Float"),
+    ("math", "square", "(Num) -> Num"),
+    ("math", "double", "(Num) -> Num"),
+    ("math", "sum", "(Any) -> Float"),
+    ("math", "mean", "(Any) -> Float"),
+    ("math", "dot", "(Any, Any) -> Float"),
+    ("math", "cosineSimilarity", "(Any, Any) -> Float"),
+    ("math", "euclidean", "(Any, Any) -> Float"),
+    // json: parsed values are records, lists and plain values
+    ("json", "parse", "(String) -> Any"),
+    ("json", "stringify", "(Any) -> String"),
+    ("json", "get", "(Any, Any) -> Any"),
+    ("json", "buildObject", "(...Any) -> Any"),
+    ("json", "buildArray", "(...Any) -> [Any]"),
+    ("json", "buildMessage", "(String, String) -> Any"),
+    ("json", "free", "(Any) -> Nil"),
+    // set: a set of strings
+    ("set", "create", "() -> Set"),
+    ("set", "add", "(Set, String) -> Nil"),
+    ("set", "has", "(Set, String) -> Bool"),
+    ("set", "delete", "(Set, String) -> Bool"),
+    ("set", "values", "(Set) -> [String]"),
+    ("set", "length", "(Set) -> Int"),
+    ("set", "clear", "(Set) -> Nil"),
+    ("set", "free", "(Set) -> Nil"),
+    ("set", "union", "(Set, Set) -> Set"),
+    ("set", "intersection", "(Set, Set) -> Set"),
+    ("set", "difference", "(Set, Set) -> Set"),
+    ("set", "subset", "(Set, Set) -> Bool"),
+    // dict: string keys
+    ("dict", "create", "() -> Dict"),
+    ("dict", "set", "(Dict, String, Any) -> Nil"),
+    ("dict", "get", "(Dict, String) -> Any"),
+    ("dict", "has", "(Dict, String) -> Bool"),
+    ("dict", "delete", "(Dict, String) -> Bool"),
+    ("dict", "keys", "(Dict) -> [String]"),
+    ("dict", "values", "(Dict) -> [Any]"),
+    ("dict", "length", "(Dict) -> Int"),
+    ("dict", "clear", "(Dict) -> Nil"),
+    ("dict", "free", "(Dict) -> Nil"),
+    // env
+    ("env", "get", "(String) -> String?"),
+    ("env", "has", "(String) -> Bool"),
+    ("env", "set", "(String, String) -> Nil"),
+    // exception
+    ("exception", "create", "(String) -> exception"),
+    ("exception", "message", "(exception) -> String"),
+    ("exception", "stackTrace", "(exception) -> String"),
+    ("exception", "print", "(exception) -> Nil"),
+    // worker: the portable worker API
+    ("worker", "create", "(String) -> String"),
+    ("worker", "isRunning", "(String) -> Bool"),
+    ("worker", "post", "(String, Any) -> Bool"),
+    ("worker", "receive", "(String) -> Any"),
+    ("worker", "send", "(String, Any) -> Any"),
+    ("worker", "wait", "(String) -> Any"),
+    ("worker", "activeCount", "() -> Int"),
+    ("worker", "terminate", "(String) -> Nil"),
+    ("worker", "terminateAll", "() -> Nil"),
+    // http / transport: a failed request gives nil
+    ("http", "request", "(String, String, Any=, Any=) -> String?"),
+    ("http", "get", "(String, Any=) -> String?"),
+    ("http", "post", "(String, Any, Any=) -> String?"),
+    ("transport", "get", "(String, Any=) -> String?"),
+    ("transport", "post", "(String, Any, Any=) -> String?"),
+    ("transport", "put", "(String, Any, Any=) -> String?"),
+    ("transport", "patch", "(String, Any, Any=) -> String?"),
+    ("transport", "delete", "(String, Any=) -> String?"),
+    // auth (built in; the @elysium/auth package has the full set)
+    ("auth", "jwtSign", "(String, String) -> String"),
+    ("auth", "jwtVerify", "(String, String) -> Bool"),
+    ("auth", "jwtDecode", "(String) -> String?"),
+    ("auth", "hashPassword", "(String) -> String"),
+    ("auth", "verifyPassword", "(String, String) -> Bool"),
+    ("auth", "sha256", "(String) -> String"),
+    ("auth", "md5", "(String) -> String"),
+];
+
+fn parse_type(s: &str) -> StdType {
+    let s = s.trim();
+    if let Some(inner) = s.strip_suffix('?') {
+        return match parse_type(inner) {
+            StdType::Plain(t) => StdType::Plain(Type::Option(Box::new(t))),
+            StdType::Num => StdType::Num,
+        };
+    }
+    if let Some(inner) = s.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
+        return match parse_type(inner) {
+            StdType::Plain(t) => StdType::Plain(Type::Array(Box::new(t))),
+            StdType::Num => StdType::Plain(Type::Array(Box::new(Type::Unknown))),
+        };
+    }
+    StdType::Plain(match s {
+        "Int" => Type::Int,
+        "Float" => Type::Float,
+        "Bool" => Type::Bool,
+        "String" => Type::String,
+        "Nil" => Type::Nil,
+        "Any" => Type::Unknown,
+        "Num" => return StdType::Num,
+        other => Type::Named(other.to_string(), vec![]),
+    })
+}
+
+fn parse_sig(text: &str) -> StdSig {
+    let (params, ret) = text.split_once("->").expect("signature has ->");
+    let params = params.trim().trim_start_matches('(').trim_end_matches(')');
+    let params = params
+        .split(',')
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let rest = p.starts_with("...");
+            let p = p.trim_start_matches("...");
+            let optional = p.ends_with('=');
+            let p = p.trim_end_matches('=');
+            StdParam { ty: parse_type(p), optional, rest }
+        })
+        .collect();
+    StdSig { params, ret: parse_type(ret) }
+}
+
+/// The signature of `module.function`, if the standard library has it.
+pub fn signature(module: &str, function: &str) -> Option<StdSig> {
+    TABLE
+        .iter()
+        .find(|(m, f, _)| *m == module && *f == function)
+        .map(|(_, _, sig)| parse_sig(sig))
+}
+
+/// Is `module` a built-in module?
+pub fn is_module(name: &str) -> bool {
+    TABLE.iter().any(|(m, _, _)| *m == name)
+        || matches!(name, "unique" | "jsobject" | "jsreflect" | "langchain" | "langgraph" | "webworker")
+}
+
+/// The functions of a module, for "did you mean" messages.
+pub fn functions_of(module: &str) -> Vec<&'static str> {
+    TABLE.iter().filter(|(m, _, _)| *m == module).map(|(_, f, _)| *f).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_signature_parses() {
+        for (m, f, s) in TABLE {
+            let sig = parse_sig(s);
+            assert!(sig.params.len() <= 4, "{}.{}", m, f);
+        }
+        let s = signature("fs", "readFile").unwrap();
+        assert!(matches!(s.ret, StdType::Plain(Type::Option(_))));
+        let s = signature("string", "substring").unwrap();
+        assert!(s.params[2].optional);
+    }
+}

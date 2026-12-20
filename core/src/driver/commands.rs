@@ -12,12 +12,15 @@ use crate::parser;
 use crate::port_js;
 use crate::test_runner;
 
-use super::desugar::{desugar_builtin_calls, desugar_contracts, desugar_destructuring};
+use super::desugar::{desugar_contracts, desugar_destructuring};
 use super::imports::load_with_imports;
 use super::source::{has_imports, read_source};
 use super::stubs::{filter_stubs, filter_stubs_raw};
 
-pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str) -> error::Result<()> {
+pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) -> error::Result<()> {
+    if target != "js" && target != "native" {
+        return Err(error::CompileError::new(format!("unknown target `{}`: use js or native", target)));
+    }
     let test_path = path.as_ref().cloned().unwrap_or_else(|| PathBuf::from("core/examples/"));
 
     // Collect files to test
@@ -56,6 +59,27 @@ pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str) -> error::Resu
         println!("[{}]", file.display());
         let source = read_source(file)?;
 
+        if target == "js" {
+            // Run the specs for real on the reference backend.
+            let has_specs = parser::Parser::new(&source)
+                .parse_program()
+                .map(|p| p.items.iter().any(|i| matches!(i.value, crate::ast::Item::Spec(_))))
+                .unwrap_or(true);
+            if !has_specs {
+                println!("  (no specs found)");
+                continue;
+            }
+            match super::compile::run_js_status(file, env, true) {
+                Ok(0) => {}
+                Ok(_) => all_passed = false,
+                Err(e) => {
+                    eprintln!("  {}", e.message);
+                    all_passed = false;
+                }
+            }
+            continue;
+        }
+
         // Parse with imports
         let (source, mut program) = if has_imports(file)? {
             let (src, p, aliases) = load_with_imports(file)?;
@@ -68,9 +92,7 @@ pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str) -> error::Resu
         };
         desugar_destructuring(&mut program);
         desugar_contracts(&mut program);
-        desugar_builtin_calls(&mut program);
-
-        // Validate all specs via type-checking
+        // The specs are type-checked as written (the native target doesn't run them).
         match test_runner::run_tests_in_file(&source, &mut program) {
             Ok(passed) => {
                 if !passed {

@@ -1,0 +1,8 @@
+test: true
+match: 456
+no match: (none)
+search: 4
+replace: hello bar world bar
+split: a | b | c
+all: one, three, five
+regex operations completed

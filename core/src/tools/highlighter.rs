@@ -95,7 +95,7 @@ fn token_kind(tok: &Token) -> Option<SpanKind> {
         Token::Dot | Token::Comma | Token::Colon
         | Token::Semicolon | Token::LParen | Token::RParen
         | Token::LBracket | Token::RBracket | Token::LBrace
-        | Token::RBrace | Token::Pipe | Token::Question => Some(SpanKind::Punctuation),
+        | Token::RBrace | Token::Pipe | Token::Question | Token::QuestionQuestion => Some(SpanKind::Punctuation),
 
         // Comments are skipped by the lexer — handled separately
         Token::DocComment | Token::LineComment | Token::BlockComment => unreachable!(),

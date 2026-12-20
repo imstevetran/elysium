@@ -115,8 +115,8 @@ pub enum Commands {
         /// Target environment for stub resolution (default: test)
         #[arg(long, default_value = "test")]
         env: String,
-        /// What to run the tests on: native (default) or js (Node)
-        #[arg(long, default_value = "native")]
+        /// What to run the tests on: js (default, Node) or native (checks only, for now)
+        #[arg(long, default_value = "js")]
         target: String,
     },
     /// Update package dependencies to latest compatible versions
