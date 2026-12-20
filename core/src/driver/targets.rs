@@ -119,8 +119,9 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
             Ok(true)
         }
         "web" => {
-            // A development build: time travel is on.
-            let dir = web_dir(file, None);
+            // A development build, with time travel, in the cache (not next to the source).
+            let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
+            let dir = super::compile::native_cache().with_file_name("web").join(stem);
             super::compile::build_web(file, &dir, env, true)?;
             super::compile::serve_dir(&dir)?;
             Ok(true)

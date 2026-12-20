@@ -295,7 +295,7 @@ fn write_file(path: &std::path::Path, text: &str) -> error::Result<()> {
 
 /// Where native builds live: the runtime crate, one folder per program, and
 /// one shared Cargo target folder so the runtime is compiled once.
-fn native_cache() -> PathBuf {
+pub(crate) fn native_cache() -> PathBuf {
     dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("elysium").join("native")
 }
 
@@ -810,8 +810,11 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
     }
     let code = js::emit_web(&program, Some(&type_checker), js::WebOptions { core, time_travel });
     write_file(&dir.join("app.js"), &code)?;
+    // The project's name when this file is its entry; else the file's.
+    let this = file.canonicalize().ok();
     let title = project
         .as_ref()
+        .filter(|(root, m)| m.entry.as_ref().and_then(|e| root.join(e).canonicalize().ok()) == this)
         .map(|(_, m)| m.name.clone())
         .unwrap_or_else(|| file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
     let html = format!(

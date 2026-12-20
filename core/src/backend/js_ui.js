@@ -341,6 +341,7 @@ const __ui = (() => {
     .ely-timebar { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); display: flex; align-items: center;
       gap: 12px; padding: 6px 12px; border-radius: 24px; background: #2b2930; color: #fff; font: 14px system-ui, sans-serif;
       box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+    .ely-timebar[hidden] { display: none; }
     .ely-timebar button { background: none; border: 0; color: #fff; font-size: 20px; cursor: pointer; }
     .ely-timebar button:disabled { opacity: .35; cursor: default; }
   `;
