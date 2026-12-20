@@ -211,6 +211,10 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "tone", "(Num, Num, Num=) -> Nil"),
     ("game", "sound", "(String, Num=) -> Nil"),
     ("game", "image", "(String, Num, Num, Num=, Num=) -> Nil"),
+    // Videos (decision 30): an MP4 from the assets, H.264 Baseline + AAC.
+    ("game", "video", "(String, Num, Num, Num=, Num=) -> Nil"),
+    ("game", "videoTime", "(String) -> Float"),
+    ("game", "videoDone", "(String) -> Bool"),
     ("game", "keyDown", "(String) -> Bool"),
     ("game", "keyPressed", "(String) -> Bool"),
     ("game", "mouseX", "() -> Float"),

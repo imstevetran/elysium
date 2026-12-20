@@ -19,6 +19,8 @@ pub mod host;
 pub mod modules;
 pub mod spawn;
 pub mod task;
+#[cfg(feature = "game")]
+pub(crate) mod video;
 pub mod ui;
 pub mod value;
 

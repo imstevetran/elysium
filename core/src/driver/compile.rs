@@ -712,7 +712,21 @@ pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error:
         Some((root, m)) if !m.core.is_empty() => flutter_core(file, root, &m.core, dir, &name, env)?,
         _ => std::collections::HashMap::new(),
     };
-    let code = dart::emit_program_with_core(&program, Some(&type_checker), dart::DartMode::Flutter, core);
+    let mut code = dart::emit_program_with_core(&program, Some(&type_checker), dart::DartMode::Flutter, core);
+    // Videos (decision 30) play in the platform's player: the app gets the
+    // video_player plugin and the file that hands it to the game.
+    let videos = code.contains("$ely.call(\"game\", \"video\"");
+    if videos {
+        code = code
+            .replacen("import 'elysium_ui.dart' as $ui;\n", "import 'elysium_ui.dart' as $ui;\nimport 'elysium_video.dart';\n", 1)
+            .replacen("void main() {\n", "void main() {\n  $ui.gameVideos = AppVideos();\n", 1);
+        write_file(&dir.join("lib/elysium_video.dart"), include_str!("../backend/flutter_game/elysium_video.dart"))?;
+        let pubspec_path = dir.join("pubspec.yaml");
+        let pubspec = fs::read_to_string(&pubspec_path).map_err(|e| error::CompileError::new(format!("couldn't read {}: {}", pubspec_path.display(), e)))?;
+        if !pubspec.contains("\n  video_player:") {
+            write_file(&pubspec_path, &pubspec.replacen("\ndependencies:\n", "\ndependencies:\n  video_player: ^2.10.0\n", 1))?;
+        }
+    }
     write_file(&dir.join("lib/main.dart"), &code)?;
     write_file(&dir.join("lib/elysium_rt.dart"), dart::RUNTIME)?;
     write_file(&dir.join("lib/elysium_ui.dart"), dart::UI_RUNTIME)?;

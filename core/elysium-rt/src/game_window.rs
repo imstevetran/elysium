@@ -33,9 +33,21 @@ struct Painter {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     white: wgpu::BindGroup,
-    images: Vec<wgpu::BindGroup>,
+    /// Each image's bind group, texture and the version on the GPU (a
+    /// video's picture changes: it is sent again when its version does).
+    images: Vec<(wgpu::BindGroup, wgpu::Texture, u32)>,
     /// Upload images as sRGB, so the GPU samples them linear.
     srgb: bool,
+}
+
+/// Put `rgba` into all of `texture`.
+fn write(queue: &wgpu::Queue, texture: &wgpu::Texture, w: u32, h: u32, rgba: &[u8]) {
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        rgba,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
 }
 
 impl Painter {
@@ -64,11 +76,11 @@ impl Painter {
         // Nearest: pixel art stays crisp when scaled, on every target.
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
         let mut p = Painter { pipeline: pipeline(device, format, &layout), white: dummy(device, &layout, &sampler), layout, sampler, images: Vec::new(), srgb };
-        p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]);
+        p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p
     }
 
-    fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue, w: u32, h: u32, rgba: &[u8]) -> wgpu::BindGroup {
+    fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue, w: u32, h: u32, rgba: &[u8]) -> (wgpu::BindGroup, wgpu::Texture) {
         let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("elysium image"),
@@ -81,23 +93,24 @@ impl Painter {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            rgba,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
-            size,
-        );
+        write(queue, &texture, w, h, rgba);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        group(device, &self.layout, &view, &self.sampler)
+        (group(device, &self.layout, &view, &self.sampler), texture)
     }
 
     /// Put the images loaded since last time on the GPU.
     fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         STATE.with(|s| {
             let s = s.borrow();
+            for (on_gpu, image) in self.images.iter_mut().zip(s.images.iter()) {
+                if on_gpu.2 != image.version {
+                    write(queue, &on_gpu.1, image.width, image.height, &image.rgba);
+                    on_gpu.2 = image.version;
+                }
+            }
             for image in &s.images[self.images.len()..] {
-                let g = self.upload(device, queue, image.width, image.height, &image.rgba);
-                self.images.push(g);
+                let (g, t) = self.upload(device, queue, image.width, image.height, &image.rgba);
+                self.images.push((g, t, image.version));
             }
         });
     }
@@ -121,7 +134,7 @@ impl Painter {
         pass.set_vertex_buffer(0, buffer.slice(..));
         for (i, &(start, id)) in runs.iter().enumerate() {
             let end = runs.get(i + 1).map_or(count, |r| r.0);
-            let g = if id < 0 { &self.white } else { &self.images[id as usize] };
+            let g = if id < 0 { &self.white } else { &self.images[id as usize].0 };
             pass.set_bind_group(0, g, &[]);
             pass.draw(start as u32..end as u32, 0..1);
         }

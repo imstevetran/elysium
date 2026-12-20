@@ -18,6 +18,30 @@ import 'elysium_rt.dart' as ely;
 const _sound = MethodChannel('elysium/game');
 
 /// Run the program's setup, then show the root component.
+/// Videos (`game.video`, decision 30) are played by the platform's video
+/// player: apps that use them get `elysium_video.dart`, which puts one here.
+abstract class GameVideos {
+  /// Open and start `assets/<name>` (called the first time it's drawn).
+  void start(String name);
+  double time(String name);
+  bool done(String name);
+  /// Its size, once it's ready.
+  Size? size(String name);
+  /// The picture, once it's ready.
+  Widget? view(String name);
+}
+
+GameVideos? gameVideos;
+
+/// Where a video goes among the frame's drawing: what is drawn before it is
+/// under it, what is drawn after it is over it.
+class _VideoOp {
+  final String name;
+  final double x, y;
+  final double? w, h;
+  _VideoOp(this.name, this.x, this.y, this.w, this.h);
+}
+
 void start(dynamic Function() setup, Widget Function()? root) {
   WidgetsFlutterBinding.ensureInitialized();
   ely.exitWhenDone = false;
@@ -62,7 +86,9 @@ class _Game {
   double mouseX = 0, mouseY = 0;
   bool mouseDown = false, mousePressed = false;
   Color clear = const Color(0xFF000000);
-  List<void Function(Canvas)> drawing = [];
+  /// Canvas drawing, and `_VideoOp`s where videos go.
+  List<Object> drawing = [];
+  final Set<String> videos = {};
 
   /// What the last frame drew, as text (for tests): `circle 375 380 10 #f5b041`.
   final List<String> drawn = [];
@@ -155,7 +181,7 @@ class _Game {
   }
 
   double _n(dynamic v) => (v as num?)?.toDouble() ?? 0;
-  Color _c(dynamic v) => _color(v) ?? const Color(0xFFFFFFFF);
+  Color _c(dynamic v) => _gameColor(v);
   String _t(double v) => v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(1);
 
   void _draw(String what, void Function(Canvas) f) {
@@ -222,6 +248,20 @@ class _Game {
       });
       return null;
     },
+    'video': (a) {
+      final name = '${a[0]}';
+      if (videos.add(name)) {
+        if (gameVideos == null) debugPrint("can't play the video assets/$name: this app has no video player");
+        gameVideos?.start(name);
+      }
+      final (x, y) = (_n(a[1]), _n(a[2]));
+      double? given(int i) => a.length > i && a[i] != null ? _n(a[i]) : null;
+      drawing.add(_VideoOp(name, x, y, given(3), given(4)));
+      drawn.add('video $name ${_t(x)} ${_t(y)}');
+      return null;
+    },
+    'videoTime': (a) => gameVideos?.time('${a[0]}') ?? 0.0,
+    'videoDone': (a) => gameVideos?.done('${a[0]}') ?? false,
     'tone': (a) {
       final (freq, secs) = (_n(a[0]), _n(a[1]));
       final volume = a.length > 2 && a[2] != null ? _n(a[2]) : 0.3;
@@ -332,6 +372,38 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
   double _scale(Size screen) =>
       _game.width == 0 ? 1 : (screen.width / _game.width) < (screen.height / _game.height) ? screen.width / _game.width : screen.height / _game.height;
 
+  /// The frame: canvas drawing, with each video's picture placed between
+  /// what was drawn before it and what was drawn after.
+  Widget _layers() {
+    final s = _scale(_screen);
+    final ox = (_screen.width - _game.width * s) / 2, oy = (_screen.height - _game.height * s) / 2;
+    final layers = <Widget>[];
+    var part = <void Function(Canvas)>[];
+    void paint() {
+      layers.add(CustomPaint(size: Size.infinite, painter: _GamePainter(part, layers.isEmpty ? _game.clear : null, s)));
+      part = [];
+    }
+    for (final op in _game.drawing) {
+      if (op is _VideoOp) {
+        final picture = gameVideos?.view(op.name), size = gameVideos?.size(op.name);
+        if (picture == null || size == null) continue;
+        paint();
+        layers.add(Positioned(
+          left: ox + op.x * s,
+          top: oy + op.y * s,
+          width: (op.w ?? size.width) * s,
+          height: (op.h ?? size.height) * s,
+          child: picture,
+        ));
+      } else {
+        part.add(op as void Function(Canvas));
+      }
+    }
+    paint();
+    if (layers.length == 1) return layers.first;
+    return ClipRect(clipper: _GameArea(Rect.fromLTWH(ox, oy, _game.width * s, _game.height * s)), child: Stack(children: layers));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Focus(
@@ -358,7 +430,7 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
             onPointerHover: (e) => _pointer(e),
             onPointerUp: (e) => _pointer(e, down: false),
             onPointerCancel: (e) => _pointer(e, down: false),
-            child: CustomPaint(size: Size.infinite, painter: _GamePainter(_game.drawing, _game.clear, _scale(_screen))),
+            child: _layers(),
           );
         }),
       ),
@@ -366,9 +438,19 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
   }
 }
 
+class _GameArea extends CustomClipper<Rect> {
+  final Rect area;
+  _GameArea(this.area);
+  @override
+  Rect getClip(Size size) => area;
+  @override
+  bool shouldReclip(_GameArea old) => old.area != area;
+}
+
 class _GamePainter extends CustomPainter {
   final List<void Function(Canvas)> drawing;
-  final Color clear;
+  /// The background, for the bottom layer only.
+  final Color? clear;
   final double scale;
   _GamePainter(this.drawing, this.clear, this.scale);
 
@@ -378,7 +460,7 @@ class _GamePainter extends CustomPainter {
     canvas.translate((size.width - w) / 2, (size.height - h) / 2);
     canvas.clipRect(Rect.fromLTWH(0, 0, w, h));
     canvas.scale(scale);
-    canvas.drawRect(Rect.fromLTWH(0, 0, _game.width, _game.height), Paint()..color = clear);
+    if (clear != null) canvas.drawRect(Rect.fromLTWH(0, 0, _game.width, _game.height), Paint()..color = clear!);
     for (final d in drawing) {
       d(canvas);
     }
@@ -569,6 +651,21 @@ class ElysiumApp extends StatelessWidget {
 mixin _ScreenMarker on Widget {}
 
 double? _num(dynamic v) => v is num ? v.toDouble() : null;
+
+/// A game's colour: the same names and hex forms (`#fff`, `#f5b041`,
+/// `#rrggbbaa`) as the native and web games, so it looks the same.
+Color _gameColor(dynamic v) {
+  if (v is! String) return const Color(0xFFFFFFFF);
+  const names = {
+    'red': 'e53935', 'green': '43a047', 'blue': '1e88e5', 'black': '000000', 'white': 'ffffff',
+    'grey': '9e9e9e', 'gray': '9e9e9e', 'orange': 'fb8c00', 'yellow': 'fdd835', 'purple': '8e24aa',
+    'pink': 'd81b60', 'teal': '00897b', 'transparent': '00000000',
+  };
+  var hex = names[v.toLowerCase()] ?? v.toLowerCase().replaceFirst('#', '');
+  if (hex.length == 3 || hex.length == 4) hex = hex.split('').map((c) => '$c$c').join();
+  int byte(int i) => i + 2 <= hex.length ? (int.tryParse(hex.substring(i, i + 2), radix: 16) ?? 255) : 255;
+  return Color.fromARGB(hex.length >= 8 ? byte(6) : 255, byte(0), byte(2), byte(4));
+}
 
 Color? _color(dynamic v) {
   if (v is! String) return null;

@@ -24,6 +24,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("src/game.rs", include_str!("../../elysium-rt/src/game.rs")),
     ("src/game_window.rs", include_str!("../../elysium-rt/src/game_window.rs")),
     ("src/spawn.rs", include_str!("../../elysium-rt/src/spawn.rs")),
+    ("src/video.rs", include_str!("../../elysium-rt/src/video.rs")),
     ("src/host.rs", include_str!("../../elysium-rt/src/host.rs")),
     ("src/modules.rs", include_str!("../../elysium-rt/src/modules.rs")),
     ("src/arc.rs", include_str!("../../elysium-rt/src/arc.rs")),

@@ -43,6 +43,8 @@ pub(crate) struct Image {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    /// Goes up when the pixels change (a video's picture).
+    pub version: u32,
 }
 
 /// Floats per corner.
@@ -131,12 +133,100 @@ fn image(a: &[V]) -> R {
         let (iw, ih) = (s.images[id].width as f32, s.images[id].height as f32);
         let given = |i: usize, own: f32| if a.len() > i && !matches!(a[i], V::Nil) { num_at(a, i) } else { own };
         let (x, y, w, h) = (num_at(a, 1), num_at(a, 2), given(3, iw), given(4, ih));
-        s.using(id as i32);
-        for (px, py, u, v) in [(x, y, 0.0, 0.0), (x + w, y, 1.0, 0.0), (x, y + h, 0.0, 1.0), (x + w, y, 1.0, 0.0), (x + w, y + h, 1.0, 1.0), (x, y + h, 0.0, 1.0)] {
-            s.verts.extend_from_slice(&[px, py, u, v, 1.0, 1.0, 1.0, 1.0]);
-        }
+        picture(&mut s, id, x, y, w, h);
     });
     Ok(V::Nil)
+}
+
+/// Image `id` stretched over x, y, w, h.
+fn picture(s: &mut State, id: usize, x: f32, y: f32, w: f32, h: f32) {
+    s.using(id as i32);
+    for (px, py, u, v) in [(x, y, 0.0, 0.0), (x + w, y, 1.0, 0.0), (x, y + h, 0.0, 1.0), (x + w, y, 1.0, 0.0), (x + w, y + h, 1.0, 1.0), (x, y + h, 0.0, 1.0)] {
+        s.verts.extend_from_slice(&[px, py, u, v, 1.0, 1.0, 1.0, 1.0]);
+    }
+}
+
+/// A video being played: its picture is image `id`; it started at game
+/// time `start`.
+#[cfg(feature = "game")]
+struct Playing {
+    movie: crate::video::Movie,
+    id: usize,
+    start: f64,
+}
+
+#[cfg(feature = "game")]
+thread_local! {
+    static VIDEOS: RefCell<std::collections::HashMap<String, Playing>> = RefCell::new(Default::default());
+}
+
+/// `game.video(name, x, y, w, h)`: the current picture of the video
+/// `assets/<name>`, which starts (with its sound) the first time it's drawn.
+/// When it ends its last picture stays.
+#[cfg(feature = "game")]
+fn video(a: &[V]) -> R {
+    let name = show(a.first().unwrap_or(&V::Nil));
+    let now = STATE.with(|s| s.borrow().time);
+    let opened = VIDEOS.with(|v| v.borrow().contains_key(&name));
+    if !opened {
+        let path = assets().join(&name);
+        let fail = |e: String| Ctl::Panic(format!("can't play the video {}: {}", path.display(), e));
+        let bytes = std::fs::read(&path).map_err(|e| fail(e.to_string()))?;
+        let movie = crate::video::Movie::open(bytes).map_err(fail)?;
+        let id = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let (w, h) = (movie.width, movie.height);
+            s.images.push(Image { width: w, height: h, rgba: [0, 0, 0, 255].repeat((w * h) as usize), version: 0 });
+            s.images.len() - 1
+        });
+        if let Some((samples, rate)) = &movie.sound {
+            if std::env::var("ELYSIUM_GAME_CAPTURE").is_err() {
+                let clip = crate::game_window::Clip { samples: std::sync::Arc::new(samples.clone()), rate: *rate };
+                crate::game_window::play(&clip, 1.0);
+            }
+        }
+        VIDEOS.with(|v| v.borrow_mut().insert(name.clone(), Playing { movie, id, start: now }));
+    }
+    VIDEOS.with(|v| -> R {
+        let mut v = v.borrow_mut();
+        let p = v.get_mut(&name).expect("opened above");
+        STATE.with(|s| -> R {
+            let mut s = s.borrow_mut();
+            let image = &mut s.images[p.id];
+            if p.movie.advance(now - p.start, &mut image.rgba).map_err(|e| Ctl::Panic(format!("can't play the video {}: {}", name, e)))? {
+                image.version += 1;
+            }
+            let (iw, ih) = (image.width as f32, image.height as f32);
+            let given = |i: usize, own: f32| if a.len() > i && !matches!(a[i], V::Nil) { num_at(a, i) } else { own };
+            let (x, y, w, h) = (num_at(a, 1), num_at(a, 2), given(3, iw), given(4, ih));
+            picture(&mut s, p.id, x, y, w, h);
+            Ok(V::Nil)
+        })
+    })
+}
+
+/// Seconds the video has played (0 before it's drawn), and whether it ended.
+#[cfg(feature = "game")]
+fn video_clock(a: &[V]) -> (f64, bool) {
+    let name = show(a.first().unwrap_or(&V::Nil));
+    let now = STATE.with(|s| s.borrow().time);
+    VIDEOS.with(|v| match v.borrow().get(&name) {
+        Some(p) => {
+            let t = now - p.start;
+            (t.min(p.movie.duration), t >= p.movie.duration)
+        }
+        None => (0.0, false),
+    })
+}
+
+#[cfg(not(feature = "game"))]
+fn video(_: &[V]) -> R {
+    Ok(V::Nil)
+}
+
+#[cfg(not(feature = "game"))]
+fn video_clock(_: &[V]) -> (f64, bool) {
+    (0.0, false)
 }
 
 /// Where the game's pictures are: `ELYSIUM_ASSETS` (set by `elysium run`),
@@ -188,7 +278,7 @@ fn decode(path: &std::path::Path) -> Result<Image, String> {
         png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         other => return Err(format!("unsupported colours ({:?})", other)),
     };
-    Ok(Image { width: info.width, height: info.height, rgba })
+    Ok(Image { width: info.width, height: info.height, rgba, version: 0 })
 }
 
 pub fn call(name: &str, a: &[V]) -> Option<R> {
@@ -264,6 +354,9 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "width" => Ok(V::Float(STATE.with(|s| s.borrow().size.0))),
         "height" => Ok(V::Float(STATE.with(|s| s.borrow().size.1))),
         "time" => Ok(V::Float(STATE.with(|s| s.borrow().time))),
+        "video" => video(a),
+        "videoTime" => Ok(V::Float(video_clock(a).0)),
+        "videoDone" => Ok(V::Bool(video_clock(a).1)),
         _ => return None,
     })
 }

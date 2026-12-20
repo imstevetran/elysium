@@ -200,6 +200,21 @@ fn game_draws_pictures() {
     assert_eq!(px(50, 110), (0x8a, 0x87, 0x99), "a rock");
 }
 
+#[test]
+fn game_plays_videos() {
+    // examples/game/movie.ely: red for a second, then blue, at 80,60 160×120,
+    // with a bar below that turns green when it ends. Frames are 1/60 s.
+    let video = |frames| capture("movie", frames, 320, 240).map(|px| (px(160, 120), px(82, 194)));
+    let Some((red, bar)) = video(30) else { return };
+    assert_eq!(red, (0xfe, 0x00, 0x00), "half a second in");
+    assert_eq!(bar, (0xff, 0xff, 0xff), "still playing");
+    let (blue, _) = video(90).unwrap();
+    assert_eq!(blue, (0x00, 0x00, 0xff), "a second and a half in");
+    let (last, bar) = video(150).unwrap();
+    assert_eq!(last, (0x00, 0x00, 0xff), "the last picture stays");
+    assert_eq!(bar, (0x43, 0xa0, 0x47), "done");
+}
+
 /// Build `examples/game/<name>.ely`, run `frames` frames offscreen, and
 /// give the frame's pixels as (red, green, blue). None without a GPU.
 fn capture(name: &str, frames: u32, w: usize, h: usize) -> Option<impl Fn(usize, usize) -> (u8, u8, u8)> {

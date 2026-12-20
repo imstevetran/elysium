@@ -247,6 +247,9 @@ func main() {
 | `game.touches()`, `game.touchX(i)`, `game.touchY(i)` | How many fingers are on the screen, and where finger `i` is (0 is the one that touched first). The mouse follows the first finger, so one-finger games need only the mouse |
 | `game.width()`, `game.height()`, `game.time()` | The game's size, and seconds since it started |
 | `game.image(name, x, y, w?, h?)` | Draws the picture `assets/<name>` (a PNG), at its own size unless `w` and `h` are given. Pixels stay crisp when it's scaled up |
+| `game.video(name, x, y, w?, h?)` | Draws the current picture of the video `assets/<name>` (an MP4); it starts, with its sound, the first time it's drawn, and its last picture stays when it ends |
+| `game.videoTime(name)` | Seconds the video has played (0 before it starts) |
+| `game.videoDone(name)` | Whether the video has ended |
 | `game.sound(name, volume?)` | Plays the sound file `assets/<name>` (a WAV) once; volume 0–1, default 1. Sounds overlap |
 | `game.tone(freq, seconds, volume?)` | Plays a beep: a square wave of `freq` Hz (volume 0–1, default 0.3). It doesn't wait for the sound to end |
 
@@ -255,6 +258,10 @@ Colours are names (`"orange"`) or hex (`"#f5b041"`). The game keeps its size and
 Each target draws with its own best tool. A native build draws with **wgpu** (Metal, Vulkan or DirectX) in a **winit** window; only programs that use `game` include them. The web draws on a `<canvas>`. Phones draw through Flutter (Impeller). With no screen (Node, `dart`, specs), input reads as idle and drawing does nothing. So the rules of a game can be tested with `spec` like any other code. To check what a native game draws without a window, set `ELYSIUM_GAME_CAPTURE=shot.bmp` (and `ELYSIUM_GAME_FRAMES=n`): it runs n frames of 1/60 s and saves the last one.
 
 A sound file is a WAV (8, 16, 24 or 32-bit, or float; any rate; stereo is mixed to one channel), the one format every platform reads without extra libraries. Natively it's read by the runtime and mixed with the tones; the web decodes it in the browser; on phones and Flutter desktops the app reads it and the plugin plays the samples. A missing file stops a native game with its path, and is reported in the console elsewhere. Browsers keep sound off until the player first presses a key or touches the page: sounds before that are skipped.
+
+A video is an MP4 with H.264 Baseline pictures and AAC sound, the one kind every platform plays (`ffmpeg -i in.mov -c:v libx264 -profile:v baseline -pix_fmt yuv420p -c:a aac out.mp4`). It is drawn in order with everything else: what is drawn before it is under it, what is drawn after is over it. Natively the runtime decodes it (OpenH264 for the pictures, Symphonia for the sound) and follows the game's clock, so a capture always shows the same picture. The web draws a `<video>` the page doesn't show; a browser plays it without sound until the player first presses a key or touches the page. On phones the app plays it with the platform's player (the `video_player` plugin, added only to apps that use `game.video`).
+
+Colours are the same everywhere too: the names (`red`, `green`, `blue`, `black`, `white`, `grey`, `orange`, `yellow`, `purple`, `pink`, `teal`, `transparent`) are the same shades on every target, and hex is `#rgb`, `#rrggbb` or `#rrggbbaa`.
 
 A tone sounds the same everywhere: natively it's played through **cpal**, on the web through WebAudio, and on phones and Flutter desktops through a small plugin (`elysium_game/`, Swift and Kotlin) that the build adds to the project when the program uses `game`. Without a sound device, or in a test, the game plays on in silence.
 

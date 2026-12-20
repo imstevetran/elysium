@@ -798,11 +798,19 @@ const __ely = (() => {
     const images = new Map();
     // Sounds by name: a promise of the decoded audio.
     const sounds = new Map();
+    // Videos by name: a <video> element, never added to the page.
+    const videos = new Map();
     const down = new Set(), pressed = new Set();
     let mx = 0, my = 0, mdown = false, mpressed = false;
     // Fingers and pens on the screen, by pointer id, in the order they touched.
     const touches = new Map();
-    const col = (c) => (typeof c === "string" ? c : "#fff");
+    // The same names and hex forms as the native and Flutter games.
+    const named = {
+      red: "#e53935", green: "#43a047", blue: "#1e88e5", black: "#000000", white: "#ffffff",
+      grey: "#9e9e9e", gray: "#9e9e9e", orange: "#fb8c00", yellow: "#fdd835", purple: "#8e24aa",
+      pink: "#d81b60", teal: "#00897b", transparent: "#00000000",
+    };
+    const col = (c) => (typeof c === "string" ? named[c.toLowerCase()] || (c[0] === "#" ? c : "#" + c) : "#fff");
     function run(title, width, height, frame) {
       if (typeof document === "undefined") panic("a game needs a window or a browser: run it with `elysium run` or `--target web`");
       W = width; H = height;
@@ -826,6 +834,9 @@ const __ely = (() => {
         if (typeof AudioContext === "undefined") return;
         audio = audio || new AudioContext();
         if (audio.state === "suspended") audio.resume();
+        // Videos started before the first touch play without sound: now
+        // they may have it.
+        for (const v of videos.values()) v.muted = false;
       };
       addEventListener("keydown", wake);
       addEventListener("pointerdown", wake);
@@ -903,6 +914,29 @@ const __ely = (() => {
         if (img.complete && img.naturalWidth) ctx.drawImage(img, x, y, w ?? img.naturalWidth, h ?? img.naturalHeight);
         return null;
       },
+      // An MP4 from the assets, drawn from a <video> the page doesn't show.
+      // It starts the first time it's drawn. A browser only lets it make a
+      // sound after the player first presses a key or touches the page, so
+      // until then it plays without.
+      video: (name, x, y, w, h) => {
+        if (!ctx) return null;
+        let v = videos.get(name);
+        if (!v) {
+          v = document.createElement("video");
+          v.playsInline = true;
+          v.preload = "auto";
+          v.onerror = () => writeErr(`can't play the video assets/${name}\n`);
+          v.src = "assets/" + name;
+          videos.set(name, v);
+          const on = audio && audio.state === "running";
+          v.muted = !on;
+          v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+        }
+        if (v.readyState >= 2) ctx.drawImage(v, x, y, w ?? v.videoWidth, h ?? v.videoHeight);
+        return null;
+      },
+      videoTime: (name) => { const v = videos.get(name); return v ? v.currentTime : 0; },
+      videoDone: (name) => { const v = videos.get(name); return v ? v.ended : false; },
       // A WAV (or any file the browser decodes) from the assets, played once.
       sound: (name, volume) => {
         if (!ctx || typeof AudioContext === "undefined") return null;

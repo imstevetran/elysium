@@ -1,0 +1,19 @@
+// A video in a game (decision 30): `game.video(name, x, y, w, h)` draws the
+// current picture of the MP4 `assets/<name>` and starts it, with its sound,
+// the first time. It follows the game's clock; `game.videoTime(name)` says
+// how far it is and `game.videoDone(name)` whether it ended (its last
+// picture stays).
+//
+// assets/redblue.mp4 is two seconds: red, then blue, with a 440 Hz tone.
+// Videos are H.264 Baseline with AAC sound, which every platform plays:
+//   ffmpeg -i in.mov -c:v libx264 -profile:v baseline -pix_fmt yuv420p -c:a aac out.mp4
+
+func main() {
+    game.run("Movie", 320, 240, (dt) -> {
+        game.clear("#202020")
+        game.video("redblue.mp4", 80, 60, 160, 120)
+        // A bar for how far it has played, green once it's done.
+        let shown = game.videoTime("redblue.mp4") / 2.0
+        game.rect(80, 190, 160 * shown, 8, if game.videoDone("redblue.mp4") { "green" } else { "white" })
+    })
+}
