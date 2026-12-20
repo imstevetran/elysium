@@ -14,7 +14,6 @@ fn main() {
             match driver::build_for(target, file, output.clone(), &env) {
                 Ok(true) => Ok(()),
                 Err(e) => Err(e),
-                Ok(false) if driver::is_elyx_file(file) => driver::build_elyx(file, output.clone(), *emit_ir),
                 Ok(false) => driver::compile_file(file, output.clone(), *emit_ir, *debug, &env),
             }
         }
@@ -23,17 +22,12 @@ fn main() {
             match driver::run_for(target, file, &env) {
                 Ok(true) => Ok(()),
                 Err(e) => Err(e),
-                Ok(false) if driver::is_elyx_file(file) => driver::build_elyx(file, None, false),
                 Ok(false) => driver::compile_and_run(file, *debug, *emit_ir, &env),
             }
         }
         cli::Commands::Check { file, env } => {
             let env = driver::resolve_env_alias(file, env);
-            if driver::is_elyx_file(file) {
-                driver::check_elyx(file)
-            } else {
-                driver::check_file(file, &env)
-            }
+            driver::check_file(file, &env)
         }
         cli::Commands::Highlight { file, format, output } => {
             driver::highlight_file(file, format, output)

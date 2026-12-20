@@ -26,7 +26,9 @@ fn examples_run_on_node_with_expected_output() {
     let mut failures = Vec::new();
     for out_file in files {
         let name = out_file.file_stem().unwrap().to_string_lossy().to_string();
+        // An app may be written with tags (`.elyx`).
         let example = root.join("examples").join(format!("{}.ely", name));
+        let example = if example.exists() { example } else { example.with_extension("elyx") };
         let expected = std::fs::read_to_string(&out_file).unwrap();
         let expected_code: i32 = std::fs::read_to_string(expected_dir.join(format!("{}.exit", name)))
             .map(|s| s.trim().parse().unwrap())

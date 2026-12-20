@@ -7,7 +7,6 @@ use crate::ast;
 use crate::elyx;
 use crate::error;
 use crate::manifest;
-use crate::parser;
 
 use super::source::read_source;
 
@@ -15,8 +14,7 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
     let source = read_source(file)?;
 
     // Parse the root file
-    let mut parser = parser::Parser::new(&source);
-    let root_program = parser.parse_program()?;
+    let root_program = elyx::parse_file(file, &source)?;
 
     // Resolve imports by loading referenced files
     let mut all_items: Vec<ast::Node<ast::Item>> = Vec::new();
@@ -33,18 +31,7 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
 
                 // Read and parse the imported file
                 let imported_source = read_source(&resolved)?;
-                let imported_program = if resolved.extension().map(|e| e == "elyx").unwrap_or(false) {
-                    let elyx_file = elyx::parse_elyx(&imported_source)?;
-                    ast::Program {
-                        items: vec![ast::Node::new(
-                            ast::Item::Component(elyx_file.component.value.clone()),
-                            elyx_file.component.span.clone(),
-                        )],
-                    }
-                } else {
-                    let mut p = parser::Parser::new(&imported_source);
-                    p.parse_program()?
-                };
+                let imported_program = elyx::parse_file(&resolved, &imported_source)?;
 
                 // The module's own top-level names, which get the alias prefix.
                 let own_names: std::collections::HashSet<String> = imported_program

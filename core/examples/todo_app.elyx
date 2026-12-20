@@ -1,5 +1,5 @@
 /// Summary: A todo app — the first Elysium app on Flutter (iOS and Android).
-/// Run it with `elysium run --target ios todo_app.ely` (or `--target android`).
+/// Run it with `elysium run --target ios todo_app.elyx` (or `--target android`).
 
 /// One thing to do.
 class Todo {
@@ -32,13 +32,11 @@ func summary(todos: [Todo]) -> String {
 
 /// One row: tick it off, or remove it.
 component TodoRow(item: Todo, onToggle: (Todo) -> Nil, onRemove: (Todo) -> Nil) {
-    Row(spacing: 8) {
-        Checkbox(checked: item.done, label: item.title) onChange { v ->
-            onToggle(item)
-        }
-        Button(label: "Remove") onClick {
-            onRemove(item)
-        }
+    render {
+        <Row spacing={8}>
+            <Checkbox checked={item.done} label={item.title} onChange={v -> onToggle(item)} />
+            <Button label="Remove" onClick={onRemove(item)} />
+        </Row>
     }
 }
 
@@ -46,24 +44,26 @@ component App {
     state todos: [Todo] = [Todo("Try Elysium", true), Todo("Build an app", false)]
     state draft = ""
 
-    Screen(title: "Todos") {
-        Text(summary(todos), size: 18, bold: true)
-        Row(spacing: 8) {
-            TextField(value <- draft, placeholder: "What needs doing?")
-            Button(label: "Add") onClick {
-                if draft != "" {
-                    todos = todos + [Todo(draft, false)]
-                    draft = ""
-                }
+    render {
+        <Screen title="Todos">
+            <Text size={18} bold={true}>{summary(todos)}</Text>
+            <Row spacing={8}>
+                <TextField value=draft placeholder="What needs doing?" />
+                <Button label="Add" onClick={
+                    if draft != "" {
+                        todos = todos + [Todo(draft, false)]
+                        draft = ""
+                    }
+                } />
+            </Row>
+            for item in todos {
+                <TodoRow
+                    item={item}
+                    onToggle={(t) -> { t.done = !t.done }}
+                    onRemove={(t) -> { todos = todos.filter((x) -> x != t) }}
+                />
             }
-        }
-        for item in todos {
-            TodoRow(
-                item: item,
-                onToggle: (t) -> { t.done = !t.done },
-                onRemove: (t) -> { todos = todos.filter((x) -> x != t) }
-            )
-        }
+        </Screen>
     }
 }
 

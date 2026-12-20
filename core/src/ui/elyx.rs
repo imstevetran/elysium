@@ -1,6 +1,8 @@
-// .elyx parser — TSX-like component files for Elysium
+// .elyx parser — TSX-like files for Elysium
 //
-// An .elyx file looks like:
+// An .elyx file is an Elysium program (imports, classes, functions, specs,
+// any number of components) whose components draw with markup in a
+// `render { }` block. One looks like:
 //
 //   component Counter {
 //       state count = 0
@@ -13,8 +15,14 @@
 //       }
 //   }
 //
-// The XML-like `render { }` block is desugared into standard Elysium
-// view-tree construction calls.
+// The markup becomes the same view tree a `.ely` component builds, so
+// every backend shows it the same way. Inside markup:
+//
+//   for item in todos { <TodoRow item={item} /> }      a view per item
+//   if open > 0 { <Text>"Busy"</Text> } else { ... }  views on a condition
+//   <TextField value=draft />                          a two-way binding
+//   <Checkbox onChange={v -> done = v} />              an event with its value
+//   <TodoRow onRemove={(t) -> { ... }} />              a callback for your own component
 
 use crate::ast::*;
 use crate::error::{CompileError, Result, SourceSpan};
@@ -45,6 +53,10 @@ pub enum ElyxNode {
     Text(String),
     Expr(Box<Node<Expr>>),
     Fragment(Vec<ElyxNode>),
+    /// `for item in items { ... }`
+    For { var: String, iter: Expr, body: Vec<ElyxNode> },
+    /// `if cond { ... } else { ... }`
+    If { cond: Expr, then: Vec<ElyxNode>, els: Vec<ElyxNode> },
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +69,101 @@ pub enum ElyxAttrValue {
 }
 
 /// Parse an .elyx file.
+/// A source file as a program: `.elyx` files through [`parse_program`],
+/// others through the Elysium parser.
+pub fn parse_file(path: &std::path::Path, source: &str) -> Result<Program> {
+    if path.extension().map_or(false, |e| e == "elyx") {
+        parse_program(source)
+    } else {
+        Parser::new(source).parse_program()
+    }
+}
+
+/// An `.elyx` file as a program: everything in it, with each component's
+/// markup turned into its view.
+pub fn parse_program(source: &str) -> Result<Program> {
+    // Blank out each render block (keeping every offset, so errors point
+    // at the right place), parse the rest as Elysium, then give each
+    // component the view its markup describes.
+    let mut code = source.to_string();
+    let mut blocks = Vec::new();
+    let mut from = 0;
+    while let Some((at, open, close)) = find_render(source, from)? {
+        let root = parse_xml(&source[open + 1..close], open + 1)?;
+        blocks.push((at, root));
+        let blank: String = source[at..=close].chars().map(|c| if c == '\n' { '\n' } else { ' ' }).collect();
+        code.replace_range(at..=close, &blank);
+        from = close + 1;
+    }
+    let mut program = Parser::new(&code).parse_program()?;
+    for (at, root) in blocks {
+        let owner = program.items.iter_mut().find(|i| {
+            matches!(i.value, Item::Component(_)) && i.span.offset <= at && at < i.span.offset + i.span.length
+        });
+        match owner {
+            Some(Node { value: Item::Component(c), .. }) => {
+                if c.view.is_some() {
+                    return Err(CompileError::new(&format!("the component `{}` has two views; a component shows one", c.name)));
+                }
+                c.view = Some(to_view(&root)?);
+            }
+            _ => return Err(CompileError::new("a `render { }` block belongs inside a component")),
+        }
+    }
+    Ok(program)
+}
+
+/// The next `render {` at or after `from` that starts a line's code:
+/// where `render` is, and its braces.
+fn find_render(source: &str, from: usize) -> Result<Option<(usize, usize, usize)>> {
+    let mut search = from;
+    while let Some(i) = source[search..].find("render") {
+        let at = search + i;
+        search = at + 6;
+        let line_start = source[..at].rfind('\n').map_or(0, |n| n + 1);
+        if !source[line_start..at].trim().is_empty() {
+            continue;
+        }
+        let rest = &source[at + 6..];
+        let Some(brace) = rest.find(|c: char| !c.is_whitespace()).filter(|&j| rest[j..].starts_with('{')) else { continue };
+        let open = at + 6 + brace;
+        let close = matching_brace(source, open).ok_or_else(|| CompileError::new("a `render {` block isn't closed"))?;
+        return Ok(Some((at, open, close)));
+    }
+    Ok(None)
+}
+
+/// The `}` that closes the `{` at `open`, skipping braces in strings.
+fn matching_brace(source: &str, open: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let (mut depth, mut i, mut quote) = (0i32, open, None::<u8>);
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) => {
+                if b == b'\\' {
+                    i += 1;
+                } else if b == q {
+                    quote = None;
+                }
+            }
+            None => match b {
+                b'"' => quote = Some(b),
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    None
+}
+
 pub fn parse_elyx(source: &str) -> Result<ElyxFile> {
     // First, look for the render { ... } block and split the source
     let (elysium_part, xml_part_start, xml_part_end) = split_render_block(source)?;
@@ -129,11 +236,19 @@ pub fn to_view(node: &ElyxNode) -> Result<ViewNode> {
                     ElyxAttrValue::String(s) => v.args.push(ViewArg { name: Some(name.clone()), value: lit_string(s), binding: false }),
                     ElyxAttrValue::Expr(e) => v.args.push(ViewArg { name: Some(name.clone()), value: e.value.clone(), binding: false }),
                     ElyxAttrValue::Binding(b) => v.args.push(ViewArg { name: Some(name.clone()), value: Expr::Identifier(b.clone()), binding: true }),
+                    // Your own component takes a callback as a value.
+                    ElyxAttrValue::Handler(src) if crate::type_checker::views::view_spec(tag).is_none() => {
+                        let value = Parser::new(src)
+                            .parse_expr()
+                            .map_err(|e| CompileError::new(&format!("In `{}={{...}}`: {}", name, e.message)))?;
+                        v.args.push(ViewArg { name: Some(name.clone()), value, binding: false });
+                    }
                     ElyxAttrValue::Handler(src) => {
-                        let stmts = Parser::new(src)
+                        let (param, body) = handler_param(src);
+                        let stmts = Parser::new(body)
                             .parse_all_statements()
                             .map_err(|e| CompileError::new(&format!("In `{}={{...}}`: {}", name, e.message)))?;
-                        v.handlers.push(ViewHandler { event: name.clone(), param: None, body: Block { statements: stmts } });
+                        v.handlers.push(ViewHandler { event: name.clone(), param, body: Block { statements: stmts } });
                     }
                 }
             }
@@ -160,10 +275,17 @@ pub fn to_view(node: &ElyxNode) -> Result<ViewNode> {
                         }
                     }
                     ElyxNode::Expr(e) => v.args.push(ViewArg { name: None, value: e.value.clone(), binding: false }),
+                    ElyxNode::For { .. } | ElyxNode::If { .. } => v.children.extend(to_children(std::slice::from_ref(c))?),
                 }
             }
             Ok(v)
         }
+        ElyxNode::For { .. } | ElyxNode::If { .. } => Ok(ViewNode {
+            name: "Column".into(),
+            args: vec![],
+            children: to_children(std::slice::from_ref(node))?,
+            handlers: vec![],
+        }),
         ElyxNode::Fragment(cs) if cs.len() == 1 => to_view(&cs[0]),
         ElyxNode::Fragment(cs) => {
             let mut v = ViewNode { name: "Column".into(), args: vec![], children: vec![], handlers: vec![] };
@@ -185,6 +307,35 @@ pub fn to_view(node: &ElyxNode) -> Result<ViewNode> {
             handlers: vec![],
         }),
     }
+}
+
+/// Markup inside a container (or a `for` / `if`) as the container's children.
+fn to_children(nodes: &[ElyxNode]) -> Result<Vec<ViewChild>> {
+    let mut out = Vec::new();
+    for n in nodes {
+        match n {
+            ElyxNode::For { var, iter, body } => out.push(ViewChild::For { var: var.clone(), iter: iter.clone(), body: to_children(body)? }),
+            ElyxNode::If { cond, then, els } => out.push(ViewChild::If { cond: cond.clone(), then: to_children(then)?, els: to_children(els)? }),
+            ElyxNode::Fragment(cs) => out.extend(to_children(cs)?),
+            other => out.push(ViewChild::View(to_view(other)?)),
+        }
+    }
+    Ok(out)
+}
+
+/// `v -> done = v` or `(v) -> ...`: the event's value gets a name.
+fn handler_param(src: &str) -> (Option<String>, &str) {
+    let t = src.trim_start();
+    if let Some(arrow) = t.find("->") {
+        let head = t[..arrow].trim();
+        let name = head.strip_prefix('(').and_then(|h| h.strip_suffix(')')).unwrap_or(head).trim();
+        if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') && !name.chars().next().unwrap().is_numeric() {
+            let body = t[arrow + 2..].trim();
+            let body = body.strip_prefix('{').and_then(|b| b.strip_suffix('}')).unwrap_or(body);
+            return (Some(name.to_string()), body);
+        }
+    }
+    (None, src)
 }
 
 /// Split source into Elysium part (before render) and XML part (inside render block braces).
@@ -290,35 +441,80 @@ impl<'a> XmlParser<'a> {
     }
 
     fn parse_fragment(&mut self) -> Result<ElyxNode> {
-        let mut children = Vec::new();
-        loop {
-            self.skip_whitespace();
-            match self.peek_char() {
-                None => break,
-                Some('<') => {
-                    // Check if this is a closing tag
-                    if self.pos + 1 < self.source.len() && self.source.as_bytes()[self.pos + 1] as char == '/' {
-                        break;
-                    }
-                    let child = self.parse_element()?;
-                    children.push(child);
-                }
-                Some('{') => {
-                    let expr = self.parse_expr_interpolation()?;
-                    children.push(expr);
-                }
-                Some(_) => {
-                    let text = self.parse_text()?;
-                    children.push(ElyxNode::Text(text));
-                }
-            }
+        let children = self.parse_children()?;
+        if self.peek_char().is_some() {
+            return Err(CompileError::new(&format!("Unexpected `{}` in markup.", self.peek_char().unwrap())));
         }
-
         if children.len() == 1 {
             Ok(children.into_iter().next().unwrap())
         } else {
             Ok(ElyxNode::Fragment(children))
         }
+    }
+
+    /// Views, text, `{expressions}`, `for` and `if`, up to a closing tag,
+    /// a `}` or the end.
+    fn parse_children(&mut self) -> Result<Vec<ElyxNode>> {
+        let mut children = Vec::new();
+        loop {
+            self.skip_whitespace();
+            match self.peek_char() {
+                None | Some('}') => break,
+                Some('<') if self.source[self.pos..].starts_with("</") => break,
+                Some('<') => children.push(self.parse_element()?),
+                Some('{') => children.push(self.parse_expr_interpolation()?),
+                Some(_) if self.at_word("for") || self.at_word("if") => children.push(self.parse_control()?),
+                Some(_) => {
+                    let text = self.parse_text()?;
+                    if !text.is_empty() {
+                        children.push(ElyxNode::Text(text));
+                    }
+                }
+            }
+        }
+        Ok(children)
+    }
+
+    /// Is `word` next, followed by a space?
+    fn at_word(&self, word: &str) -> bool {
+        let rest = &self.source[self.pos..];
+        rest.starts_with(word) && rest[word.len()..].starts_with(|c: char| c.is_whitespace())
+    }
+
+    /// `for x in xs { ... }` or `if c { ... } else { ... }` (also `else if`).
+    fn parse_control(&mut self) -> Result<ElyxNode> {
+        let is_for = self.at_word("for");
+        let open = self.source[self.pos..]
+            .find('{')
+            .map(|i| self.pos + i)
+            .ok_or_else(|| CompileError::new("Expected `{` after `for` or `if` in markup."))?;
+        let header = self.source[self.pos..open].trim().to_string();
+        self.pos = open + 1;
+        let body = self.parse_children()?;
+        self.expect_char('}')?;
+        let expr = |src: &str| Parser::new(src).parse_expr().map_err(|e| CompileError::new(&format!("In `{}`: {}", header, e.message)));
+        if is_for {
+            let rest = header["for".len()..].trim();
+            let (var, iter) = rest
+                .split_once(" in ")
+                .ok_or_else(|| CompileError::new(&format!("Expected `for name in list {{` in markup, got `{}`.", header)))?;
+            return Ok(ElyxNode::For { var: var.trim().to_string(), iter: expr(iter)?, body });
+        }
+        let cond = expr(header["if".len()..].trim())?;
+        self.skip_whitespace();
+        let mut els = Vec::new();
+        if self.source[self.pos..].starts_with("else") {
+            self.pos += 4;
+            self.skip_whitespace();
+            if self.at_word("if") {
+                els.push(self.parse_control()?);
+            } else {
+                self.expect_char('{')?;
+                els = self.parse_children()?;
+                self.expect_char('}')?;
+            }
+        }
+        Ok(ElyxNode::If { cond, then: body, els })
     }
 
     fn parse_text(&mut self) -> Result<String> {
@@ -404,34 +600,7 @@ impl<'a> XmlParser<'a> {
             }
         }
 
-        // Parse children
-        let mut children = Vec::new();
-        loop {
-            self.skip_whitespace();
-            match self.peek_char() {
-                None | Some('<') => {
-                    // Could be closing tag or nested element
-                    if self.pos + 1 < self.source.len() {
-                        let next_two = &self.source[self.pos..self.pos + 2];
-                        if next_two == "</" {
-                            break;
-                        }
-                    }
-                    let child = self.parse_fragment()?;
-                    match child {
-                        ElyxNode::Fragment(c) => children.extend(c),
-                        other => children.push(other),
-                    }
-                }
-                Some('}') => break,
-                Some(_) => {
-                    let text = self.parse_text()?;
-                    if !text.is_empty() {
-                        children.push(ElyxNode::Text(text));
-                    }
-                }
-            }
-        }
+        let children = self.parse_children()?;
 
         // Parse closing tag
         self.expect_char('<')?;
@@ -560,6 +729,7 @@ fn desugar_node(node: &ElyxNode) -> Result<Expr> {
             SourceSpan::new(0, 0),
         ))),
         ElyxNode::Expr(expr) => Ok(expr.value.clone()),
+        ElyxNode::For { .. } | ElyxNode::If { .. } => Err(CompileError::new("`for` and `if` in markup become views; use `to_view`")),
         ElyxNode::Fragment(children) => {
             // Flatten fragments: if single child, return it directly
             if children.len() == 1 {
@@ -696,6 +866,69 @@ mod tests {
         let mut parser = XmlParser::new(source, 0);
         let text = parser.parse_text();
         assert_eq!(text.unwrap(), "Hello World");
+    }
+
+    /// A whole program: every item stays, and each component gets its view.
+    #[test]
+    fn program_keeps_everything_and_each_view() {
+        let src = r#"
+func label(n: Int) -> String { "n" + n }
+
+component Row1(n: Int, onPick: (Int) -> Nil) {
+    render {
+        <Button label={label(n)} onClick={onPick(n)} />
+    }
+}
+
+component App {
+    state items: [Int] = [1, 2]
+    state on = false
+    render {
+        <Column>
+            for i in items {
+                <Row1 n={i} onPick={(x) -> { on = true }} />
+            }
+            if on {
+                <Text>"On"</Text>
+            } else if items.length > 3 {
+                <Text>"Many"</Text>
+            } else {
+                <Text>"Off"</Text>
+            }
+            <Checkbox checked={on} label="On" onChange={v -> on = v} />
+        </Column>
+    }
+}
+
+spec "s" { feat "f" { expect label(1) == "n1" } }
+"#;
+        let p = parse_program(src).unwrap();
+        assert_eq!(p.items.len(), 4);
+        let comp = |name: &str| {
+            p.items.iter().find_map(|i| match &i.value {
+                Item::Component(c) if c.name == name => Some(c.clone()),
+                _ => None,
+            }).unwrap()
+        };
+        let app = comp("App").view.unwrap();
+        assert_eq!(app.name, "Column");
+        let ViewChild::For { var, body, .. } = &app.children[0] else { panic!("a for") };
+        assert_eq!(var, "i");
+        let ViewChild::View(row) = &body[0] else { panic!("a view") };
+        // A callback to your own component is a value, not a handler.
+        assert!(row.handlers.is_empty());
+        assert!(row.args.iter().any(|a| a.name.as_deref() == Some("onPick")));
+        let ViewChild::If { els, .. } = &app.children[1] else { panic!("an if") };
+        assert!(matches!(els[0], ViewChild::If { .. }), "else if");
+        let ViewChild::View(check) = &app.children[2] else { panic!("a view") };
+        assert_eq!(check.handlers[0].param.as_deref(), Some("v"));
+        // A built-in view's on... is a handler.
+        assert_eq!(comp("Row1").view.unwrap().handlers.len(), 1);
+    }
+
+    #[test]
+    fn render_outside_a_component_is_an_error() {
+        assert!(parse_program("func f() {\n    render {\n <Text>Hi</Text>\n }\n}").is_err());
     }
 
     #[test]

@@ -5,7 +5,6 @@
 
 use crate::ast::*;
 use crate::error::{CompileError, Result};
-use crate::parser::Parser;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -84,26 +83,9 @@ impl ModuleResolver {
             CompileError::new(format!("failed to read `{}`: {}", canonical.display(), e))
         })?;
 
-        let program = if canonical.extension().map(|e| e == "elyx").unwrap_or(false) {
-            // Parse .elyx: extract the component as a standalone program
-            let elyx_file = crate::elyx::parse_elyx(&source).map_err(|e| {
-                CompileError::new(format!(
-                    "failed to parse .elyx file `{}`: {}",
-                    canonical.display(), e.message
-                ))
-            })?;
-            let component = elyx_file.component;
-            let _component_name = component.value.name.clone();
-            Program {
-                items: vec![Node::new(
-                    Item::Component(component.value),
-                    component.span,
-                )],
-            }
-        } else {
-            let mut parser = Parser::new(&source);
-            parser.parse_program()?
-        };
+        let program = crate::elyx::parse_file(&canonical, &source).map_err(|e| {
+            CompileError::new(format!("failed to parse `{}`: {}", canonical.display(), e.message))
+        })?;
 
         let parsed = ParsedModule {
             path: canonical.clone(),
@@ -158,18 +140,9 @@ impl ModuleResolver {
             CompileError::new(format!("failed to read `{}`: {}", canonical.display(), e))
         })?;
 
-        let program = if canonical.extension().map(|e| e == "elyx").unwrap_or(false) {
-            let elyx_file = crate::elyx::parse_elyx(&source)?;
-            Program {
-                items: vec![Node::new(
-                    Item::Component(elyx_file.component.value.clone()),
-                    elyx_file.component.span.clone(),
-                )],
-            }
-        } else {
-            let mut parser = Parser::new(&source);
-            parser.parse_program()?
-        };
+        let program = crate::elyx::parse_file(&canonical, &source).map_err(|e| {
+            CompileError::new(format!("failed to parse `{}`: {}", canonical.display(), e.message))
+        })?;
 
         // Collect items from this file (excluding imports)
         for item in &program.items {

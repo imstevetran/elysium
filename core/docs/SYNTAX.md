@@ -800,7 +800,22 @@ component Counter {
 }
 ```
 
-`.elyx` tags become the same view tree, with the same checks.
+`.elyx` tags become the same view tree, with the same checks, so a
+component compiles to the same code either way. An `.elyx` file is a whole
+program, like TSX: imports, classes, functions, specs and any number of
+components, each drawing with tags in its `render { }` block. App screens
+are written this way (`examples/todo_app.elyx`, `examples/shop/app.elyx`).
+
+| In tags | Means |
+| ------- | ----- |
+| `label="Add"`, `size={18}` | A text value, or any expression |
+| `value=draft` | A two‑way binding to `draft` (like `value <- draft`) |
+| `<Text>{summary(todos)}</Text>`, `<Text>"Count: " + count</Text>` | The text to show |
+| `onClick={count = count + 1}` | Statements run on the event |
+| `onChange={v -> done = v}` | The event's value, named `v` |
+| `onRemove={(t) -> { ... }}` on your own component | A callback, passed as a value |
+| `for item in todos { <TodoRow item={item} /> }` | A view for each item |
+| `if open > 0 { ... } else { ... }` | Views on a condition (`else if` works too) |
 
 ### 12.5 Built‑in Views
 
@@ -854,7 +869,7 @@ component App {
 
 ### 12.7 Building apps
 
-`elysium run app.ely --target ios` (or `android`) builds the components into a
+`elysium run app.elyx --target ios` (or `android`) builds the components into a
 Flutter app and starts it; `--target flutter` only writes the Flutter project.
 The root view is the component named `App`, or else the last component in the
 file. `ui.mobile` in `elysium.json` names the app:
@@ -863,7 +878,7 @@ file. `ui.mobile` in `elysium.json` names the app:
 { "ui": { "mobile": { "name": "todo_app", "org": "com.example" } } }
 ```
 
-`examples/todo_app.ely` is a whole app: a text field, a list and checkboxes.
+`examples/todo_app.elyx` is a whole app: a text field, a list and checkboxes.
 
 ### 12.8 Time travel
 

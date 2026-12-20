@@ -63,8 +63,7 @@ pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) 
         let source = read_source(file)?;
 
         // Run the specs for real, built for the target.
-        let has_specs = parser::Parser::new(&source)
-            .parse_program()
+        let has_specs = crate::elyx::parse_file(file, &source)
             .map(|p| p.items.iter().any(|i| matches!(i.value, crate::ast::Item::Spec(_))))
             .unwrap_or(true);
         if !has_specs {

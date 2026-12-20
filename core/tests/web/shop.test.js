@@ -1,4 +1,4 @@
-// shop/app.ely in the browser: its prices and slugs come from pricing.wasm
+// shop/app.elyx in the browser: its prices and slugs come from pricing.wasm
 // (the core module, decision 24), the same numbers as on the phones.
 export default async (t) => {
   t.eq(t.texts(), ["2 items, 16.47", "Address: /arion-hud-pro"], "at start");

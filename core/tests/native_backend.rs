@@ -32,7 +32,9 @@ fn examples_run_natively_with_the_same_output() {
     let mut failures = Vec::new();
     for out_file in files {
         let name = out_file.file_stem().unwrap().to_string_lossy().to_string();
+        // An app may be written with tags (`.elyx`).
         let example = root.join("examples").join(format!("{}.ely", name));
+        let example = if example.exists() { example } else { example.with_extension("elyx") };
         // A UI app on the desktop opens a window (decision 27); the Flutter
         // tests check those.
         let source = std::fs::read_to_string(&example).unwrap_or_default();
@@ -77,7 +79,10 @@ fn specs_pass_natively() {
     for name in ["spec_example", "spec_simple", "spec_keywords", "import_as_spec", "todo_question", "todo_app"] {
         let run = Command::new(env!("CARGO_BIN_EXE_elysium"))
             .args(["test", "--target", "native"])
-            .arg(root.join("examples").join(format!("{}.ely", name)))
+            .arg({
+                let e = root.join("examples").join(format!("{}.ely", name));
+                if e.exists() { e } else { e.with_extension("elyx") }
+            })
             .output()
             .expect("run elysium test");
         let out = String::from_utf8_lossy(&run.stdout);
@@ -239,7 +244,7 @@ fn ui_apps_build_for_this_desktop() {
     let other = if cfg!(target_os = "windows") { "linux" } else { "windows" };
     let out = Command::new(env!("CARGO_BIN_EXE_elysium"))
         .args(["build", "--target", other])
-        .arg(root.join("examples/todo_app.ely"))
+        .arg(root.join("examples/todo_app.elyx"))
         .output()
         .unwrap();
     assert!(!out.status.success());

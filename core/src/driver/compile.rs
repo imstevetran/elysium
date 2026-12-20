@@ -13,7 +13,6 @@ use crate::extension;
 use crate::hir;
 use crate::mir;
 use crate::ownership;
-use crate::parser;
 use crate::type_checker;
 
 use super::desugar::{desugar_builtin_calls, desugar_contracts, desugar_destructuring, desugar_for_loops};
@@ -142,8 +141,7 @@ pub fn compile_file(file: &PathBuf, output: Option<PathBuf>, emit_ir: bool, debu
         (src, filter_stubs(p, &aliases, env))
     } else {
         let source = read_source(file)?;
-        let mut parser = parser::Parser::new(&source);
-        let program = parser.parse_program()?;
+        let program = crate::elyx::parse_file(file, &source)?;
         let program = filter_stubs_raw(program, env);
         (source, program)
     };
@@ -166,8 +164,7 @@ pub fn compile_and_run(file: &PathBuf, debug_enabled: bool, emit_ir: bool, env: 
         (src, filter_stubs(p, &aliases, env))
     } else {
         let source = read_source(file)?;
-        let mut parser = parser::Parser::new(&source);
-        let program = parser.parse_program()?;
+        let program = crate::elyx::parse_file(file, &source)?;
         let program = filter_stubs_raw(program, env);
         (source, program)
     };
@@ -203,8 +200,7 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
         (src, filter_stubs(p, &aliases, env))
     } else {
         let source = read_source(file)?;
-        let mut parser = parser::Parser::new(&source);
-        let program = parser.parse_program()?;
+        let program = crate::elyx::parse_file(file, &source)?;
         let program = filter_stubs_raw(program, env);
         (source, program)
     };
@@ -263,17 +259,12 @@ pub fn build_js(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool) 
 /// Load a program (with its imports), keep the bodies for `target`, desugar
 /// what every non-native backend shares, and type-check it.
 pub fn load_checked(file: &PathBuf, env: &str, target: &str) -> error::Result<(ast::Program, type_checker::TypeChecker)> {
-    let mut program = if file.extension().map_or(false, |e| e == "elyx") {
-        let source = read_source(file)?;
-        let elyx_file = crate::elyx::parse_elyx(&source)?;
-        ast::Program { items: vec![ast::Node::new(ast::Item::Component(elyx_file.component.value), elyx_file.component.span)] }
-    } else if has_imports(file)? {
+    let mut program = if has_imports(file)? {
         let (_src, p, aliases) = load_with_imports(file)?;
         filter_stubs(p, &aliases, env)
     } else {
         let source = read_source(file)?;
-        let mut parser = parser::Parser::new(&source);
-        let program = parser.parse_program()?;
+        let program = crate::elyx::parse_file(file, &source)?;
         filter_stubs_raw(program, env)
     };
     super::platform::select_platform(&mut program, Some(target))?;
@@ -481,8 +472,7 @@ pub fn core_library(file: &PathBuf, env: &str) -> error::Result<(String, Vec<(St
     let (program, type_checker) = load_checked(file, env, "native")?;
     let own: HashSet<String> = {
         let source = read_source(file)?;
-        let mut parser = parser::Parser::new(&source);
-        let p = parser.parse_program()?;
+        let p = crate::elyx::parse_file(file, &source)?;
         p.items
             .iter()
             .filter_map(|i| match &i.value {
@@ -632,7 +622,7 @@ pub fn run_dart(file: &PathBuf, env: &str, test: bool) -> error::Result<()> {
     Ok(())
 }
 
-/// The Flutter project name for a source file: `todo_app.ely` → `todo_app`.
+/// The Flutter project name for a source file: `todo_app.elyx` → `todo_app`.
 fn flutter_name(file: &PathBuf) -> String {
     let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
     let mut n: String = stem
@@ -652,8 +642,7 @@ pub fn has_components(file: &PathBuf) -> bool {
         return true;
     }
     let Ok(source) = read_source(file) else { return false };
-    parser::Parser::new(&source)
-        .parse_program()
+    crate::elyx::parse_file(file, &source)
         .map_or(false, |p| p.items.iter().any(|i| matches!(i.value, ast::Item::Component(_))))
 }
 
@@ -810,7 +799,7 @@ fn flutter_core(
     use crate::backend::bindings;
     // How the app imports each file: `import "./pricing.ely" as pricing`.
     let source = read_source(file)?;
-    let entry = parser::Parser::new(&source).parse_program()?;
+    let entry = crate::elyx::parse_file(file, &source)?;
     let here = file.canonicalize().ok().and_then(|f| f.parent().map(|d| d.to_path_buf())).unwrap_or_default();
     let mut map = std::collections::HashMap::new();
     let mut modules = Vec::new();
@@ -976,7 +965,7 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
     let mut core = std::collections::HashMap::new();
     if let Some((root, m)) = project.as_ref().filter(|(_, m)| !m.core.is_empty()) {
         let source = read_source(file)?;
-        let entry = parser::Parser::new(&source).parse_program()?;
+        let entry = crate::elyx::parse_file(file, &source)?;
         let here = file.canonicalize().ok().and_then(|f| f.parent().map(|d| d.to_path_buf())).unwrap_or_default();
         for rel in &m.core {
             let wanted = root.join(rel).canonicalize().map_err(|_| {

@@ -23,7 +23,7 @@ fn example_apps_pass_analyze_and_widget_tests() {
     std::fs::create_dir_all(&work).unwrap();
     let mut failures = Vec::new();
     // `shop` has a core module (decision 24): its build hook compiles Rust.
-    for (app, source) in [("todo_app", "todo_app.ely"), ("counter", "counter.elyx"), ("shop", "shop/app.ely"), ("paddle", "game/paddle.ely"), ("rocket", "game/rocket.ely"), ("fingers", "game/fingers.ely")] {
+    for (app, source) in [("todo_app", "todo_app.elyx"), ("counter", "counter.elyx"), ("shop", "shop/app.elyx"), ("paddle", "game/paddle.ely"), ("rocket", "game/rocket.ely"), ("fingers", "game/fingers.ely")] {
         let dir = work.join(app);
         let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
             .args(["build", "--target", "flutter"])

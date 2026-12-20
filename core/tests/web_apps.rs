@@ -62,11 +62,11 @@ fn example_apps_work_in_the_browser() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = std::env::temp_dir().join(format!("ely-web-test-{}", std::process::id()));
     let mut failures = Vec::new();
-    let mut apps = vec![("counter", "counter.elyx"), ("todo_app", "todo_app.ely")];
+    let mut apps = vec![("counter", "counter.elyx"), ("todo_app", "todo_app.elyx")];
     // The shop's core module is built for wasm32 (decision 24).
     let targets = Command::new("rustup").args(["target", "list", "--installed"]).output();
     if targets.map(|o| String::from_utf8_lossy(&o.stdout).contains("wasm32-unknown-unknown")).unwrap_or(false) {
-        apps.push(("shop", "shop/app.ely"));
+        apps.push(("shop", "shop/app.elyx"));
     } else {
         eprintln!("wasm32-unknown-unknown isn't installed; skipping the shop page");
     }

@@ -1,4 +1,4 @@
-// todo_app.ely in the browser: add, tick, remove, then time travel back and forward.
+// todo_app.elyx in the browser: add, tick, remove, then time travel back and forward.
 const boxes = () => [...document.querySelectorAll(".ely-checkbox")].map((l) => [l.lastChild.textContent, l.firstChild.checked]);
 
 export default async (t) => {
