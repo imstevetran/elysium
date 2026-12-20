@@ -2,6 +2,101 @@ use crate::ast::*;
 use crate::error::{CompileError, Result};
 use std::collections::HashMap;
 
+/// A value known when compiling, for proving contracts (decision 19).
+#[derive(Debug, Clone, PartialEq)]
+enum ConstVal {
+    Num(f64),
+    Str(String),
+    Bool(bool),
+}
+
+impl ConstVal {
+    fn text(&self) -> String {
+        match self {
+            ConstVal::Num(n) => {
+                if n.fract() == 0.0 { format!("{}", *n as i64) } else { n.to_string() }
+            }
+            ConstVal::Str(s) => format!("\"{}\"", s),
+            ConstVal::Bool(b) => b.to_string(),
+        }
+    }
+}
+
+/// Is `v op bound` true? None if the values can't be compared.
+fn compare_const(v: &ConstVal, op: BinaryOpKind, bound: &ConstVal) -> Option<bool> {
+    use BinaryOpKind::*;
+    match (v, bound) {
+        (ConstVal::Num(a), ConstVal::Num(b)) => Some(match op {
+            Ge => a >= b,
+            Gt => a > b,
+            Le => a <= b,
+            Lt => a < b,
+            Eq => a == b,
+            Ne => a != b,
+            _ => return None,
+        }),
+        (ConstVal::Str(a), ConstVal::Str(b)) | (ConstVal::Str(a), ConstVal::Str(b)) => match op {
+            Eq => Some(a == b),
+            Ne => Some(a != b),
+            _ => None,
+        },
+        (ConstVal::Bool(a), ConstVal::Bool(b)) => match op {
+            Eq => Some(a == b),
+            Ne => Some(a != b),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Does knowing `x fop a` prove `x rop b`?
+fn fact_implies(fop: BinaryOpKind, a: &ConstVal, rop: BinaryOpKind, b: &ConstVal) -> bool {
+    use BinaryOpKind::*;
+    if fop == Eq {
+        // x == a: the requirement holds if it holds for a.
+        return compare_const(a, rop, b) == Some(true);
+    }
+    let (ConstVal::Num(a), ConstVal::Num(b)) = (a, b) else {
+        return fop == rop && a == b;
+    };
+    match (rop, fop) {
+        (Ge, Ge) | (Ge, Gt) => a >= b,
+        (Gt, Gt) => a >= b,
+        (Gt, Ge) => a > b,
+        (Le, Le) | (Le, Lt) => a <= b,
+        (Lt, Lt) => a <= b,
+        (Lt, Le) => a < b,
+        (Ne, Ne) => a == b,
+        (Ne, Gt) | (Ne, Ge) => a > b || (fop == Gt && a == b),
+        (Ne, Lt) | (Ne, Le) => a < b || (fop == Lt && a == b),
+        _ => false,
+    }
+}
+
+fn flip_op(op: BinaryOpKind) -> BinaryOpKind {
+    use BinaryOpKind::*;
+    match op {
+        Ge => Le,
+        Gt => Lt,
+        Le => Ge,
+        Lt => Gt,
+        other => other,
+    }
+}
+
+fn negate_op(op: BinaryOpKind) -> Option<BinaryOpKind> {
+    use BinaryOpKind::*;
+    Some(match op {
+        Ge => Lt,
+        Gt => Le,
+        Le => Gt,
+        Lt => Ge,
+        Eq => Ne,
+        Ne => Eq,
+        _ => return None,
+    })
+}
+
 /// How a name was declared, for the immutability check (decision 14).
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum BindKind {
@@ -54,6 +149,14 @@ pub struct TypeChecker {
     reported_moves: std::collections::HashSet<String>,
     /// While checking a parallel task: the scope depth where the task starts.
     parallel_base: Option<usize>,
+    /// Contracts on each function's parameters (decision 19).
+    refinements: HashMap<String, Vec<Option<Refinement>>>,
+    /// Facts known at this point, like `x >= 0` (from contracts, `if`, `bc`, `only`).
+    facts: Vec<(String, BinaryOpKind, ConstVal)>,
+    /// Contract checks the compiler couldn't prove; they run when the program runs.
+    runtime_checks: Vec<String>,
+    /// Parameter names of functions with contracts, for messages.
+    param_names: HashMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +219,10 @@ impl TypeChecker {
             moved: HashMap::new(),
             reported_moves: std::collections::HashSet::new(),
             parallel_base: None,
+            refinements: HashMap::new(),
+            facts: Vec::new(),
+            runtime_checks: Vec::new(),
+            param_names: HashMap::new(),
         };
         tc.register_builtins();
         tc
@@ -948,7 +1055,33 @@ impl TypeChecker {
         );
     }
 
+    /// Contract checks the compiler couldn't prove, as plain sentences.
+    pub fn runtime_checks(&self) -> &[String] {
+        &self.runtime_checks
+    }
+
     pub fn check_program(&mut self, program: &Program) -> Result<()> {
+        // Contracts on parameters, including ones from type aliases.
+        let aliases = crate::driver::desugar::alias_refinements(program);
+        for item in &program.items {
+            let mut add = |f: &Function| {
+                let rs: Vec<Option<Refinement>> = f
+                    .params
+                    .iter()
+                    .map(|p| crate::driver::desugar::param_refinement(p, &aliases))
+                    .collect();
+                if rs.iter().any(|r| r.is_some()) {
+                    self.refinements.insert(f.name.clone(), rs);
+                    self.param_names.insert(f.name.clone(), f.params.iter().map(|p| p.name.clone()).collect());
+                }
+            };
+            match &item.value {
+                Item::Function(f) => add(f),
+                Item::Class(c) => c.methods.iter().for_each(|m| add(m)),
+                _ => {}
+            }
+        }
+
         // First pass: collect all function signatures (including class methods)
         // and register type alias definitions
         for item in &program.items {
@@ -998,6 +1131,7 @@ impl TypeChecker {
             }
             if round == 0 {
                 self.errors.clear();
+                self.runtime_checks.clear();
             }
         }
 
@@ -1053,6 +1187,18 @@ impl TypeChecker {
         self.expected_return = Some(ret_ty.clone());
         self.saw_return = false;
 
+        // A function's own contracts are facts inside its body.
+        let prev_facts = std::mem::take(&mut self.facts);
+        if let Some(rs) = self.refinements.get(&f.name).cloned() {
+            for (p, r) in f.params.iter().zip(rs.iter()) {
+                if let Some(r) = r {
+                    for (op, bound) in self.refinement_requirements(r) {
+                        self.facts.push((p.name.clone(), op, bound));
+                    }
+                }
+            }
+        }
+
         let inferred_ret = self.check_block(&f.body).unwrap_or(Type::Nil);
 
         if let Some(ret_type_expr) = &f.return_type {
@@ -1072,6 +1218,7 @@ impl TypeChecker {
         }
 
         self.report_pending_lets();
+        self.facts = prev_facts;
 
         self.pop_scope();
         self.can_throw = prev_can_throw;
@@ -1545,10 +1692,12 @@ impl TypeChecker {
 
     fn check_block(&mut self, block: &Block) -> Option<Type> {
         self.block_assigned.push(std::collections::HashSet::new());
+        let facts_mark = self.facts.len();
         let mut last_type = None;
         for stmt in &block.statements {
             last_type = Some(self.check_stmt(&stmt.value));
         }
+        self.facts.truncate(facts_mark);
         self.block_assigned.pop();
         last_type
     }
@@ -1765,6 +1914,7 @@ impl TypeChecker {
                 let a = &assign.value;
                 if let Expr::Identifier(name) = &a.target.value {
                     self.check_can_assign(name);
+                    self.facts.retain(|(n, _, _)| n != name);
                 }
                 let val_ty = self.check_expr(&a.value.value);
                 let into = self
@@ -1791,6 +1941,15 @@ impl TypeChecker {
             Stmt::BcAssert(assert) => {
                 let cond = self.check_expr(&assert.value.condition.value);
                 self.expect_bool(&cond, "`bc` check");
+                if self.const_eval(&assert.value.condition.value) == Some(ConstVal::Bool(false)) {
+                    self.errors.push(CompileError::new(format!(
+                        "this `bc` check in '{}' is always false, so it always fails: {}",
+                        self.current_fn, assert.value.message
+                    )));
+                }
+                // After the check, what it says is known for the rest of the block.
+                let facts = self.facts_from(&assert.value.condition.value);
+                self.facts.extend(facts);
                 Type::Nil
             }
             Stmt::If(boxed) => {
@@ -1799,7 +1958,11 @@ impl TypeChecker {
                 self.expect_bool(&cond, "`if`");
                 // A move in either branch counts afterwards ("may have moved").
                 let before = self.moved.clone();
+                let mark = self.facts.len();
+                let cond_facts = self.facts_from(&ifs.condition.value);
+                self.facts.extend(cond_facts.clone());
                 let then_ty = self.check_block(&ifs.then_block);
+                self.facts.truncate(mark);
                 let after_then = std::mem::replace(&mut self.moved, before);
                 let _else_ty = ifs
                     .else_block
@@ -1807,6 +1970,17 @@ impl TypeChecker {
                     .map(|b| self.check_block(b))
                     .unwrap_or(None);
                 self.moved.extend(after_then);
+                // `if x < 0 { return }`: afterwards, x >= 0.
+                let exits = matches!(
+                    ifs.then_block.statements.last().map(|s| &s.value),
+                    Some(Stmt::Return(_)) | Some(Stmt::Throw(_))
+                );
+                if exits && ifs.else_block.is_none() && cond_facts.len() == 1 {
+                    let (n, op, v) = cond_facts[0].clone();
+                    if let Some(neg) = negate_op(op) {
+                        self.facts.push((n, neg, v));
+                    }
+                }
                 then_ty.unwrap_or(Type::Nil)
             }
             Stmt::For(boxed) => {
@@ -1884,7 +2058,11 @@ impl TypeChecker {
                 let og = &boxed.value;
                 let cond = self.check_expr(&og.condition.value);
                 self.expect_bool(&cond, "`only`");
+                let og_facts = self.facts_from(&og.condition.value);
+                let mark = self.facts.len();
+                self.facts.extend(og_facts);
                 let body_ty = self.check_block(&og.body);
+                self.facts.truncate(mark);
                 body_ty.unwrap_or(Type::Nil)
             }
             Stmt::UnsafeBlock(boxed) => {
@@ -1930,6 +2108,130 @@ impl TypeChecker {
                 Type::Never
             }
             Stmt::LetDestruct(_) => unreachable!("LetDestruct should be desugared before type checking"),
+        }
+    }
+
+    // ----- Contracts (decision 19) -----
+
+    /// A value known when compiling: literals and arithmetic on them.
+    fn const_eval(&self, e: &Expr) -> Option<ConstVal> {
+        match e {
+            Expr::Literal(l) => match &l.value {
+                Literal::Int(n) => Some(ConstVal::Num(*n as f64)),
+                Literal::Float(f) => Some(ConstVal::Num(*f)),
+                Literal::String(s) => Some(ConstVal::Str(s.clone())),
+                Literal::Bool(b) => Some(ConstVal::Bool(*b)),
+                _ => None,
+            },
+            Expr::UnaryOp { op: UnaryOpKind::Neg, operand } => match self.const_eval(&operand.value)? {
+                ConstVal::Num(n) => Some(ConstVal::Num(-n)),
+                _ => None,
+            },
+            Expr::UnaryOp { op: UnaryOpKind::Not, operand } => match self.const_eval(&operand.value)? {
+                ConstVal::Bool(b) => Some(ConstVal::Bool(!b)),
+                _ => None,
+            },
+            Expr::BinaryOp { op, left, right } => {
+                let l = self.const_eval(&left.value)?;
+                let r = self.const_eval(&right.value)?;
+                use BinaryOpKind::*;
+                match (op, &l, &r) {
+                    (And, ConstVal::Bool(a), ConstVal::Bool(b)) => Some(ConstVal::Bool(*a && *b)),
+                    (Or, ConstVal::Bool(a), ConstVal::Bool(b)) => Some(ConstVal::Bool(*a || *b)),
+                    (Add, ConstVal::Num(a), ConstVal::Num(b)) => Some(ConstVal::Num(a + b)),
+                    (Sub, ConstVal::Num(a), ConstVal::Num(b)) => Some(ConstVal::Num(a - b)),
+                    (Mul, ConstVal::Num(a), ConstVal::Num(b)) => Some(ConstVal::Num(a * b)),
+                    (Ge | Gt | Le | Lt | Eq | Ne, _, _) => compare_const(&l, *op, &r).map(ConstVal::Bool),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Facts a true condition gives: `x >= 0 && x < 10` gives two.
+    fn facts_from(&self, e: &Expr) -> Vec<(String, BinaryOpKind, ConstVal)> {
+        match e {
+            Expr::BinaryOp { op: BinaryOpKind::And, left, right } => {
+                let mut f = self.facts_from(&left.value);
+                f.extend(self.facts_from(&right.value));
+                f
+            }
+            Expr::BinaryOp { op, left, right } if negate_op(*op).is_some() => {
+                match (&left.value, &right.value) {
+                    (Expr::Identifier(n), r) => self.const_eval(r).map(|v| vec![(n.clone(), *op, v)]).unwrap_or_default(),
+                    (l, Expr::Identifier(n)) => self.const_eval(l).map(|v| vec![(n.clone(), flip_op(*op), v)]).unwrap_or_default(),
+                    _ => vec![],
+                }
+            }
+            _ => vec![],
+        }
+    }
+
+    /// A contract as simple requirements: `x op bound` each.
+    fn refinement_requirements(&self, r: &Refinement) -> Vec<(BinaryOpKind, ConstVal)> {
+        match r {
+            Refinement::Compare(op, bound) => self.const_eval(bound).map(|b| vec![(*op, b)]).unwrap_or_default(),
+            Refinement::Range { start, end, inclusive } => {
+                let mut v = Vec::new();
+                if let Some(s) = self.const_eval(start) {
+                    v.push((BinaryOpKind::Ge, s));
+                }
+                if let Some(e) = self.const_eval(end) {
+                    v.push((if *inclusive { BinaryOpKind::Le } else { BinaryOpKind::Lt }, e));
+                }
+                v
+            }
+        }
+    }
+
+    /// Prove a contract at a call: a known value that breaks it is an error;
+    /// one the compiler can't prove is checked when the program runs.
+    fn check_contract(&mut self, fname: &str, index: usize, r: &Refinement, arg: &Expr) {
+        let reqs = self.refinement_requirements(r);
+        let desc_name = self
+            .param_names
+            .get(fname)
+            .and_then(|ps| ps.get(index))
+            .cloned()
+            .unwrap_or_else(|| format!("argument {}", index));
+        let desc = crate::driver::desugar::refinement_description(&desc_name, r);
+        if let Some(v) = self.const_eval(arg) {
+            for (op, bound) in &reqs {
+                if compare_const(&v, *op, bound) == Some(false) {
+                    self.errors.push(CompileError::new(format!(
+                        "this call to '{}' breaks its rule: {}, but here it's {}",
+                        fname, desc, v.text()
+                    )));
+                    return;
+                }
+            }
+            if reqs.len() == self.requirement_count(r) {
+                return; // proven
+            }
+        } else if let Expr::Identifier(n) = arg {
+            let all = !reqs.is_empty()
+                && reqs.len() == self.requirement_count(r)
+                && reqs.iter().all(|(rop, b)| {
+                    self.facts.iter().any(|(fname_, fop, a)| fname_ == n && fact_implies(*fop, a, *rop, b))
+                });
+            if all {
+                return; // proven by what's known about the variable
+            }
+        }
+        let note = format!(
+            "'{}' calls '{}': {} — checked when the program runs",
+            self.current_fn, fname, desc
+        );
+        if !self.runtime_checks.contains(&note) {
+            self.runtime_checks.push(note);
+        }
+    }
+
+    fn requirement_count(&self, r: &Refinement) -> usize {
+        match r {
+            Refinement::Compare(..) => 1,
+            Refinement::Range { .. } => 2,
         }
     }
 
@@ -2244,6 +2546,7 @@ impl TypeChecker {
                             fname, self.current_fn, self.current_fn
                         )));
                     }
+                    let contracts = self.refinements.get(&fname).cloned();
                     for (i, arg) in args.iter().enumerate() {
                         let arg_ty = self.check_expr(&arg.value);
                         if let Some(param_ty) = params.get(i) {
@@ -2253,6 +2556,9 @@ impl TypeChecker {
                                     i, fname, msg
                                 )));
                             }
+                        }
+                        if let Some(Some(r)) = contracts.as_ref().and_then(|c| c.get(i)) {
+                            self.check_contract(&fname, i, r, &arg.value);
                         }
                     }
                     return ret;
@@ -2876,6 +3182,44 @@ mod tests {
         assert_ok("func f() { only let data = [1]  parallel {\n print(data)\n print(2)\n } }");
         // Each task has its own scope.
         assert_ok("func f() { parallel {\n let x = 1\n let x = 2\n } }");
+    }
+
+    fn check_notes(src: &str) -> Vec<String> {
+        let mut p = crate::parser::Parser::new(src);
+        let program = p.parse_program().expect("parse failed");
+        let mut tc = TypeChecker::new();
+        tc.check_program(&program).expect("check failed");
+        tc.runtime_checks().to_vec()
+    }
+
+    #[test]
+    fn test_contracts_on_parameters() {
+        let f = "func setAge(age: Int only >= 0) { print(age) }\n";
+        assert_err(&format!("{}func g() {{ setAge(-1) }}", f), "breaks its rule: `age` must be >= 0, but here it's -1");
+        assert!(check_notes(&format!("{}func g() {{ setAge(3) }}", f)).is_empty());
+        // Unknown value: checked when the program runs, and reported.
+        let notes = check_notes(&format!("{}func g(n: Int) {{ setAge(n) }}", f));
+        assert_eq!(notes.len(), 1, "{:?}", notes);
+        // Proven by the caller's own contract, an if, or an early return.
+        assert!(check_notes(&format!("{}func g(n: Int only > 5) {{ setAge(n) }}", f)).is_empty());
+        assert!(check_notes(&format!("{}func g(n: Int) {{ if n >= 0 {{ setAge(n) }} }}", f)).is_empty());
+        assert!(check_notes(&format!("{}func g(n: Int) {{ if n < 0 {{ return }}\n setAge(n) }}", f)).is_empty());
+        // ...but not once the variable changes.
+        assert_eq!(check_notes(&format!("{}func g() {{ var n = 1  if n >= 0 {{ n = n - 5  setAge(n) }} }}", f)).len(), 1);
+    }
+
+    #[test]
+    fn test_contract_ranges_and_aliases() {
+        let f = "typealias Score = Int only 0...100\nfunc show(s: Score) { print(s) }\nfunc pick(n: Int only 1..10) { print(n) }\n";
+        assert_err(&format!("{}func g() {{ show(101) }}", f), "`s` must be from 0 to 100, but here it's 101");
+        assert_err(&format!("{}func g() {{ pick(10) }}", f), "must be from 1 to 10 (not including it)");
+        assert_ok(&format!("{}func g() {{ show(100)  pick(9) }}", f));
+    }
+
+    #[test]
+    fn test_bc_always_false() {
+        assert_err("func f() { bc 1 > 2, \"never\" }", "always false");
+        assert_ok("func f(x: Int) { bc x > 2, \"x is big\" }");
     }
 
     #[test]

@@ -4,7 +4,7 @@ pub mod cli;
 
 mod commands;
 mod compile;
-mod desugar;
+pub(crate) mod desugar;
 mod elyx_cmd;
 mod imports;
 mod source;

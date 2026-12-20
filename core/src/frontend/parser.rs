@@ -321,10 +321,12 @@ impl Parser {
         } else {
             None
         };
+        let refinement = self.parse_refinement()?;
         Ok(Param {
             name,
             type_ann,
             is_rest,
+            refinement,
         })
     }
 
@@ -350,6 +352,42 @@ impl Parser {
         }
         self.expect(&Token::Gt)?;
         Ok(params)
+    }
+
+    /// Optional contract after a type: `only >= 0`, `only 1...10` (decision 19).
+    fn parse_refinement(&mut self) -> Result<Option<Refinement>> {
+        if !self.peek_is(&Token::Only) {
+            return Ok(None);
+        }
+        self.advance(); // "only"
+        let op = if self.peek_is(&Token::GtEq) {
+            Some(BinaryOpKind::Ge)
+        } else if self.peek_is(&Token::Gt) {
+            Some(BinaryOpKind::Gt)
+        } else if self.peek_is(&Token::LtEq) {
+            Some(BinaryOpKind::Le)
+        } else if self.peek_is(&Token::Lt) {
+            Some(BinaryOpKind::Lt)
+        } else if self.peek_is(&Token::EqEq) {
+            Some(BinaryOpKind::Eq)
+        } else if self.peek_is(&Token::NotEq) {
+            Some(BinaryOpKind::Ne)
+        } else {
+            None
+        };
+        if let Some(op) = op {
+            self.advance();
+            let bound = self.parse_unary_expr()?;
+            return Ok(Some(Refinement::Compare(op, bound)));
+        }
+        match self.parse_expr()? {
+            Expr::Range { start, end, inclusive } => Ok(Some(Refinement::Range {
+                start: start.value,
+                end: end.value,
+                inclusive,
+            })),
+            _ => Err(self.error("expected a rule after `only`, for example `only >= 0` or `only 1...10`")),
+        }
     }
 
     /// Optional `throws` after the parameter list (decision 16).
@@ -882,9 +920,10 @@ impl Parser {
         let name = self.expect_identifier()?;
         self.expect(&Token::Assign)?;
         let type_expr = self.parse_type_expr()?;
+        let refinement = self.parse_refinement()?;
         let (_, end) = self.last_span();
         Ok(Node::new(
-            Item::TypeAlias(TypeAlias { name, type_expr }),
+            Item::TypeAlias(TypeAlias { name, type_expr, refinement }),
             crate::error::SourceSpan::new(start, end - start),
         ))
     }
@@ -1995,6 +2034,7 @@ impl Parser {
                         name,
                         type_ann: None,
                         is_rest: false,
+                        refinement: None,
                     }],
                     body: Box::new(Node::new(body, crate::error::SourceSpan::new(0, 0))),
                 })
@@ -2322,7 +2362,7 @@ impl Parser {
             } else {
                 None
             };
-            params.push(Param { name, type_ann, is_rest });
+            params.push(Param { name, type_ann, is_rest, refinement: None });
             if self.peek_is(&Token::Comma) {
                 self.advance();
             } else if !self.peek_is(&Token::RParen) {

@@ -12,7 +12,7 @@ use crate::parser;
 use crate::port_js;
 use crate::test_runner;
 
-use super::desugar::{desugar_builtin_calls, desugar_destructuring};
+use super::desugar::{desugar_builtin_calls, desugar_contracts, desugar_destructuring};
 use super::imports::load_with_imports;
 use super::source::{has_imports, read_source};
 use super::stubs::{filter_stubs, filter_stubs_raw};
@@ -67,6 +67,7 @@ pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str) -> error::Resu
             (source, p)
         };
         desugar_destructuring(&mut program);
+        desugar_contracts(&mut program);
         desugar_builtin_calls(&mut program);
 
         // Validate all specs via type-checking

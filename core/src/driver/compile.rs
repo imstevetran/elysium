@@ -15,7 +15,7 @@ use crate::ownership;
 use crate::parser;
 use crate::type_checker;
 
-use super::desugar::{desugar_builtin_calls, desugar_destructuring, desugar_for_loops};
+use super::desugar::{desugar_builtin_calls, desugar_contracts, desugar_destructuring, desugar_for_loops};
 use super::imports::{find_project_root, load_with_imports};
 use super::source::{has_imports, read_source};
 use super::stubs::{filter_stubs, filter_stubs_raw};
@@ -150,6 +150,7 @@ pub fn compile_file(file: &PathBuf, output: Option<PathBuf>, emit_ir: bool, debu
         (source, program)
     };
     desugar_destructuring(&mut program);
+    desugar_contracts(&mut program);
     desugar_for_loops(&mut program);
     desugar_builtin_calls(&mut program);
 
@@ -170,11 +171,25 @@ pub fn compile_and_run(file: &PathBuf, debug_enabled: bool, emit_ir: bool, env: 
         (source, program)
     };
     desugar_destructuring(&mut program);
+    desugar_contracts(&mut program);
     desugar_for_loops(&mut program);
     desugar_builtin_calls(&mut program);
 
-    compile_merged(&source, &program, &file_path, debug_enabled, emit_ir, Some(PathBuf::from("output.bc")))?;
-    println!("Compiled successfully.");
+    // Build to a temporary program, run it, and pass on its exit code.
+    // (This used to build to `output.bc`, which the cleanup step then deleted,
+    // so `run` never ran anything.)
+    let exe = std::env::temp_dir().join(format!("elysium-run-{}", std::process::id()));
+    compile_merged(&source, &program, &file_path, debug_enabled, emit_ir, Some(exe.clone()))?;
+    if emit_ir {
+        return Ok(());
+    }
+    let status = Command::new(&exe)
+        .status()
+        .map_err(|e| error::CompileError::new(format!("failed to run the program: {}", e)))?;
+    let _ = fs::remove_file(&exe);
+    if !status.success() {
+        std::process::exit(status.code().unwrap_or(1));
+    }
     Ok(())
 }
 
@@ -190,6 +205,7 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
         (source, program)
     };
     desugar_destructuring(&mut program);
+    desugar_contracts(&mut program);
     desugar_for_loops(&mut program);
     desugar_builtin_calls(&mut program);
 
@@ -199,6 +215,18 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
     let mut ownership = ownership::OwnershipChecker::new();
     ownership.check_program(&program)?;
 
+    let checks = type_checker.runtime_checks();
+    if !checks.is_empty() {
+        println!(
+            "{} contract check{} the compiler couldn't prove; {} run when the program runs:",
+            checks.len(),
+            if checks.len() == 1 { "" } else { "s" },
+            if checks.len() == 1 { "it will" } else { "they will" }
+        );
+        for c in checks {
+            println!("  - {}", c);
+        }
+    }
     println!("Type check passed.");
     Ok(())
 }

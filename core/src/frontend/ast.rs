@@ -58,6 +58,17 @@ pub struct Param {
     pub name: String,
     pub type_ann: Option<TypeExpr>,
     pub is_rest: bool,
+    /// A contract on the value: `age: Int only >= 0` (decision 19).
+    pub refinement: Option<Refinement>,
+}
+
+/// A contract after `only`: a comparison with a bound, or a range.
+#[derive(Debug, Clone)]
+pub enum Refinement {
+    /// `only >= 0`
+    Compare(BinaryOpKind, Expr),
+    /// `only 0...150` (inclusive) or `only 0..n` (exclusive end)
+    Range { start: Expr, end: Expr, inclusive: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -113,6 +124,8 @@ pub struct StateVar {
 pub struct TypeAlias {
     pub name: String,
     pub type_expr: TypeExpr,
+    /// `typealias Age = Int only 0...150`
+    pub refinement: Option<Refinement>,
 }
 
 /// A worker definition — a portable thread/worker construct.

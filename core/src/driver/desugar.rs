@@ -1310,3 +1310,145 @@ mod tests {
     }
 }
 
+
+// ==================== Contracts (decision 19) ====================
+
+/// The condition a contract puts on `name`, as an expression.
+pub fn refinement_condition(name: &str, r: &ast::Refinement) -> ast::Expr {
+    use ast::{BinaryOpKind, Expr, Node};
+    let span = crate::error::SourceSpan::new(0, 0);
+    let ident = || Box::new(Node::new(Expr::Identifier(name.to_string()), span.clone()));
+    match r {
+        ast::Refinement::Compare(op, bound) => Expr::BinaryOp {
+            op: *op,
+            left: ident(),
+            right: Box::new(Node::new(bound.clone(), span.clone())),
+        },
+        ast::Refinement::Range { start, end, inclusive } => Expr::BinaryOp {
+            op: BinaryOpKind::And,
+            left: Box::new(Node::new(
+                Expr::BinaryOp {
+                    op: BinaryOpKind::Ge,
+                    left: ident(),
+                    right: Box::new(Node::new(start.clone(), span.clone())),
+                },
+                span.clone(),
+            )),
+            right: Box::new(Node::new(
+                Expr::BinaryOp {
+                    op: if *inclusive { BinaryOpKind::Le } else { BinaryOpKind::Lt },
+                    left: ident(),
+                    right: Box::new(Node::new(end.clone(), span.clone())),
+                },
+                span.clone(),
+            )),
+        },
+    }
+}
+
+/// A plain-words description of a contract: "must be >= 0", "must be from 1 to 10".
+pub fn refinement_description(name: &str, r: &ast::Refinement) -> String {
+    match r {
+        ast::Refinement::Compare(op, bound) => {
+            let op = match op {
+                ast::BinaryOpKind::Ge => ">=",
+                ast::BinaryOpKind::Gt => ">",
+                ast::BinaryOpKind::Le => "<=",
+                ast::BinaryOpKind::Lt => "<",
+                ast::BinaryOpKind::Eq => "==",
+                ast::BinaryOpKind::Ne => "!=",
+                _ => "?",
+            };
+            format!("`{}` must be {} {}", name, op, expr_text(bound))
+        }
+        ast::Refinement::Range { start, end, inclusive } => format!(
+            "`{}` must be from {} to {}{}",
+            name,
+            expr_text(start),
+            expr_text(end),
+            if *inclusive { "" } else { " (not including it)" }
+        ),
+    }
+}
+
+fn expr_text(e: &ast::Expr) -> String {
+    match e {
+        ast::Expr::Literal(l) => match &l.value {
+            ast::Literal::Int(n) => n.to_string(),
+            ast::Literal::Float(f) => f.to_string(),
+            ast::Literal::String(s) => format!("\"{}\"", s),
+            ast::Literal::Bool(b) => b.to_string(),
+            ast::Literal::Char(c) => format!("'{}'", c),
+            ast::Literal::Nil => "nil".to_string(),
+        },
+        ast::Expr::UnaryOp { op: ast::UnaryOpKind::Neg, operand } => format!("-{}", expr_text(&operand.value)),
+        ast::Expr::Identifier(n) => n.clone(),
+        _ => "the bound".to_string(),
+    }
+}
+
+/// The contract that applies to a parameter: its own `only ...`, or the one
+/// on its type alias (`typealias Age = Int only 0...150`).
+pub fn param_refinement(
+    p: &ast::Param,
+    aliases: &std::collections::HashMap<String, ast::Refinement>,
+) -> Option<ast::Refinement> {
+    if let Some(r) = &p.refinement {
+        return Some(r.clone());
+    }
+    if let Some(ast::TypeExpr::Named(n)) = &p.type_ann {
+        return aliases.get(n).cloned();
+    }
+    None
+}
+
+pub fn alias_refinements(program: &ast::Program) -> std::collections::HashMap<String, ast::Refinement> {
+    let mut map = std::collections::HashMap::new();
+    for item in &program.items {
+        if let ast::Item::TypeAlias(ta) = &item.value {
+            if let Some(r) = &ta.refinement {
+                map.insert(ta.name.clone(), r.clone());
+            }
+        }
+    }
+    map
+}
+
+/// Every contract is also checked when the function runs, on every target:
+/// each `only` parameter becomes a `bc` check at the start of the body.
+pub fn desugar_contracts(program: &mut ast::Program) {
+    let aliases = alias_refinements(program);
+    let add = |f: &mut ast::Function| {
+        let mut checks = Vec::new();
+        for p in &f.params {
+            if let Some(r) = param_refinement(p, &aliases) {
+                let cond = refinement_condition(&p.name, &r);
+                checks.push(ast::Node::new(
+                    ast::Stmt::BcAssert(Box::new(ast::Node::new(
+                        ast::BcAssert {
+                            condition: Box::new(ast::Node::new(cond, crate::error::SourceSpan::new(0, 0))),
+                            message: format!("{} (in '{}')", refinement_description(&p.name, &r), f.name),
+                        },
+                        crate::error::SourceSpan::new(0, 0),
+                    ))),
+                    crate::error::SourceSpan::new(0, 0),
+                ));
+            }
+        }
+        if !checks.is_empty() {
+            checks.extend(f.body.statements.drain(..));
+            f.body.statements = checks;
+        }
+    };
+    for item in &mut program.items {
+        match &mut item.value {
+            ast::Item::Function(f) => add(f),
+            ast::Item::Class(c) => {
+                for m in &mut c.methods {
+                    add(m);
+                }
+            }
+            _ => {}
+        }
+    }
+}
