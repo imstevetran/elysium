@@ -2,9 +2,24 @@ use crate::ast::*;
 use crate::error::{CompileError, Result};
 use std::collections::HashMap;
 
+/// How a name was declared, for the immutability check (decision 14).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BindKind {
+    Var,
+    Let,
+    Param,
+    LoopVar,
+    /// `let x` with no value: may be given its value later, once per block.
+    Deferred { loop_depth: u32 },
+}
+
 pub struct TypeChecker {
     types: HashMap<String, Type>,
     scopes: Vec<HashMap<String, Type>>,
+    /// Parallel to `scopes`: how each name was declared.
+    kinds: Vec<HashMap<String, BindKind>>,
+    /// Deferred `let`s given a value in each open block.
+    block_assigned: Vec<std::collections::HashSet<String>>,
     functions: HashMap<String, FunctionSignature>,
     errors: Vec<CompileError>,
     in_async: bool,
@@ -60,6 +75,8 @@ impl TypeChecker {
         let mut tc = Self {
             types: HashMap::new(),
             scopes: vec![HashMap::new()],
+            kinds: vec![HashMap::new()],
+            block_assigned: Vec::new(),
             functions: HashMap::new(),
             errors: Vec::new(),
             in_async: false,
@@ -956,9 +973,9 @@ impl TypeChecker {
             }
         };
 
-        self.scopes.push(HashMap::new());
+        self.push_scope();
         for (param, ty) in f.params.iter().zip(param_types) {
-            self.scopes.last_mut().unwrap().insert(param.name.clone(), ty);
+            self.declare(&param.name, ty, BindKind::Param);
         }
 
         self.expected_return = Some(ret_ty.clone());
@@ -984,7 +1001,7 @@ impl TypeChecker {
 
         self.report_pending_lets();
 
-        self.scopes.pop();
+        self.pop_scope();
         self.in_async = prev_async;
         self.generic_scope = prev_generics;
         self.expected_return = prev_expected;
@@ -1431,11 +1448,72 @@ impl TypeChecker {
     }
 
     fn check_block(&mut self, block: &Block) -> Option<Type> {
+        self.block_assigned.push(std::collections::HashSet::new());
         let mut last_type = None;
         for stmt in &block.statements {
             last_type = Some(self.check_stmt(&stmt.value));
         }
+        self.block_assigned.pop();
         last_type
+    }
+
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+        self.kinds.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+        self.kinds.pop();
+    }
+
+    fn declare(&mut self, name: &str, ty: Type, kind: BindKind) {
+        self.scopes.last_mut().unwrap().insert(name.to_string(), ty);
+        self.kinds.last_mut().unwrap().insert(name.to_string(), kind);
+    }
+
+    /// Decision 14: only `var`s change. A deferred `let` gets its value once
+    /// (once per branch), never in a loop.
+    fn check_can_assign(&mut self, name: &str) {
+        let kind = self
+            .kinds
+            .iter()
+            .rev()
+            .find_map(|k| k.get(name).copied());
+        let msg = match kind {
+            None | Some(BindKind::Var) => return,
+            Some(BindKind::Let) => format!(
+                "`{}` is a `let`, so it can't be changed. Declare it with `var {}` if it needs to change",
+                name, name
+            ),
+            Some(BindKind::Param) => format!(
+                "`{}` is a parameter, so it can't be changed. Copy it into a `var` first, for example `var {}2 = {}`",
+                name, name, name
+            ),
+            Some(BindKind::LoopVar) => format!(
+                "`{}` is the loop variable, so it can't be changed. Copy it into a `var` first",
+                name
+            ),
+            Some(BindKind::Deferred { loop_depth }) => {
+                if self.loop_depth > loop_depth {
+                    format!(
+                        "`{}` is a `let`, so it can't be given a value inside a loop (the loop would set it again). Declare it with `var {}`",
+                        name, name
+                    )
+                } else if self.block_assigned.last().map_or(false, |b| b.contains(name)) {
+                    format!(
+                        "`{}` is a `let` and already has its value. Declare it with `var {}` if it needs to change",
+                        name, name
+                    )
+                } else {
+                    if let Some(b) = self.block_assigned.last_mut() {
+                        b.insert(name.to_string());
+                    }
+                    return;
+                }
+            }
+        };
+        self.errors.push(CompileError::new(msg));
     }
 
     fn check_stmt(&mut self, stmt: &Stmt) -> Type {
@@ -1444,6 +1522,13 @@ impl TypeChecker {
                 let let_stmt = &boxed_node.value;
                 let annotated = let_stmt.type_ann.as_ref().map(|t| self.resolve_type_expr(t));
 
+                let kind = if let_stmt.is_mutable {
+                    BindKind::Var
+                } else if let_stmt.value.is_none() {
+                    BindKind::Deferred { loop_depth: self.loop_depth }
+                } else {
+                    BindKind::Let
+                };
                 let binding_ty = match (&let_stmt.value, annotated) {
                     (Some(val), Some(ann)) => {
                         let ty = self.check_expr(val);
@@ -1465,7 +1550,7 @@ impl TypeChecker {
                     }
                 };
 
-                self.scopes.last_mut().unwrap().insert(let_stmt.name.clone(), binding_ty.clone());
+                self.declare(&let_stmt.name, binding_ty.clone(), kind);
                 binding_ty
             }
             Stmt::Expr(boxed) => self.check_expr(&boxed.value),
@@ -1489,6 +1574,9 @@ impl TypeChecker {
             }
             Stmt::Assign(assign) => {
                 let a = &assign.value;
+                if let Expr::Identifier(name) = &a.target.value {
+                    self.check_can_assign(name);
+                }
                 let val_ty = self.check_expr(&a.value.value);
                 let target_ty = self.check_expr(&a.target.value);
                 if let Err(msg) = self.check_type_equality(&val_ty, &target_ty) {
@@ -1533,13 +1621,12 @@ impl TypeChecker {
                 match fs.variables.len() {
                     // `for index, item in items`
                     2 => {
-                        let scope = self.scopes.last_mut().unwrap();
-                        scope.insert(fs.variables[0].clone(), Type::Int);
-                        scope.insert(fs.variables[1].clone(), elem_ty);
+                        self.declare(&fs.variables[0], Type::Int, BindKind::LoopVar);
+                        self.declare(&fs.variables[1], elem_ty, BindKind::LoopVar);
                     }
                     _ => {
                         for v in &fs.variables {
-                            self.scopes.last_mut().unwrap().insert(v.clone(), elem_ty.clone());
+                            self.declare(v, elem_ty.clone(), BindKind::LoopVar);
                         }
                     }
                 }
@@ -1785,12 +1872,12 @@ impl TypeChecker {
                 // A lambda has its own scope and its own `return`s.
                 let prev_expected = self.expected_return.take();
                 let prev_saw = self.saw_return;
-                self.scopes.push(HashMap::new());
+                self.push_scope();
                 for (p, t) in params.iter().zip(param_types.iter()) {
-                    self.scopes.last_mut().unwrap().insert(p.name.clone(), t.clone());
+                    self.declare(&p.name, t.clone(), BindKind::Param);
                 }
                 let ret_ty = self.check_expr(&body.value);
-                self.scopes.pop();
+                self.pop_scope();
                 self.expected_return = prev_expected;
                 self.saw_return = prev_saw;
                 Type::Function(param_types, Box::new(ret_ty))
@@ -2152,6 +2239,21 @@ mod tests {
         assert_ok("func f() { let b: Bool = 1 < 2 }");
         assert_ok("func f(a: Int) { let b: Bool = a == 3 and true }");
         assert_ok("func f() { let b: Bool = not(false) }");
+    }
+
+    #[test]
+    fn test_let_is_immutable() {
+        assert_err("func f() { let x = 1  x = 2 }", "`x` is a `let`, so it can't be changed");
+        assert_err("func f(n: Int) { n = 2 }", "`n` is a parameter");
+        assert_err("func f() { for i in 0...3 { i = 5 } }", "`i` is the loop variable");
+        assert_ok("func f() { var x = 1  x = 2 }");
+    }
+
+    #[test]
+    fn test_deferred_let() {
+        assert_ok("func f(c: Bool) { let x: Int  if c { x = 1 } else { x = 2 } }");
+        assert_err("func f() { let x: Int  x = 1  x = 2 }", "already has its value");
+        assert_err("func f() { let x: Int  while true { x = 1 } }", "inside a loop");
     }
 
     #[test]
