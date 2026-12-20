@@ -1,0 +1,8 @@
+// expect-error: `totl` isn't defined. Did you mean `total`?
+func sum(items: [Int]) -> Int {
+    var total = 0
+    for item in items {
+        total = totl + item
+    }
+    total
+}

@@ -160,6 +160,10 @@ pub struct TypeChecker {
     /// The type of each checked expression, by address (see `type_of`).
     expr_types: HashMap<usize, Type>,
     /// Top-level `let`/`var` of each file: name → (type, kind).
+    /// Every name a file declares at the top: functions, classes, enums, ...
+    top_names: std::collections::HashSet<String>,
+    /// Fields of the class whose methods are being checked.
+    class_fields: HashMap<String, Type>,
     globals: HashMap<String, (Type, BindKind)>,
 }
 
@@ -229,6 +233,8 @@ impl TypeChecker {
             param_names: HashMap::new(),
             expr_types: HashMap::new(),
             globals: HashMap::new(),
+            top_names: std::collections::HashSet::new(),
+            class_fields: HashMap::new(),
         };
         tc.register_builtins();
         tc
@@ -1088,6 +1094,20 @@ impl TypeChecker {
             }
         }
 
+        for item in &program.items {
+            let name = match &item.value {
+                Item::Function(f) => Some(f.name.clone()),
+                Item::Class(c) => Some(c.name.clone()),
+                Item::Enum(e) => Some(e.name.clone()),
+                Item::TypeAlias(t) => Some(t.name.clone()),
+                Item::Worker(w) => Some(w.name.clone()),
+                Item::Component(c) => Some(c.name.clone()),
+                Item::Import(_, Some(alias)) => Some(alias.clone()),
+                _ => None,
+            };
+            self.top_names.extend(name);
+        }
+
         // First pass: collect all function signatures (including class methods)
         // and register type alias definitions
         for item in &program.items {
@@ -1128,9 +1148,19 @@ impl TypeChecker {
                         self.check_func_body(f)?;
                     }
                     Item::Class(c) => {
+                        let fields: HashMap<String, Type> = c
+                            .fields
+                            .iter()
+                            .map(|f| {
+                                let t = f.type_ann.as_ref().map(|t| self.resolve_type_expr(t)).unwrap_or(Type::Unknown);
+                                (f.name.clone(), t)
+                            })
+                            .collect();
+                        self.class_fields = fields;
                         for method in &c.methods {
                             self.check_func_body(method)?;
                         }
+                        self.class_fields.clear();
                     }
                     // Each test is checked like a function; a throw in a test
                     // fails that test, so tests may throw.
@@ -2198,6 +2228,51 @@ impl TypeChecker {
         }
     }
 
+    /// Names that are fine without a local declaration: the file's own items,
+    /// built-in modules and functions.
+    fn is_declared_elsewhere(&self, name: &str) -> bool {
+        const BUILTINS: &[&str] = &[
+            "print", "not", "ok", "err", "Ok", "Err", "some", "Some", "none", "None", "unique", "Unique",
+            "true", "false", "nil", "this", "self", "super", "exception", "Exception", "_",
+        ];
+        self.top_names.contains(name)
+            || self.types.contains_key(name)
+            || self.enums.contains_key(name)
+            || super::stdlib::is_module(name)
+            || BUILTINS.contains(&name)
+            || name.starts_with("__")
+    }
+
+    /// The visible name closest to a misspelled one, if any is close.
+    fn closest_name(&self, name: &str) -> Option<String> {
+        fn distance(a: &str, b: &str) -> usize {
+            let a: Vec<char> = a.chars().collect();
+            let b: Vec<char> = b.chars().collect();
+            let mut prev: Vec<usize> = (0..=b.len()).collect();
+            for i in 1..=a.len() {
+                let mut cur = vec![i; b.len() + 1];
+                for j in 1..=b.len() {
+                    let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+                    cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+                }
+                prev = cur;
+            }
+            prev[b.len()]
+        }
+        let mut candidates: Vec<&String> = self.scopes.iter().flat_map(|s| s.keys()).collect();
+        candidates.extend(self.globals.keys());
+        candidates.extend(self.class_fields.keys());
+        candidates.extend(self.top_names.iter());
+        let limit = if name.len() <= 4 { 1 } else { 2 };
+        candidates
+            .into_iter()
+            .filter(|c| !c.starts_with("__"))
+            .map(|c| (distance(name, c), c))
+            .filter(|(d, _)| *d <= limit)
+            .min()
+            .map(|(_, c)| c.clone())
+    }
+
     /// Remember a file's top-level variables for its functions to use.
     fn collect_globals(&mut self, body: &Block) {
         for stmt in &body.statements {
@@ -2838,7 +2913,21 @@ impl TypeChecker {
                 if let Some((ty, _)) = self.globals.get(name) {
                     return ty.clone();
                 }
-                // Imports, classes and modules aren't typed yet.
+                if let Some(ty) = self.class_fields.get(name) {
+                    return ty.clone();
+                }
+                if !self.is_declared_elsewhere(name) {
+                    let hint = self
+                        .closest_name(name)
+                        .map(|n| format!(" Did you mean `{}`?", n))
+                        .unwrap_or_default();
+                    self.errors.push(CompileError::new(format!(
+                        "`{}` isn't defined.{}",
+                        name, hint
+                    )));
+                    return Type::Error;
+                }
+                // Classes, imports and modules aren't typed yet.
                 Type::Unknown
             }
             Expr::BinaryOp { op: BinaryOpKind::Coalesce, left, right } => {
@@ -3668,6 +3757,15 @@ mod tests {
         assert_ok("func f() -> String { fs.readFile(\"a\") ?? \"\" }");
         assert_ok("func f() -> Int { math.abs(-3) }");
         assert_ok("func f() -> Float { math.abs(-3.5) }");
+    }
+
+    #[test]
+    fn test_undefined_names_are_errors() {
+        assert_err("func f() -> Int { let count = 1\n cont + 1 }", "`cont` isn't defined. Did you mean `count`?");
+        assert_err("func f() { frobnicate(1) }", "`frobnicate` isn't defined");
+        assert_ok("func helper() -> Int { 1 }\nfunc f() -> Int { helper() }");
+        assert_ok("class Counter { var count: Int\n func bump() { count = count + 1 } }");
+        assert_ok("func f() -> Int { math.abs(-1) }");
     }
 
     #[test]

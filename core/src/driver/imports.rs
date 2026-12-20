@@ -81,7 +81,9 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
                 for imported_item in &imported_program.items {
                     let skipped_main = has_setup
                         && matches!(&imported_item.value, ast::Item::Function(f) if f.name == "main");
-                    if !matches!(imported_item.value, ast::Item::Import(..)) && !skipped_main {
+                    // An imported file's tests stay with it: `elysium test` on that file runs them.
+                    let is_spec = matches!(imported_item.value, ast::Item::Spec(..));
+                    if !matches!(imported_item.value, ast::Item::Import(..)) && !skipped_main && !is_spec {
                         let mut renamed = imported_item.clone();
                         // If alias is present, prefix all item names with `{alias}_`
                         if let Some(alias_name) = alias {
