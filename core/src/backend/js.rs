@@ -79,6 +79,11 @@ pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: JsMode) -
     e.out
 }
 
+/// A property or method name: JavaScript allows keywords there (`box.delete()`).
+fn prop(name: &str) -> String {
+    name.replace(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'), "_")
+}
+
 fn mangle(name: &str) -> String {
     if JS_RESERVED.contains(&name) {
         format!("{}$", name)
@@ -471,7 +476,7 @@ impl<'a> JsEmitter<'a> {
         self.indent += 1;
         for f in &c.fields {
             let value = if init.is_none() { mangle(&f.name) } else { "null".to_string() };
-            self.line(&format!("this.{} = {};", mangle(&f.name), value));
+            self.line(&format!("this.{} = {};", prop(&f.name), value));
         }
         if let Some(m) = init {
             self.class_fields = Some(fields.clone());
@@ -501,7 +506,7 @@ impl<'a> JsEmitter<'a> {
     }
 
     fn emit_function(&mut self, f: &Function, class_fields: Option<&HashSet<String>>) {
-        let name = mangle(&f.name);
+        let name = if class_fields.is_some() { prop(&f.name) } else { mangle(&f.name) };
         let params = self.param_list(&f.params);
         let prefix = if class_fields.is_some() {
             if f.is_getter {
@@ -1070,7 +1075,7 @@ impl<'a> JsEmitter<'a> {
                         return format!("__ely.{}.{}", m, field);
                     }
                     if m == "this" {
-                        return format!("this.{}", mangle(field));
+                        return format!("this.{}", prop(field));
                     }
                 }
                 let t = self.expr(&target.value);
@@ -1106,7 +1111,7 @@ impl<'a> JsEmitter<'a> {
         }
         if let Some(fields) = &self.class_fields {
             if fields.contains(name) && !self.is_local(name) {
-                return format!("this.{}", mangle(name));
+                return format!("this.{}", prop(name));
             }
         }
         if let Some(js) = self.local_js_name(name) {

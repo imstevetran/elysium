@@ -1,0 +1,42 @@
+/// Summary: Classes — fields, methods, private members, `init`, and `let` fields only `init` can set.
+
+class Car {
+    let make: String
+    var miles: Int
+    private let vin: String
+
+    func drive(km: Int) -> Int {
+        miles = miles + km
+        miles
+    }
+
+    private func masked() -> String {
+        "****" + vin.substring(vin.length - 4)
+    }
+
+    func describe() -> String {
+        make + " with " + miles + " km, VIN " + this.masked()
+    }
+}
+
+class Point {
+    let x: Int
+    let y: Int
+
+    init(x: Int, y: Int) {
+        this.x = x
+        this.y = y
+    }
+
+    func plus(other: Point) -> Point {
+        Point(x + other.x, y + other.y)
+    }
+}
+
+func main() {
+    let car = Car("Volkswagen", 1200, "WVWZZZ1JZXW000001")
+    car.drive(30)
+    print(car.describe())
+    let p = Point(1, 2).plus(Point.new(10, 20))
+    print("(" + p.x + ", " + p.y + ")")
+}

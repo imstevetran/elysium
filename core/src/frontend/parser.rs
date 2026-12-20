@@ -199,7 +199,8 @@ impl Parser {
 
     fn parse_func_def(&mut self, is_private: bool, is_lazy: bool, schedule_expr: Option<String>) -> Result<Node<Item>> {
         let start = self.advance_span_start(); // "func"
-        let name = self.expect_identifier()?;
+        // After `func` a name can't be anything else, so keywords are fine (`func describe()`).
+        let name = self.expect_member_name()?;
         // Parse optional generic type params: `<T, U>`
         let type_params = self.parse_type_params()?;
         self.expect(&Token::LParen)?;

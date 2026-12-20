@@ -223,19 +223,44 @@ Elysium supports both named classes and inline record literals.
 
 ```elysium
 class Car {
-    let make
-    let model
+    let make: String          // set once, when the car is made
+    var miles: Int            // can change
+    private let vin: String   // only Car's own methods can use it
 
-    init(make, model) {
-        this.make = make
-        this.model = model
+    func drive(km: Int) -> Int {
+        miles = miles + km    // fields can be used by name inside methods
+        miles
     }
 
-    func drive() {
-        print("Driving the ", this.make, " ", this.model)
+    func describe() -> String {
+        make + " with " + miles + " km"
     }
 }
+
+let car = Car("Volkswagen", 1200, "WVW...")   // without `init`, the fields in order
+car.drive(30)
+print(car.describe())
 ```
+
+With an `init`, making one takes `init`'s parameters, and `init` sets the
+`let` fields:
+
+```elysium
+class Point {
+    let x: Int
+    let y: Int
+    init(x: Int, y: Int) {
+        this.x = x
+        this.y = y
+    }
+}
+let p = Point(1, 2)        // or Point.new(1, 2)
+```
+
+The compiler checks classes like everything else: the values given when
+making one, field and method names (`a Car has no method fly. It has:
+describe, drive`), argument types, `private` members used from outside, and a
+`let` field changed anywhere but `init`.
 
 ### 6.2 Record Literals (Dictionary-like Values)
 
@@ -869,6 +894,9 @@ are for what the program should do, not for these.
 | Contracts hold | `setAge(-1)` when `age: Int only >= 0` | a value that meets the rule |
 | Library calls fit their types | `fs.readFil(p)`, `math.sqrt("2")`, `set.has(s, x) == "true"` | `fs.readFile(p)`, `math.sqrt(2.0)`, `set.has(s, x)` |
 | `==` compares values of one type | `count == "3"` (always false) | `count == 3` |
+| Names are declared | `total = totl + item` | `total = total + item` (the error suggests the close name) |
+| Class members exist and `private` stays inside | `car.fly()`, `car.vin` from outside | a method `Car` has; a public method that uses `vin` |
+| A `let` field is set only in `init` | `car.make = "BMW"` | `var make: String` if it needs to change |
 
 ### Optional values
 

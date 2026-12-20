@@ -164,6 +164,10 @@ pub struct TypeChecker {
     top_names: std::collections::HashSet<String>,
     /// Fields of the class whose methods are being checked.
     class_fields: HashMap<String, Type>,
+    /// Every class of the program.
+    class_infos: HashMap<String, ClassInfo>,
+    /// The class whose methods are being checked.
+    current_class: Option<String>,
     globals: HashMap<String, (Type, BindKind)>,
 }
 
@@ -192,6 +196,17 @@ pub enum Type {
     /// The type of code that never finishes (`throw`): fits anywhere.
     Never,
     Error,
+}
+
+/// What the checker knows about a class.
+#[derive(Debug, Clone)]
+struct ClassInfo {
+    /// name, type, `var`?, private?
+    fields: Vec<(String, Type, bool, bool)>,
+    /// method name → (signature key in `functions`, private?, getter?)
+    methods: HashMap<String, (String, bool, bool)>,
+    /// What constructing it takes: `init`'s parameters, or the fields in order.
+    init: Vec<Type>,
 }
 
 #[derive(Debug, Clone)]
@@ -235,6 +250,8 @@ impl TypeChecker {
             globals: HashMap::new(),
             top_names: std::collections::HashSet::new(),
             class_fields: HashMap::new(),
+            class_infos: HashMap::new(),
+            current_class: None,
         };
         tc.register_builtins();
         tc
@@ -1108,6 +1125,14 @@ impl TypeChecker {
             self.top_names.extend(name);
         }
 
+        let program_functions: std::collections::HashSet<String> = program
+            .items
+            .iter()
+            .filter_map(|i| match &i.value {
+                Item::Function(f) => Some(f.name.clone()),
+                _ => None,
+            })
+            .collect();
         // First pass: collect all function signatures (including class methods)
         // and register type alias definitions
         for item in &program.items {
@@ -1120,13 +1145,36 @@ impl TypeChecker {
                     }
                 }
                 Item::Class(c) => {
+                    let fields: Vec<(String, Type, bool, bool)> = c
+                        .fields
+                        .iter()
+                        .map(|f| {
+                            let t = f.type_ann.as_ref().map(|t| self.resolve_type_expr(t)).unwrap_or(Type::Unknown);
+                            (f.name.clone(), t, f.is_mutable, f.is_private)
+                        })
+                        .collect();
+                    let mut methods = HashMap::new();
+                    let mut init = None;
                     for method in &c.methods {
                         let sig = self.infer_function_signature(method);
-                        self.functions.insert(method.name.clone(), sig);
+                        let key = format!("{}.{}", c.name, method.name);
+                        if method.name == "init" {
+                            init = Some(sig.param_types.clone());
+                        }
+                        // Inside the class, its methods can be called by bare name.
+                        if !program_functions.contains(&method.name) {
+                            self.functions.insert(method.name.clone(), sig.clone());
+                        }
+                        self.functions.insert(key.clone(), sig);
                         if method.is_throws {
                             self.throwing.insert(method.name.clone());
+                            self.throwing.insert(key.clone());
                         }
+                        methods.insert(method.name.clone(), (key, method.is_private, method.is_getter));
                     }
+                    let init = init.unwrap_or_else(|| fields.iter().map(|f| f.1.clone()).collect());
+                    self.class_infos.insert(c.name.clone(), ClassInfo { fields, methods, init });
+                    self.types.insert(c.name.clone(), Type::Named(c.name.clone(), vec![]));
                 }
                 Item::TypeAlias(ta) => {
                     let resolved = self.resolve_type_expr(&ta.type_expr);
@@ -1157,9 +1205,11 @@ impl TypeChecker {
                             })
                             .collect();
                         self.class_fields = fields;
+                        self.current_class = Some(c.name.clone());
                         for method in &c.methods {
                             self.check_func_body(method)?;
                         }
+                        self.current_class = None;
                         self.class_fields.clear();
                     }
                     // Each test is checked like a function; a throw in a test
@@ -1234,9 +1284,13 @@ impl TypeChecker {
         // about an unannotated parameter or return type is what callers see.
         // (Methods with the same name in different classes share one entry in
         // `functions`; fall back to fresh types when the shapes don't match.)
+        let key = match &self.current_class {
+            Some(c) => format!("{}.{}", c, f.name),
+            None => f.name.clone(),
+        };
         let sig = self
             .functions
-            .get(&f.name)
+            .get(&key)
             .filter(|s| s.param_types.len() == f.params.len())
             .cloned();
         let (param_types, ret_ty) = match sig {
@@ -1861,7 +1915,26 @@ impl TypeChecker {
 
     /// Decision 14: only `var`s change. A deferred `let` gets its value once
     /// (once per branch), never in a loop.
+    fn check_field_assign(&mut self, class: &str, field: &str) {
+        let Some(info) = self.class_infos.get(class) else { return };
+        let Some((_, _, mutable, _)) = info.fields.iter().find(|f| f.0 == field).cloned() else { return };
+        let in_init = self.inside_class(class) && self.current_fn == "init";
+        if !mutable && !in_init {
+            self.errors.push(CompileError::new(format!(
+                "`{}` is a `let` field of `{}`, so only `init` can set it. Declare it with `var {}` if it needs to change",
+                field, class, field
+            )));
+        }
+    }
+
     fn check_can_assign(&mut self, name: &str) {
+        // A bare field name inside a method.
+        if self.lookup(name).is_none() && self.class_fields.contains_key(name) {
+            if let Some(c) = self.current_class.clone() {
+                self.check_field_assign(&c, name);
+            }
+            return;
+        }
         let kind = self
             .kinds
             .iter()
@@ -1996,6 +2069,13 @@ impl TypeChecker {
                 if let Expr::Identifier(name) = &a.target.value {
                     self.check_can_assign(name);
                     self.facts.retain(|(n, _, _)| n != name);
+                }
+                // `this.make = make`: a `let` field is set only in `init`.
+                if let Expr::MemberAccess { target, field } = &a.target.value {
+                    let t = self.check_expr(&target.value);
+                    if let Type::Named(c, _) = self.shallow(&t) {
+                        self.check_field_assign(&c, field);
+                    }
                 }
                 let val_ty = self.check_expr(&a.value.value);
                 let into = self
@@ -2226,6 +2306,125 @@ impl TypeChecker {
                 self.type_display(&rs)
             )));
         }
+    }
+
+    fn check_construct(&mut self, class: &str, args: &[Node<Expr>]) -> Type {
+        let want = self.class_infos[class].init.clone();
+        let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
+        if arg_tys.len() != want.len() {
+            self.errors.push(CompileError::new(format!(
+                "making a `{}` takes {} value{}, but this gives {}",
+                class,
+                want.len(),
+                if want.len() == 1 { "" } else { "s" },
+                arg_tys.len()
+            )));
+        }
+        for (i, (got, w)) in arg_tys.iter().zip(want.iter()).enumerate() {
+            if let Err(msg) = self.check_type_equality(got, w) {
+                self.errors.push(CompileError::new(format!("argument {} of `{}`: {}", i, class, msg)));
+            }
+        }
+        Type::Named(class.to_string(), vec![])
+    }
+
+    fn inside_class(&self, class: &str) -> bool {
+        self.current_class.as_deref() == Some(class)
+    }
+
+    fn check_class_field(&mut self, class: &str, field: &str) -> Type {
+        let info = self.class_infos[class].clone();
+        if let Some((_, t, _, private)) = info.fields.iter().find(|f| f.0 == field) {
+            if *private && !self.inside_class(class) {
+                self.errors.push(CompileError::new(format!(
+                    "`{}` is private to `{}`; only its own methods can use it",
+                    field, class
+                )));
+            }
+            return t.clone();
+        }
+        if let Some((key, private, getter)) = info.methods.get(field) {
+            if *private && !self.inside_class(class) {
+                self.errors.push(CompileError::new(format!(
+                    "`{}` is private to `{}`; only its own methods can use it",
+                    field, class
+                )));
+            }
+            if *getter {
+                return self.functions.get(key).map(|s| *s.return_type.clone()).unwrap_or(Type::Unknown);
+            }
+            return Type::Unknown; // a method used as a value
+        }
+        let mut names: Vec<String> = info.fields.iter().map(|f| f.0.clone()).collect();
+        names.extend(info.methods.keys().filter(|m| *m != "init").cloned());
+        names.sort();
+        self.errors.push(CompileError::new(format!(
+            "a `{}` has no `{}`. It has: {}",
+            class,
+            field,
+            names.join(", ")
+        )));
+        Type::Error
+    }
+
+    fn check_class_method(&mut self, class: &str, method: &str, args: &[Node<Expr>]) -> Type {
+        let info = self.class_infos[class].clone();
+        let Some((key, private, _)) = info.methods.get(method).cloned() else {
+            for a in args {
+                self.check_expr(&a.value);
+            }
+            // A field holding a function: `button.onTap()`.
+            if let Some((_, t, _, _)) = info.fields.iter().find(|f| f.0 == method) {
+                if let Type::Function(_, ret) = self.shallow(t) {
+                    return *ret;
+                }
+                return Type::Unknown;
+            }
+            let mut names: Vec<String> = info.methods.keys().filter(|m| *m != "init").cloned().collect();
+            names.sort();
+            self.errors.push(CompileError::new(format!(
+                "a `{}` has no method `{}`. It has: {}",
+                class,
+                method,
+                names.join(", ")
+            )));
+            return Type::Error;
+        };
+        if private && !self.inside_class(class) {
+            self.errors.push(CompileError::new(format!(
+                "`{}` is private to `{}`; only its own methods can call it",
+                method, class
+            )));
+        }
+        if self.throwing.contains(&key) && !self.can_throw && self.try_depth == 0 {
+            self.errors.push(CompileError::new(format!(
+                "'{}.{}' can throw, so '{}' must handle it: call it inside try/catch, or mark '{}' with `throws`",
+                class, method, self.current_fn, self.current_fn
+            )));
+        }
+        let sig = self.functions.get(&key).cloned();
+        let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
+        let Some(sig) = sig else { return Type::Unknown };
+        let (params, ret) = self.instantiate_sig(&sig);
+        if params.len() != arg_tys.len() {
+            self.errors.push(CompileError::new(format!(
+                "`{}.{}` takes {} argument{}, but this call gives {}",
+                class,
+                method,
+                params.len(),
+                if params.len() == 1 { "" } else { "s" },
+                arg_tys.len()
+            )));
+        }
+        for (i, (got, want)) in arg_tys.iter().zip(params.iter()).enumerate() {
+            if let Err(msg) = self.check_type_equality(got, want) {
+                self.errors.push(CompileError::new(format!(
+                    "argument {} of `{}.{}`: {}",
+                    i, class, method, msg
+                )));
+            }
+        }
+        ret
     }
 
     /// Names that are fine without a local declaration: the file's own items,
@@ -2894,6 +3093,9 @@ impl TypeChecker {
                 Literal::Char(_) => Type::Char,
                 Literal::Nil => Type::Nil,
             },
+            Expr::Identifier(name) if (name == "this" || name == "self") && self.current_class.is_some() => {
+                Type::Named(self.current_class.clone().unwrap(), vec![])
+            }
             Expr::Identifier(name) => {
                 self.check_use(name);
                 for scope in self.scopes.iter().rev() {
@@ -3017,6 +3219,13 @@ impl TypeChecker {
                         return Type::Bool;
                     }
                 }
+                // `Car("Toyota", "Prius")` builds a Car.
+                if let Expr::Identifier(name) = &callee.value {
+                    let shadowed = self.lookup(name).is_some() || self.functions.contains_key(name);
+                    if !shadowed && self.class_infos.contains_key(name) {
+                        return self.check_construct(name, args);
+                    }
+                }
                 // A named function with a known signature: instantiate it for
                 // this call and check every argument against it.
                 let known_sig = if let Expr::Identifier(name) = &callee.value {
@@ -3090,9 +3299,19 @@ impl TypeChecker {
                         return self.check_std_call(m, method, args);
                     }
                 }
+                if let Expr::Identifier(c) = &object.value {
+                    if method == "new" && self.lookup(c).is_none() && self.class_infos.contains_key(c) {
+                        return self.check_construct(c, args);
+                    }
+                }
                 let obj_ty = self.check_expr(&object.value);
                 if let Some(t) = self.check_value_method(&obj_ty, method, args) {
                     return t;
+                }
+                if let Type::Named(c, _) = self.shallow(&obj_ty) {
+                    if self.class_infos.contains_key(&c) {
+                        return self.check_class_method(&c, method, args);
+                    }
                 }
                 for arg in args {
                     self.check_expr(&arg.value);
@@ -3201,7 +3420,8 @@ impl TypeChecker {
                             Type::Error
                         }
                     },
-                    // Classes, modules and built-in properties aren't typed yet.
+                    Type::Named(c, _) if self.class_infos.contains_key(&c) => self.check_class_field(&c, field),
+                    // Modules and built-in properties aren't typed yet.
                     _ => Type::Unknown,
                 }
             }
@@ -3757,6 +3977,28 @@ mod tests {
         assert_ok("func f() -> String { fs.readFile(\"a\") ?? \"\" }");
         assert_ok("func f() -> Int { math.abs(-3) }");
         assert_ok("func f() -> Float { math.abs(-3.5) }");
+    }
+
+    #[test]
+    fn test_classes_are_typed() {
+        let car = "class Car {\n let make: String\n var miles: Int\n private let vin: String\n func drive(km: Int) -> Int { miles = miles + km\n miles }\n private func secret() -> String { vin }\n func code() -> String { this.secret() }\n}\n";
+        let ok = |body: &str| assert_ok(&format!("{}{}", car, body));
+        let err = |body: &str, needle: &str| assert_err(&format!("{}{}", car, body), needle);
+        ok("func f() -> Int { let c = Car(\"VW\", 0, \"x\")\n c.drive(5) }");
+        ok("func f() -> String { Car.new(\"VW\", 0, \"x\").make }");
+        err("func f() -> Int { Car(\"VW\", 0, \"x\").make }", "return type mismatch");
+        err("func f() { Car(\"VW\", \"0\", \"x\") }", "argument 1 of `Car`");
+        err("func f() { Car(\"VW\") }", "making a `Car` takes 3 values, but this gives 1");
+        err("func f() { Car(\"VW\", 0, \"x\").fly() }", "a `Car` has no method `fly`. It has: code, drive, secret");
+        err("func f() { Car(\"VW\", 0, \"x\").colour }", "a `Car` has no `colour`");
+        err("func f() { Car(\"VW\", 0, \"x\").drive(\"far\") }", "argument 0 of `Car.drive`");
+        err("func f() -> String { Car(\"VW\", 0, \"x\").vin }", "`vin` is private to `Car`");
+        err("func f() -> String { Car(\"VW\", 0, \"x\").secret() }", "`secret` is private to `Car`");
+        ok("func f() -> String { Car(\"VW\", 0, \"x\").code() }");
+        err("func f() { let c = Car(\"VW\", 0, \"x\")\n c.make = \"BMW\" }", "`make` is a `let` field of `Car`, so only `init` can set it");
+        ok("func f() { let c = Car(\"VW\", 0, \"x\")\n c.miles = 3 }");
+        assert_err("class P { let x: Int\n func move() { x = 1 } }", "`x` is a `let` field of `P`");
+        assert_ok("class P { let x: Int\n init(v: Int) { this.x = v } }\nfunc f() -> Int { P(3).x }");
     }
 
     #[test]
