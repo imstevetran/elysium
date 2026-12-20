@@ -5,6 +5,7 @@
 // ignore_for_file: non_constant_identifier_names
 library;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import 'elysium_rt.dart' as ely;
@@ -27,6 +28,159 @@ void start(dynamic Function() setup, Widget Function()? root) {
   runApp(ElysiumApp(home: root == null ? const SizedBox.shrink() : root()));
 }
 
+// ==== Time travel ====
+// State changes only in event handlers, so each change has one named cause.
+// Debug builds record every change with the state before and after it; the
+// bar at the bottom of the screen steps back and forward through them.
+// Release builds record nothing.
+
+/// A component's state that the recorder can copy and put back.
+mixin Recorded<T extends StatefulWidget> on State<T> {
+  Map<String, dynamic> $state();
+  void $restore(Map<String, dynamic> s);
+  void $apply(void Function() fn) => setState(fn);
+}
+
+class Change {
+  final String label;
+  final Recorded owner;
+  final Map<String, dynamic> before;
+  Map<String, dynamic> after;
+  final bool typing;
+  Change(this.label, this.owner, this.before, this.after, this.typing);
+}
+
+class History extends ChangeNotifier {
+  /// On in debug builds; tests may turn it on or off.
+  bool enabled = kDebugMode;
+  final List<Change> changes = [];
+
+  /// How many changes are applied: `changes.length` unless you stepped back.
+  int cursor = 0;
+  bool _restoring = false;
+
+  bool get canBack => cursor > 0;
+  bool get canForward => cursor < changes.length;
+
+  void record(Change c) {
+    // A new change after stepping back starts a new future.
+    if (cursor < changes.length) changes.removeRange(cursor, changes.length);
+    final last = changes.isEmpty ? null : changes.last;
+    // Typing into one field is one change, not one per key.
+    if (c.typing && last != null && last.typing && last.label == c.label && identical(last.owner, c.owner)) {
+      last.after = c.after;
+    } else {
+      changes.add(c);
+    }
+    cursor = changes.length;
+    notifyListeners();
+  }
+
+  void _put(Recorded owner, Map<String, dynamic> s) {
+    if (!owner.mounted) return;
+    _restoring = true;
+    try {
+      owner.$apply(() => owner.$restore(ely.copy(s) as Map<String, dynamic>));
+    } finally {
+      _restoring = false;
+    }
+  }
+
+  /// Undo the last applied change.
+  void back() {
+    if (!canBack) return;
+    cursor--;
+    _put(changes[cursor].owner, changes[cursor].before);
+    notifyListeners();
+  }
+
+  /// Apply the next change again.
+  void forward() {
+    if (!canForward) return;
+    _put(changes[cursor].owner, changes[cursor].after);
+    cursor++;
+    notifyListeners();
+  }
+
+  /// Step to `n` applied changes.
+  void goTo(int n) {
+    while (cursor > n && canBack) {
+      back();
+    }
+    while (cursor < n && canForward) {
+      forward();
+    }
+  }
+
+  void clear() {
+    changes.clear();
+    cursor = 0;
+    notifyListeners();
+  }
+}
+
+final history = History();
+
+/// Run an event handler's changes, recording them for time travel.
+void change(Recorded owner, String label, void Function() fn, {bool typing = false}) {
+  if (!history.enabled || history._restoring) {
+    owner.$apply(fn);
+    return;
+  }
+  final before = ely.copy(owner.$state()) as Map<String, dynamic>;
+  owner.$apply(fn);
+  final after = ely.copy(owner.$state()) as Map<String, dynamic>;
+  if (ely.show(before) == ely.show(after)) return; // nothing changed here
+  history.record(Change(label, owner, before, after, typing));
+}
+
+class _TimeBar extends StatelessWidget {
+  const _TimeBar();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: history,
+      builder: (context, _) {
+        if (history.changes.isEmpty) return const SizedBox.shrink();
+        final now = history.cursor == 0 ? 'start' : history.changes[history.cursor - 1].label;
+        return Material(
+          elevation: 4,
+          borderRadius: BorderRadius.circular(24),
+          color: Theme.of(context).colorScheme.inverseSurface,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(
+                tooltip: 'Step back',
+                icon: const Icon(Icons.undo),
+                color: Theme.of(context).colorScheme.onInverseSurface,
+                disabledColor: Theme.of(context).colorScheme.onInverseSurface.withValues(alpha: 0.35),
+                onPressed: history.canBack ? history.back : null,
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 220),
+                child: Text(
+                  '${history.cursor}/${history.changes.length}  $now',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Theme.of(context).colorScheme.onInverseSurface),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Step forward',
+                icon: const Icon(Icons.redo),
+                color: Theme.of(context).colorScheme.onInverseSurface,
+                disabledColor: Theme.of(context).colorScheme.onInverseSurface.withValues(alpha: 0.35),
+                onPressed: history.canForward ? history.forward : null,
+              ),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class ElysiumApp extends StatelessWidget {
   final Widget home;
   const ElysiumApp({super.key, required this.home});
@@ -35,6 +189,16 @@ class ElysiumApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      builder: (context, child) => !history.enabled
+          ? child!
+          : Overlay(initialEntries: [
+              OverlayEntry(
+                builder: (_) => Stack(children: [
+                  child!,
+                  const Positioned(left: 0, right: 0, bottom: 24, child: SafeArea(child: Center(child: _TimeBar()))),
+                ]),
+              ),
+            ]),
       theme: ThemeData(colorSchemeSeed: const Color(0xFF3366FF), useMaterial3: true),
       // A root `Screen` brings its own scaffold; anything else gets one.
       home: home is _ScreenMarker ? home : Scaffold(body: SafeArea(child: home)),

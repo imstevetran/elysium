@@ -1,0 +1,65 @@
+//! Phase 7: example apps build into Flutter projects that pass `flutter
+//! analyze` and the widget tests in `tests/flutter/<app>_*test.dart`
+//! (tapping, typing, and time travel). Skipped (with a note) where Flutter
+//! isn't installed.
+
+use std::path::Path;
+use std::process::Command;
+
+fn flutter(dir: &Path, args: &[&str]) -> (bool, String) {
+    let out = Command::new("flutter").args(args).current_dir(dir).output().expect("flutter runs");
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    (out.status.success(), text)
+}
+
+#[test]
+fn example_apps_pass_analyze_and_widget_tests() {
+    if Command::new("flutter").arg("--version").output().is_err() {
+        eprintln!("flutter isn't installed; skipping the Flutter app test");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-flutter-test-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let mut failures = Vec::new();
+    for (app, source) in [("todo_app", "todo_app.ely"), ("counter", "counter.elyx")] {
+        let dir = work.join(app);
+        let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+            .args(["build", "--target", "flutter"])
+            .arg(root.join("examples").join(source))
+            .arg("-o")
+            .arg(&dir)
+            .output()
+            .unwrap();
+        if !build.status.success() {
+            failures.push(format!("{}: build failed\n{}", app, String::from_utf8_lossy(&build.stderr)));
+            continue;
+        }
+        std::fs::create_dir_all(dir.join("test")).unwrap();
+        for entry in std::fs::read_dir(root.join("tests/flutter")).unwrap() {
+            let path = entry.unwrap().path();
+            let file = path.file_name().unwrap().to_string_lossy().to_string();
+            if file.starts_with(&format!("{}_", app)) {
+                std::fs::copy(&path, dir.join("test").join(&file)).unwrap();
+            }
+        }
+        let (ok, text) = flutter(&dir, &["pub", "get", "--offline"]);
+        if !ok {
+            let (ok2, text2) = flutter(&dir, &["pub", "get"]);
+            if !ok2 {
+                failures.push(format!("{}: pub get failed\n{}\n{}", app, text, text2));
+                continue;
+            }
+        }
+        let (_, text) = flutter(&dir, &["analyze"]);
+        if !text.contains("No issues found") {
+            failures.push(format!("{}: flutter analyze\n{}", app, text));
+        }
+        let (ok, text) = flutter(&dir, &["test"]);
+        if !ok {
+            failures.push(format!("{}: flutter test\n{}", app, text));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}

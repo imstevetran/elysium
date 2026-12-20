@@ -865,6 +865,15 @@ file. `ui.mobile` in `elysium.json` names the app:
 
 `examples/todo_app.ely` is a whole app: a text field, a list and checkboxes.
 
+### 12.8 Time travel
+
+State changes only in event handlers, so every change has one cause. In a
+debug build the app records each change with the state before and after it,
+and a bar at the bottom of the screen steps back and forward through them
+("2/5  App: Button onClick"). Typing into one field counts as one change.
+Making a new change after stepping back drops the steps you undid. Release
+builds record nothing and show no bar.
+
 ---
 
 ## 13. Full Example

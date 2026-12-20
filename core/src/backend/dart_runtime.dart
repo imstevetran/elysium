@@ -72,6 +72,34 @@ String messageOf(dynamic v) {
 abstract class Obj {
   String get $type;
   Map<String, dynamic> $fields();
+
+  /// A deep copy, for time-travel snapshots. `seen` keeps shared values shared.
+  Obj $copy(Map<Object, Object> seen);
+}
+
+/// A deep copy of a value: lists, records and objects are copied, and a value
+/// reachable twice is copied once, so the copy has the same shape.
+dynamic copy(dynamic v, [Map<Object, Object>? seen]) {
+  seen ??= Map<Object, Object>.identity();
+  if (v == null || v is num || v is String || v is bool || v is Function || v is Variant) return v;
+  final done = seen[v];
+  if (done != null) return done;
+  if (v is List) {
+    final out = <dynamic>[];
+    seen[v] = out;
+    for (final x in v) {
+      out.add(copy(x, seen));
+    }
+    return out;
+  }
+  if (v is Map) {
+    final out = <String, dynamic>{};
+    seen[v] = out;
+    v.forEach((k, x) => out[k as String] = copy(x, seen));
+    return out;
+  }
+  if (v is Obj) return v.$copy(seen);
+  return v;
 }
 
 /// An enum value: `Circle(2.0)`, `Red`.

@@ -76,6 +76,8 @@ pub struct DartEmitter<'a> {
     module_lets: HashSet<*const Let>,
     /// Inside a component: its `state` names, so event handlers call `setState`.
     state_names: HashSet<String>,
+    /// Inside a component: its name, for time-travel labels.
+    component: String,
 }
 
 pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: DartMode) -> String {
@@ -94,6 +96,7 @@ pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: DartMode)
         tmp: 0,
         module_lets: HashSet::new(),
         state_names: HashSet::new(),
+        component: String::new(),
     };
     e.emit(program, mode);
     e.out
@@ -524,6 +527,18 @@ impl<'a> DartEmitter<'a> {
             .map(|f| format!("{}: {}", dart_string(&f.name), member_name(&f.name)))
             .collect();
         self.line(&format!("Map<String, dynamic> $fields() => <String, dynamic>{{{}}};", fs.join(", ")));
+        // For time-travel snapshots: a copy made without running `init`.
+        self.line(&format!("{}.$blank();", name));
+        self.line("@override");
+        self.line(&format!("{} $copy(Map<Object, Object> seen) {{", name));
+        self.line(&format!("  final o = {}.$blank();", name));
+        self.line("  seen[this] = o;");
+        for f in &c.fields {
+            let m = member_name(&f.name);
+            self.line(&format!("  o.{} = $ely.copy({}, seen);", m, m));
+        }
+        self.line("  return o;");
+        self.line("}");
         for m in c.methods.iter().filter(|m| m.name != "init") {
             self.emit_function(m, Some(&fields));
         }
@@ -1331,9 +1346,10 @@ impl<'a> DartEmitter<'a> {
         self.indent -= 1;
         self.line("}");
         self.line("");
-        self.line(&format!("class {}$State extends State<{}> {{", name, name));
+        self.line(&format!("class {}$State extends State<{}> with $ui.Recorded<{}> {{", name, name, name));
         self.indent += 1;
         self.state_names = c.state_vars.iter().map(|s| s.name.clone()).collect();
+        self.component = c.name.clone();
         // State starts from its value; props are read through `widget`.
         self.push_scope();
         for p in &c.params {
@@ -1344,6 +1360,20 @@ impl<'a> DartEmitter<'a> {
             self.line(&format!("late dynamic {} = {};", mangle(&s.name), v));
         }
         self.pop_scope();
+        // Time travel copies the state out and puts it back.
+        let keys: Vec<String> = c
+            .state_vars
+            .iter()
+            .map(|s| format!("{}: {}", dart_string(&s.name), mangle(&s.name)))
+            .collect();
+        self.line("@override");
+        self.line(&format!("Map<String, dynamic> $state() => <String, dynamic>{{{}}};", keys.join(", ")));
+        self.line("@override");
+        self.line("void $restore(Map<String, dynamic> s) {");
+        for st in &c.state_vars {
+            self.line(&format!("  {} = s[{}];", mangle(&st.name), dart_string(&st.name)));
+        }
+        self.line("}");
         self.line("@override");
         self.line("Widget build(BuildContext context) {");
         self.indent += 1;
@@ -1367,11 +1397,12 @@ impl<'a> DartEmitter<'a> {
         self.line("}");
         self.line("");
         self.state_names.clear();
+        self.component.clear();
     }
 
     /// An event handler: its body runs inside `setState`, so the view is
     /// built again with the new state.
-    fn handler(&mut self, param: Option<&str>, body: &Block) -> String {
+    fn handler(&mut self, label: &str, param: Option<&str>, body: &Block) -> String {
         self.push_scope();
         let p = param.map(|p| format!("dynamic {}", self.declare_let(p))).unwrap_or_default();
         let saved = std::mem::take(&mut self.out);
@@ -1381,11 +1412,11 @@ impl<'a> DartEmitter<'a> {
         let inner = std::mem::replace(&mut self.out, saved);
         self.indent = saved_indent;
         self.pop_scope();
-        format!("({}) {{\n  setState(() {{\n{}  }});\n}}", p, inner)
+        format!("({}) {{\n  $ui.change(this, {}, () {{\n{}  }});\n}}", p, dart_string(label), inner)
     }
 
     /// `(t) -> { t.done = true }` passed to a component: changes inside `setState`.
-    fn callback(&mut self, params: &[Param], body: &Expr) -> String {
+    fn callback(&mut self, label: &str, params: &[Param], body: &Expr) -> String {
         self.push_scope();
         let plist = self.param_decls(params);
         let saved = std::mem::take(&mut self.out);
@@ -1401,7 +1432,7 @@ impl<'a> DartEmitter<'a> {
         let inner = std::mem::replace(&mut self.out, saved);
         self.indent = saved_indent;
         self.pop_scope();
-        format!("({}) {{\n  setState(() {{\n{}  }});\n}}", plist, inner)
+        format!("({}) {{\n  $ui.change(this, {}, () {{\n{}  }});\n}}", plist, dart_string(label), inner)
     }
 
     fn view(&mut self, v: &ViewNode) -> String {
@@ -1414,7 +1445,10 @@ impl<'a> DartEmitter<'a> {
                     let n = a.name.clone().unwrap_or_else(|| props.get(i).cloned().unwrap_or_default());
                     let value = match &a.value {
                         // A callback that changes something runs in `setState`, so this view redraws.
-                        Expr::Lambda { params, body } if format!("{:?}", body).contains("Assign(") => self.callback(params, &body.value),
+                        Expr::Lambda { params, body } if format!("{:?}", body).contains("Assign(") => {
+                            let label = format!("{}: {}", self.component, n);
+                            self.callback(&label, params, &body.value)
+                        }
                         other => self.expr(other),
                     };
                     format!("{}: {}", member_name(&n), value)
@@ -1433,14 +1467,19 @@ impl<'a> DartEmitter<'a> {
                     if a.binding {
                         // `value <- name`: the input sets the state.
                         let target = self.expr(&a.value);
-                        handlers.push(format!("\"\\$bind\": (dynamic v) {{ setState(() {{ {} = v; }}); }}", target));
+                        let label = dart_string(&format!("{}: {} ← {}", self.component, crate::backend::dart::show_expr(&a.value), v.name));
+                        handlers.push(format!(
+                            "\"\\$bind\": (dynamic v) {{ $ui.change(this, {}, () {{ {} = v; }}, typing: true); }}",
+                            label, target
+                        ));
                     }
                 }
                 None => values.push(value),
             }
         }
         for h in &v.handlers {
-            let f = self.handler(h.param.as_deref(), &h.body);
+            let label = format!("{}: {} {}", self.component, v.name, h.event);
+            let f = self.handler(&label, h.param.as_deref(), &h.body);
             handlers.push(format!("{}: {}", dart_string(&h.event), f));
         }
         let children = self.view_children(&v.children);
@@ -1493,4 +1532,13 @@ fn is_builtin_function(name: &str) -> bool {
         "len" | "length" | "sum" | "sqrt" | "abs" | "min" | "max" | "floor" | "ceil" | "round" | "toString" | "str" | "toInt"
             | "int" | "parseInt" | "toFloat" | "float" | "parseFloat" | "typeOf" | "typeof" | "assert" | "panic"
     )
+}
+
+/// A short name for a bound value in time-travel labels: `draft`, `form.name`.
+pub(crate) fn show_expr(e: &Expr) -> String {
+    match e {
+        Expr::Identifier(n) => n.clone(),
+        Expr::MemberAccess { target, field } => format!("{}.{}", show_expr(&target.value), field),
+        _ => "value".into(),
+    }
 }
