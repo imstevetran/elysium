@@ -1,0 +1,409 @@
+//! The window and the GPU for `game.run` (the `game` feature): winit opens
+//! the window and delivers input; wgpu draws each frame's triangles.
+
+use crate::game::STATE;
+use crate::value::*;
+use std::sync::Arc;
+use std::time::Instant;
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::PhysicalKey;
+use winit::window::{Window, WindowId};
+
+const SHADER: &str = r#"
+struct Out { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32> };
+@vertex fn vs(@location(0) pos: vec2<f32>, @location(1) color: vec4<f32>) -> Out {
+    var o: Out;
+    o.pos = vec4<f32>(pos, 0.0, 1.0);
+    o.color = color;
+    return o;
+}
+@fragment fn fs(i: Out) -> @location(0) vec4<f32> { return i.color; }
+"#;
+
+struct Gpu {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    pipeline: wgpu::RenderPipeline,
+    buffer: Option<wgpu::Buffer>,
+    /// The surface stores sRGB: colours are made linear before drawing.
+    srgb: bool,
+}
+
+struct App {
+    title: String,
+    size: (f64, f64),
+    frame: V,
+    gpu: Option<Gpu>,
+    start: Instant,
+    last: Instant,
+    error: Option<Ctl>,
+}
+
+/// Open the window and run frames until it's closed (or the frame fails).
+pub fn run(title: String, w: f64, h: f64, frame: V) -> R {
+    if let Ok(path) = std::env::var("ELYSIUM_GAME_CAPTURE") {
+        let frames = std::env::var("ELYSIUM_GAME_FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(60);
+        return capture(&path, frames, w, h, &frame);
+    }
+    let event_loop = EventLoop::new().map_err(|e| Ctl::Panic(format!("can't open a window: {}", e)))?;
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let now = Instant::now();
+    let mut app = App { title, size: (w, h), frame, gpu: None, start: now, last: now, error: None };
+    event_loop.run_app(&mut app).map_err(|e| Ctl::Panic(format!("the window failed: {}", e)))?;
+    match app.error.take() {
+        Some(e) => Err(e),
+        None => Ok(V::Nil),
+    }
+}
+
+fn linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+impl Gpu {
+    fn new(window: Arc<Window>) -> Result<Gpu, String> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .map_err(|e| e.to_string())?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).map_err(|e| e.to_string())?;
+        let size = window.inner_size();
+        let mut config = surface
+            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .ok_or("the GPU can't draw to this window")?;
+        // Wait for the display: about 60 frames a second, no tearing.
+        config.present_mode = wgpu::PresentMode::AutoVsync;
+        surface.configure(&device, &config);
+        let pipeline = pipeline(&device, config.format);
+        let srgb = config.format.remove_srgb_suffix() != config.format;
+        Ok(Gpu { window, surface, device, queue, config, pipeline, buffer: None, srgb })
+    }
+
+    fn resize(&mut self, w: u32, h: u32) {
+        if w > 0 && h > 0 {
+            self.config.width = w;
+            self.config.height = h;
+            self.surface.configure(&self.device, &self.config);
+        }
+    }
+
+    /// Draw the triangles (in game pixels, `size` across) over `clear`.
+    fn draw(&mut self, verts: &[f32], clear: [f32; 4], size: (f64, f64)) {
+        let texture = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface.configure(&self.device, &self.config);
+                return;
+            }
+            _ => return,
+        };
+        let data = vertex_data(verts, size, self.srgb);
+        let bytes = as_bytes(&data);
+        let need = (bytes.len() as u64).max(24);
+        if self.buffer.as_ref().map_or(true, |b| b.size() < need) {
+            self.buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("elysium game"),
+                size: need.next_power_of_two(),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let buffer = self.buffer.as_ref().unwrap();
+        if !bytes.is_empty() {
+            self.queue.write_buffer(buffer, 0, bytes);
+        }
+        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let fix = |c: f32| if self.srgb { linear(c) } else { c };
+        let clear = wgpu::Color { r: fix(clear[0]) as f64, g: fix(clear[1]) as f64, b: fix(clear[2]) as f64, a: clear[3] as f64 };
+        encode(&mut encoder, &view, &self.pipeline, buffer, (data.len() / 6) as u32, clear);
+        self.queue.submit([encoder.finish()]);
+        self.window.pre_present_notify();
+        self.queue.present(texture);
+    }
+}
+
+impl App {
+    /// Run one frame of the game and draw it.
+    fn frame(&mut self, event_loop: &ActiveEventLoop) {
+        let now = Instant::now();
+        let dt = (now - self.last).as_secs_f64().min(0.1);
+        self.last = now;
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.time = (now - self.start).as_secs_f64();
+            s.verts.clear();
+        });
+        if let Err(e) = call(&self.frame, vec![V::Float(dt)]) {
+            self.error = Some(e);
+            event_loop.exit();
+            return;
+        }
+        let (verts, clear) = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.pressed.clear();
+            s.mouse_pressed = false;
+            (std::mem::take(&mut s.verts), s.clear)
+        });
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.draw(&verts, clear, self.size);
+            gpu.window.request_redraw();
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.gpu.is_some() {
+            return;
+        }
+        let attrs = Window::default_attributes()
+            .with_title(self.title.clone())
+            .with_inner_size(LogicalSize::new(self.size.0, self.size.1));
+        let window = match event_loop.create_window(attrs) {
+            Ok(w) => Arc::new(w),
+            Err(e) => {
+                self.error = Some(Ctl::Panic(format!("can't open a window: {}", e)));
+                event_loop.exit();
+                return;
+            }
+        };
+        match Gpu::new(window) {
+            Ok(gpu) => {
+                gpu.window.request_redraw();
+                self.gpu = Some(gpu);
+            }
+            Err(e) => {
+                self.error = Some(Ctl::Panic(format!("can't draw with the GPU: {}", e)));
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.resize(size.width, size.height);
+                }
+            }
+            WindowEvent::RedrawRequested => self.frame(event_loop),
+            // Keys go by where they are on the keyboard, named as on the
+            // web: "ArrowLeft", "Space", "KeyA", "Digit1", "Enter".
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    let name = format!("{:?}", code);
+                    STATE.with(|s| {
+                        let mut s = s.borrow_mut();
+                        if event.state == ElementState::Pressed {
+                            if !event.repeat {
+                                s.pressed.insert(name.clone());
+                            }
+                            s.down.insert(name);
+                        } else {
+                            s.down.remove(&name);
+                        }
+                    });
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(gpu) = self.gpu.as_ref() {
+                    let inner = gpu.window.inner_size();
+                    let (gw, gh) = self.size;
+                    STATE.with(|s| {
+                        s.borrow_mut().mouse = (
+                            position.x / inner.width.max(1) as f64 * gw,
+                            position.y / inner.height.max(1) as f64 * gh,
+                        )
+                    });
+                }
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.mouse_down = state == ElementState::Pressed;
+                if s.mouse_down {
+                    s.mouse_pressed = true;
+                }
+            }),
+            _ => {}
+        }
+    }
+}
+
+/// The one pipeline: triangles with a colour at each corner, blended over what's there.
+fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("elysium game"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor::default());
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("elysium game"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 24,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
+                })],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+}
+
+/// Game pixels (y down) to the GPU's -1..1 (y up); colours made linear for an sRGB target.
+fn vertex_data(verts: &[f32], size: (f64, f64), srgb: bool) -> Vec<f32> {
+    let fix = |c: f32| if srgb { linear(c) } else { c };
+    let mut data: Vec<f32> = Vec::with_capacity(verts.len());
+    for v in verts.chunks_exact(6) {
+        data.push(v[0] / size.0 as f32 * 2.0 - 1.0);
+        data.push(1.0 - v[1] / size.1 as f32 * 2.0);
+        data.extend_from_slice(&[fix(v[2]), fix(v[3]), fix(v[4]), v[5]]);
+    }
+    data
+}
+
+fn as_bytes(data: &[f32]) -> &[u8] {
+    // Plain f32s: any byte pattern is fine to read.
+    unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4) }
+}
+
+/// One frame into `encoder`: clear to `clear`, then the triangles.
+fn encode(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline, buffer: &wgpu::Buffer, count: u32, clear: wgpu::Color) {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("elysium game"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_vertex_buffer(0, buffer.slice(..));
+    pass.draw(0..count, 0..1);
+}
+
+/// `ELYSIUM_GAME_CAPTURE=shot.bmp`: run `frames` frames of 1/60 s with no
+/// window and no input, draw the last one on the GPU, and save it. For
+/// tests, and to see a game on a machine without a screen.
+fn capture(path: &str, frames: u32, w: f64, h: f64, frame: &V) -> R {
+    let start = Instant::now();
+    for i in 0..frames.max(1) {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.time = i as f64 / 60.0;
+            s.verts.clear();
+        });
+        call(frame, vec![V::Float(1.0 / 60.0)])?;
+    }
+    let (verts, clear) = STATE.with(|s| {
+        let s = s.borrow();
+        (s.verts.clone(), s.clear)
+    });
+    let fail = |what: &str, e: String| Ctl::Panic(format!("can't draw the game without a window ({}): {}", what, e));
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).map_err(|e| fail("no GPU", e.to_string()))?;
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).map_err(|e| fail("no device", e.to_string()))?;
+    let (pw, ph) = (w.round() as u32, h.round() as u32);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("elysium capture"),
+        size: wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let data = vertex_data(&verts, (w, h), false);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("elysium game"),
+        size: (data.len() as u64 * 4).max(24),
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&buffer, 0, as_bytes(&data));
+    // Rows of a copy are padded to 256 bytes.
+    let row = (pw * 4).div_ceil(256) * 256;
+    let read = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("elysium capture"),
+        size: (row * ph) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let clear = wgpu::Color { r: clear[0] as f64, g: clear[1] as f64, b: clear[2] as f64, a: clear[3] as f64 };
+    encode(&mut encoder, &view, &pipeline(&device, format), &buffer, (data.len() / 6) as u32, clear);
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyBufferInfo { buffer: &read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(ph) } },
+        wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 },
+    );
+    queue.submit([encoder.finish()]);
+    let slice = read.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| fail("reading it back", e.to_string()))?;
+    let pixels = slice.get_mapped_range().map_err(|e| fail("reading it back", format!("{:?}", e)))?;
+    // A 32-bit BMP: rows bottom-up, blue-green-red-alpha.
+    let mut bmp = Vec::with_capacity(54 + (pw * ph * 4) as usize);
+    let size = 54 + pw * ph * 4;
+    bmp.extend_from_slice(b"BM");
+    for n in [size, 0, 54, 40, pw, ph] {
+        bmp.extend_from_slice(&n.to_le_bytes());
+    }
+    bmp.extend_from_slice(&1u16.to_le_bytes());
+    bmp.extend_from_slice(&32u16.to_le_bytes());
+    for n in [0u32, pw * ph * 4, 2835, 2835, 0, 0] {
+        bmp.extend_from_slice(&n.to_le_bytes());
+    }
+    for y in (0..ph).rev() {
+        let line = &pixels[(y * row) as usize..(y * row + pw * 4) as usize];
+        for p in line.chunks_exact(4) {
+            bmp.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+        }
+    }
+    std::fs::write(path, bmp).map_err(|e| fail("saving it", e.to_string()))?;
+    crate::value::write_out(&format!("Saved frame {} of the game to {} ({} ms)\n", frames, path, start.elapsed().as_millis()));
+    Ok(V::Nil)
+}

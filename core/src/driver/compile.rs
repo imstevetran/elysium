@@ -353,8 +353,11 @@ fn write_crate(dir: &std::path::Path, name: &str, code: &str, kind: CrateKind) -
         CrateKind::Bin => ("", "src/main.rs"),
         CrateKind::Lib => ("[lib]\ncrate-type = [\"cdylib\", \"staticlib\"]\n\n", "src/lib.rs"),
     };
+    // A game opens a window and draws with the GPU (decision 26).
+    let features = if code.contains("call_mod(\"game\"") { ", features = [\"game\"]" } else { "" };
+    // Libraries are built without debug info: smaller and faster to build.
     let manifest = format!(
-        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n{lib}[dependencies]\nelysium-rt = {{ path = \"{rel}\" }}\n\n[profile.dev]\nopt-level = 1\n\n[profile.release]\nopt-level = \"s\"\nlto = true\n\n[workspace]\n"
+        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n{lib}[dependencies]\nelysium-rt = {{ path = \"{rel}\"{features} }}\n\n[profile.dev]\nopt-level = 1\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\nopt-level = \"s\"\nlto = true\n\n[workspace]\n"
     );
     write_if_changed(&dir.join("Cargo.toml"), &manifest)?;
     write_if_changed(&dir.join(main), code)
@@ -362,8 +365,24 @@ fn write_crate(dir: &std::path::Path, name: &str, code: &str, kind: CrateKind) -
 
 /// `cargo build --offline` in a generated crate, with the shared target folder.
 fn cargo_build(dir: &std::path::Path, triple: Option<&str>, release: bool, envs: &[(String, String)]) -> error::Result<()> {
+    match cargo_build_once(dir, triple, release, envs, true) {
+        // A crate the runtime needs isn't downloaded yet (the first game
+        // build fetches wgpu and winit): fetch it once, then build again.
+        Err(e) if e.message.contains("failed to download") || e.message.contains("attempting to make an HTTP request") => {
+            eprintln!("Downloading the Rust crates this program needs (once)...");
+            cargo_build_once(dir, triple, release, envs, false)
+        }
+        other => other,
+    }
+}
+
+fn cargo_build_once(dir: &std::path::Path, triple: Option<&str>, release: bool, envs: &[(String, String)], offline: bool) -> error::Result<()> {
     let mut cmd = Command::new("cargo");
-    cmd.args(["build", "--offline", "--quiet", "--message-format=short"]);
+    cmd.arg("build");
+    if offline {
+        cmd.arg("--offline");
+    }
+    cmd.args(["--quiet", "--message-format=short"]);
     if release {
         cmd.arg("--release");
     }
@@ -388,6 +407,9 @@ fn cargo_build(dir: &std::path::Path, triple: Option<&str>, release: bool, envs:
         }
     }
     let first: Vec<&str> = text.lines().filter(|l| l.contains("error")).take(8).collect();
+    if text.contains("failed to download") || text.contains("attempting to make an HTTP request") || text.contains("failed to get `") {
+        return Err(error::CompileError::new(format!("cargo couldn't download what the runtime needs (are you online?):\n{}", first.join("\n"))));
+    }
     Err(error::CompileError::new(format!(
         "the native backend made Rust that doesn't build (a compiler bug; --target js runs it). The Rust is in {}:\n{}",
         dir.join("src").display(),

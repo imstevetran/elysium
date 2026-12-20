@@ -162,3 +162,44 @@ fn core_module_runs_as_wasm() {
     let _ = std::fs::remove_dir_all(&work);
     assert_eq!(out, "16.47\narion-hud-pro\nerror: this core module has no function `unused`\n", "{}", String::from_utf8_lossy(&run.stderr));
 }
+
+/// Phase 10: a game built natively draws with the GPU. `ELYSIUM_GAME_CAPTURE`
+/// runs 45 frames with no window and saves the last; the pixels must show the
+/// ball where 0.75 s of flight puts it, the paddle, and the background.
+/// Skipped (with a note) where there's no GPU.
+#[test]
+fn game_draws_on_the_gpu() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-game-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let exe = work.join("paddle");
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .arg("build")
+        .arg(root.join("examples/game/paddle.ely"))
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let shot = work.join("shot.bmp");
+    let run = Command::new(&exe).env("ELYSIUM_GAME_CAPTURE", &shot).env("ELYSIUM_GAME_FRAMES", "45").output().unwrap();
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    if err.contains("no GPU") || err.contains("no device") {
+        eprintln!("no GPU here; skipping the game drawing test");
+        let _ = std::fs::remove_dir_all(&work);
+        return;
+    }
+    assert!(run.status.success(), "{}", err);
+    let bmp = std::fs::read(&shot).unwrap();
+    let _ = std::fs::remove_dir_all(&work);
+    let (w, h) = (480usize, 640usize);
+    assert_eq!(bmp.len(), 54 + w * h * 4);
+    // Rows are stored bottom-up, blue-green-red.
+    let px = |x: usize, y: usize| {
+        let i = 54 + ((h - 1 - y) * w + x) * 4;
+        (bmp[i + 2], bmp[i + 1], bmp[i])
+    };
+    assert_eq!(px(375, 380), (0xf5, 0xb0, 0x41), "the ball");
+    assert_eq!(px(240, 597), (0xe8, 0xe6, 0xf0), "the paddle");
+    assert_eq!(px(20, 300), (0x14, 0x16, 0x1f), "the background");
+}

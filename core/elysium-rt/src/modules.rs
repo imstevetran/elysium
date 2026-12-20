@@ -68,6 +68,7 @@ pub fn try_call(module: &str, name: &str, a: Vec<V>) -> Option<R> {
         "exception" => exception(name, &a),
         "unique" => unique(name, &a),
         "auth" => auth(name, &a),
+        "game" => crate::game::call(name, &a),
         "transport" => match name {
             "get" | "delete" => Some(http_sync(&name.to_uppercase(), &text(&a, 0), None, opt(&a, 1))),
             "post" | "put" | "patch" => Some(http_sync(&name.to_uppercase(), &text(&a, 0), opt(&a, 1), opt(&a, 2))),

@@ -12,6 +12,9 @@
 pub mod arc;
 pub mod channel;
 pub mod ffi;
+pub mod game;
+#[cfg(feature = "game")]
+mod game_window;
 pub mod host;
 pub mod modules;
 pub mod task;

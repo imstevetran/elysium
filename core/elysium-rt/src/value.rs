@@ -1417,6 +1417,17 @@ pub fn report(e: Ctl) {
 
 /// Run the program's top level and `main`, report what went wrong, exit.
 pub fn run_main(main: fn() -> R) -> ! {
+    // A game's window must be opened on the first thread (macOS asks for it).
+    #[cfg(feature = "game")]
+    {
+        if let Err(e) = finish(main()) {
+            report(e);
+        }
+        crate::modules::run_scheduled();
+        let _ = std::io::stdout().flush();
+        std::process::exit(if FAILED.with(|f| f.get()) { 1 } else { 0 });
+    }
+    #[allow(unreachable_code)]
     // Deep recursion is a stack overflow in Elysium too: give the program room.
     let code = std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
