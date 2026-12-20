@@ -1270,20 +1270,21 @@ pub fn run_specs(specs: Vec<(&'static str, Vec<Feat>)>) -> i32 {
 // ---------- time ----------
 
 pub fn sleep_ms(ms: V) -> R {
-    if let V::Int(n) = ms {
-        std::thread::sleep(std::time::Duration::from_millis(n.max(0) as u64));
-    } else if let V::Float(f) = ms {
-        std::thread::sleep(std::time::Duration::from_secs_f64(f.max(0.0) / 1000.0));
+    match ms {
+        V::Int(n) => crate::host::sleep(n.max(0) as f64 / 1000.0),
+        V::Float(f) => crate::host::sleep(f / 1000.0),
+        _ => {}
     }
     Ok(V::Nil)
 }
 
-pub fn bench_start() -> std::time::Instant {
-    std::time::Instant::now()
+/// When a `bench` block started, in milliseconds.
+pub fn bench_start() -> f64 {
+    crate::host::now_ms()
 }
 
-pub fn bench_end(t: std::time::Instant) -> R {
-    write_out(&format!("bench: {:.6} s\n", t.elapsed().as_secs_f64()));
+pub fn bench_end(start_ms: f64) -> R {
+    write_out(&format!("bench: {:.6} s\n", (crate::host::now_ms() - start_ms) / 1000.0));
     Ok(V::Nil)
 }
 

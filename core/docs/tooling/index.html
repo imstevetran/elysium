@@ -82,16 +82,21 @@
       <p><code>build</code>, <code>run</code> and <code>test</code> take <code>--target</code>. Every target gives the same output for the same program; platform code goes in <code>actual(target)</code> functions.</p>
       <table>
         <tr><th>Target</th><th>What it makes</th></tr>
-        <tr><td><code>native</code> (default)</td><td>A native binary through LLVM</td></tr>
+        <tr><td><code>native</code> (default)</td><td>A native binary: Elysium becomes Rust, built with <code>cargo</code> (and so LLVM)</td></tr>
         <tr><td><code>js</code></td><td>JavaScript for Node, Deno or Bun</td></tr>
         <tr><td><code>dart</code></td><td>A Dart program (run with <code>dart</code>)</td></tr>
         <tr><td><code>flutter</code></td><td>A Flutter project for iOS and Android, from a program with a <code>component</code> (named by <code>ui.mobile</code> in <code>elysium.json</code>)</td></tr>
         <tr><td><code>ios</code></td><td>The Flutter app, built for the iOS Simulator; <code>run</code> starts it there</td></tr>
-        <tr><td><code>android</code></td><td>The Flutter app as a debug APK; <code>run</code> starts it on a phone or emulator</td></tr>
-        <tr><td><code>web</code>, <code>wasm32</code></td><td>Planned</td></tr>
+        <tr><td><code>android</code></td><td>The Flutter app as a debug APK (arm64); <code>run</code> starts it on a phone or emulator</td></tr>
+        <tr><td><code>lib</code></td><td>A core module as a library for this computer, with a <code>dart:ffi</code> binding (<code>core_&lt;m&gt;.dart</code>)</td></tr>
+        <tr><td><code>wasm32</code></td><td>A core module as WebAssembly, with an ES module (<code>&lt;m&gt;.js</code>) that loads and calls it</td></tr>
+        <tr><td><code>llvm</code></td><td>The older native backend (writes LLVM directly); being replaced by <code>native</code></td></tr>
+        <tr><td><code>web</code></td><td>Planned</td></tr>
       </table>
 <pre><code>elysium run todo_app.ely --target ios
-elysium test --target dart examples/</code></pre>
+elysium test --target dart examples/
+elysium build --target wasm32 pricing.ely</code></pre>
+      <p>The native and <code>wasm32</code> targets need Rust (<code>rustup</code>). Each other platform is added once with <code>rustup target add</code>: <code>aarch64-apple-ios-sim</code> and <code>x86_64-apple-ios</code> for the iOS Simulator, <code>aarch64-apple-ios</code> for iPhones, <code>aarch64-linux-android</code> for Android, <code>wasm32-unknown-unknown</code> for the browser. A build that needs a missing one says which.</p>
 
       <h3>Environment Flag</h3>
       <p>Use <code>--env</code> (or <code>--env-file</code>) to control which environment-specific stubs are included:</p>

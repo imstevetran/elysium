@@ -874,6 +874,28 @@ and a bar at the bottom of the screen steps back and forward through them
 Making a new change after stepping back drops the steps you undid. Release
 builds record nothing and show no bar.
 
+### 12.9 Core modules
+
+UI code becomes Dart (or JavaScript), but a module of logic can instead run
+as native code: list it under `core` in `elysium.json`.
+
+```json
+{ "core": ["pricing.ely"], "ui": { "mobile": { "name": "shop" } } }
+```
+
+The app imports and calls it as usual (`import "./pricing.ely" as pricing`,
+then `pricing.total(prices, 10.0)`). In a Flutter app the module is compiled
+to native code for the phone, and the calls go through `dart:ffi`; the same
+file builds to WebAssembly for a web page with `--target wasm32`. The program
+means the same either way, and specs run the same on every target.
+
+Only data crosses into a core module: numbers, text, `Bool`, `nil`, and lists
+and records of them. A public function whose parameters or result use a
+class, an enum or a function is an error when building; make it `private`,
+or pass the data it needs. `print` inside the module shows in the app's log,
+and an error in it is the same error in the app. `examples/shop/` is a cart
+priced by a core module.
+
 ---
 
 ## 13. Full Example

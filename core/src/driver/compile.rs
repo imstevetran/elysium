@@ -403,7 +403,7 @@ pub fn core_name(file: &std::path::Path) -> String {
 /// A core module's program, its Rust library code, and its exported functions.
 /// Only data crosses into a core module, so a signature that takes or gives
 /// a class, an enum or a function is an error here, before anything is built.
-pub fn core_library(file: &PathBuf, env: &str) -> error::Result<(String, Vec<String>)> {
+pub fn core_library(file: &PathBuf, env: &str) -> error::Result<(String, Vec<(String, Vec<String>)>)> {
     use crate::backend::rust;
     let (program, type_checker) = load_checked(file, env, "native")?;
     let own: HashSet<String> = {
@@ -455,7 +455,7 @@ pub fn core_library(file: &PathBuf, env: &str) -> error::Result<(String, Vec<Str
                 )));
             }
         }
-        names.push(f.name.clone());
+        names.push((f.name.clone(), f.params.iter().map(|p| p.name.clone()).collect()));
     }
     Ok((rust::emit_library(&program, Some(&type_checker), &core_name(file)), names))
 }
@@ -481,6 +481,24 @@ pub fn build_lib(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::R
     write_file(&out_dir.join(format!("core_{}.dart", m)), &dart)?;
     write_file(&out_dir.join("elysium_rt.dart"), crate::backend::dart::RUNTIME)?;
     Ok(lib)
+}
+
+/// `elysium build --target wasm32`: a core module as WebAssembly for the
+/// browser, `<m>.wasm`, with `<m>.js` (an ES module) to load and call it.
+pub fn build_wasm(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::Result<PathBuf> {
+    let (code, functions) = core_library(file, env)?;
+    let m = core_name(file);
+    let name = format!("ely_core_{}", m);
+    let dir = native_cache().join("apps").join(&name);
+    write_crate(&dir, &name, &code, CrateKind::Lib)?;
+    cargo_build(&dir, Some("wasm32-unknown-unknown"), true, &[])?;
+    let built = native_cache().join("target/wasm32-unknown-unknown/release").join(format!("{}.wasm", name));
+    let out_dir = output.unwrap_or_else(|| file.with_file_name(format!("{}_wasm", m)));
+    fs::create_dir_all(&out_dir).map_err(|e| error::CompileError::new(format!("couldn't create {}: {}", out_dir.display(), e)))?;
+    let wasm = out_dir.join(format!("{}.wasm", m));
+    fs::copy(&built, &wasm).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", wasm.display(), e)))?;
+    write_file(&out_dir.join(format!("{}.js", m)), &crate::backend::bindings::js(&m, &functions))?;
+    Ok(wasm)
 }
 
 /// Build natively and run, returning the program's exit code.
@@ -631,7 +649,7 @@ fn flutter_core(
         for item in &entry.items {
             if let ast::Item::Import(path, alias) = &item.value {
                 if here.join(path).canonicalize().ok().as_ref() == Some(&wanted) {
-                    for n in &names {
+                    for (n, _) in &names {
                         let local = alias.as_ref().map(|a| format!("{}_{}", a, n)).unwrap_or_else(|| n.clone());
                         map.insert(local, (m.clone(), n.clone()));
                     }

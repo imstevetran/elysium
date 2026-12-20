@@ -17,7 +17,7 @@ pub const TARGETS: &[(&str, &str)] = &[
     ("ios", "a Flutter app, built for the iOS Simulator"),
     ("android", "a Flutter app, built as an Android debug APK (arm64)"),
     ("web", "planned (Phase 9): use js for now"),
-    ("wasm32", "planned (Phase 8): use js for now"),
+    ("wasm32", "a core module as WebAssembly, with a .js module to call it from a page"),
 ];
 
 fn unknown(target: &str) -> CompileError {
@@ -63,6 +63,10 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
             println!("Wrote {} and its Dart bindings", p.display());
             true
         }),
+        "wasm32" | "wasm" => super::compile::build_wasm(file, output, env).map(|p| {
+            println!("Wrote {} and its .js module", p.display());
+            true
+        }),
         "js" => super::build_js(file, output, env, false).map(|p| {
             println!("Wrote {}", p.display());
             true
@@ -83,7 +87,7 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
             }
             Ok(true)
         }
-        "web" | "wasm32" => Err(planned(target)),
+        "web" => Err(planned(target)),
         other => Err(unknown(other)),
     }
 }

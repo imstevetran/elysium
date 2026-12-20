@@ -358,12 +358,13 @@ fn secs(t: &V) -> Result<i64, Ctl> {
     }
 }
 
-fn local(t: &V) -> Result<chrono::DateTime<chrono::Local>, Ctl> {
-    use chrono::TimeZone as _;
+/// A time in the local time zone (the page's, in a browser).
+fn local(t: &V) -> Result<chrono::DateTime<chrono::FixedOffset>, Ctl> {
     let n = secs(t)?;
-    match chrono::Local.timestamp_opt(n, 0) {
-        chrono::LocalResult::Single(d) | chrono::LocalResult::Ambiguous(d, _) => Ok(d),
-        chrono::LocalResult::None => panic(format!("{} isn't a time", n)),
+    let zone = chrono::FixedOffset::east_opt(crate::host::tz_offset_secs(n)).unwrap_or(chrono::FixedOffset::east_opt(0).unwrap());
+    match chrono::DateTime::from_timestamp(n, 0) {
+        Some(d) => Ok(d.with_timezone(&zone)),
+        None => panic(format!("{} isn't a time", n)),
     }
 }
 
@@ -378,9 +379,9 @@ fn iso(t: &V) -> R {
 fn datetime(name: &str, a: &[V]) -> Option<R> {
     use chrono::{Datelike as _, Timelike as _};
     let plus = |k: i64| -> R { Ok(V::Int(secs(&arg(a, 0))? + secs(&arg(a, 1))? * k)) };
-    let part = |g: fn(&chrono::DateTime<chrono::Local>) -> i64| -> R { Ok(V::Int(g(&local(&arg(a, 0))?))) };
+    let part = |g: fn(&chrono::DateTime<chrono::FixedOffset>) -> i64| -> R { Ok(V::Int(g(&local(&arg(a, 0))?))) };
     Some(match name {
-        "now" => Ok(V::Int(chrono::Utc::now().timestamp())),
+        "now" => Ok(V::Int((crate::host::now_ms() / 1000.0).floor() as i64)),
         "parse" => {
             let t = text(a, 0);
             let parsed = chrono::DateTime::parse_from_rfc3339(&t)
@@ -509,9 +510,7 @@ fn math(name: &str, a: &[V]) -> Option<R> {
 }
 
 thread_local! {
-    static SEED: RefCell<u64> = RefCell::new(
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1) | 1,
-    );
+    static SEED: RefCell<u64> = RefCell::new(crate::host::seed());
 }
 
 /// A number in [0, 1) (xorshift; not for secrets).

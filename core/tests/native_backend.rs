@@ -125,3 +125,40 @@ fn core_module_signatures_carry_only_data() {
     assert!(!build.status.success());
     assert!(err.contains("`price` is called from the app, so only data can cross") && err.contains("`Cart`"), "{}", err);
 }
+
+/// Decision 24: the same core module, as WebAssembly, called from JavaScript
+/// (Node here; the browser loads it the same way). Skipped when the
+/// wasm32 Rust target or Node isn't installed.
+#[test]
+fn core_module_runs_as_wasm() {
+    let targets = Command::new("rustup").args(["target", "list", "--installed"]).output();
+    let has_wasm = targets.map(|o| String::from_utf8_lossy(&o.stdout).contains("wasm32-unknown-unknown")).unwrap_or(false);
+    if !has_wasm || Command::new("node").arg("--version").output().is_err() {
+        eprintln!("wasm32-unknown-unknown or node isn't installed; skipping the wasm test");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-core-wasm-{}", std::process::id()));
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "wasm32"])
+        .arg(root.join("examples/shop/pricing.ely"))
+        .arg("-o")
+        .arg(&work)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    std::fs::write(
+        work.join("t.mjs"),
+        "import { readFileSync } from 'node:fs';\n\
+         import { load, total, slug, call } from './pricing.js';\n\
+         await load(readFileSync(new URL('./pricing.wasm', import.meta.url)));\n\
+         console.log(total([4.99, 9.98], 10));\n\
+         console.log(slug('Arion HUD Pro!'));\n\
+         try { call('unused', []); } catch (e) { console.log('error: ' + e.message); }\n",
+    )
+    .unwrap();
+    let run = Command::new("node").arg("t.mjs").current_dir(&work).output().unwrap();
+    let out = String::from_utf8_lossy(&run.stdout).to_string();
+    let _ = std::fs::remove_dir_all(&work);
+    assert_eq!(out, "16.47\narion-hud-pro\nerror: this core module has no function `unused`\n", "{}", String::from_utf8_lossy(&run.stderr));
+}
