@@ -1013,6 +1013,14 @@ impl Parser {
             self.parse_try_catch_stmt()
         } else if self.peek_is(&Token::Bc) || self.peek_is(&Token::Because) {
             self.parse_bc_assert_stmt()
+        } else if self.peek_is(&Token::Only) && self.peek_at(1) == Some(&Token::Let) {
+            // `only let x = value`: a value with one owner (decision 17).
+            self.advance(); // "only"
+            let mut node = self.parse_let_stmt(false, false)?;
+            if let Stmt::Let(l) = &mut node.value {
+                l.value.is_only = true;
+            }
+            Ok(node)
         } else if self.peek_is(&Token::Only) {
             self.parse_only_guard_stmt()
         } else if self.peek_is(&Token::Unsafe) {

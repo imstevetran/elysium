@@ -11,6 +11,8 @@ enum BindKind {
     LoopVar,
     /// `let x` with no value: may be given its value later, once per block.
     Deferred { loop_depth: u32 },
+    /// `only let x`: a value with one owner; using it as a value moves it.
+    Only { loop_depth: u32 },
 }
 
 pub struct TypeChecker {
@@ -46,6 +48,12 @@ pub struct TypeChecker {
     can_throw: bool,
     /// How many `try` blocks we're inside.
     try_depth: u32,
+    /// `only` values that have been moved, and where to (decision 17).
+    moved: HashMap<String, String>,
+    /// Moved values already reported, so each is reported once.
+    reported_moves: std::collections::HashSet<String>,
+    /// While checking a parallel task: the scope depth where the task starts.
+    parallel_base: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -105,6 +113,9 @@ impl TypeChecker {
             throwing: std::collections::HashSet::new(),
             can_throw: false,
             try_depth: 0,
+            moved: HashMap::new(),
+            reported_moves: std::collections::HashSet::new(),
+            parallel_base: None,
         };
         tc.register_builtins();
         tc
@@ -1011,6 +1022,9 @@ impl TypeChecker {
 
         let prev_can_throw = std::mem::replace(&mut self.can_throw, f.is_throws);
         let prev_try_depth = std::mem::replace(&mut self.try_depth, 0);
+        let prev_moved = std::mem::take(&mut self.moved);
+        let prev_reported = std::mem::take(&mut self.reported_moves);
+        let prev_parallel = self.parallel_base.take();
         self.in_async = f.is_async;
         self.generic_scope = self.fn_generics.get(&f.name).cloned().unwrap_or_default();
 
@@ -1062,6 +1076,9 @@ impl TypeChecker {
         self.pop_scope();
         self.can_throw = prev_can_throw;
         self.try_depth = prev_try_depth;
+        self.moved = prev_moved;
+        self.reported_moves = prev_reported;
+        self.parallel_base = prev_parallel;
         self.in_async = prev_async;
         self.generic_scope = prev_generics;
         self.expected_return = prev_expected;
@@ -1547,8 +1564,72 @@ impl TypeChecker {
     }
 
     fn declare(&mut self, name: &str, ty: Type, kind: BindKind) {
+        // A new binding with this name is a new value.
+        self.moved.remove(name);
+        self.reported_moves.remove(name);
         self.scopes.last_mut().unwrap().insert(name.to_string(), ty);
         self.kinds.last_mut().unwrap().insert(name.to_string(), kind);
+    }
+
+    /// Where a name is declared: its kind and the index of its scope.
+    fn lookup_kind(&self, name: &str) -> Option<(BindKind, usize)> {
+        for (i, k) in self.kinds.iter().enumerate().rev() {
+            if let Some(kind) = k.get(name) {
+                return Some((*kind, i));
+            }
+        }
+        None
+    }
+
+    /// Decision 17: a moved `only` value can't be used again.
+    /// Decision 18: a parallel task can't use an outer `var`.
+    fn check_use(&mut self, name: &str) {
+        if let Some(into) = self.moved.get(name).cloned() {
+            if self.reported_moves.insert(name.to_string()) {
+                self.errors.push(CompileError::new(format!(
+                    "`{}` is an `only` value and was {}, so it can't be used here. An `only` value has one owner: make a copy before moving it if you need both",
+                    name, into
+                )));
+            }
+            return;
+        }
+        if let Some(base) = self.parallel_base {
+            if let Some((kind, scope)) = self.lookup_kind(name) {
+                if scope < base {
+                    match kind {
+                        BindKind::Var | BindKind::Deferred { .. } => {
+                            if self.reported_moves.insert(format!("parallel:{}", name)) {
+                                self.errors.push(CompileError::new(format!(
+                                    "`{}` is a `var` shared by the tasks of a `parallel` block, so they could change it at the same time. Use a `let`, or give each task its own `var`",
+                                    name
+                                )));
+                            }
+                        }
+                        BindKind::Only { .. } => {
+                            // Taking an `only` value into a task moves it there.
+                            self.moved.insert(name.to_string(), "moved into a parallel task".to_string());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// Using an `only` value as a whole value (not borrowing it for a call)
+    /// moves it.
+    fn note_move(&mut self, e: &Expr, into: &str) {
+        if let Expr::Identifier(name) = e {
+            if let Some((BindKind::Only { loop_depth }, _)) = self.lookup_kind(name) {
+                if self.loop_depth > loop_depth {
+                    self.errors.push(CompileError::new(format!(
+                        "`{}` is an `only` value and can't be moved inside a loop (the loop would move it more than once)",
+                        name
+                    )));
+                }
+                self.moved.entry(name.clone()).or_insert_with(|| into.to_string());
+            }
+        }
     }
 
     /// Decision 14: only `var`s change. A deferred `let` gets its value once
@@ -1561,7 +1642,7 @@ impl TypeChecker {
             .find_map(|k| k.get(name).copied());
         let msg = match kind {
             None | Some(BindKind::Var) => return,
-            Some(BindKind::Let) => format!(
+            Some(BindKind::Let) | Some(BindKind::Only { .. }) => format!(
                 "`{}` is a `let`, so it can't be changed. Declare it with `var {}` if it needs to change",
                 name, name
             ),
@@ -1601,7 +1682,9 @@ impl TypeChecker {
                 let let_stmt = &boxed_node.value;
                 let annotated = let_stmt.type_ann.as_ref().map(|t| self.resolve_type_expr(t));
 
-                let kind = if let_stmt.is_mutable {
+                let kind = if let_stmt.is_only {
+                    BindKind::Only { loop_depth: self.loop_depth }
+                } else if let_stmt.is_mutable {
                     BindKind::Var
                 } else if let_stmt.value.is_none() {
                     BindKind::Deferred { loop_depth: self.loop_depth }
@@ -1638,6 +1721,11 @@ impl TypeChecker {
                     }
                 };
 
+                if let Some(val) = &let_stmt.value {
+                    if let_stmt.name != "_" {
+                        self.note_move(val, &format!("moved into `{}`", let_stmt.name));
+                    }
+                }
                 self.declare(&let_stmt.name, binding_ty.clone(), kind);
                 binding_ty
             }
@@ -1657,6 +1745,9 @@ impl TypeChecker {
                     .as_ref()
                     .map(|e| self.check_expr(&e.value))
                     .unwrap_or(Type::Nil);
+                if let Some(e) = ret {
+                    self.note_move(&e.value, "returned");
+                }
                 if let Some(expected) = self.expected_return.clone() {
                     self.saw_return = true;
                     if self.check_type_equality(&ty, &expected).is_err() {
@@ -1676,6 +1767,11 @@ impl TypeChecker {
                     self.check_can_assign(name);
                 }
                 let val_ty = self.check_expr(&a.value.value);
+                let into = self
+                    .identifier_name(&a.target.value)
+                    .map(|n| format!("moved into `{}`", n))
+                    .unwrap_or_else(|| "moved by an assignment".to_string());
+                self.note_move(&a.value.value, &into);
                 let target_ty = self.check_expr(&a.target.value);
                 if let Err(msg) = self.check_type_equality(&val_ty, &target_ty) {
                     let name = self
@@ -1701,12 +1797,16 @@ impl TypeChecker {
                 let ifs = &boxed.value;
                 let cond = self.check_expr(&ifs.condition.value);
                 self.expect_bool(&cond, "`if`");
+                // A move in either branch counts afterwards ("may have moved").
+                let before = self.moved.clone();
                 let then_ty = self.check_block(&ifs.then_block);
+                let after_then = std::mem::replace(&mut self.moved, before);
                 let _else_ty = ifs
                     .else_block
                     .as_ref()
                     .map(|b| self.check_block(b))
                     .unwrap_or(None);
+                self.moved.extend(after_then);
                 then_ty.unwrap_or(Type::Nil)
             }
             Stmt::For(boxed) => {
@@ -1801,9 +1901,16 @@ impl TypeChecker {
                 Type::Nil
             }
             Stmt::Parallel(boxed) => {
+                // Decision 18: each task has its own scope; tasks may read
+                // outer lets and take `only` values, never share a var.
+                let prev = self.parallel_base;
                 for item in &boxed.value.items {
+                    self.parallel_base = Some(self.scopes.len());
+                    self.push_scope();
                     self.check_stmt(&item.value);
+                    self.pop_scope();
                 }
+                self.parallel_base = prev;
                 Type::Nil
             }
             Stmt::Wait(_) => Type::Nil,
@@ -1893,7 +2000,10 @@ impl TypeChecker {
         };
         let mut arm_types: Vec<Type> = Vec::new();
 
+        let moved_before = self.moved.clone();
+        let mut moved_after = self.moved.clone();
         for arm in arms {
+            self.moved = moved_before.clone();
             self.push_scope();
             match &arm.pattern {
                 Pattern::Wildcard => catch_all = true,
@@ -1960,7 +2070,9 @@ impl TypeChecker {
             let t = self.check_block(&arm.body).unwrap_or(Type::Nil);
             arm_types.push(t);
             self.pop_scope();
+            moved_after.extend(self.moved.clone());
         }
+        self.moved = moved_after;
 
         if !catch_all {
             let missing: Vec<String> = if let Some(en) = &enum_name {
@@ -2031,6 +2143,7 @@ impl TypeChecker {
                 Literal::Nil => Type::Nil,
             },
             Expr::Identifier(name) => {
+                self.check_use(name);
                 for scope in self.scopes.iter().rev() {
                     if let Some(ty) = scope.get(name) {
                         return ty.clone();
@@ -2226,6 +2339,7 @@ impl TypeChecker {
                 let mut members: Vec<Type> = Vec::new();
                 for item in items {
                     let t = self.check_expr(&item.value);
+                    self.note_move(&item.value, "put into an array");
                     let fits = members.clone().iter().any(|m| self.try_unify(&t, m).is_ok());
                     if !fits {
                         members.push(t);
@@ -2242,6 +2356,7 @@ impl TypeChecker {
                 let mut map = std::collections::HashMap::new();
                 for (name, expr) in fields {
                     let t = self.check_expr(&expr.value);
+                    self.note_move(&expr.value, "put into a record");
                     map.insert(name.clone(), t);
                 }
                 Type::Record(map)
@@ -2736,6 +2851,31 @@ mod tests {
         assert_err("func g() -> Result<Int, String> { return err(3) }", "return type mismatch");
         assert_ok(&format!("{}func f() {{ match g() {{\n case ok(n) => print(n)\n case err(e) => print(e)\n }} }}", g));
         assert_err(&format!("{}func f() {{ match g() {{\n case ok(n) => print(n)\n }} }}", g), "doesn't handle `err(...)`");
+    }
+
+    #[test]
+    fn test_only_values_move() {
+        assert_err("func f() { only let a = [1]  let b = a  print(a) }", "`a` is an `only` value and was moved into `b`");
+        assert_ok("func f() { only let a = [1]  let b = a  print(b) }");
+        // Passing to a function borrows.
+        assert_ok("func f() { only let a = [1]  print(a)  print(a) }");
+        // A move in one branch counts afterwards.
+        assert_err("func f(c: Bool) { only let a = [1]  if c { let b = a }  print(a) }", "was moved into `b`");
+        // Moving in a loop.
+        assert_err("func f() { only let a = [1]  while true { let b = a } }", "can't be moved inside a loop");
+        // A new binding with the same name is fine.
+        assert_ok("func f() { only let a = [1]  let b = a  only let a = [2]  print(a) }");
+        assert_err("func f() -> [Int] { only let a = [1]  let xs = [a]  return a }", "put into an array");
+    }
+
+    #[test]
+    fn test_parallel_tasks_dont_share_vars() {
+        assert_err("func f() { var total = 0  parallel {\n total = 1\n total = 2\n } }", "shared by the tasks of a `parallel` block");
+        assert_ok("func f() { let name = \"a\"  parallel {\n print(name)\n print(name)\n } }");
+        assert_err("func f() { only let data = [1]  parallel {\n print(data)\n print(data)\n } }", "moved into a parallel task");
+        assert_ok("func f() { only let data = [1]  parallel {\n print(data)\n print(2)\n } }");
+        // Each task has its own scope.
+        assert_ok("func f() { parallel {\n let x = 1\n let x = 2\n } }");
     }
 
     #[test]
