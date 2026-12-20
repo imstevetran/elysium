@@ -198,7 +198,7 @@ The UI layer is part of the language, not a framework bolted on: `component`, `s
 | ------ | ------------- | ------------- | ------ |
 | Mobile (iOS, Android) | Dart | **Flutter** widgets (`StatefulWidget` / `setState`) | First UI target |
 | Web | JavaScript (an ES module) | The DOM, through a small runtime that patches the page after each change | Done (`--target web`) |
-| Games (desktop, web, mobile) | LLVM → native code or WebAssembly | Self‑drawn: `elysium-rt` on wgpu (GPU), winit (window and input), Taffy (layout) | Planned |
+| Games (desktop, web, mobile) | The target's own backend | The `game` module: wgpu + winit natively, a `<canvas>` on the web, a Flutter `CustomPaint` on phones | Done (2D) |
 | Native widgets (optional, later) | Swift / Kotlin | SwiftUI, Jetpack Compose | Later |
 
 Non‑UI code (business logic, heavy computation) can go through either path:
@@ -216,6 +216,41 @@ Non‑UI code (business logic, heavy computation) can go through either path:
 - **Time travel** works as on Flutter: each change is recorded with its state before and after, and a bar at the bottom steps back and forward. You can also use it from the browser's console: `elysium.history.back()`.
 
 Why not React? A component already says what it shows from its state, so the page needs only the patching step. React would add 40+ KB and a second idea of state for the same work. The runtime is small enough to read, and the `port_js` work is still how JavaScript libraries are brought into Elysium.
+
+#### Games
+
+A game is a program whose `main` calls `game.run`. It doesn't use components. Each frame, the frame function moves things on by `dt` seconds and draws them again:
+
+```elysium
+var x = 0.0
+
+func main() {
+    game.run("Hello", 480, 320, (dt) -> {
+        if game.keyDown("ArrowRight") {
+            x = x + 200.0 * dt
+        }
+        game.clear("#14161f")
+        game.circle(x, 160.0, 20.0, "orange")
+        game.text("x = " + math.round(x), 10.0, 10.0, 20.0, "white")
+    })
+}
+```
+
+| Function | What it does |
+| -------- | ------------ |
+| `game.run(title, width, height, frame)` | Opens the window (or page, or screen) and calls `frame(dt)` about 60 times a second |
+| `game.clear(color)` | Fills the screen |
+| `game.rect(x, y, w, h, color)`, `game.circle(x, y, r, color)`, `game.line(x1, y1, x2, y2, color, width?)` | Shapes, in game pixels from the top left |
+| `game.text(value, x, y, size, color)` | Text, `size` pixels tall, monospace |
+| `game.keyDown(key)`, `game.keyPressed(key)` | A key held down, or pressed since the last frame. Keys use the web's names: `"ArrowLeft"`, `"Space"`, `"KeyA"`, `"Digit1"`, `"Enter"` |
+| `game.mouseX()`, `game.mouseY()`, `game.mouseDown()`, `game.mousePressed()` | The mouse; on phones, the finger |
+| `game.width()`, `game.height()`, `game.time()` | The game's size, and seconds since it started |
+
+Colours are names (`"orange"`) or hex (`"#f5b041"`). The game keeps its size and is scaled to fit the window or screen.
+
+Each target draws with its own best tool. A native build draws with **wgpu** (Metal, Vulkan or DirectX) in a **winit** window; only programs that use `game` include them. The web draws on a `<canvas>`. Phones draw through Flutter (Impeller). With no screen (Node, `dart`, specs), input reads as idle and drawing does nothing. So the rules of a game can be tested with `spec` like any other code. To check what a native game draws without a window, set `ELYSIUM_GAME_CAPTURE=shot.bmp` (and `ELYSIUM_GAME_FRAMES=n`): it runs n frames of 1/60 s and saves the last one.
+
+Not yet: sound, images and multi-touch.
 
 #### Rules every backend follows
 
