@@ -190,9 +190,45 @@ component TodoApp {
 
 ---
 
-### Implementation Note
+### Implementation Note: One Language, a Backend per Platform
 
-The UI layer is compiled to platform‑native widgets (or a virtual DOM) using a reactive engine. It is **not** a framework bolted onto the language – it is part of the language’s standard library, with first‑class syntax support for views, state, and events. The runtime handles diffing and updates automatically, so developers never think about “how” to update the UI – only “what” they want to show.
+The UI layer is part of the language, not a framework bolted on: `component`, `state`, views and events have first‑class syntax. **How** a component is shown is decided by the build target. Each target has its own backend, and each backend uses the best UI technology for that platform. Developers only write “what” to show.
+
+| Target | Backend emits | UI technology | Status |
+| ------ | ------------- | ------------- | ------ |
+| Mobile (iOS, Android) | Dart | **Flutter** widgets (`StatefulWidget` / `setState`) | First UI target |
+| Web | JavaScript / TSX | DOM or React (reuses the `port_js` work) | Planned |
+| Games (desktop, web, mobile) | LLVM → native code or WebAssembly | Self‑drawn: `elysium-rt` on wgpu (GPU), winit (window and input), Taffy (layout) | Planned |
+| Native widgets (optional, later) | Swift / Kotlin | SwiftUI, Jetpack Compose | Later |
+
+Non‑UI code (business logic, heavy computation) can go through either path:
+
+- **Transpiled** with the UI (to Dart or JavaScript): simplest, and fine for light logic.
+- **Compiled through LLVM** to a native library (or a `.wasm` module on the web), called from the UI through generated bindings (`dart:ffi` on Flutter, wasm imports on the web). Use this when speed or memory matters.
+
+#### Rules every backend follows
+
+1. **Same meaning everywhere.** A component, its `state`, `if … then`, `only`, `…` and `bc` behave the same on every target. If a target can't support a construct, the compiler says so with an error. It never quietly does something different.
+2. **Built‑in views map one to one.** `Text`, `Button`, `TextField`, `Image`, `Column`, `Row`, `ScrollView` and `ListView` each have a fixed counterpart per target. For example, `Column` → Flutter `Column`, a flex‑column `<div>` on the web, and a Taffy column node in the game renderer. `ListView` always maps to the platform's virtualised list (`ListView.builder` on Flutter).
+3. **Platform code behind one API.** Bluetooth, files, camera and similar are declared once and implemented per target (see `expect` / `actual` in the design plan). Shared code never checks “which platform am I on” by hand.
+4. **Errors point to Elysium source.** Generated Dart and JavaScript carry source maps or line comments, so a crash or a stack trace points back to the `.ely` / `.elyx` line.
+5. **Memory and concurrency are adapted per target.** Reference counting and ownership checks apply in full on LLVM targets. On Dart and JavaScript the garbage collector manages memory, and ownership is checked at compile time only. `async` / `await` maps to Dart and JavaScript futures and promises. Channels and `parallel` map to isolates (Dart) and Web Workers (web).
+
+#### Choosing targets
+
+Targets are set in `elysium.json`:
+
+```json
+{
+  "ui": {
+    "mobile":  { "backend": "flutter" },
+    "browser": { "target": "js" },
+    "game":    { "targets": ["macos", "wasm32", "ios", "android"] }
+  }
+}
+```
+
+`browser.target` already exists in the manifest. `mobile` and `game` are new.
 
 ---
 
