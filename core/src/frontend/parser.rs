@@ -2368,6 +2368,23 @@ impl Parser {
             } else {
                 Ok(Expr::Identifier(name))
             }
+        } else if self.peek_is(&Token::Spawn) {
+            // `spawn work(a, b)`: run a top-level function in the background
+            // (decision 29). It becomes `__spawn(work, a, b)`; the checker
+            // makes sure it can run anywhere.
+            self.advance(); // "spawn"
+            let call = self.parse_expr()?;
+            match call {
+                Expr::Call { callee, args } if matches!(callee.value, Expr::Identifier(_)) => {
+                    let mut all = vec![*callee];
+                    all.extend(args);
+                    Ok(Expr::Call {
+                        callee: Box::new(Node::new(Expr::Identifier("__spawn".into()), crate::error::SourceSpan::new(0, 0))),
+                        args: all,
+                    })
+                }
+                _ => Err(self.error("`spawn` runs a function call in the background: `spawn work(a, b)`")),
+            }
         } else if self.peek_is(&Token::Await) {
             self.advance(); // "await"
             let expr = self.parse_expr()?;
@@ -2538,6 +2555,7 @@ impl Parser {
             (Token::Finally, Token::Finally) => true,
             (Token::Async, Token::Async) => true,
             (Token::Await, Token::Await) => true,
+            (Token::Spawn, Token::Spawn) => true,
             (Token::Class, Token::Class) => true,
             (Token::Init, Token::Init) => true,
             (Token::Enum, Token::Enum) => true,
@@ -2741,7 +2759,7 @@ impl Parser {
             | (Token::Case, Token::Case) | (Token::Try, Token::Try) | (Token::Catch, Token::Catch)
             | (Token::Finally, Token::Finally) | (Token::Throw, Token::Throw) | (Token::Throws, Token::Throws) | (Token::Async, Token::Async)
             | (Token::Break, Token::Break) | (Token::Continue, Token::Continue)
-            | (Token::Await, Token::Await) | (Token::Class, Token::Class)
+            | (Token::Await, Token::Await) | (Token::Spawn, Token::Spawn) | (Token::Class, Token::Class)
             | (Token::Init, Token::Init) | (Token::Enum, Token::Enum)
             | (Token::Component, Token::Component) | (Token::State, Token::State)
             | (Token::Bc, Token::Bc) | (Token::Because, Token::Because)

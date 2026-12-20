@@ -82,6 +82,8 @@ pub struct DartEmitter<'a> {
     /// there). Their bodies call the module's native code through
     /// `core_<module>.dart`.
     core: HashMap<String, (String, String)>,
+    /// Whether the program uses `spawn` (decision 29).
+    spawns: bool,
 }
 
 pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: DartMode) -> String {
@@ -108,6 +110,7 @@ pub fn emit_program_with_core(program: &Program, tc: Option<&TypeChecker>, mode:
         state_names: HashSet::new(),
         component: String::new(),
         core,
+        spawns: false,
     };
     e.emit(program, mode);
     e.out
@@ -403,6 +406,11 @@ impl<'a> DartEmitter<'a> {
         }
 
         let init_calls: String = inits.iter().map(|i| format!("{}(); ", i)).collect();
+        if self.spawns {
+            // A task's isolate starts with empty top-level variables: it sets
+            // them up with this first.
+            self.line(&format!("dynamic __task_init() {{ {}}}", init_calls));
+        }
         let sched: String = schedules.iter().map(|s| format!("{} ", s)).collect();
         let async_main = program.items.iter().any(|i| matches!(&i.value, Item::Function(f) if f.name == "main" && f.is_async));
         self.line("");
@@ -1303,6 +1311,12 @@ impl<'a> DartEmitter<'a> {
             if !self.is_local(name) {
                 match name.as_str() {
                     "print" => return format!("$ely.print({})", self.arg_list(args)),
+                    "__spawn" if matches!(args.first().map(|a| &a.value), Some(Expr::Identifier(_))) => {
+                        self.spawns = true;
+                        let Some(Expr::Identifier(f)) = args.first().map(|a| &a.value) else { unreachable!() };
+                        let given: Vec<String> = args[1..].iter().map(|a| self.expr(&a.value)).collect();
+                        return format!("$ely.spawnTask({}, <dynamic>[{}], __task_init)", mangle(f), given.join(", "));
+                    }
                     "not" if args.len() == 1 => return format!("(!{})", self.expr(&args[0].value)),
                     "ok" | "Ok" => return format!("$ely.ok({})", if args.is_empty() { "null".into() } else { self.expr(&args[0].value) }),
                     "err" | "Err" => return format!("$ely.err({})", if args.is_empty() { "null".into() } else { self.expr(&args[0].value) }),

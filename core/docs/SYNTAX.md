@@ -542,6 +542,45 @@ select {
 }
 ```
 
+### 9.1 Background tasks: `spawn` (decision 29)
+
+`spawn work(a, b)` runs a top-level function in the background and gives a
+`Task`. The program keeps going; `task.done()` says whether the task has
+finished, and `task.result()` gives what the function returned (it is an
+error to ask before `done()` is true, and the task's own error stops the
+program with "the background task stopped: …").
+
+```elysium
+func countPrimes(below: Int) -> Int { ... }
+
+var job = spawn countPrimes(100000)
+
+func main() {
+    game.run("Game", 480, 640, (dt) -> {
+        if job.done() {
+            game.text("primes: " + str(job.result()), 20, 40, 20, "white")
+        }
+    })
+}
+```
+
+The rules, checked when the program is compiled, make a task behave the
+same on every target:
+
+- It runs a **top-level function**, not a lambda or a method.
+- It has its **own copy** of the program's top-level values: nothing is
+  shared, so nothing needs a lock, and a change it makes is its own.
+- Only **plain data** goes in and comes out: nil, booleans, numbers,
+  strings, lists, sets and records. Functions, class objects, enums and
+  Results can't cross.
+- While a task sets up its copy of the top-level values, a `spawn` there
+  (`var job = spawn ...`) starts nothing; that Task never finishes.
+
+Natively a task is a thread; on the web a Web Worker (under Node a worker
+thread) that loads the same `app.js`; in Dart and Flutter an isolate. A
+program may wait for a task in a loop (`while !t.done() { wait 1 }`) on
+every target.
+
 ---
 
 ## 10. Human‑Centric Constructs

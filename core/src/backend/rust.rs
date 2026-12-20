@@ -23,6 +23,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("src/ffi.rs", include_str!("../../elysium-rt/src/ffi.rs")),
     ("src/game.rs", include_str!("../../elysium-rt/src/game.rs")),
     ("src/game_window.rs", include_str!("../../elysium-rt/src/game_window.rs")),
+    ("src/spawn.rs", include_str!("../../elysium-rt/src/spawn.rs")),
     ("src/host.rs", include_str!("../../elysium-rt/src/host.rs")),
     ("src/modules.rs", include_str!("../../elysium-rt/src/modules.rs")),
     ("src/arc.rs", include_str!("../../elysium-rt/src/arc.rs")),
@@ -1434,6 +1435,25 @@ impl<'a> RustEmitter<'a> {
         self.call_fixed(&f, None, args, n, None)
     }
 
+    /// `spawn work(a, b)` (decision 29): the task's thread sets up the
+    /// top-level values again, then calls the function with copies of the
+    /// arguments. The checker made sure `work` is a top-level function.
+    fn spawn(&mut self, args: &[Node<Expr>]) -> String {
+        let Some(Expr::Identifier(name)) = args.first().map(|a| &a.value) else {
+            return "panic(\"`spawn` needs a function call\")?".into();
+        };
+        let given: Vec<String> = (0..args.len() - 1).map(|i| format!("__a[{}].clone()", i)).collect();
+        let init = if self.fns.contains_key("__init_main") { "f___init_main" } else { "|| -> R { Ok(V::Nil) }" };
+        let values = self.vec_of(&args[1..]);
+        format!(
+            "spawn_task({}, |__a: Vec<V>| f_{}({}), {})?",
+            init,
+            ident(name),
+            given.join(", "),
+            values
+        )
+    }
+
     fn call(&mut self, callee: &Expr, args: &[Node<Expr>]) -> String {
         if let Expr::Identifier(name) = callee {
             if !self.is_local(name) && !self.globals.contains(name) {
@@ -1456,6 +1476,7 @@ impl<'a> RustEmitter<'a> {
                         return format!("at({}, {})?", t, i);
                     }
                     "unique" | "Unique" => return format!("call_mod(\"unique\", \"create\", {})?", self.vec_of(args)),
+                    "__spawn" => return self.spawn(args),
                     _ => {}
                 }
                 if self.classes.contains_key(name) {

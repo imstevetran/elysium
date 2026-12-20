@@ -81,6 +81,8 @@ pub enum Token {
     Async,
     #[token("await")]
     Await,
+    #[token("spawn")]
+    Spawn,
     #[token("throw")]
     Throw,
     #[token("throws")]

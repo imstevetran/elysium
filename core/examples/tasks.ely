@@ -1,0 +1,64 @@
+// Background tasks (decision 29): `spawn work(a, b)` runs a top-level
+// function in the background and gives a Task. `done()` says whether it has
+// finished; `result()` gives what it returned.
+//
+// A task has its own copy of the program's top-level values and gets copies
+// of its arguments: nothing is shared, so nothing needs a lock. Only plain
+// data goes in and comes out (numbers, strings, lists, records). Natively a
+// task is a thread, on the web a Web Worker, in Dart and Flutter an isolate.
+
+let WORDS = ["apple", "kiwi", "banana", "fig"]
+
+func countPrimes(below: Int) -> Int {
+    var count = 0
+    for n in 2..below {
+        var prime = true
+        var d = 2
+        while d * d <= n {
+            if n % d == 0 {
+                prime = false
+                break
+            }
+            d = d + 1
+        }
+        if prime {
+            count = count + 1
+        }
+    }
+    return count
+}
+
+// Reads a top-level value: the task has its own copy.
+func longest(atLeast: Int) {
+    var picked = []
+    for w in WORDS {
+        if w.length >= atLeast {
+            picked.push(w)
+        }
+    }
+    return {"words": picked, "count": picked.length}
+}
+
+func total(xs: [Int]) -> Int {
+    var sum = 0
+    for x in xs {
+        sum = sum + x
+    }
+    return sum
+}
+
+// Started while the program sets itself up.
+var early = spawn total([1, 2, 3, 4])
+
+func main() {
+    let primes = spawn countPrimes(10000)
+    let words = spawn longest(5)
+    // The program keeps going while the tasks work; here it just waits.
+    while !primes.done() || !words.done() || !early.done() {
+        wait 1
+    }
+    print("primes below 10000: ", primes.result())
+    let w = words.result()
+    print(w["count"], " long words: ", w["words"])
+    print("total: ", early.result())
+}

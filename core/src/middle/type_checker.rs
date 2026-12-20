@@ -2650,8 +2650,93 @@ impl TypeChecker {
     }
 
     /// Methods on built-in values: `"abc".length()`, `items.push(4)`.
+    /// `spawn work(a, b)` (decision 29): `work` is a top-level function, and
+    /// what goes in and comes out is plain data, so the task can run on
+    /// another thread, in a Web Worker or in an isolate with nothing shared.
+    fn check_spawn(&mut self, args: &[Node<Expr>]) -> Type {
+        let arg_tys: Vec<Type> = args[1..].iter().map(|a| self.check_expr(&a.value)).collect();
+        let name = match &args[0].value {
+            Expr::Identifier(n) if self.lookup(n).is_none() => n.clone(),
+            _ => {
+                self.errors.push(CompileError::new(
+                    "`spawn` runs a top-level function: `spawn work(a, b)`, not a lambda or a method".to_string(),
+                ));
+                return Type::Error;
+            }
+        };
+        let Some(sig) = self.functions.get(&name).cloned() else {
+            self.errors.push(CompileError::new(format!(
+                "`spawn` runs a top-level function, and there is no function `{}`",
+                name
+            )));
+            return Type::Error;
+        };
+        if sig.param_types.len() != arg_tys.len() {
+            self.errors.push(CompileError::new(format!(
+                "`{}` takes {} argument{}, but `spawn` gives {}",
+                name,
+                sig.param_types.len(),
+                if sig.param_types.len() == 1 { "" } else { "s" },
+                arg_tys.len()
+            )));
+        }
+        for (i, (given, want)) in arg_tys.iter().zip(sig.param_types.iter()).enumerate() {
+            if let Err(msg) = self.check_type_equality(given, want) {
+                self.errors.push(CompileError::new(format!("argument {} of `spawn {}`: {}", i, name, msg)));
+            }
+            if let Some(bad) = self.not_plain(given) {
+                self.errors.push(CompileError::new(format!(
+                    "`spawn {}` can only pass plain data (numbers, strings, lists, records) to the task, but argument {} is {}",
+                    name, i, bad
+                )));
+            }
+        }
+        let ret = *sig.return_type.clone();
+        if let Some(bad) = self.not_plain(&ret) {
+            self.errors.push(CompileError::new(format!(
+                "`spawn {}`: a task gives back plain data (numbers, strings, lists, records), but `{}` gives {}",
+                name, name, bad
+            )));
+        }
+        Type::Named("Task".into(), vec![ret])
+    }
+
+    /// The part of a type that can't cross to another thread, if any.
+    fn not_plain(&self, t: &Type) -> Option<String> {
+        match self.shallow(t) {
+            Type::Function(..) | Type::Future(_) | Type::Result(..) => Some(self.type_display(t)),
+            Type::Named(n, _) if self.class_infos.contains_key(&n) || self.enums.contains_key(&n) || n == "Task" => {
+                Some(format!("a {}", n))
+            }
+            Type::Array(x) | Type::Option(x) => self.not_plain(&x),
+            Type::Named(_, ps) => ps.iter().find_map(|p| self.not_plain(p)),
+            Type::Record(fs) => fs.values().find_map(|f| self.not_plain(f)),
+            Type::Tuple(xs) | Type::Union(xs) => xs.iter().find_map(|x| self.not_plain(x)),
+            _ => None,
+        }
+    }
+
     fn check_value_method(&mut self, obj_ty: &Type, method: &str, args: &[Node<Expr>]) -> Option<Type> {
         match self.shallow(obj_ty) {
+            Type::Named(n, ps) if n == "Task" && ps.len() == 1 => {
+                for a in args {
+                    self.check_expr(&a.value);
+                }
+                if !args.is_empty() {
+                    self.errors.push(CompileError::new(format!("`{}` on a Task takes no arguments", method)));
+                }
+                match method {
+                    "done" => Some(Type::Bool),
+                    "result" => Some(ps[0].clone()),
+                    other => {
+                        self.errors.push(CompileError::new(format!(
+                            "a Task has `done()` and `result()`, not `{}`",
+                            other
+                        )));
+                        Some(Type::Error)
+                    }
+                }
+            }
             Type::String => {
                 // The string module's functions, with the string first.
                 let sig = super::stdlib::signature("string", method);
@@ -3233,6 +3318,11 @@ impl TypeChecker {
                 }
             }
             Expr::Call { callee, args } => {
+                if let Expr::Identifier(name) = &callee.value {
+                    if name == "__spawn" && !args.is_empty() {
+                        return self.check_spawn(args);
+                    }
+                }
                 // `not(x)` is the word form of `!x`.
                 if let Expr::Identifier(name) = &callee.value {
                     if name == "not" && args.len() == 1 && !self.functions.contains_key("not") {

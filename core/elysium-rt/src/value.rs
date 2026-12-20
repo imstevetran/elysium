@@ -1111,6 +1111,11 @@ pub fn call_method(o: V, name: &str, args: Vec<V>) -> R {
                 return call(&f, args);
             }
         }
+        V::Obj(ob) if ob.ty == "Task" => {
+            if let Some(r) = crate::spawn::task_method(&o, name) {
+                return r;
+            }
+        }
         V::Obj(ob) => {
             if let Some(m) = find_method(ob.ty, name) {
                 return (m.0)(o.clone(), args);

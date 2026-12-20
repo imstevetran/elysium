@@ -315,6 +315,7 @@ const __ely = (() => {
   function todo(msg) { writeErr("TODO" + (msg ? ": " + msg : "") + "\n"); }
   function question(msg) { writeErr("QUESTION" + (msg ? ": " + msg : "") + "\n"); }
   function runSpecs(specs) {
+    if (asTask()) return;
     let passed = 0, failed = 0;
     for (const [name, feats] of specs) {
       write(name + "\n");
@@ -390,7 +391,119 @@ const __ely = (() => {
     else writeErr("Uncaught: " + (e && e.message ? e.message : String(e)) + "\n");
     if (isNode) process.exitCode = 1;
   }
+  // ---------- background tasks (decision 29) ----------
+  // `spawn work(a, b)` loads this same program again in a Web Worker (a
+  // worker thread under Node), sets up its top-level values there and calls
+  // `work` with copies of the arguments; only plain data goes in and out.
+  const taskFns = {};
+  const tasks = (table) => { Object.assign(taskFns, table); return null; };
+  const nodeThreads = isNode ? nodeRequire("worker_threads") : null;
+  // Is this copy of the program a task? Its top-level setup then starts no
+  // tasks of its own (or every task would start another): their Task
+  // never finishes.
+  const inTask = !!((nodeThreads && !nodeThreads.isMainThread && nodeThreads.workerData && nodeThreads.workerData.elysiumTask) ||
+    (typeof WorkerGlobalScope !== "undefined" && typeof self !== "undefined" && self instanceof WorkerGlobalScope));
+  let settingUp = inTask;
+  let taskScript = null;
+  if (typeof document !== "undefined") {
+    const s = document.querySelector('script[type="module"][src]');
+    taskScript = new URL(s ? s.getAttribute("src") : "./app.js", location.href).href;
+  } else if (isNode && nodeThreads && nodeThreads.isMainThread) {
+    taskScript = process.argv[1];
+  }
+  function notPlain(v) {
+    if (v === null || v === undefined) return null;
+    const t = typeof v;
+    if (t === "number" || t === "string" || t === "boolean") return null;
+    if (Array.isArray(v) || v instanceof Set) {
+      for (const x of v) { const bad = notPlain(x); if (bad) return bad; }
+      return null;
+    }
+    if (t === "object" && Object.getPrototypeOf(v) === Object.prototype && !v.$result && !v.$enum && !v.$exception) {
+      for (const k of Object.keys(v)) { const bad = notPlain(v[k]); if (bad) return bad; }
+      return null;
+    }
+    return typeName(v);
+  }
+  const plainOnly = (v) => {
+    const bad = notPlain(v);
+    if (bad) panic("a background task takes and gives plain data (numbers, strings, lists, records), not a " + bad);
+  };
+  function errorText(e) {
+    if (e instanceof Panic) return e.message;
+    if (e instanceof Thrown) return messageOf(e.value);
+    return e && e.message ? e.message : String(e);
+  }
+  // In the task: set up, run, say how it went.
+  async function runTask(name, args) {
+    try {
+      if (taskFns.__init) taskFns.__init();
+      settingUp = false;
+      const f = taskFns[name];
+      if (!f) panic("no background function `" + name + "`");
+      const v = await f(...args);
+      plainOnly(v);
+      flush();
+      return { value: v === undefined ? null : v };
+    } catch (e) {
+      flush();
+      return { error: errorText(e) };
+    }
+  }
+  function spawn(name, args) {
+    args.forEach(plainOnly);
+    if (settingUp) {
+      return { done: () => false, result: () => panic("the task isn't finished yet: check `done()` before `result()`") };
+    }
+    let outcome = null;
+    let poll = () => {};
+    if (isNode && nodeThreads && taskScript) {
+      const { port1, port2 } = new nodeThreads.MessageChannel();
+      const w = new nodeThreads.Worker(taskScript, { workerData: { elysiumTask: true, name, args, port: port2 }, transferList: [port2] });
+      w.unref();
+      // A program that waits in a loop never gives the event loop a turn:
+      // take the answer straight off the port.
+      poll = () => {
+        const m = nodeThreads.receiveMessageOnPort(port1);
+        if (m) { outcome = m.message; port1.close(); }
+      };
+    } else if (typeof Worker !== "undefined" && taskScript) {
+      const w = new Worker(taskScript, { type: "module" });
+      w.onmessage = (e) => { outcome = e.data; w.terminate(); };
+      w.onerror = (e) => { outcome = { error: e.message || "it crashed" }; w.terminate(); };
+      w.postMessage({ elysiumTask: true, name, args });
+    } else {
+      panic("background tasks need a browser with Web Workers or Node");
+    }
+    return {
+      done: () => { if (!outcome) poll(); return outcome !== null; },
+      result: () => {
+        if (!outcome) poll();
+        if (!outcome) panic("the task isn't finished yet: check `done()` before `result()`");
+        if ("error" in outcome) panic("the background task stopped: " + outcome.error);
+        return structuredClone(outcome.value);
+      },
+    };
+  }
+  // Is this copy of the program a task? Then it answers instead of running main.
+  function asTask() {
+    if (!inTask) return false;
+    if (nodeThreads && !nodeThreads.isMainThread && nodeThreads.workerData && nodeThreads.workerData.elysiumTask) {
+      const { name, args, port } = nodeThreads.workerData;
+      runTask(name, args).then((r) => port.postMessage(r));
+      return true;
+    }
+    if (typeof WorkerGlobalScope !== "undefined" && typeof self !== "undefined" && self instanceof WorkerGlobalScope) {
+      self.onmessage = (e) => {
+        if (e.data && e.data.elysiumTask) runTask(e.data.name, e.data.args).then((r) => self.postMessage(r));
+      };
+      return true;
+    }
+    return false;
+  }
+
   function runMain(main) {
+    if (asTask()) return;
     try {
       const r = main();
       if (r && typeof r.then === "function") r.then(flush, report);
@@ -848,7 +961,7 @@ const __ely = (() => {
     Panic, Propagate, print, show, write, iadd, isub, imul, idiv, imod, div, mod, add, eq, is, typeName,
     length, at, setAt, member, range, iter, enumerate, destruct, method, ok, err, isOk, isErr, propagate,
     toThrow, caught, isPanic, checkFailed, noMatch, panic, expect, todo, question, runSpecs, sleep, sleepAsync,
-    benchStart, benchEnd, schedule, toInt, toFloat, str, runMain, seal,
+    benchStart, benchEnd, schedule, toInt, toFloat, str, runMain, seal, spawn, tasks, asTask,
     floor: Math.floor, ceil: Math.ceil, round: Math.round,
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },

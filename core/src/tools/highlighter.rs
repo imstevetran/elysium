@@ -47,7 +47,7 @@ fn token_kind(tok: &Token) -> Option<SpanKind> {
         | Token::For | Token::In | Token::While
         | Token::Return | Token::Match | Token::Case
         | Token::Try | Token::Catch | Token::Finally
-        | Token::Async | Token::Await | Token::Class
+        | Token::Async | Token::Await | Token::Spawn | Token::Class
         | Token::Init | Token::Enum | Token::Component
         | Token::State | Token::Bc | Token::Because
         | Token::Only | Token::Unsafe | Token::Weak

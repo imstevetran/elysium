@@ -8,6 +8,7 @@ library;
 import 'dart:async';
 import 'dart:convert' as cv;
 import 'dart:io' as io;
+import 'dart:isolate';
 import 'dart:math' as math_;
 import 'dart:typed_data';
 
@@ -257,6 +258,7 @@ String typeName(dynamic v) {
   if (v is Variant) return v.enumName;
   if (v is Exc) return 'exception';
   if (v is Obj) return v.$type;
+  if (v is Task) return 'Task';
   return 'Record';
 }
 
@@ -552,6 +554,12 @@ dynamic method(dynamic o, String name, List<dynamic> args, dynamic Function(dyna
     if (f is Function) return Function.apply(f, args);
   }
   if (o is Obj) return invoke(o, args);
+  if (o is Task) {
+    if (args.isNotEmpty) panic('`$name` on a Task takes no arguments');
+    if (name == 'done') return o.done();
+    if (name == 'result') return o.result();
+    panic('a Task has `done()` and `result()`, not `$name`');
+  }
   if (name == 'toString') return show(o);
   if (name == 'length' || name == 'count') return length(o);
   if (o is Set) return call('set', name, <dynamic>[o, ...args]);
@@ -744,6 +752,99 @@ void report(Object e) {
     writeErr('Uncaught: ${messageOf(e)}\n');
   }
   _failed = true;
+}
+
+// ---------- background tasks (decision 29) ----------
+// `spawn work(a, b)` runs `work` in an isolate: it sets up its own top-level
+// values, gets copies of the arguments, and hands back plain data. The
+// answer comes back as a file (written, then renamed into place), so `done()`
+// sees it even when the program waits in a loop and the event loop gets no
+// turn.
+
+Object? _plainOut(dynamic v) {
+  if (v == null || v is bool || v is String || v is int) return v;
+  if (v is double) return v.isFinite ? v : <String, dynamic>{r'$f': v.toString()};
+  if (v is List) return v.map(_plainOut).toList();
+  if (v is Set) return <String, dynamic>{r'$set': v.map(_plainOut).toList()};
+  if (v is Map) {
+    return <String, dynamic>{r'$rec': <String, dynamic>{for (final e in v.entries) '${e.key}': _plainOut(e.value)}};
+  }
+  panic('a background task takes and gives plain data (numbers, strings, lists, records), not a ${typeName(v)}');
+}
+
+dynamic _plainIn(Object? v) {
+  if (v is List) return v.map(_plainIn).toList();
+  if (v is Map) {
+    if (v.containsKey(r'$f')) return double.parse(v[r'$f'] as String);
+    if (v.containsKey(r'$set')) return (v[r'$set'] as List).map(_plainIn).toSet();
+    return <String, dynamic>{for (final e in (v[r'$rec'] as Map).entries) e.key as String: _plainIn(e.value)};
+  }
+  return v;
+}
+
+String _errorText(Object e) {
+  if (e is Panic) return e.message;
+  if (e is Thrown) return messageOf(e.value);
+  return e.toString();
+}
+
+class Task {
+  final String path;
+  Map<String, dynamic>? _outcome;
+  Task(this.path);
+
+  bool done() {
+    if (_outcome == null && path.isNotEmpty) {
+      final f = io.File(path);
+      if (f.existsSync()) {
+        _outcome = cv.jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+        f.deleteSync();
+      }
+    }
+    return _outcome != null;
+  }
+
+  dynamic result() {
+    if (!done()) panic("the task isn't finished yet: check `done()` before `result()`");
+    if (_outcome!.containsKey('error')) panic('the background task stopped: ${_outcome!['error']}');
+    return _plainIn(_outcome!['value']);
+  }
+}
+
+io.Directory? _taskDir;
+var _taskCount = 0;
+// True while a task's isolate sets up its own top-level values: a `spawn`
+// there starts nothing (or every task would start another), and its Task
+// never finishes.
+var _settingUp = false;
+
+Task spawnTask(Function f, List<dynamic> args, Function init) {
+  for (final a in args) {
+    _plainOut(a);
+  }
+  if (_settingUp) return Task('');
+  final dir = _taskDir ??= io.Directory.systemTemp.createTempSync('elysium-tasks');
+  final path = '${dir.path}/${++_taskCount}.json';
+  final given = List<dynamic>.of(args);
+  Isolate.run(() async {
+    String text;
+    try {
+      _settingUp = true;
+      try {
+        init();
+      } finally {
+        _settingUp = false;
+      }
+      var v = Function.apply(f, given);
+      if (v is Future) v = await v;
+      text = cv.jsonEncode(<String, dynamic>{'value': _plainOut(v)});
+    } catch (e) {
+      text = cv.jsonEncode(<String, dynamic>{'error': _errorText(e)});
+    }
+    io.File('$path.part').writeAsStringSync(text);
+    io.File('$path.part').renameSync(path);
+  });
+  return Task(path);
 }
 
 Future<void> _finish() async {

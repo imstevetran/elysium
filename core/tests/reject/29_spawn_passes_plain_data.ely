@@ -1,0 +1,9 @@
+// expect-error: can only pass plain data
+func apply(f: (Int) -> Int) -> Int {
+    return f(2)
+}
+
+func main() {
+    let t = spawn apply((x) -> x * 2)
+    print(t.done())
+}

@@ -17,12 +17,14 @@ pub mod game;
 mod game_window;
 pub mod host;
 pub mod modules;
+pub mod spawn;
 pub mod task;
 pub mod ui;
 pub mod value;
 
 pub mod prelude {
     pub use crate::modules::{call_mod, mod_value};
+    pub use crate::spawn::spawn_task;
     pub use crate::value::*;
     pub use std::cell::RefCell;
     pub use std::rc::Rc;

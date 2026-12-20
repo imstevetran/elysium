@@ -73,6 +73,8 @@ pub struct JsEmitter<'a> {
     core: HashMap<String, (String, String)>,
     /// Record changes for time travel (a development build).
     time_travel: bool,
+    /// Functions run with `spawn` (decision 29): a task finds them by name.
+    spawned: std::collections::BTreeSet<String>,
 }
 
 /// Options for a web page.
@@ -110,6 +112,7 @@ fn new_emitter(tc: Option<&TypeChecker>) -> JsEmitter<'_> {
         component: String::new(),
         core: HashMap::new(),
         time_travel: false,
+        spawned: Default::default(),
     }
 }
 
@@ -429,6 +432,17 @@ impl<'a> JsEmitter<'a> {
         let init_call = |inits: &[String]| -> String {
             inits.iter().map(|i| format!("{}();", i)).collect::<Vec<_>>().join(" ")
         };
+        // Background tasks load this same file again; they find their
+        // functions here. Under Node `main` (and with it the top-level
+        // setup) doesn't run in a task, so the task sets up first.
+        if !self.spawned.is_empty() {
+            let mut table: Vec<String> =
+                self.spawned.iter().map(|n| format!("{}: {}", js_string(n), mangle(n))).collect();
+            if mode == JsMode::Run && !inits.is_empty() {
+                table.push(format!("__init: () => {{ {} }}", init_call(&inits)));
+            }
+            self.line(&format!("__ely.tasks({{ {} }});", table.join(", ")));
+        }
         match mode {
             JsMode::Web => {
                 // The files' top-level variables, then the core modules, then the page.
@@ -461,6 +475,9 @@ impl<'a> JsEmitter<'a> {
                     self.line("__ui.history.enabled = true;");
                 }
                 match root {
+                    Some(r) if !self.spawned.is_empty() => {
+                        self.line(&format!("if (!__ely.asTask()) __ui.mount({});", mangle(&r)))
+                    }
                     Some(r) => self.line(&format!("__ui.mount({});", mangle(&r))),
                     // No component: the page runs `main` (a game draws on a canvas).
                     None if has_main => self.line("__ely.runMain(main);"),
@@ -1475,6 +1492,13 @@ impl<'a> JsEmitter<'a> {
         if let Expr::Identifier(name) = callee {
             if !self.is_local(name) {
                 match name.as_str() {
+                    "__spawn" => {
+                        if let Some(Expr::Identifier(f)) = args.first().map(|a| &a.value) {
+                            self.spawned.insert(f.clone());
+                            let a = self.args(&args[1..]);
+                            return format!("__ely.spawn({}, [{}])", js_string(f), a);
+                        }
+                    }
                     "print" => {
                         let parts: Vec<String> = args
                             .iter()
