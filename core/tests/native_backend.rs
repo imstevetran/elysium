@@ -180,7 +180,7 @@ fn core_module_runs_as_wasm() {
 /// Skipped (with a note) where there's no GPU.
 #[test]
 fn game_draws_on_the_gpu() {
-    let Some(px) = capture("paddle", 45, 480, 640) else { return };
+    let Some(px) = capture("game/paddle", 45, 480, 640) else { return };
     assert_eq!(px(375, 380), (0xf5, 0xb0, 0x41), "the ball");
     assert_eq!(px(240, 597), (0xe8, 0xe6, 0xf0), "the paddle");
     assert_eq!(px(20, 300), (0x14, 0x16, 0x1f), "the background");
@@ -191,7 +191,7 @@ fn game_draws_on_the_gpu() {
 /// its clear pixels showing what's behind.
 #[test]
 fn game_draws_pictures() {
-    let Some(px) = capture("rocket", 30, 360, 540) else { return };
+    let Some(px) = capture("game/rocket", 30, 360, 540) else { return };
     // The rocket is 16×16, drawn 64×64 at (148, 456).
     let at = |col: usize, row: usize| px(148 + col * 4 + 2, 456 + row * 4 + 2);
     assert_eq!(at(7, 5), (0x3a, 0x86, 0xff), "the window");
@@ -204,7 +204,7 @@ fn game_draws_pictures() {
 fn game_plays_videos() {
     // examples/game/movie.ely: red for a second, then blue, at 80,60 160×120,
     // with a bar below that turns green when it ends. Frames are 1/60 s.
-    let video = |frames| capture("movie", frames, 320, 240).map(|px| (px(160, 120), px(82, 194)));
+    let video = |frames| capture("game/movie", frames, 320, 240).map(|px| (px(160, 120), px(82, 194)));
     let Some((red, bar)) = video(30) else { return };
     assert_eq!(red, (0xfe, 0x00, 0x00), "half a second in");
     assert_eq!(bar, (0xff, 0xff, 0xff), "still playing");
@@ -215,18 +215,30 @@ fn game_plays_videos() {
     assert_eq!(bar, (0x43, 0xa0, 0x47), "done");
 }
 
-/// Build `examples/game/<name>.ely`, run `frames` frames offscreen, and
+#[test]
+fn star_miner_plays_its_intro_then_the_first_field() {
+    // The Phase 12 game: the intro video, then field 1 once it ends (4 s).
+    let Some(px) = capture("starminer/starminer", 60, 360, 510) else { return };
+    let (r, g, b) = px(180, 270);
+    assert!((r, g, b) != (0x0b, 0x0d, 0x17), "the intro video is drawn");
+    let px = capture("starminer/starminer", 300, 360, 510).unwrap();
+    assert_eq!(px(195, 285), (0xf5, 0xb0, 0x41), "the ship at the start");
+    // Crystal 47 of field 1: column 11, row 3.
+    assert_eq!(px(345, 165), (0x5c, 0xe1, 0xe6), "a crystal");
+}
+
+/// Build `examples/<name>.ely`, run `frames` frames offscreen, and
 /// give the frame's pixels as (red, green, blue). None without a GPU.
 fn capture(name: &str, frames: u32, w: usize, h: usize) -> Option<impl Fn(usize, usize) -> (u8, u8, u8)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let work = std::env::temp_dir().join(format!("ely-game-{}-{}", name, std::process::id()));
+    let work = std::env::temp_dir().join(format!("ely-game-{}-{}", name.replace('/', "-"), std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
     // Not in the temp folder itself, so the build copies the assets as a
     // kept build would.
-    let exe = work.join(name);
+    let exe = work.join("game");
     let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
         .arg("build")
-        .arg(root.join(format!("examples/game/{}.ely", name)))
+        .arg(root.join(format!("examples/{}.ely", name)))
         .arg("-o")
         .arg(&exe)
         .output()

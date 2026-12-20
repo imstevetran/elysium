@@ -263,6 +263,8 @@ A video is an MP4 with H.264 Baseline pictures and AAC sound, the one kind every
 
 Colours are the same everywhere too: the names (`red`, `green`, `blue`, `black`, `white`, `grey`, `orange`, `yellow`, `purple`, `pink`, `teal`, `transparent`) are the same shades on every target, and hex is `#rgb`, `#rrggbb` or `#rrggbbaa`.
 
+`examples/starminer/` is a whole game that uses all of it: an intro video, sound files, and background tasks (`spawn`) that chart the next field while you play and keep a radar pointing at the nearest crystal. Its fields come from a seeded generator and are the same on every target, which its specs check.
+
 A tone sounds the same everywhere: natively it's played through **cpal**, on the web through WebAudio, and on phones and Flutter desktops through a small plugin (`elysium_game/`, Swift and Kotlin) that the build adds to the project when the program uses `game`. Without a sound device, or in a test, the game plays on in silence.
 
 Pictures live in an `assets` folder beside the program. Every build takes them along: next to a native program, into a web build, and into a Flutter app's bundle (listed in its pubspec). `elysium run` reads them where they are. A picture that is still loading on the web or a phone isn't drawn yet; natively it's loaded on first use, and a missing one stops the game with its path. `examples/game/rocket.ely` steers a picture of a rocket.

@@ -2074,8 +2074,28 @@ impl Parser {
 
     /// `a ?? b`, binding tighter than comparisons (`x ?? 0 > 3` is `(x ?? 0) > 3`)
     /// and grouping to the right (`a ?? b ?? c` is `a ?? (b ?? c)`).
+    /// `a..b` and `a...b`: arithmetic binds tighter, so `0..n * 2` is
+    /// `0..(n * 2)` and `i + 1..n` is `(i + 1)..n`, as in Rust.
+    fn parse_range_expr(&mut self) -> Result<Expr> {
+        let start = self.parse_add_expr()?;
+        let inclusive = if self.peek_is(&Token::Ellipsis) {
+            true
+        } else if self.peek_is(&Token::DotDot) {
+            false
+        } else {
+            return Ok(start);
+        };
+        self.advance(); // ".." or "..."
+        let end = self.parse_add_expr()?;
+        Ok(Expr::Range {
+            start: Box::new(Node::new(start, crate::error::SourceSpan::new(0, 0))),
+            end: Box::new(Node::new(end, crate::error::SourceSpan::new(0, 0))),
+            inclusive,
+        })
+    }
+
     fn parse_coalesce_expr(&mut self) -> Result<Expr> {
-        let left = self.parse_add_expr()?;
+        let left = self.parse_range_expr()?;
         if self.peek_is(&Token::QuestionQuestion) {
             self.advance();
             let right = self.parse_coalesce_expr()?;
@@ -2293,28 +2313,6 @@ impl Parser {
             expr = Expr::BcAnnotation {
                 expr: Box::new(Node::new(expr, crate::error::SourceSpan::new(0, 0))),
                 reason,
-            };
-        }
-
-        // Check for range
-        if self.peek_is(&Token::Ellipsis) {
-            let start_tok = self.tokens[self.pos].1.clone();
-            if let Token::Ellipsis = start_tok {
-                self.advance(); // "..."
-                let end = self.parse_postfix_expr()?;
-                expr = Expr::Range {
-                    start: Box::new(Node::new(expr, crate::error::SourceSpan::new(0, 0))),
-                    end: Box::new(Node::new(end, crate::error::SourceSpan::new(0, 0))),
-                    inclusive: true,
-                };
-            }
-        } else if self.peek_is(&Token::DotDot) {
-            self.advance(); // ".."
-            let end = self.parse_postfix_expr()?;
-            expr = Expr::Range {
-                start: Box::new(Node::new(expr, crate::error::SourceSpan::new(0, 0))),
-                end: Box::new(Node::new(end, crate::error::SourceSpan::new(0, 0))),
-                inclusive: false,
             };
         }
 

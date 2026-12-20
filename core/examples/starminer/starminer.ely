@@ -1,0 +1,357 @@
+/// Summary: Star Miner — the Phase 12 experiment. Fly through an asteroid
+/// field, mine every crystal before the fuel runs out.
+///
+/// One source, every platform: `elysium run starminer.ely` (a window on
+/// macOS, Windows or Linux), `--target web`, `--target ios`, `--target android`.
+/// It uses everything a game needs beyond drawing:
+///   - a video: assets/intro.mp4 plays first (tap or press a key to skip);
+///   - sound files: chime.wav, levelup.wav and crash.wav;
+///   - background tasks: the next field is charted while you play, and the
+///     radar keeps finding the way to the nearest crystal.
+/// Move with the arrow keys or WASD, or tap next to the ship.
+
+let COLS = 12
+let ROWS = 15
+let CELL = 30
+let TOP = 60
+let START = 7 * 12 + 6
+
+// ---------- the field (plain data: it's made in a background task) ----------
+
+/// The next random number after `seed` (the same on every target: the
+/// numbers stay well inside what every platform counts exactly).
+func nextSeed(seed: Int) -> Int {
+    return (seed * 48271) % 2147483647
+}
+
+/// The cells next to `i` that are inside the field.
+func neighbours(i: Int) -> [Int] {
+    var out = []
+    if i >= COLS {
+        out.push(i - COLS)
+    }
+    if i < COLS * (ROWS - 1) {
+        out.push(i + COLS)
+    }
+    if i % COLS > 0 {
+        out.push(i - 1)
+    }
+    if i % COLS < COLS - 1 {
+        out.push(i + 1)
+    }
+    return out
+}
+
+/// Steps from `from` to every cell, going round the rocks (-1: no way).
+func distances(rocks: [Int], from: Int) -> [Int] {
+    var dist = []
+    for i in 0..COLS * ROWS {
+        dist.push(-1)
+    }
+    dist[from] = 0
+    var queue = [from]
+    var head = 0
+    while head < queue.length {
+        let at = queue[head]
+        head = head + 1
+        for n in neighbours(at) {
+            if dist[n] == -1 && !rocks.contains(n) {
+                dist[n] = dist[at] + 1
+                queue.push(n)
+            }
+        }
+    }
+    return dist
+}
+
+/// Field `level`: rocks, crystals the ship can reach, and fuel for a fair
+/// route past them all (the greedy nearest-first route, plus some spare).
+/// Runs in a background task.
+func chart(level: Int, seed: Int) {
+    var s = seed
+    var rocks = []
+    for i in 0..COLS * ROWS {
+        s = nextSeed(s)
+        let near = i == START || neighbours(START).contains(i)
+        if !near && s % 100 < 18 + level * 2 {
+            rocks.push(i)
+        }
+    }
+    let reach = distances(rocks, START)
+    var crystals = []
+    let want = 4 + level * 2
+    var tries = 0
+    while crystals.length < want && tries < 1000 {
+        s = nextSeed(s)
+        let i = s % (COLS * ROWS)
+        if reach[i] > 0 && !crystals.contains(i) {
+            crystals.push(i)
+        }
+        tries = tries + 1
+    }
+    // The route: always to the nearest crystal left.
+    var at = START
+    var left = crystals
+    var route = 0
+    while left.length > 0 {
+        let dist = distances(rocks, at)
+        var best = left[0]
+        for c in left {
+            if dist[c] < dist[best] {
+                best = c
+            }
+        }
+        route = route + dist[best]
+        at = best
+        var rest = []
+        for c in left {
+            if c != best {
+                rest.push(c)
+            }
+        }
+        left = rest
+    }
+    return {"level": level, "seed": s, "rocks": rocks, "crystals": crystals, "fuel": route + 6 + route / 4}
+}
+
+/// The radar: the way from `from` to the nearest crystal, as the cells to
+/// step on (empty when there is none). Runs in a background task.
+func radar(rocks: [Int], crystals: [Int], from: Int) -> [Int] {
+    let dist = distances(rocks, from)
+    var target = -1
+    for c in crystals {
+        if dist[c] > 0 && (target == -1 || dist[c] < dist[target]) {
+            target = c
+        }
+    }
+    if target == -1 {
+        return []
+    }
+    // Walk back from the crystal, always to a cell one step nearer.
+    var path = [target]
+    var at = target
+    while dist[at] > 1 {
+        for n in neighbours(at) {
+            if dist[n] == dist[at] - 1 {
+                at = n
+                break
+            }
+        }
+        path.push(at)
+    }
+    return path
+}
+
+// ---------- the game ----------
+
+var mode = "intro"
+var level = 1
+var field = chart(1, 20261220)
+var next = spawn chart(2, 777)
+var rocks = []
+var crystals = []
+var fuel = 0
+var ship = START
+var score = 0
+var best = 0
+var path = []
+var scan = spawn radar([], [], START)
+// Where the ship was, and how many crystals were left, when the radar last
+// looked: it looks again only when that changes (each task starts a fresh
+// copy of the program, so it isn't free).
+var scannedAt = -1
+var scannedLeft = -1
+var flash = 0.0
+
+func begin(f) {
+    level = f["level"]
+    rocks = f["rocks"]
+    crystals = f["crystals"]
+    fuel = f["fuel"]
+    ship = START
+    path = []
+    scannedAt = -1
+    mode = "play"
+    // Chart the one after while this one is played.
+    next = spawn chart(level + 1, f["seed"])
+}
+
+func restart() {
+    score = 0
+    begin(chart(1, 20261220))
+}
+
+/// One step towards cell `to`, if the way is open.
+func move(to: Int) {
+    if fuel <= 0 || rocks.contains(to) {
+        return
+    }
+    ship = to
+    fuel = fuel - 1
+    if crystals.contains(ship) {
+        var rest = []
+        for c in crystals {
+            if c != ship {
+                rest.push(c)
+            }
+        }
+        crystals = rest
+        score = score + 10 + fuel
+        best = math.max(best, score)
+        game.sound("chime.wav")
+    }
+    if crystals.length == 0 {
+        mode = "charting"
+        game.sound("levelup.wav")
+    } else if fuel == 0 {
+        mode = "over"
+        flash = 0.4
+        game.sound("crash.wav")
+    }
+}
+
+func steer() {
+    let x = ship % COLS
+    let y = ship / COLS
+    if (game.keyPressed("ArrowLeft") || game.keyPressed("KeyA")) && x > 0 {
+        move(ship - 1)
+    } else if (game.keyPressed("ArrowRight") || game.keyPressed("KeyD")) && x < COLS - 1 {
+        move(ship + 1)
+    } else if (game.keyPressed("ArrowUp") || game.keyPressed("KeyW")) && y > 0 {
+        move(ship - COLS)
+    } else if (game.keyPressed("ArrowDown") || game.keyPressed("KeyS")) && y < ROWS - 1 {
+        move(ship + COLS)
+    } else if game.mousePressed() {
+        // A tap: one step towards it, along the longer way.
+        let dx = game.mouseX() - (x * CELL + CELL / 2)
+        let dy = game.mouseY() - (TOP + y * CELL + CELL / 2)
+        if math.abs(dx) > math.abs(dy) {
+            if dx > 0 && x < COLS - 1 {
+                move(ship + 1)
+            } else if dx < 0 && x > 0 {
+                move(ship - 1)
+            }
+        } else if dy > 0 && y < ROWS - 1 {
+            move(ship + COLS)
+        } else if dy < 0 && y > 0 {
+            move(ship - COLS)
+        }
+    }
+}
+
+func update(dt: Float) {
+    flash = math.max(0.0, flash - dt)
+    let any = game.mousePressed() || game.keyPressed("Space") || game.keyPressed("Enter")
+    if mode == "intro" {
+        if game.videoDone("intro.mp4") || any {
+            begin(field)
+        }
+    } else if mode == "play" {
+        steer()
+        // Ask the radar again when it has answered and the ship has moved.
+        if scan.done() {
+            if scannedAt != -1 {
+                path = scan.result()
+            }
+            if ship != scannedAt || crystals.length != scannedLeft {
+                scannedAt = ship
+                scannedLeft = crystals.length
+                scan = spawn radar(rocks, crystals, ship)
+            }
+        }
+    } else if mode == "charting" {
+        // The next field was charted in the background while this one was
+        // played; usually it's ready by now.
+        if next.done() {
+            begin(next.result())
+        }
+    } else if mode == "over" && any {
+        restart()
+    }
+}
+
+func cellX(i: Int) -> Int {
+    return (i % COLS) * CELL
+}
+
+func cellY(i: Int) -> Int {
+    return TOP + (i / COLS) * CELL
+}
+
+func draw() {
+    game.clear("#0b0d17")
+    if mode == "intro" {
+        game.video("intro.mp4", 60, 110, 240, 320)
+        game.text("STAR MINER", 70, 40, 36, "#f5b041")
+        game.text("TAP OR PRESS A KEY", 75, 470, 20, "#8a8799")
+        return
+    }
+    game.rect(0, TOP, COLS * CELL, ROWS * CELL, "#14161f")
+    for r in rocks {
+        game.rect(cellX(r) + 2, cellY(r) + 2, CELL - 4, CELL - 4, "#4a4858")
+    }
+    for p in path {
+        game.circle(cellX(p) + CELL / 2, cellY(p) + CELL / 2, 3, "#3a86ff")
+    }
+    for c in crystals {
+        game.circle(cellX(c) + CELL / 2, cellY(c) + CELL / 2, 9, "#5ce1e6")
+    }
+    let shipColour = if flash > 0.0 { "#e53935" } else { "#f5b041" }
+    game.circle(cellX(ship) + CELL / 2, cellY(ship) + CELL / 2, 11, shipColour)
+    game.text("FIELD " + level, 10, 10, 18, "#e8e6f0")
+    game.text("FUEL " + fuel, 130, 10, 18, if fuel < 5 { "#e53935" } else { "#e8e6f0" })
+    game.text("SCORE " + score, 250, 10, 18, "#e8e6f0")
+    game.text("BEST " + best, 10, 34, 14, "#8a8799")
+    if mode == "charting" {
+        game.text("CHARTING THE NEXT FIELD...", 30, 250, 18, "#5ce1e6")
+    }
+    if mode == "over" {
+        game.text("OUT OF FUEL", 80, 230, 30, "#f5b041")
+        game.text("TAP OR PRESS SPACE", 75, 280, 20, "#e8e6f0")
+    }
+}
+
+func main() {
+    game.run("Star Miner", COLS * CELL, TOP + ROWS * CELL, (dt) -> {
+        update(dt)
+        draw()
+    })
+}
+
+spec "star miner" {
+    feat "every crystal of a field can be reached, with fuel to spare" {
+        let f = chart(3, 12345)
+        let dist = distances(f["rocks"], START)
+        expect f["crystals"].length == 10
+        for c in f["crystals"] {
+            expect dist[c] > 0
+        }
+        expect f["fuel"] > 0
+    }
+    feat "the radar finds the nearest crystal round the rocks" {
+        // A wall above the ship with a gap at its right end.
+        let wall = [START - COLS - 1, START - COLS, START - COLS + 1]
+        let way = radar(wall, [START - 2 * COLS], START)
+        expect way[0] == START - 2 * COLS
+        expect way.length == 6
+        expect neighbours(START).contains(way[5])
+    }
+    feat "the next field is charted in the background" {
+        begin(chart(1, 20261220))
+        while !next.done() {
+            wait 1
+        }
+        let second = next.result()
+        expect second["level"] == 2
+        expect second["crystals"].length == 8
+        begin(second)
+        expect level == 2
+        expect fuel == second["fuel"]
+    }
+    feat "a field is the same everywhere" {
+        let f = chart(1, 20261220)
+        expect f["rocks"].length == 29
+        expect f["crystals"] == [47, 87, 134, 57, 158, 8]
+        expect f["fuel"] == 52
+    }
+}

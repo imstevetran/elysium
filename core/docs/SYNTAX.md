@@ -579,7 +579,8 @@ same on every target:
 Natively a task is a thread; on the web a Web Worker (under Node a worker
 thread) that loads the same `app.js`; in Dart and Flutter an isolate. A
 program may wait for a task in a loop (`while !t.done() { wait 1 }`) on
-every target.
+every target. Each task starts a fresh copy of the program, so start one per
+job (when something has changed), not one every frame.
 
 ---
 
