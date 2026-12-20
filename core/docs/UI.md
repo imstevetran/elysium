@@ -244,6 +244,7 @@ func main() {
 | `game.text(value, x, y, size, color)` | Text, `size` pixels tall, monospace |
 | `game.keyDown(key)`, `game.keyPressed(key)` | A key held down, or pressed since the last frame. Keys use the web's names: `"ArrowLeft"`, `"Space"`, `"KeyA"`, `"Digit1"`, `"Enter"` |
 | `game.mouseX()`, `game.mouseY()`, `game.mouseDown()`, `game.mousePressed()` | The mouse; on phones, the finger |
+| `game.touches()`, `game.touchX(i)`, `game.touchY(i)` | How many fingers are on the screen, and where finger `i` is (0 is the one that touched first). The mouse follows the first finger, so one-finger games need only the mouse |
 | `game.width()`, `game.height()`, `game.time()` | The game's size, and seconds since it started |
 | `game.image(name, x, y, w?, h?)` | Draws the picture `assets/<name>` (a PNG), at its own size unless `w` and `h` are given. Pixels stay crisp when it's scaled up |
 | `game.tone(freq, seconds, volume?)` | Plays a beep: a square wave of `freq` Hz (volume 0–1, default 0.3). It doesn't wait for the sound to end |
@@ -256,7 +257,9 @@ A tone sounds the same everywhere: natively it's played through **cpal**, on the
 
 Pictures live in an `assets` folder beside the program. Every build takes them along: next to a native program, into a web build, and into a Flutter app's bundle (listed in its pubspec). `elysium run` reads them where they are. A picture that is still loading on the web or a phone isn't drawn yet; natively it's loaded on first use, and a missing one stops the game with its path. `examples/game/rocket.ely` steers a picture of a rocket.
 
-Not yet: recorded sounds, sprite sheets (parts of a picture) and multi-touch.
+`examples/game/fingers.ely` draws a circle under each finger.
+
+Not yet: recorded sounds and sprite sheets (parts of a picture).
 
 #### Rules every backend follows
 

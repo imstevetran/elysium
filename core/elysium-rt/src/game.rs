@@ -32,6 +32,8 @@ pub(crate) struct State {
     pub mouse: (f64, f64),
     pub mouse_down: bool,
     pub mouse_pressed: bool,
+    /// Fingers on a touch screen: id and where, in the order they touched.
+    pub touches: Vec<(u64, (f64, f64))>,
     pub size: (f64, f64),
     pub time: f64,
 }
@@ -249,6 +251,12 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "mouseY" => Ok(V::Float(STATE.with(|s| s.borrow().mouse.1))),
         "mouseDown" => Ok(V::Bool(STATE.with(|s| s.borrow().mouse_down))),
         "mousePressed" => Ok(V::Bool(STATE.with(|s| s.borrow().mouse_pressed))),
+        "touches" => Ok(V::Int(STATE.with(|s| s.borrow().touches.len()) as i64)),
+        "touchX" | "touchY" => {
+            let i = num_at(a, 0) as usize;
+            let p = STATE.with(|s| s.borrow().touches.get(i).map(|t| t.1));
+            Ok(V::Float(p.map_or(0.0, |(x, y)| if name == "touchX" { x } else { y })))
+        }
         "width" => Ok(V::Float(STATE.with(|s| s.borrow().size.0))),
         "height" => Ok(V::Float(STATE.with(|s| s.borrow().size.1))),
         "time" => Ok(V::Float(STATE.with(|s| s.borrow().time))),

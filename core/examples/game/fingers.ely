@@ -1,0 +1,39 @@
+// A circle under each finger on the screen, and how many there are.
+// With a mouse, one circle follows it while the button is down.
+
+let COLORS = ["#f5b041", "#3a86ff", "#e53935", "#43a047", "#8e24aa"]
+
+/// Where to draw: each finger, or the mouse while it's down.
+func spots() -> [Float] {
+    var out: [Float] = []
+    var i = 0
+    while i < game.touches() {
+        out.push(game.touchX(i))
+        out.push(game.touchY(i))
+        i = i + 1
+    }
+    if game.touches() == 0 && game.mouseDown() {
+        out.push(game.mouseX())
+        out.push(game.mouseY())
+    }
+    return out
+}
+
+func main() {
+    game.run("Fingers", 360, 640, (dt) -> {
+        game.clear("#14161f")
+        let s = spots()
+        var i = 0
+        while i < s.length {
+            game.circle(s[i], s[i + 1], 40.0, COLORS[(i / 2) % 5])
+            i = i + 2
+        }
+        game.text("FINGERS " + game.touches(), 12.0, 12.0, 20.0, "#e8e6f0")
+    })
+}
+
+spec "fingers" {
+    it "has no spots without a screen" {
+        expect spots().length == 0
+    }
+}

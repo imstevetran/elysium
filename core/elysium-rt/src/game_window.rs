@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
@@ -364,6 +364,38 @@ impl ApplicationHandler for App {
                             position.x / inner.width.max(1) as f64 * gw,
                             position.y / inner.height.max(1) as f64 * gh,
                         )
+                    });
+                }
+            }
+            WindowEvent::Touch(t) => {
+                if let Some(gpu) = self.gpu.as_ref() {
+                    let inner = gpu.window.inner_size();
+                    let (gw, gh) = self.size;
+                    let p = (t.location.x / inner.width.max(1) as f64 * gw, t.location.y / inner.height.max(1) as f64 * gh);
+                    STATE.with(|s| {
+                        let mut s = s.borrow_mut();
+                        let first = s.touches.first().map_or(true, |f| f.0 == t.id);
+                        match t.phase {
+                            TouchPhase::Started => s.touches.push((t.id, p)),
+                            TouchPhase::Moved => {
+                                if let Some(f) = s.touches.iter_mut().find(|f| f.0 == t.id) {
+                                    f.1 = p;
+                                }
+                            }
+                            TouchPhase::Ended | TouchPhase::Cancelled => s.touches.retain(|f| f.0 != t.id),
+                        }
+                        // The mouse follows the first finger.
+                        if first {
+                            s.mouse = p;
+                            match t.phase {
+                                TouchPhase::Started => {
+                                    s.mouse_down = true;
+                                    s.mouse_pressed = true;
+                                }
+                                TouchPhase::Ended | TouchPhase::Cancelled => s.mouse_down = false,
+                                TouchPhase::Moved => {}
+                            }
+                        }
                     });
                 }
             }

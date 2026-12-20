@@ -685,6 +685,8 @@ const __ely = (() => {
     const images = new Map();
     const down = new Set(), pressed = new Set();
     let mx = 0, my = 0, mdown = false, mpressed = false;
+    // Fingers and pens on the screen, by pointer id, in the order they touched.
+    const touches = new Map();
     const col = (c) => (typeof c === "string" ? c : "#fff");
     function run(title, width, height, frame) {
       if (typeof document === "undefined") panic("a game needs a window or a browser: run it with `elysium run` or `--target web`");
@@ -709,14 +711,27 @@ const __ely = (() => {
         if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
       });
       addEventListener("keyup", (e) => down.delete(key(e)));
+      // Where a pointer is, in game pixels. A finger that isn't the first
+      // one on the screen moves only its touch, not the mouse.
       const at = (e) => {
         const r = canvas.getBoundingClientRect();
-        mx = ((e.clientX - r.left) / r.width) * W;
-        my = ((e.clientY - r.top) / r.height) * H;
+        const p = [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
+        if (e.pointerType !== "mouse") {
+          if (touches.has(e.pointerId) || e.type === "pointerdown") touches.set(e.pointerId, p);
+          if (touches.size && touches.keys().next().value !== e.pointerId) return false;
+        }
+        [mx, my] = p;
+        return true;
       };
-      canvas.addEventListener("pointerdown", (e) => { at(e); mdown = true; mpressed = true; canvas.setPointerCapture(e.pointerId); });
+      const up = (e) => {
+        const first = !touches.size || touches.keys().next().value === e.pointerId;
+        touches.delete(e.pointerId);
+        if (first) mdown = false;
+      };
+      canvas.addEventListener("pointerdown", (e) => { if (at(e)) { mdown = true; mpressed = true; } try { canvas.setPointerCapture(e.pointerId); } catch {} });
       canvas.addEventListener("pointermove", at);
-      canvas.addEventListener("pointerup", () => { mdown = false; });
+      canvas.addEventListener("pointerup", up);
+      canvas.addEventListener("pointercancel", up);
       start = performance.now();
       let last = start;
       const tick = (now) => {
@@ -781,6 +796,9 @@ const __ely = (() => {
         osc.stop(end);
         return null;
       },
+      touches: () => touches.size,
+      touchX: (i) => [...touches.values()][i]?.[0] ?? 0,
+      touchY: (i) => [...touches.values()][i]?.[1] ?? 0,
       keyDown: (k) => down.has(k),
       keyPressed: (k) => pressed.has(k),
       mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed,

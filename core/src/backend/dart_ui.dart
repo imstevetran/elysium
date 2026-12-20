@@ -54,6 +54,10 @@ class _Game {
   String title = '';
   double width = 0, height = 0, time = 0;
   final Set<String> down = {}, pressed = {};
+
+  /// The fingers on the screen, by pointer id, in the order they touched,
+  /// in game pixels.
+  final Map<int, Offset> touches = {};
   double mouseX = 0, mouseY = 0;
   bool mouseDown = false, mousePressed = false;
   Color clear = const Color(0xFF000000);
@@ -158,6 +162,9 @@ class _Game {
     'keyDown': (a) => down.contains('${a[0]}'),
     'keyPressed': (a) => pressed.contains('${a[0]}'),
     'mouseX': (a) => mouseX,
+    'touches': (a) => touches.length,
+    'touchX': (a) => touches.values.elementAtOrNull((a[0] as num).toInt())?.dx ?? 0.0,
+    'touchY': (a) => touches.values.elementAtOrNull((a[0] as num).toInt())?.dy ?? 0.0,
     'mouseY': (a) => mouseY,
     'mouseDown': (a) => mouseDown,
     'mousePressed': (a) => mousePressed,
@@ -229,10 +236,20 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
   }
 
   /// Screen position → game position (the game is scaled to fit, centred).
-  void _pointer(Offset p, {bool? down}) {
+  void _pointer(PointerEvent e, {bool? down}) {
     final s = _scale(_screen);
-    _game.mouseX = (p.dx - (_screen.width - _game.width * s) / 2) / s;
-    _game.mouseY = (p.dy - (_screen.height - _game.height * s) / 2) / s;
+    final p = Offset((e.localPosition.dx - (_screen.width - _game.width * s) / 2) / s, (e.localPosition.dy - (_screen.height - _game.height * s) / 2) / s);
+    // Fingers and pens are touches; the mouse follows the first one.
+    if (e.kind == ui.PointerDeviceKind.touch || e.kind == ui.PointerDeviceKind.stylus) {
+      if (down == false) {
+        _game.touches.remove(e.pointer);
+      } else if (down == true || _game.touches.containsKey(e.pointer)) {
+        _game.touches[e.pointer] = p;
+      }
+      if (_game.touches.isNotEmpty && _game.touches.keys.first != e.pointer) return;
+    }
+    _game.mouseX = p.dx;
+    _game.mouseY = p.dy;
     if (down == true) _game.mousePressed = true;
     if (down != null) _game.mouseDown = down;
   }
@@ -261,10 +278,11 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
         child: LayoutBuilder(builder: (context, box) {
           _screen = box.biggest;
           return Listener(
-            onPointerDown: (e) => _pointer(e.localPosition, down: true),
-            onPointerMove: (e) => _pointer(e.localPosition),
-            onPointerHover: (e) => _pointer(e.localPosition),
-            onPointerUp: (e) => _pointer(e.localPosition, down: false),
+            onPointerDown: (e) => _pointer(e, down: true),
+            onPointerMove: (e) => _pointer(e),
+            onPointerHover: (e) => _pointer(e),
+            onPointerUp: (e) => _pointer(e, down: false),
+            onPointerCancel: (e) => _pointer(e, down: false),
             child: CustomPaint(size: Size.infinite, painter: _GamePainter(_game.drawing, _game.clear, _scale(_screen))),
           );
         }),
