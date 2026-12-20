@@ -5,10 +5,12 @@ import Flutter
 import FlutterMacOS
 #endif
 
-/// Sound for Elysium games: `tone` plays a square wave, faded over 5 ms.
+/// Sound for Elysium games: `load` keeps a sound's samples under an id,
+/// `play` plays it once. The Dart side makes the samples (tones and WAV
+/// files), so every platform plays the same ones.
 public class ElysiumGamePlugin: NSObject, FlutterPlugin {
   private let engine = AVAudioEngine()
-  private let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+  private var clips: [String: AVAudioPCMBuffer] = [:]
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     #if os(iOS)
@@ -21,35 +23,43 @@ public class ElysiumGamePlugin: NSObject, FlutterPlugin {
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    guard call.method == "tone", let a = call.arguments as? [String: Any] else {
+    let a = call.arguments as? [String: Any] ?? [:]
+    switch call.method {
+    case "load":
+      guard let id = a["id"] as? String, let data = a["samples"] as? FlutterStandardTypedData else {
+        result(FlutterError(code: "args", message: "no id or samples", details: nil))
+        return
+      }
+      let rate = (a["rate"] as? NSNumber)?.doubleValue ?? 48000
+      let count = data.data.count / 4
+      if count > 0, let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)) {
+        buffer.frameLength = AVAudioFrameCount(count)
+        data.data.withUnsafeBytes { raw in
+          let floats = raw.bindMemory(to: Float.self)
+          buffer.floatChannelData![0].update(from: floats.baseAddress!, count: count)
+        }
+        clips[id] = buffer
+      }
+      result(nil)
+    case "play":
+      if let id = a["id"] as? String, let buffer = clips[id] {
+        play(buffer, volume: (a["volume"] as? NSNumber)?.floatValue ?? 1)
+      }
+      result(nil)
+    default:
       result(FlutterMethodNotImplemented)
-      return
     }
-    let freq = (a["freq"] as? NSNumber)?.doubleValue ?? 440
-    let secs = (a["secs"] as? NSNumber)?.doubleValue ?? 0.1
-    let volume = (a["volume"] as? NSNumber)?.doubleValue ?? 0.3
-    play(freq: freq, secs: secs, volume: volume)
-    result(nil)
   }
 
-  private func play(freq: Double, secs: Double, volume: Double) {
-    let rate = format.sampleRate
-    let n = Int(max(1, secs * rate))
-    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n)) else { return }
-    buffer.frameLength = AVAudioFrameCount(n)
-    let data = buffer.floatChannelData![0]
-    let fade = rate * 0.005
-    for i in 0..<n {
-      let env = min(1, min(Double(i) / fade, Double(n - i) / fade))
-      let phase = (Double(i) * freq / rate).truncatingRemainder(dividingBy: 1)
-      data[i] = Float((phase < 0.5 ? 1 : -1) * volume * 0.5 * env)
-    }
+  private func play(_ buffer: AVAudioPCMBuffer, volume: Float) {
     let player = AVAudioPlayerNode()
     engine.attach(player)
-    engine.connect(player, to: engine.mainMixerNode, format: format)
+    engine.connect(player, to: engine.mainMixerNode, format: buffer.format)
     if !engine.isRunning {
       do { try engine.start() } catch { return }
     }
+    player.volume = volume
     player.scheduleBuffer(buffer) { [weak self] in
       DispatchQueue.main.async { self?.engine.detach(player) }
     }

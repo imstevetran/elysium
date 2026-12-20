@@ -1,5 +1,6 @@
 // A rocket dodging falling rocks: the arrow keys (or a finger) steer it.
-// The rocket is a picture, assets/rocket.png, drawn four times its size.
+// The rocket is a picture, assets/rocket.png, drawn four times its size;
+// a hit plays assets/boom.wav.
 
 let W = 360.0
 let H = 540.0
@@ -21,7 +22,7 @@ func update(dt: Float) {
         let hit = ry + 20.0 > H - SIZE - 20.0 && ry < H - 20.0 && rocks[i] + 20.0 > x + 12.0 && rocks[i] < x + SIZE - 12.0
         if hit {
             hits = hits + 1
-            game.tone(120.0, 0.2)
+            game.sound("boom.wav")
         }
         rocks[i + 1] = if ry > H || hit then -40.0 else ry
         i = i + 2

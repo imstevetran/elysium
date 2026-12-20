@@ -683,6 +683,8 @@ const __ely = (() => {
     // Pictures from the game's assets folder, by name. One that is still
     // loading isn't drawn yet.
     const images = new Map();
+    // Sounds by name: a promise of the decoded audio.
+    const sounds = new Map();
     const down = new Set(), pressed = new Set();
     let mx = 0, my = 0, mdown = false, mpressed = false;
     // Fingers and pens on the screen, by pointer id, in the order they touched.
@@ -705,6 +707,15 @@ const __ely = (() => {
       // Pixel art stays crisp when scaled, as on every target.
       ctx.imageSmoothingEnabled = false;
       const key = (e) => e.code || e.key;
+      // Browsers keep sound off until the player first presses a key or
+      // touches the page; sounds before that are skipped, not saved up.
+      const wake = () => {
+        if (typeof AudioContext === "undefined") return;
+        audio = audio || new AudioContext();
+        if (audio.state === "suspended") audio.resume();
+      };
+      addEventListener("keydown", wake);
+      addEventListener("pointerdown", wake);
       addEventListener("keydown", (e) => {
         if (!down.has(key(e))) pressed.add(key(e));
         down.add(key(e));
@@ -779,10 +790,34 @@ const __ely = (() => {
         if (img.complete && img.naturalWidth) ctx.drawImage(img, x, y, w ?? img.naturalWidth, h ?? img.naturalHeight);
         return null;
       },
+      // A WAV (or any file the browser decodes) from the assets, played once.
+      sound: (name, volume) => {
+        if (!ctx || typeof AudioContext === "undefined") return null;
+        audio = audio || new AudioContext();
+        const on = audio.state === "running";
+        let clip = sounds.get(name);
+        if (!clip) {
+          clip = fetch("assets/" + name)
+            .then((r) => { if (!r.ok) throw new Error(r.status + " " + r.statusText); return r.arrayBuffer(); })
+            .then((b) => audio.decodeAudioData(b))
+            .catch((e) => { writeErr(`can't play the sound assets/${name}: ${e.message}\n`); return null; });
+          sounds.set(name, clip);
+        }
+        clip.then((buf) => {
+          if (!buf || !on) return;
+          const src = audio.createBufferSource(), gain = audio.createGain();
+          src.buffer = buf;
+          gain.gain.value = volume ?? 1;
+          src.connect(gain).connect(audio.destination);
+          src.start();
+        });
+        return null;
+      },
       // A square wave, faded in and out over 5 ms (the same on every target).
       tone: (freq, secs, volume) => {
         if (!ctx || typeof AudioContext === "undefined") return null;
         audio = audio || new AudioContext();
+        if (audio.state !== "running") return null;
         const t = audio.currentTime, end = t + Math.max(secs, 0.01), v = volume ?? 0.3;
         const osc = audio.createOscillator(), gain = audio.createGain();
         osc.type = "square";

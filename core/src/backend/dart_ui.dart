@@ -7,9 +7,10 @@ library;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/scheduler.dart' show Ticker;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/services.dart' show KeyDownEvent, KeyUpEvent, MethodChannel, PhysicalKeyboardKey, rootBundle;
+import 'package:flutter/services.dart' show KeyDownEvent, KeyUpEvent, MethodChannel, MissingPluginException, PhysicalKeyboardKey, rootBundle;
 import 'package:material_ui/material_ui.dart';
 
 import 'elysium_rt.dart' as ely;
@@ -65,6 +66,78 @@ class _Game {
 
   /// What the last frame drew, as text (for tests): `circle 375 380 10 #f5b041`.
   final List<String> drawn = [];
+
+  /// Sounds sent to the elysium_game plugin, by id (decision 28): it
+  /// keeps their samples, so each is sent once. The plugin plays them; with
+  /// no plugin (a widget test) the game plays on in silence.
+  final Map<String, Future<bool>> sounds = {};
+
+  void _play(String id, Future<(Float32List, int)> Function() make, double volume) {
+    final loaded = sounds[id] ??= () async {
+      try {
+        final (samples, rate) = await make();
+        await _sound.invokeMethod<void>('load', {'id': id, 'samples': samples, 'rate': rate});
+        return true;
+      } catch (e) {
+        if (e is! MissingPluginException) debugPrint("can't play the sound $id: $e");
+        return false;
+      }
+    }();
+    loaded.then((ok) {
+      if (ok) _sound.invokeMethod<void>('play', {'id': id, 'volume': volume}).catchError((Object _) {});
+    });
+  }
+
+  /// A square wave, faded in and out over 5 ms (the same on every target).
+  static Float32List _square(double freq, double secs, {int rate = 48000}) {
+    final n = (secs * rate).floor();
+    final fade = rate * 0.005;
+    return Float32List.fromList([
+      for (var i = 0; i < n; i++)
+        ((i * freq / rate) % 1.0 < 0.5 ? 0.5 : -0.5) * [1.0, i / fade, (n - i) / fade].reduce((a, b) => a < b ? a : b),
+    ]);
+  }
+
+  /// A WAV file as mono samples and their rate (the same formats natively).
+  static (Float32List, int) _wav(Uint8List bytes) {
+    final d = ByteData.sublistView(bytes);
+    String id(int i) => String.fromCharCodes(bytes.sublist(i, i + 4));
+    if (bytes.length < 12 || id(0) != 'RIFF' || id(8) != 'WAVE') throw 'not a WAV file';
+    var (format, channels, rate, bits) = (0, 1, 0, 0);
+    var i = 12;
+    while (i + 8 <= bytes.length) {
+      final len = d.getUint32(i + 4, Endian.little), body = i + 8;
+      if (id(i) == 'fmt ' && len >= 16) {
+        format = d.getUint16(body, Endian.little);
+        channels = d.getUint16(body + 2, Endian.little).clamp(1, 64);
+        rate = d.getUint32(body + 4, Endian.little);
+        bits = d.getUint16(body + 14, Endian.little);
+        if (format == 0xFFFE && len >= 26) format = d.getUint16(body + 24, Endian.little);
+      } else if (id(i) == 'data') {
+        final size = bits ~/ 8, frame = size * channels;
+        final end = (body + len).clamp(0, bytes.length);
+        double read(int p) => switch ((format, bits)) {
+              (1, 8) => (bytes[p] - 128) / 128,
+              (1, 16) => d.getInt16(p, Endian.little) / 32768,
+              (1, 24) => ((bytes[p] | bytes[p + 1] << 8 | bytes[p + 2] << 16) << 8).toSigned(32) / 2147483648,
+              (1, 32) => d.getInt32(p, Endian.little) / 2147483648,
+              (3, 32) => d.getFloat32(p, Endian.little),
+              _ => throw 'unsupported sample format ($format with $bits bits)',
+            };
+        final out = Float32List((end - body) ~/ frame);
+        for (var f = 0; f < out.length; f++) {
+          var sum = 0.0;
+          for (var c = 0; c < channels; c++) {
+            sum += read(body + f * frame + c * size);
+          }
+          out[f] = sum / channels;
+        }
+        return (out, rate);
+      }
+      i = body + len + (len & 1);
+    }
+    throw 'the file has no sound data';
+  }
 
   /// Pictures from the app's assets, by name: null while one is loading
   /// (it isn't drawn until it has loaded).
@@ -150,13 +223,15 @@ class _Game {
       return null;
     },
     'tone': (a) {
-      // The elysium_game plugin plays it (decision 28); with no plugin
-      // (a widget test) the game plays on in silence.
-      _sound.invokeMethod<void>('tone', {
-        'freq': _n(a[0]),
-        'secs': _n(a[1]),
-        'volume': a.length > 2 && a[2] != null ? _n(a[2]) : 0.3,
-      }).catchError((Object _) {});
+      final (freq, secs) = (_n(a[0]), _n(a[1]));
+      final volume = a.length > 2 && a[2] != null ? _n(a[2]) : 0.3;
+      _play('tone $freq $secs', () async => (_square(freq, secs), 48000), volume);
+      return null;
+    },
+    'sound': (a) {
+      final name = '${a[0]}';
+      final volume = a.length > 1 && a[1] != null ? _n(a[1]) : 1.0;
+      _play(name, () async => _wav((await rootBundle.load('assets/$name')).buffer.asUint8List()), volume);
       return null;
     },
     'keyDown': (a) => down.contains('${a[0]}'),

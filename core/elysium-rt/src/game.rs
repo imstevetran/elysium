@@ -238,6 +238,10 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             draw(|v| text(v, &t, x, y, size, c))
         }
         "image" => image(a),
+        "sound" => {
+            let volume = if a.len() > 1 && !matches!(a[1], V::Nil) { num_at(a, 1).clamp(0.0, 1.0) } else { 1.0 };
+            sound(&show(a.first().unwrap_or(&V::Nil)), volume)
+        }
         "tone" => {
             let freq = num_at(a, 0).max(1.0);
             let secs = num_at(a, 1).max(0.0);
@@ -264,17 +268,114 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
     })
 }
 
-/// A square wave of `freq` Hz for `secs` seconds, faded in and out over
-/// 5 ms so it doesn't click. Every target plays the same wave.
+/// A square wave of `freq` Hz for `secs` seconds at `volume`, faded in and
+/// out over 5 ms so it doesn't click: every target plays the same wave.
+pub fn square(freq: f32, secs: f32, volume: f32, rate: u32) -> Vec<f32> {
+    let n = (secs * rate as f32) as usize;
+    let fade = (rate as f32 * 0.005).max(1.0);
+    (0..n)
+        .map(|i| {
+            let phase = (i as f32 * freq / rate as f32) % 1.0;
+            let env = (i as f32 / fade).min((n - i) as f32 / fade).min(1.0);
+            (if phase < 0.5 { 0.5 } else { -0.5 }) * volume * env
+        })
+        .collect()
+}
+
 #[cfg(feature = "game")]
 fn tone(freq: f32, secs: f32, volume: f32) {
     if std::env::var("ELYSIUM_GAME_CAPTURE").is_err() {
-        crate::game_window::tone(freq, secs, volume);
+        let clip = crate::game_window::Clip { samples: std::sync::Arc::new(square(freq, secs, 1.0, 48000)), rate: 48000 };
+        crate::game_window::play(&clip, volume);
     }
 }
 
 #[cfg(not(feature = "game"))]
 fn tone(_: f32, _: f32, _: f32) {}
+
+/// `game.sound(name, volume?)`: play the WAV file `assets/<name>` once.
+/// It's read the first time; a missing or unreadable file stops the game.
+#[cfg(feature = "game")]
+fn sound(name: &str, volume: f32) -> R {
+    thread_local! {
+        static CLIPS: RefCell<std::collections::HashMap<String, crate::game_window::Clip>> = RefCell::new(Default::default());
+    }
+    let clip = match CLIPS.with(|c| c.borrow().get(name).cloned()) {
+        Some(c) => c,
+        None => {
+            let path = assets().join(name);
+            let fail = |e: String| Ctl::Panic(format!("can't play the sound {}: {}", path.display(), e));
+            let bytes = std::fs::read(&path).map_err(|e| fail(e.to_string()))?;
+            let (samples, rate) = wav(&bytes).map_err(fail)?;
+            let clip = crate::game_window::Clip { samples: std::sync::Arc::new(samples), rate };
+            CLIPS.with(|c| c.borrow_mut().insert(name.to_string(), clip.clone()));
+            clip
+        }
+    };
+    if std::env::var("ELYSIUM_GAME_CAPTURE").is_err() {
+        crate::game_window::play(&clip, volume);
+    }
+    Ok(V::Nil)
+}
+
+#[cfg(not(feature = "game"))]
+fn sound(_: &str, _: f32) -> R {
+    Ok(V::Nil)
+}
+
+/// A WAV file as mono samples (-1..1) and their rate: 8, 16, 24 or 32-bit
+/// PCM, or 32-bit float, with any number of channels (averaged).
+pub fn wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("not a WAV file".into());
+    }
+    let u16_at = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
+    let u32_at = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    let (mut format, mut channels, mut rate, mut bits) = (0u16, 0usize, 0u32, 0u16);
+    let mut i = 12;
+    while i + 8 <= bytes.len() {
+        let (id, len) = (&bytes[i..i + 4], u32_at(i + 4) as usize);
+        let body = i + 8;
+        let end = (body + len).min(bytes.len());
+        if id == b"fmt " && len >= 16 {
+            format = u16_at(body);
+            channels = u16_at(body + 2).max(1) as usize;
+            rate = u32_at(body + 4);
+            bits = u16_at(body + 14);
+            // WAVE_FORMAT_EXTENSIBLE: the real format starts the sub-format.
+            if format == 0xFFFE && len >= 26 {
+                format = u16_at(body + 24);
+            }
+        } else if id == b"data" {
+            if rate == 0 {
+                return Err("the file has no format before its data".into());
+            }
+            let data = &bytes[body..end];
+            let size = (bits / 8) as usize;
+            let read = |c: &[u8]| -> f32 {
+                match (format, bits) {
+                    (1, 8) => (c[0] as f32 - 128.0) / 128.0,
+                    (1, 16) => i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0,
+                    (1, 24) => (i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8) as f32 / 8388608.0,
+                    (1, 32) => i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f32 / 2147483648.0,
+                    (3, 32) => f32::from_le_bytes([c[0], c[1], c[2], c[3]]),
+                    _ => 0.0,
+                }
+            };
+            if !matches!((format, bits), (1, 8) | (1, 16) | (1, 24) | (1, 32) | (3, 32)) {
+                return Err(format!("unsupported sample format ({} with {} bits)", format, bits));
+            }
+            let frame = size * channels;
+            let samples = data
+                .chunks_exact(frame)
+                .map(|f| f.chunks_exact(size).map(read).sum::<f32>() / channels as f32)
+                .collect();
+            return Ok((samples, rate));
+        }
+        i = body + len + (len & 1);
+    }
+    Err("the file has no sound data".into())
+}
 
 #[cfg(not(feature = "game"))]
 fn run(_: &[V]) -> R {
@@ -377,6 +478,37 @@ fn glyph(c: char) -> [u8; 7] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_wav_files() {
+        // A 16-bit stereo WAV at 8 kHz: two frames.
+        let mut w = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        w.extend_from_slice(&16u32.to_le_bytes());
+        for n in [1u16, 2] {
+            w.extend_from_slice(&n.to_le_bytes());
+        }
+        w.extend_from_slice(&8000u32.to_le_bytes());
+        w.extend_from_slice(&32000u32.to_le_bytes());
+        w.extend_from_slice(&4u16.to_le_bytes());
+        w.extend_from_slice(&16u16.to_le_bytes());
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&8u32.to_le_bytes());
+        for s in [16384i16, 16384, -32768, 0] {
+            w.extend_from_slice(&s.to_le_bytes());
+        }
+        let (samples, rate) = wav(&w).unwrap();
+        assert_eq!(rate, 8000);
+        assert_eq!(samples, vec![0.5, -0.5]);
+        assert!(wav(b"not a wav").is_err());
+    }
+
+    #[test]
+    fn tones_fade_in_and_out() {
+        let t = square(1000.0, 0.01, 1.0, 1000 * 10);
+        assert_eq!(t.len(), 100);
+        assert_eq!(t[0], 0.0);
+        assert_eq!(t[50].abs(), 0.5);
+    }
 
     #[test]
     fn colors_from_names_and_hex() {

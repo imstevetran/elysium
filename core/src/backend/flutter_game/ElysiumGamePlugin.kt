@@ -7,12 +7,13 @@ import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlin.concurrent.thread
-import kotlin.math.max
-import kotlin.math.min
 
-/** Sound for Elysium games: `tone` plays a square wave, faded over 5 ms. */
+/** Sound for Elysium games: `load` keeps a sound's samples under an id,
+ *  `play` plays it once. The Dart side makes the samples (tones and WAV
+ *  files), so every platform plays the same ones. */
 class ElysiumGamePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     private var channel: MethodChannel? = null
+    private val clips = HashMap<String, Pair<FloatArray, Int>>()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel = MethodChannel(binding.binaryMessenger, "elysium/game").also { it.setMethodCallHandler(this) }
@@ -24,26 +25,25 @@ class ElysiumGamePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method != "tone") {
-            result.notImplemented()
-            return
+        when (call.method) {
+            "load" -> {
+                val id = call.argument<String>("id") ?: return result.error("args", "no id", null)
+                val samples = call.argument<FloatArray>("samples") ?: FloatArray(0)
+                val rate = call.argument<Number>("rate")?.toInt() ?: 48000
+                clips[id] = Pair(samples, rate)
+                result.success(null)
+            }
+            "play" -> {
+                val clip = clips[call.argument<String>("id")]
+                val volume = call.argument<Number>("volume")?.toFloat() ?: 1f
+                if (clip != null && clip.first.isNotEmpty()) thread { play(clip.first, clip.second, volume) }
+                result.success(null)
+            }
+            else -> result.notImplemented()
         }
-        val freq = call.argument<Number>("freq")?.toDouble() ?: 440.0
-        val secs = call.argument<Number>("secs")?.toDouble() ?: 0.1
-        val volume = call.argument<Number>("volume")?.toDouble() ?: 0.3
-        thread { play(freq, secs, volume) }
-        result.success(null)
     }
 
-    private fun play(freq: Double, secs: Double, volume: Double) {
-        val rate = 44100
-        val n = max(1, (secs * rate).toInt())
-        val fade = rate * 0.005
-        val pcm = ShortArray(n) { i ->
-            val env = min(1.0, min(i / fade, (n - i) / fade))
-            val phase = (i * freq / rate) % 1.0
-            ((if (phase < 0.5) 1.0 else -1.0) * volume * 0.5 * env * 32767).toInt().toShort()
-        }
+    private fun play(samples: FloatArray, rate: Int, volume: Float) {
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -53,17 +53,18 @@ class ElysiumGamePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             )
             .setAudioFormat(
                 AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                     .setSampleRate(rate)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
             .setTransferMode(AudioTrack.MODE_STATIC)
-            .setBufferSizeInBytes(n * 2)
+            .setBufferSizeInBytes(samples.size * 4)
             .build()
-        track.write(pcm, 0, n)
+        track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+        track.setVolume(volume)
         track.play()
-        Thread.sleep((secs * 1000).toLong() + 50)
+        Thread.sleep(samples.size * 1000L / rate + 50)
         track.release()
     }
 }

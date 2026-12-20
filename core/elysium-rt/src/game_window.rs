@@ -561,18 +561,26 @@ fn capture(path: &str, frames: u32, w: f64, h: f64, frame: &V) -> R {
 
 // ---------- sound ----------
 
+/// Something playing: mono samples at `rate`, read at `step` per output
+/// sample (`rate` / the device's rate), so any file rate plays at its pitch.
 struct Voice {
-    step: f32,
-    phase: f32,
-    left: u32,
-    total: u32,
+    samples: Arc<Vec<f32>>,
+    pos: f64,
+    step: f64,
     volume: f32,
 }
 
-type Voices = std::sync::Arc<std::sync::Mutex<Vec<Voice>>>;
+type Voices = Arc<std::sync::Mutex<Vec<Voice>>>;
+
+/// A sound file, read once: mono samples and their rate.
+#[derive(Clone)]
+pub struct Clip {
+    pub samples: Arc<Vec<f32>>,
+    pub rate: u32,
+}
 
 thread_local! {
-    /// The output stream (opened on the first tone) and what it's playing.
+    /// The output stream (opened on the first sound) and what it's playing.
     static AUDIO: std::cell::RefCell<Option<(cpal::Stream, Voices, f32)>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -595,17 +603,19 @@ fn open_audio() -> Option<(cpal::Stream, Voices, f32)> {
                 let mut voices = mix.lock().unwrap();
                 for frame in out.chunks_mut(channels) {
                     let mut sample = 0.0;
-                    for v in voices.iter_mut().filter(|v| v.left > 0) {
-                        let done = v.total - v.left;
-                        let fade = (rate * 0.005).max(1.0);
-                        let env = (done as f32 / fade).min(v.left as f32 / fade).min(1.0);
-                        sample += if v.phase < 0.5 { v.volume } else { -v.volume } * env;
-                        v.phase = (v.phase + v.step) % 1.0;
-                        v.left -= 1;
+                    for v in voices.iter_mut() {
+                        let i = v.pos as usize;
+                        if i + 1 < v.samples.len() {
+                            let t = (v.pos - i as f64) as f32;
+                            sample += (v.samples[i] * (1.0 - t) + v.samples[i + 1] * t) * v.volume;
+                        } else if i < v.samples.len() {
+                            sample += v.samples[i] * v.volume;
+                        }
+                        v.pos += v.step;
                     }
                     frame.fill(sample.clamp(-1.0, 1.0));
                 }
-                voices.retain(|v| v.left > 0);
+                voices.retain(|v| (v.pos as usize) < v.samples.len());
             },
             |e| eprintln!("sound: {}", e),
             None,
@@ -615,16 +625,17 @@ fn open_audio() -> Option<(cpal::Stream, Voices, f32)> {
     Some((stream, voices, rate))
 }
 
-pub fn tone(freq: f32, secs: f32, volume: f32) {
+/// Play `clip` once (the device opens on the first sound). Without a sound
+/// device the game plays on in silence.
+pub fn play(clip: &Clip, volume: f32) {
     AUDIO.with(|a| {
         let mut a = a.borrow_mut();
         if a.is_none() {
             *a = open_audio();
         }
-        // No sound device: the game plays on in silence.
         if let Some((_, voices, rate)) = a.as_ref() {
-            let total = (secs * rate) as u32;
-            voices.lock().unwrap().push(Voice { step: freq / rate, phase: 0.0, left: total, total, volume });
+            let step = clip.rate as f64 / *rate as f64;
+            voices.lock().unwrap().push(Voice { samples: clip.samples.clone(), pos: 0.0, step, volume });
         }
     });
 }
