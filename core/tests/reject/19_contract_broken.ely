@@ -1,0 +1,8 @@
+// expect-error: breaks its rule: `age` must be >= 0
+func setAge(age: Int only >= 0) {
+    print(age)
+}
+
+func main() {
+    setAge(-1)
+}

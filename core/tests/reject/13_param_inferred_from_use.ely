@@ -1,0 +1,8 @@
+// expect-error: argument 0 of call to 'half'
+func half(x) {
+    __math_sqrt(x)
+}
+
+func main() {
+    half("ten")
+}

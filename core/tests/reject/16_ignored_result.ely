@@ -1,0 +1,8 @@
+// expect-error: is ignored in 'main'
+func parse(text: String) -> Result<Int, String> {
+    return err("not a number: " + text)
+}
+
+func main() {
+    parse("abc")
+}

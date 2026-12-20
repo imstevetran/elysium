@@ -1,0 +1,6 @@
+// expect-error: was moved into `copy`
+func main() {
+    only let data = [1, 2, 3]
+    let copy = data
+    print(data)
+}

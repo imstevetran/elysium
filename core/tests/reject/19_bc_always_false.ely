@@ -1,0 +1,4 @@
+// expect-error: always false
+func main() {
+    bc 1 > 2, "one is bigger than two"
+}

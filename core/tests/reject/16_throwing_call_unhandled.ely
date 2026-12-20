@@ -1,0 +1,9 @@
+// expect-error: can throw, so 'main' must handle it
+func load(path: String) throws -> String {
+    throw exception.create("missing: " + path)
+}
+
+func main() {
+    let text = load("a.txt")
+    print(text)
+}

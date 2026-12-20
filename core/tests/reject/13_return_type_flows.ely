@@ -1,0 +1,9 @@
+// expect-error: type mismatch
+func count() {
+    return 3
+}
+
+func main() {
+    let label: String = count()
+    print(label)
+}

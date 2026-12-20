@@ -1,0 +1,5 @@
+// expect-error: is a parameter, so it can't be changed
+func greet(name: String) {
+    name = "Hi " + name
+    print(name)
+}

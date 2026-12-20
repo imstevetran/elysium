@@ -1,0 +1,61 @@
+// expect: passes
+/// Summary: A program that uses every safety rule correctly.
+enum Shape {
+    Circle(radius: Float)
+    Rectangle(width: Float, height: Float)
+}
+
+func area(shape: Shape) -> Float {
+    match shape {
+        case Circle(r) => 3.14159 * r * r
+        case Rectangle(w, h) => w * h
+    }
+}
+
+func setAge(age: Int only >= 0) -> Int {
+    age
+}
+
+func load(path: String) throws -> String {
+    if path == "" {
+        throw exception.create("no path")
+    }
+    path
+}
+
+func parse(text: String) -> Result<Int, String> {
+    if text == "" {
+        return err("empty")
+    }
+    return ok(1)
+}
+
+func main() {
+    var total = 0
+    total = total + 1
+    let shape = Circle(2.0)
+    let a = area(shape)
+    let n = setAge(3)
+    try {
+        let text = load("a.txt")
+        print(text)
+    } catch e {
+        print(e)
+    }
+    match parse("1") {
+        case ok(v) => print(v)
+        case err(e) => print(e)
+    }
+    only let data = [1, 2, 3]
+    let mine = data
+    let name = "shared"
+    parallel {
+        print(name)
+        print(mine)
+    }
+    var maybe = nil
+    maybe = 4
+    if maybe != nil {
+        print("set")
+    }
+}

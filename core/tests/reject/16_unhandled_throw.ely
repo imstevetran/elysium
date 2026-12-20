@@ -1,0 +1,4 @@
+// expect-error: isn't handled
+func load(path: String) {
+    throw exception.create("missing: " + path)
+}

@@ -1,0 +1,8 @@
+// expect-error: shared by the tasks of a `parallel` block
+func main() {
+    var total = 0
+    parallel {
+        total = total + 1
+        total = total + 2
+    }
+}

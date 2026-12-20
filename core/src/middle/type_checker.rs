@@ -35,7 +35,7 @@ fn compare_const(v: &ConstVal, op: BinaryOpKind, bound: &ConstVal) -> Option<boo
             Ne => a != b,
             _ => return None,
         }),
-        (ConstVal::Str(a), ConstVal::Str(b)) | (ConstVal::Str(a), ConstVal::Str(b)) => match op {
+        (ConstVal::Str(a), ConstVal::Str(b)) => match op {
             Eq => Some(a == b),
             Ne => Some(a != b),
             _ => None,
@@ -1306,8 +1306,9 @@ impl TypeChecker {
         t
     }
 
-    /// Replace every bound variable, all the way down.
-    fn resolve(&self, t: &Type) -> Type {
+    /// Replace every bound variable, all the way down (for the typed IR).
+    #[allow(dead_code)]
+    pub(crate) fn resolve(&self, t: &Type) -> Type {
         match self.shallow(t) {
             Type::Array(i) => Type::Array(Box::new(self.resolve(&i))),
             Type::Option(i) => Type::Option(Box::new(self.resolve(&i))),

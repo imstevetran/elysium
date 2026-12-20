@@ -1,0 +1,11 @@
+// expect-error: doesn't handle `Rectangle`
+enum Shape {
+    Circle(radius: Float)
+    Rectangle(width: Float, height: Float)
+}
+
+func area(shape: Shape) -> Float {
+    match shape {
+        case Circle(r) => 3.14159 * r * r
+    }
+}

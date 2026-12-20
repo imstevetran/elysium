@@ -1,0 +1,7 @@
+// expect-error: must be true or false (Bool)
+func main() {
+    let items = 3
+    if items {
+        print("has items")
+    }
+}

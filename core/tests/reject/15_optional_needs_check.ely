@@ -1,0 +1,5 @@
+// expect-error: this may be nil
+func lengthOf(name: String?) -> String {
+    let n: String = name
+    n
+}
