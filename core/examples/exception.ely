@@ -34,7 +34,7 @@ func validate(age: Int) -> exception {
     }
 }
 
-func main() {
+func main() throws {
     // --- 1. Create and inspect an exception ---
     let ex = exception.create("Something went wrong")
 
@@ -71,6 +71,7 @@ func main() {
     }
 
     // --- 9. throw keyword: raise an exception ---
+    // main is marked `throws`, so an uncaught throw ends the program.
     // In the C backend this prints "Uncaught: ..." and aborts.
     let critical = exception.create("fatal: disk full")
     throw critical

@@ -49,6 +49,8 @@ pub struct Function {
     pub bc_reason: Option<String>,
     pub stub_envs: Option<Vec<String>>,
     pub type_params: Vec<String>,
+    /// Declared `throws`: the function may throw, and callers must handle it.
+    pub is_throws: bool,
 }
 
 #[derive(Debug, Clone)]

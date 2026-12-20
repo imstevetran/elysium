@@ -40,6 +40,12 @@ pub struct TypeChecker {
     enums: HashMap<String, Vec<String>>,
     /// Variant name -> (enum name, field types).
     variants: HashMap<String, (String, Vec<Type>)>,
+    /// Functions declared `throws` (decision 16).
+    throwing: std::collections::HashSet<String>,
+    /// The current function is declared `throws`.
+    can_throw: bool,
+    /// How many `try` blocks we're inside.
+    try_depth: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +70,8 @@ pub enum Type {
     /// Code the checker can't type yet (method calls, class members,
     /// imported or global names). Compatible with anything, for now.
     Unknown,
+    /// The type of code that never finishes (`throw`): fits anywhere.
+    Never,
     Error,
 }
 
@@ -94,6 +102,9 @@ impl TypeChecker {
             pending_lets: Vec::new(),
             enums: HashMap::new(),
             variants: HashMap::new(),
+            throwing: std::collections::HashSet::new(),
+            can_throw: false,
+            try_depth: 0,
         };
         tc.register_builtins();
         tc
@@ -579,6 +590,38 @@ impl TypeChecker {
                 );
             }
         }
+        // ok(value) / err(error) build a Result<T, E>; some(value) an optional.
+        {
+            let t = self.fresh();
+            let e = self.fresh();
+            self.functions.insert(
+                "ok".to_string(),
+                FunctionSignature {
+                    param_types: vec![t.clone()],
+                    return_type: Box::new(Type::Result(Box::new(t), Box::new(e))),
+                    is_async: false,
+                },
+            );
+            let t = self.fresh();
+            let e = self.fresh();
+            self.functions.insert(
+                "err".to_string(),
+                FunctionSignature {
+                    param_types: vec![e.clone()],
+                    return_type: Box::new(Type::Result(Box::new(t), Box::new(e))),
+                    is_async: false,
+                },
+            );
+            let t = self.fresh();
+            self.functions.insert(
+                "some".to_string(),
+                FunctionSignature {
+                    param_types: vec![t.clone()],
+                    return_type: Box::new(Type::Option(Box::new(t))),
+                    is_async: false,
+                },
+            );
+        }
         // array.* builtins (for for-loop desugaring: __array_length, __array_get)
         {
             let t = self.fresh();
@@ -902,11 +945,17 @@ impl TypeChecker {
                 Item::Function(f) => {
                     let sig = self.infer_function_signature(f);
                     self.functions.insert(f.name.clone(), sig);
+                    if f.is_throws {
+                        self.throwing.insert(f.name.clone());
+                    }
                 }
                 Item::Class(c) => {
                     for method in &c.methods {
                         let sig = self.infer_function_signature(method);
                         self.functions.insert(method.name.clone(), sig);
+                        if method.is_throws {
+                            self.throwing.insert(method.name.clone());
+                        }
                     }
                 }
                 Item::TypeAlias(ta) => {
@@ -960,6 +1009,8 @@ impl TypeChecker {
         let prev_fn = std::mem::replace(&mut self.current_fn, f.name.clone());
         let prev_pending = std::mem::take(&mut self.pending_lets);
 
+        let prev_can_throw = std::mem::replace(&mut self.can_throw, f.is_throws);
+        let prev_try_depth = std::mem::replace(&mut self.try_depth, 0);
         self.in_async = f.is_async;
         self.generic_scope = self.fn_generics.get(&f.name).cloned().unwrap_or_default();
 
@@ -1009,6 +1060,8 @@ impl TypeChecker {
         self.report_pending_lets();
 
         self.pop_scope();
+        self.can_throw = prev_can_throw;
+        self.try_depth = prev_try_depth;
         self.in_async = prev_async;
         self.generic_scope = prev_generics;
         self.expected_return = prev_expected;
@@ -1231,6 +1284,7 @@ impl TypeChecker {
             }
             Type::Var(_) => "_".into(),
             Type::Unknown => "Unknown".into(),
+            Type::Never => "Never".into(),
             Type::Error => "!error".into(),
         }
     }
@@ -1255,6 +1309,7 @@ impl TypeChecker {
             (Type::Var(i), _) => return self.bind(*i, &b),
             (_, Type::Var(j)) => return self.bind(*j, &a),
             (Type::Unknown, _) | (_, Type::Unknown) => return Ok(()),
+            (Type::Never, _) => return Ok(()),
             (Type::Error, _) | (_, Type::Error) => return Ok(()),
             _ => {}
         }
@@ -1415,6 +1470,12 @@ impl TypeChecker {
                     "Option" if resolved.len() == 1 => Type::Option(Box::new(resolved.into_iter().next().unwrap())),
                     "Array" if resolved.len() == 1 => Type::Array(Box::new(resolved.into_iter().next().unwrap())),
                     "Future" if resolved.len() == 1 => Type::Future(Box::new(resolved.into_iter().next().unwrap())),
+                    "Result" if resolved.len() == 2 => {
+                        let mut it = resolved.into_iter();
+                        let ok = it.next().unwrap();
+                        let err = it.next().unwrap();
+                        Type::Result(Box::new(ok), Box::new(err))
+                    }
                     _ => Type::Named(name.clone(), resolved),
                 }
             }
@@ -1580,7 +1641,17 @@ impl TypeChecker {
                 self.declare(&let_stmt.name, binding_ty.clone(), kind);
                 binding_ty
             }
-            Stmt::Expr(boxed) => self.check_expr(&boxed.value),
+            Stmt::Expr(boxed) => {
+                let t = self.check_expr(&boxed.value);
+                if let Type::Result(_, _) = self.shallow(&t) {
+                    self.errors.push(CompileError::new(format!(
+                        "a {} is ignored in '{}', so its error would be lost. Handle it with `match`, pass it on with `?`, or discard it on purpose with `let _ = ...`",
+                        self.type_display(&t),
+                        self.current_fn
+                    )));
+                }
+                t
+            }
             Stmt::Return(ret) => {
                 let ty = ret
                     .as_ref()
@@ -1695,8 +1766,18 @@ impl TypeChecker {
             }
             Stmt::TryCatch(boxed) => {
                 let tc = &boxed.value;
+                self.try_depth += 1;
                 let try_ty = self.check_block(&tc.try_block);
+                self.try_depth -= 1;
+                self.push_scope();
+                if let Some(Pattern::Binding(name)) = &tc.catch_pattern {
+                    self.declare(name, Type::Unknown, BindKind::Let);
+                }
                 let catch_ty = self.check_block(&tc.catch_block);
+                self.pop_scope();
+                if let Some(fin) = &tc.finally_block {
+                    self.check_block(fin);
+                }
                 catch_ty.unwrap_or(try_ty.unwrap_or(Type::Nil))
             }
             Stmt::OnlyGuard(boxed) => {
@@ -1732,8 +1813,14 @@ impl TypeChecker {
             }
             Stmt::Throw(boxed) => {
                 let _ = self.check_expr(&boxed.value.value.value);
+                if !self.can_throw && self.try_depth == 0 {
+                    self.errors.push(CompileError::new(format!(
+                        "`throw` in '{}' isn't handled. Mark the function with `throws` (func {}(...) throws), or put the throw inside try/catch",
+                        self.current_fn, self.current_fn
+                    )));
+                }
                 // throw never returns — mark as diverging
-                Type::Nil
+                Type::Never
             }
             Stmt::LetDestruct(_) => unreachable!("LetDestruct should be desugared before type checking"),
         }
@@ -2038,6 +2125,12 @@ impl TypeChecker {
                 if let Some(sig) = known_sig {
                     let (params, ret) = self.instantiate_sig(&sig);
                     let fname = self.identifier_name(&callee.value).unwrap_or_else(|| "?".to_string());
+                    if self.throwing.contains(&fname) && !self.can_throw && self.try_depth == 0 {
+                        self.errors.push(CompileError::new(format!(
+                            "'{}' can throw, so '{}' must handle it: call it inside try/catch, or mark '{}' with `throws`",
+                            fname, self.current_fn, self.current_fn
+                        )));
+                    }
                     for (i, arg) in args.iter().enumerate() {
                         let arg_ty = self.check_expr(&arg.value);
                         if let Some(param_ty) = params.get(i) {
@@ -2617,6 +2710,32 @@ mod tests {
         assert_ok("func f(n: Int) { if n != 0 { print(1) } }");
         // A parameter used as a condition is inferred to be a Bool.
         assert_err("func g(c) { if c { print(1) } } func f() { g(3) }", "argument 0 of call to 'g'");
+    }
+
+    #[test]
+    fn test_checked_throws() {
+        assert_err("func f() { throw 1 }", "`throw` in 'f' isn't handled");
+        assert_ok("func f() throws { throw 1 }");
+        assert_ok("func f() throws -> Int { throw 1 }");
+        assert_ok("func f() { try { throw 1 } catch e { print(e) } }");
+        assert_err("func g() throws { throw 1 } func f() { g() }", "'g' can throw, so 'f' must handle it");
+        assert_ok("func g() throws { throw 1 } func f() throws { g() }");
+        assert_ok("func g() throws { throw 1 } func f() { try { g() } catch { print(1) } }");
+        // Inside catch, a throw needs its own handling.
+        assert_err("func f() { try { print(1) } catch { throw 2 } }", "isn't handled");
+    }
+
+    #[test]
+    fn test_ignored_result_is_an_error() {
+        let g = "func g() -> Result<Int, String> { return ok(1) }\n";
+        assert_err(&format!("{}func f() {{ g()  print(1) }}", g), "is ignored in 'f'");
+        assert_ok(&format!("{}func f() {{ let _ = g()  print(1) }}", g));
+        assert_ok(&format!("{}func f() -> Result<Int, String> {{ let n = g()?  return ok(n) }}", g));
+        assert_err(&format!("{}func f() {{ let n: String = g()? }}", g), "type mismatch");
+        assert_err("func g() -> Result<Int, String> { return ok(\"a\") }", "return type mismatch");
+        assert_err("func g() -> Result<Int, String> { return err(3) }", "return type mismatch");
+        assert_ok(&format!("{}func f() {{ match g() {{\n case ok(n) => print(n)\n case err(e) => print(e)\n }} }}", g));
+        assert_err(&format!("{}func f() {{ match g() {{\n case ok(n) => print(n)\n }} }}", g), "doesn't handle `err(...)`");
     }
 
     #[test]

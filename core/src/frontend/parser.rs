@@ -106,6 +106,7 @@ impl Parser {
                 bc_reason: None,
                 stub_envs: None,
                 type_params: Vec::new(),
+                is_throws: false,
             }),
             saved_span,
             ));
@@ -196,6 +197,7 @@ impl Parser {
         self.expect(&Token::LParen)?;
         let params = self.parse_params()?;
         self.expect(&Token::RParen)?;
+        let is_throws = self.parse_throws();
         let return_type = self.parse_return_type()?;
         let bc_reason = self.parse_bc_annotation()?;
         let (stub_envs, body) = self.parse_stub_or_body()?;
@@ -216,6 +218,7 @@ impl Parser {
                 bc_reason,
                 stub_envs,
                 type_params,
+                is_throws,
             }),
             crate::error::SourceSpan::new(start, end - start),
         ))
@@ -230,6 +233,7 @@ impl Parser {
         self.expect(&Token::LParen)?;
         let params = self.parse_params()?;
         self.expect(&Token::RParen)?;
+        let is_throws = self.parse_throws();
         let return_type = self.parse_return_type()?;
         let (stub_envs, body) = self.parse_stub_or_body()?;
         let (_, end) = self.last_span();
@@ -249,6 +253,7 @@ impl Parser {
                 bc_reason: None,
                 stub_envs,
                 type_params,
+                is_throws,
             }),
             crate::error::SourceSpan::new(start, end - start),
         ))
@@ -345,6 +350,16 @@ impl Parser {
         }
         self.expect(&Token::Gt)?;
         Ok(params)
+    }
+
+    /// Optional `throws` after the parameter list (decision 16).
+    fn parse_throws(&mut self) -> bool {
+        if self.peek_is(&Token::Throws) {
+            self.advance();
+            true
+        } else {
+            false
+        }
     }
 
     fn parse_return_type(&mut self) -> Result<Option<TypeExpr>> {
@@ -556,6 +571,7 @@ impl Parser {
             self.expect(&Token::LParen)?;
             let params = self.parse_params()?;
             self.expect(&Token::RParen)?;
+            let is_throws = self.parse_throws();
             let return_type = None; // init has no return type
             let body = self.parse_block()?;
             let (_, end) = self.last_span();
@@ -575,6 +591,7 @@ impl Parser {
                     bc_reason: None,
                     stub_envs: None,
                     type_params: Vec::new(),
+                    is_throws: is_throws,
                 }),
                 crate::error::SourceSpan::new(0, end),
             ))
@@ -604,6 +621,7 @@ impl Parser {
                         bc_reason: None,
                         stub_envs: None,
                         type_params: Vec::new(),
+                        is_throws: false,
                     }),
                     crate::error::SourceSpan::new(0, end),
                 ))
@@ -640,6 +658,7 @@ impl Parser {
                         bc_reason: None,
                         stub_envs: None,
                         type_params: Vec::new(),
+                        is_throws: false,
                     }),
                     crate::error::SourceSpan::new(0, end),
                 ))
@@ -2183,6 +2202,7 @@ impl Parser {
             (Token::Is, Token::Is) => true,
             (Token::Seal, Token::Seal) => true,
             (Token::Throw, Token::Throw) => true,
+            (Token::Throws, Token::Throws) => true,
             (Token::Break, Token::Break) => true,
             (Token::Continue, Token::Continue) => true,
             (Token::Assign, Token::Assign) => true,
@@ -2343,7 +2363,7 @@ impl Parser {
             | (Token::For, Token::For) | (Token::In, Token::In) | (Token::While, Token::While)
             | (Token::Return, Token::Return) | (Token::Match, Token::Match)
             | (Token::Case, Token::Case) | (Token::Try, Token::Try) | (Token::Catch, Token::Catch)
-            | (Token::Finally, Token::Finally) | (Token::Throw, Token::Throw) | (Token::Async, Token::Async)
+            | (Token::Finally, Token::Finally) | (Token::Throw, Token::Throw) | (Token::Throws, Token::Throws) | (Token::Async, Token::Async)
             | (Token::Break, Token::Break) | (Token::Continue, Token::Continue)
             | (Token::Await, Token::Await) | (Token::Class, Token::Class)
             | (Token::Init, Token::Init) | (Token::Enum, Token::Enum)
@@ -2419,6 +2439,10 @@ impl Parser {
                 Token::Throw => {
                     self.pos += 1;
                     Ok("throw".to_string())
+                }
+                Token::Throws => {
+                    self.pos += 1;
+                    Ok("throws".to_string())
                 }
                 other => Err(self.error(&format!("expected identifier, got {:?}", other))),
             }

@@ -69,3 +69,4 @@ The stricter type checker rejects some ported code. Fix these in `port_js.rs`, n
 3. **JavaScript `a || "default"` is a value, not a condition.** In Elysium `||` / `or` only take Bools. Port it with the default operator `a ?? "default"` once it exists (planned with code generation), or as `if a != nil then a else "default"`. Seen in `packages/react/shared/DefaultPrepareStackTrace*.ely`.
 4. **JavaScript truthiness (`if (x)`, `!x` on non-Bools) needs an explicit comparison:** `x != nil`, `x != 0`, `x != ""`, `xs.length > 0`.
 5. **JavaScript `switch` without `default` must get an `else`** (Elysium requires every case to be handled).
+6. **Functions that throw must be marked `throws`** (`func f(x) throws { ... }`), and their callers must handle the error with try/catch or be `throws` too.
