@@ -183,6 +183,7 @@ pub enum Token {
     #[token("!")]
     Bang,
     #[token("->")]
+    #[token("=>")]
     Arrow,
     #[token(".")]
     Dot,

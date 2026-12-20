@@ -59,3 +59,9 @@
 6. **template literals**: `` `text ${expr} text` `` → string concatenation with escaped quotes via `convert_template_literal`.
 7. **ternary operators**: Multi-line ternaries converted to `if ... then ... else` via `fix_multiline_ternary`.
 8. **! negation**: `!x` → `not(x)` via `convert_not_operator`. Complex conditions like `if (!a || b)` → `if (not(a) || b)`.
+
+## Porter Issues Found by the Safety Checks (Phase 5)
+
+The stricter type checker rejects some ported code. Fix these in `port_js.rs`, not by loosening the checker.
+
+1. **Multi-line Flow union types lose the initializer.** `let x: | "off" | "all" = "off"` spread over several lines is ported as `let x` followed by commented-out type lines, so the `= "off"` value is lost. The checker now reports `can't work out the type of x`. Seen in `packages/react/shared/ReactFeatureFlags*.ely` (`eprh_enableExhaustiveEffectDependenciesCompilerLint`).

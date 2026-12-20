@@ -1970,41 +1970,22 @@ impl Parser {
             Ok(Expr::Await(Box::new(Node::new(expr, crate::error::SourceSpan::new(0, 0)))))
         } else if self.peek_is(&Token::LParen) {
             self.advance(); // "("
-            // Check for lambda with param list
-            if self.peek_at(1).map(|t| matches!(t, Token::Identifier(_))) == Some(true)
-                && self.peek_at(2).map(|t| matches!(t, Token::Comma | Token::Colon | Token::Arrow)) == Some(true)
-            {
-                // Could be lambda params: (x) -> ...
-                // But simpler: just parse expression
-                let expr = self.parse_expr()?;
-                self.expect(&Token::RParen)?;
+            // Lambda with a parameter list: `(a, b: Int, ...rest) -> body`.
+            // Try to read a parameter list; if it isn't followed by an
+            // arrow, go back and read a parenthesized expression or tuple.
+            let save = self.pos;
+            if let Some(params) = self.try_parse_lambda_params() {
                 if self.peek_is(&Token::Arrow) {
-                    self.advance(); // "->"
+                    self.advance(); // "->" or "=>"
                     let body = self.parse_expr()?;
-                    // Simple single-param lambda
-                    if let Expr::Identifier(name) = &expr {
-                        Ok(Expr::Lambda {
-                            params: vec![Param {
-                                name: name.clone(),
-                                type_ann: None,
-                                is_rest: false,
-                            }],
-                            body: Box::new(Node::new(body, crate::error::SourceSpan::new(0, 0))),
-                        })
-                    } else {
-                        Ok(Expr::Lambda {
-                            params: vec![],
-                            body: Box::new(Node::new(body, crate::error::SourceSpan::new(0, 0))),
-                        })
-                    }
-                } else {
-                    // Check for range expression or just parenthesized expr
-                    if self.peek_is(&Token::Ellipsis) || self.peek_is(&Token::DotDot) {
-                        // Rewind? This is tricky with our simple approach
-                    }
-                    Ok(expr)
+                    return Ok(Expr::Lambda {
+                        params,
+                        body: Box::new(Node::new(body, crate::error::SourceSpan::new(0, 0))),
+                    });
                 }
-            } else {
+            }
+            self.pos = save;
+            {
                 // Tuple or parenthesized expression
                 let expr = self.parse_expr()?;
                 let mut items = vec![Node::new(expr, crate::error::SourceSpan::new(0, 0))];
@@ -2276,6 +2257,40 @@ impl Parser {
     fn is_char_lit(&self) -> bool {
         if self.pos >= self.tokens.len() { return false; }
         matches!(self.tokens[self.pos].1, Token::CharLiteral(_))
+    }
+
+    /// Read `name (: Type)?, ...` up to and including `)`. Returns None if the
+    /// tokens aren't a parameter list (the caller restores the position).
+    fn try_parse_lambda_params(&mut self) -> Option<Vec<Param>> {
+        let mut params = Vec::new();
+        loop {
+            if self.peek_is(&Token::RParen) {
+                self.advance();
+                return Some(params);
+            }
+            let is_rest = if self.peek_is(&Token::Ellipsis) || self.peek_is(&Token::Ellipsis2) {
+                self.advance();
+                true
+            } else {
+                false
+            };
+            if !self.is_identifier() {
+                return None;
+            }
+            let name = self.expect_identifier().ok()?;
+            let type_ann = if self.peek_is(&Token::Colon) {
+                self.advance();
+                Some(self.parse_type_expr().ok()?)
+            } else {
+                None
+            };
+            params.push(Param { name, type_ann, is_rest });
+            if self.peek_is(&Token::Comma) {
+                self.advance();
+            } else if !self.peek_is(&Token::RParen) {
+                return None;
+            }
+        }
     }
 
     fn peek_at(&self, offset: usize) -> Option<&Token> {

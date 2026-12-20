@@ -9,6 +9,18 @@ pub struct TypeChecker {
     errors: Vec<CompileError>,
     in_async: bool,
     loop_depth: u32,
+    /// Type variable bindings: `subst[id]` is what `Type::Var(id)` stands for.
+    subst: Vec<Option<Type>>,
+    /// Generic parameters (`<T>`) in scope while resolving type annotations.
+    generic_scope: HashMap<String, Type>,
+    /// Generic parameters of each generic function, by function name.
+    fn_generics: HashMap<String, HashMap<String, Type>>,
+    /// The return type `return` statements are checked against (None outside functions and in lambdas).
+    expected_return: Option<Type>,
+    saw_return: bool,
+    current_fn: String,
+    /// `let x` declarations with no value and no type, to report if never given one.
+    pending_lets: Vec<(String, Type)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,7 +40,11 @@ pub enum Type {
     Future(Box<Type>),
     Union(Vec<Type>),
     Record(std::collections::HashMap<String, Type>),
-    Infer,
+    /// A type variable: a type the checker will work out from how a value is used.
+    Var(u32),
+    /// Code the checker can't type yet (method calls, class members,
+    /// imported or global names). Compatible with anything, for now.
+    Unknown,
     Error,
 }
 
@@ -48,6 +64,13 @@ impl TypeChecker {
             errors: Vec::new(),
             in_async: false,
             loop_depth: 0,
+            subst: Vec::new(),
+            generic_scope: HashMap::new(),
+            fn_generics: HashMap::new(),
+            expected_return: None,
+            saw_return: false,
+            current_fn: String::new(),
+            pending_lets: Vec::new(),
         };
         tc.register_builtins();
         tc
@@ -95,7 +118,7 @@ impl TypeChecker {
         self.functions.insert(
             "print".into(),
             FunctionSignature {
-                param_types: vec![Type::Infer],
+                param_types: vec![Type::Unknown],
                 return_type: Box::new(Type::Nil),
                 is_async: false,
             },
@@ -113,7 +136,7 @@ impl TypeChecker {
             self.functions.insert(
                 name.to_string(),
                 FunctionSignature {
-                    param_types: vec![Type::Infer],
+                    param_types: vec![Type::Unknown],
                     return_type: Box::new(Type::Nil),
                     is_async: false,
                 },
@@ -535,19 +558,21 @@ impl TypeChecker {
         }
         // array.* builtins (for for-loop desugaring: __array_length, __array_get)
         {
+            let t = self.fresh();
             self.functions.insert(
                 "__array_length".to_string(),
                 FunctionSignature {
-                    param_types: vec![Type::Array(Box::new(Type::Infer))],
+                    param_types: vec![Type::Array(Box::new(t))],
                     return_type: Box::new(Type::Int),
                     is_async: false,
                 },
             );
+            let t = self.fresh();
             self.functions.insert(
                 "__array_get".to_string(),
                 FunctionSignature {
-                    param_types: vec![Type::Array(Box::new(Type::Infer)), Type::Int],
-                    return_type: Box::new(Type::Infer),
+                    param_types: vec![Type::Array(Box::new(t.clone())), Type::Int],
+                    return_type: Box::new(t),
                     is_async: false,
                 },
             );
@@ -815,7 +840,7 @@ impl TypeChecker {
         self.functions.insert(
             "__is_instanceof".to_string(),
             FunctionSignature {
-                param_types: vec![Type::Infer, Type::String],
+                param_types: vec![Type::Unknown, Type::String],
                 return_type: Box::new(Type::Bool),
                 is_async: false,
             },
@@ -869,18 +894,26 @@ impl TypeChecker {
             }
         }
 
-        // Second pass: check bodies (and validate annotations via unify)
-        for item in &program.items {
-            match &item.value {
-                Item::Function(f) => {
-                    self.check_func_body(f)?;
-                }
-                Item::Class(c) => {
-                    for method in &c.methods {
-                        self.check_func_body(method)?;
+        // Second pass: check bodies. It runs twice: the first run lets
+        // unannotated functions learn their return and parameter types from
+        // their bodies (so calls that come before a function's body in the
+        // file still see its real types); only the second run's errors count.
+        for round in 0..2 {
+            for item in &program.items {
+                match &item.value {
+                    Item::Function(f) => {
+                        self.check_func_body(f)?;
                     }
+                    Item::Class(c) => {
+                        for method in &c.methods {
+                            self.check_func_body(method)?;
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
+            }
+            if round == 0 {
+                self.errors.clear();
             }
         }
 
@@ -897,53 +930,114 @@ impl TypeChecker {
             return Ok(());
         }
         let prev_async = self.in_async;
+        let prev_generics = std::mem::take(&mut self.generic_scope);
+        let prev_expected = self.expected_return.take();
+        let prev_saw_return = self.saw_return;
+        let prev_fn = std::mem::replace(&mut self.current_fn, f.name.clone());
+        let prev_pending = std::mem::take(&mut self.pending_lets);
+
         self.in_async = f.is_async;
+        self.generic_scope = self.fn_generics.get(&f.name).cloned().unwrap_or_default();
+
+        // Share the signature's types with the body, so what the body learns
+        // about an unannotated parameter or return type is what callers see.
+        // (Methods with the same name in different classes share one entry in
+        // `functions`; fall back to fresh types when the shapes don't match.)
+        let sig = self
+            .functions
+            .get(&f.name)
+            .filter(|s| s.param_types.len() == f.params.len())
+            .cloned();
+        let (param_types, ret_ty) = match sig {
+            Some(s) => (s.param_types, *s.return_type),
+            None => {
+                let s = self.infer_function_signature(f);
+                (s.param_types, *s.return_type)
+            }
+        };
+
         self.scopes.push(HashMap::new());
-        for param in &f.params {
-            let ty = param
-                .type_ann
-                .as_ref()
-                .map(|t| self.resolve_type_expr(t))
-                .unwrap_or(Type::Infer);
+        for (param, ty) in f.params.iter().zip(param_types) {
             self.scopes.last_mut().unwrap().insert(param.name.clone(), ty);
         }
 
+        self.expected_return = Some(ret_ty.clone());
+        self.saw_return = false;
+
         let inferred_ret = self.check_block(&f.body).unwrap_or(Type::Nil);
 
-        // Validate return type annotation against inferred return type
         if let Some(ret_type_expr) = &f.return_type {
+            // Validate the annotation against the block's final value.
             if let Err(_msg) = self.unify(&inferred_ret, ret_type_expr) {
                 let annotated_t = self.resolve_type_expr(ret_type_expr);
                 self.errors.push(CompileError::new(format!(
                     "return type mismatch in '{}': expected {}, got {}",
                     f.name,
-                    Self::type_display(&annotated_t),
-                    Self::type_display(&inferred_ret)
+                    self.type_display(&annotated_t),
+                    self.type_display(&inferred_ret)
                 )));
             }
+        } else if !self.saw_return {
+            // No annotation and no `return`: the function returns its last value.
+            let _ = self.check_type_equality(&inferred_ret, &ret_ty);
         }
+
+        self.report_pending_lets();
 
         self.scopes.pop();
         self.in_async = prev_async;
+        self.generic_scope = prev_generics;
+        self.expected_return = prev_expected;
+        self.saw_return = prev_saw_return;
+        self.current_fn = prev_fn;
+        self.pending_lets = prev_pending;
         Ok(())
     }
 
+    /// `let x` with no value and no type, never given a value: the compiler
+    /// can't know what it holds.
+    fn report_pending_lets(&mut self) {
+        let pending = std::mem::take(&mut self.pending_lets);
+        for (name, ty) in pending {
+            if name.starts_with('_') {
+                continue;
+            }
+            if let Type::Var(_) = self.shallow(&ty) {
+                self.errors.push(CompileError::new(format!(
+                    "can't work out the type of `{}` in '{}': give it a value or a type, for example `let {}: Int`",
+                    name, self.current_fn, name
+                )));
+            }
+        }
+    }
+
     fn infer_function_signature(&mut self, f: &Function) -> FunctionSignature {
-        let param_types = f
-            .params
-            .iter()
-            .map(|p| {
-                p.type_ann
-                    .as_ref()
-                    .map(|t| self.resolve_type_expr(t))
-                    .unwrap_or(Type::Infer)
-            })
-            .collect();
-        let return_type = f
-            .return_type
-            .as_ref()
-            .map(|t| Box::new(self.resolve_type_expr(t)))
-            .unwrap_or(Box::new(Type::Infer));
+        // Generic parameters (`func f<T>`) become type variables. Calls
+        // instantiate them afresh, so each call can use its own type.
+        let mut generics = HashMap::new();
+        for tp in &f.type_params {
+            let v = self.fresh();
+            generics.insert(tp.clone(), v);
+        }
+        let prev = std::mem::replace(&mut self.generic_scope, generics.clone());
+
+        let mut param_types = Vec::new();
+        for p in &f.params {
+            let t = match &p.type_ann {
+                Some(t) => self.resolve_type_expr(t),
+                None => self.fresh(),
+            };
+            param_types.push(t);
+        }
+        let return_type = match &f.return_type {
+            Some(t) => Box::new(self.resolve_type_expr(t)),
+            None => Box::new(self.fresh()),
+        };
+
+        self.generic_scope = prev;
+        if !generics.is_empty() {
+            self.fn_generics.insert(f.name.clone(), generics);
+        }
         FunctionSignature {
             param_types,
             return_type,
@@ -951,44 +1045,168 @@ impl TypeChecker {
         }
     }
 
+    // ----- Type variables -----
+
+    fn fresh(&mut self) -> Type {
+        let id = self.subst.len() as u32;
+        self.subst.push(None);
+        Type::Var(id)
+    }
+
+    /// Follow variable bindings at the top level only.
+    fn shallow(&self, t: &Type) -> Type {
+        let mut t = t.clone();
+        while let Type::Var(id) = t {
+            match &self.subst[id as usize] {
+                Some(bound) => t = bound.clone(),
+                None => return Type::Var(id),
+            }
+        }
+        t
+    }
+
+    /// Replace every bound variable, all the way down.
+    fn resolve(&self, t: &Type) -> Type {
+        match self.shallow(t) {
+            Type::Array(i) => Type::Array(Box::new(self.resolve(&i))),
+            Type::Option(i) => Type::Option(Box::new(self.resolve(&i))),
+            Type::Future(i) => Type::Future(Box::new(self.resolve(&i))),
+            Type::Result(o, e) => Type::Result(Box::new(self.resolve(&o)), Box::new(self.resolve(&e))),
+            Type::Function(ps, r) => Type::Function(
+                ps.iter().map(|p| self.resolve(p)).collect(),
+                Box::new(self.resolve(&r)),
+            ),
+            Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| self.resolve(t)).collect()),
+            Type::Union(ts) => Type::Union(ts.iter().map(|t| self.resolve(t)).collect()),
+            Type::Named(n, ps) => Type::Named(n, ps.iter().map(|p| self.resolve(p)).collect()),
+            Type::Record(fs) => Type::Record(fs.iter().map(|(k, v)| (k.clone(), self.resolve(v))).collect()),
+            other => other,
+        }
+    }
+
+    fn occurs(&self, id: u32, t: &Type) -> bool {
+        match self.shallow(t) {
+            Type::Var(other) => other == id,
+            Type::Array(i) | Type::Option(i) | Type::Future(i) => self.occurs(id, &i),
+            Type::Result(o, e) => self.occurs(id, &o) || self.occurs(id, &e),
+            Type::Function(ps, r) => ps.iter().any(|p| self.occurs(id, p)) || self.occurs(id, &r),
+            Type::Tuple(ts) | Type::Union(ts) | Type::Named(_, ts) => ts.iter().any(|t| self.occurs(id, t)),
+            Type::Record(fs) => fs.values().any(|t| self.occurs(id, t)),
+            _ => false,
+        }
+    }
+
+    fn bind(&mut self, id: u32, t: &Type) -> std::result::Result<(), String> {
+        if let Type::Var(other) = self.shallow(t) {
+            if other == id {
+                return Ok(());
+            }
+        }
+        if self.occurs(id, t) {
+            return Err(format!("a type can't contain itself ({})", self.type_display(t)));
+        }
+        self.subst[id as usize] = Some(t.clone());
+        Ok(())
+    }
+
+    /// Copy a signature's type, giving each still-unbound variable a new
+    /// variable. This is what lets a generic or unannotated function be
+    /// called with different types at different call sites.
+    fn instantiate(&mut self, t: &Type, map: &mut HashMap<u32, Type>) -> Type {
+        match self.shallow(t) {
+            Type::Var(id) => {
+                if let Some(v) = map.get(&id) {
+                    return v.clone();
+                }
+                let v = self.fresh();
+                map.insert(id, v.clone());
+                v
+            }
+            Type::Array(i) => Type::Array(Box::new(self.instantiate(&i, map))),
+            Type::Option(i) => Type::Option(Box::new(self.instantiate(&i, map))),
+            Type::Future(i) => Type::Future(Box::new(self.instantiate(&i, map))),
+            Type::Result(o, e) => {
+                let o = self.instantiate(&o, map);
+                let e = self.instantiate(&e, map);
+                Type::Result(Box::new(o), Box::new(e))
+            }
+            Type::Function(ps, r) => {
+                let ps = ps.iter().map(|p| self.instantiate(p, map)).collect();
+                let r = self.instantiate(&r, map);
+                Type::Function(ps, Box::new(r))
+            }
+            Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| self.instantiate(t, map)).collect()),
+            Type::Union(ts) => Type::Union(ts.iter().map(|t| self.instantiate(t, map)).collect()),
+            Type::Named(n, ps) => Type::Named(n, ps.iter().map(|p| self.instantiate(p, map)).collect()),
+            Type::Record(fs) => {
+                let mut out = std::collections::HashMap::new();
+                for (k, v) in fs {
+                    let v = self.instantiate(&v, map);
+                    out.insert(k, v);
+                }
+                Type::Record(out)
+            }
+            other => other,
+        }
+    }
+
+    fn instantiate_sig(&mut self, sig: &FunctionSignature) -> (Vec<Type>, Type) {
+        let mut map = HashMap::new();
+        let params = sig.param_types.iter().map(|p| self.instantiate(p, &mut map)).collect();
+        let ret = self.instantiate(&sig.return_type, &mut map);
+        (params, ret)
+    }
+
+    /// Try a unification; if it fails, undo any variable bindings it made.
+    fn try_unify(&mut self, a: &Type, b: &Type) -> std::result::Result<(), String> {
+        let snapshot = self.subst.clone();
+        let r = self.check_type_equality(a, b);
+        if r.is_err() {
+            self.subst = snapshot;
+        }
+        r
+    }
+
     /// Compute the display representation of a resolved Type for error messages
-    fn type_display(t: &Type) -> String {
-        match t {
+    fn type_display(&self, t: &Type) -> String {
+        match self.shallow(t) {
             Type::Int => "Int".into(),
             Type::Float => "Float".into(),
             Type::Bool => "Bool".into(),
             Type::String => "String".into(),
             Type::Char => "Char".into(),
             Type::Nil => "Nil".into(),
-            Type::Array(inner) => format!("[{}]", Self::type_display(inner)),
-            Type::Option(inner) => format!("{}?", Self::type_display(inner)),
-            Type::Result(ok, err) => format!("Result<{}, {}>", Self::type_display(ok), Self::type_display(err)),
+            Type::Array(inner) => format!("[{}]", self.type_display(&inner)),
+            Type::Option(inner) => format!("{}?", self.type_display(&inner)),
+            Type::Result(ok, err) => format!("Result<{}, {}>", self.type_display(&ok), self.type_display(&err)),
             Type::Function(params, ret) => {
-                let p: Vec<String> = params.iter().map(|p| Self::type_display(p)).collect();
-                format!("({}) -> {}", p.join(", "), Self::type_display(ret))
+                let p: Vec<String> = params.iter().map(|p| self.type_display(p)).collect();
+                format!("({}) -> {}", p.join(", "), self.type_display(&ret))
             }
             Type::Tuple(ts) => {
-                let p: Vec<String> = ts.iter().map(|t| Self::type_display(t)).collect();
+                let p: Vec<String> = ts.iter().map(|t| self.type_display(t)).collect();
                 format!("({})", p.join(", "))
             }
             Type::Named(name, params) => {
                 if params.is_empty() {
-                    name.clone()
+                    name
                 } else {
-                    let p: Vec<String> = params.iter().map(|p| Self::type_display(p)).collect();
+                    let p: Vec<String> = params.iter().map(|p| self.type_display(p)).collect();
                     format!("{}<{}>", name, p.join(", "))
                 }
             }
-            Type::Future(inner) => format!("Future<{}>", Self::type_display(inner)),
+            Type::Future(inner) => format!("Future<{}>", self.type_display(&inner)),
             Type::Union(ts) => {
-                let p: Vec<String> = ts.iter().map(|t| Self::type_display(t)).collect();
+                let p: Vec<String> = ts.iter().map(|t| self.type_display(t)).collect();
                 p.join(" | ")
             }
             Type::Record(fields) => {
-                let p: Vec<String> = fields.iter().map(|(n, t)| format!("{}: {}", n, Self::type_display(t))).collect();
+                let mut p: Vec<String> = fields.iter().map(|(n, t)| format!("{}: {}", n, self.type_display(t))).collect();
+                p.sort();
                 format!("{{ {} }}", p.join(", "))
             }
-            Type::Infer => "_".into(),
+            Type::Var(_) => "_".into(),
+            Type::Unknown => "Unknown".into(),
             Type::Error => "!error".into(),
         }
     }
@@ -1000,16 +1218,24 @@ impl TypeChecker {
         self.check_type_equality(inferred, &annotated_t)
     }
 
-    /// Structural type equality check (subtype-aware).
-    /// `Infer` matches anything. Union members are checked individually.
-    /// Records support width subtyping (extra fields on inferred are ok).
-    fn check_type_equality(&self, a: &Type, b: &Type) -> std::result::Result<(), String> {
-        // Infer matches anything
-        if matches!(a, Type::Infer) || matches!(b, Type::Infer) {
-            return Ok(());
+    /// Structural unification (subtype-aware): `a` is the actual type, `b`
+    /// the expected one. Unbound type variables are bound. `Unknown` (code the
+    /// checker can't type yet) is compatible with anything. Union members are
+    /// checked individually. Records support width subtyping.
+    fn check_type_equality(&mut self, a: &Type, b: &Type) -> std::result::Result<(), String> {
+        let a = self.shallow(a);
+        let b = self.shallow(b);
+
+        match (&a, &b) {
+            (Type::Var(i), Type::Var(j)) if i == j => return Ok(()),
+            (Type::Var(i), _) => return self.bind(*i, &b),
+            (_, Type::Var(j)) => return self.bind(*j, &a),
+            (Type::Unknown, _) | (_, Type::Unknown) => return Ok(()),
+            (Type::Error, _) | (_, Type::Error) => return Ok(()),
+            _ => {}
         }
 
-        match (a, b) {
+        match (&a, &b) {
             // Primitives
             (Type::Int, Type::Int)
             | (Type::Float, Type::Float)
@@ -1018,37 +1244,44 @@ impl TypeChecker {
             | (Type::Char, Type::Char)
             | (Type::Nil, Type::Nil) => Ok(()),
 
-            // Union on annotated side: inferred must be a member
-            (inferred, Type::Union(members)) => {
-                if members.iter().any(|m| self.check_type_equality(inferred, m).is_ok()) {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "type {:?} is not in union [{}]",
-                        inferred,
-                        members.iter().map(|m| Self::type_display(m)).collect::<Vec<_>>().join(", ")
-                    ))
+            // Union on both sides: every inferred member must fit the annotation
+            (Type::Union(inferred_members), Type::Union(_)) => {
+                for m in inferred_members.clone() {
+                    self.check_type_equality(&m, &b)?;
                 }
+                Ok(())
+            }
+
+            // Union on annotated side: inferred must be a member
+            (_, Type::Union(members)) => {
+                for m in members.clone() {
+                    if self.try_unify(&a, &m).is_ok() {
+                        return Ok(());
+                    }
+                }
+                Err(format!(
+                    "type {} is not in union [{}]",
+                    self.type_display(&a),
+                    members.iter().map(|m| self.type_display(m)).collect::<Vec<_>>().join(", ")
+                ))
             }
             // Union on inferred side: at least one member must match (structural)
-            (Type::Union(members), target) => {
-                if members.iter().any(|m| self.check_type_equality(m, target).is_ok()) {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "no variant of union matches {}",
-                        Self::type_display(target)
-                    ))
+            (Type::Union(members), _) => {
+                for m in members.clone() {
+                    if self.try_unify(&m, &b).is_ok() {
+                        return Ok(());
+                    }
                 }
+                Err(format!("no variant of union matches {}", self.type_display(&b)))
             }
 
             // Record: width subtyping — inferred must have at least the annotated fields
-            (inferred_t, Type::Record(ann_fields)) => {
-                if let Type::Record(inferred_fields) = inferred_t {
-                    for (name, ann_type) in ann_fields {
-                        match inferred_fields.get(name) {
+            (_, Type::Record(ann_fields)) => {
+                if let Type::Record(inferred_fields) = &a {
+                    for (name, ann_type) in ann_fields.clone() {
+                        match inferred_fields.get(&name).cloned() {
                             Some(inf_type) => {
-                                self.check_type_equality(inf_type, ann_type)?;
+                                self.check_type_equality(&inf_type, &ann_type)?;
                             }
                             None => {
                                 return Err(format!("missing field '{}' in record", name));
@@ -1057,7 +1290,7 @@ impl TypeChecker {
                     }
                     Ok(())
                 } else {
-                    Err(format!("expected a record type, got {}", Self::type_display(inferred_t)))
+                    Err(format!("expected a record type, got {}", self.type_display(&a)))
                 }
             }
 
@@ -1103,8 +1336,8 @@ impl TypeChecker {
                 if n1 != n2 || p1.len() != p2.len() {
                     return Err(format!(
                         "expected type {} got {}",
-                        Self::type_display(b),
-                        Self::type_display(a)
+                        self.type_display(&b),
+                        self.type_display(&a)
                     ));
                 }
                 for (i, (ap, bp)) in p1.iter().zip(p2.iter()).enumerate() {
@@ -1115,13 +1348,10 @@ impl TypeChecker {
             // Future
             (Type::Future(a_inner), Type::Future(b_inner)) => self.check_type_equality(a_inner, b_inner),
 
-            // Error matches anything (to avoid cascading errors)
-            (Type::Error, _) | (_, Type::Error) => Ok(()),
-
             _ => Err(format!(
                 "type mismatch: expected {}, got {}",
-                Self::type_display(b),
-                Self::type_display(a)
+                self.type_display(&b),
+                self.type_display(&a)
             )),
         }
     }
@@ -1134,29 +1364,32 @@ impl TypeChecker {
         }
     }
 
-    fn resolve_type_expr(&self, texpr: &TypeExpr) -> Type {
+    fn resolve_type_expr(&mut self, texpr: &TypeExpr) -> Type {
         match texpr {
             TypeExpr::Named(name) => {
+                if let Some(t) = self.generic_scope.get(name) {
+                    return t.clone();
+                }
                 self.types.get(name).cloned().unwrap_or(Type::Named(name.clone(), vec![]))
             }
             TypeExpr::Generic(name, params) => {
                 let resolved: Vec<Type> = params.iter().map(|p| self.resolve_type_expr(p)).collect();
                 // Check if this generic is a known TypeExpr generic like Option<T>
                 // If so, produce the proper Type variant
-                let canonical = match name.as_str() {
+                match name.as_str() {
                     "Option" if resolved.len() == 1 => Type::Option(Box::new(resolved.into_iter().next().unwrap())),
                     "Array" if resolved.len() == 1 => Type::Array(Box::new(resolved.into_iter().next().unwrap())),
                     "Future" if resolved.len() == 1 => Type::Future(Box::new(resolved.into_iter().next().unwrap())),
                     _ => Type::Named(name.clone(), resolved),
-                };
-                canonical
+                }
             }
             TypeExpr::Array(inner) => Type::Array(Box::new(self.resolve_type_expr(inner))),
             TypeExpr::Option(inner) => Type::Option(Box::new(self.resolve_type_expr(inner))),
-            TypeExpr::Result(ok, err) => Type::Result(
-                Box::new(self.resolve_type_expr(ok)),
-                Box::new(self.resolve_type_expr(err)),
-            ),
+            TypeExpr::Result(ok, err) => {
+                let ok = self.resolve_type_expr(ok);
+                let err = self.resolve_type_expr(err);
+                Type::Result(Box::new(ok), Box::new(err))
+            }
             TypeExpr::Union(ts) => {
                 if ts.is_empty() {
                     Type::Error
@@ -1177,21 +1410,23 @@ impl TypeChecker {
                     }
                 }
             }
-            TypeExpr::Function(params, ret) => Type::Function(
-                params.iter().map(|p| self.resolve_type_expr(p)).collect(),
-                Box::new(self.resolve_type_expr(ret)),
-            ),
+            TypeExpr::Function(params, ret) => {
+                let params = params.iter().map(|p| self.resolve_type_expr(p)).collect();
+                let ret = self.resolve_type_expr(ret);
+                Type::Function(params, Box::new(ret))
+            }
             TypeExpr::Tuple(ts) => {
                 Type::Tuple(ts.iter().map(|t| self.resolve_type_expr(t)).collect())
             }
             TypeExpr::Record(fields) => {
                 let mut map = std::collections::HashMap::new();
                 for (name, texpr) in fields {
-                    map.insert(name.clone(), self.resolve_type_expr(texpr));
+                    let t = self.resolve_type_expr(texpr);
+                    map.insert(name.clone(), t);
                 }
                 Type::Record(map)
             }
-            TypeExpr::Infer => Type::Infer,
+            TypeExpr::Infer => self.fresh(),
         }
     }
 
@@ -1207,35 +1442,68 @@ impl TypeChecker {
         match stmt {
             Stmt::Let(boxed_node) => {
                 let let_stmt = &boxed_node.value;
-                let ty = if let Some(val) = &let_stmt.value {
-                    self.check_expr(val)
-                } else {
-                    Type::Infer
+                let annotated = let_stmt.type_ann.as_ref().map(|t| self.resolve_type_expr(t));
+
+                let binding_ty = match (&let_stmt.value, annotated) {
+                    (Some(val), Some(ann)) => {
+                        let ty = self.check_expr(val);
+                        if let Err(msg) = self.check_type_equality(&ty, &ann) {
+                            self.errors.push(CompileError::new(format!(
+                                "type mismatch in let '{}': {}",
+                                let_stmt.name, msg
+                            )));
+                        }
+                        // The annotation is the variable's type (e.g. a union).
+                        ann
+                    }
+                    (Some(val), None) => self.check_expr(val),
+                    (None, Some(ann)) => ann,
+                    (None, None) => {
+                        let v = self.fresh();
+                        self.pending_lets.push((let_stmt.name.clone(), v.clone()));
+                        v
+                    }
                 };
 
-                // Validate type annotation against inferred type
-                if let Some(type_ann) = &let_stmt.type_ann {
-                    if let Err(msg) = self.unify(&ty, type_ann) {
-                        self.errors.push(CompileError::new(format!(
-                            "type mismatch in let '{}': {}",
-                            let_stmt.name, msg
-                        )));
-                    }
-                }
-
-                self.scopes.last_mut().unwrap().insert(let_stmt.name.clone(), ty.clone());
-                ty
+                self.scopes.last_mut().unwrap().insert(let_stmt.name.clone(), binding_ty.clone());
+                binding_ty
             }
             Stmt::Expr(boxed) => self.check_expr(&boxed.value),
             Stmt::Return(ret) => {
-                ret.as_ref()
+                let ty = ret
+                    .as_ref()
                     .map(|e| self.check_expr(&e.value))
-                    .unwrap_or(Type::Nil)
+                    .unwrap_or(Type::Nil);
+                if let Some(expected) = self.expected_return.clone() {
+                    self.saw_return = true;
+                    if self.check_type_equality(&ty, &expected).is_err() {
+                        self.errors.push(CompileError::new(format!(
+                            "return type mismatch in '{}': expected {}, got {}",
+                            self.current_fn,
+                            self.type_display(&expected),
+                            self.type_display(&ty)
+                        )));
+                    }
+                }
+                ty
             }
             Stmt::Assign(assign) => {
                 let a = &assign.value;
                 let val_ty = self.check_expr(&a.value.value);
-                let _target_ty = self.check_expr(&a.target.value);
+                let target_ty = self.check_expr(&a.target.value);
+                if let Err(msg) = self.check_type_equality(&val_ty, &target_ty) {
+                    let name = self
+                        .identifier_name(&a.target.value)
+                        .map(|n| format!("`{}`", n))
+                        .unwrap_or_else(|| "this target".to_string());
+                    self.errors.push(CompileError::new(format!(
+                        "can't assign {} to {} (it holds {}): {}",
+                        self.type_display(&val_ty),
+                        name,
+                        self.type_display(&target_ty),
+                        msg
+                    )));
+                }
                 val_ty
             }
             Stmt::BcAssert(assert) => {
@@ -1255,10 +1523,25 @@ impl TypeChecker {
             }
             Stmt::For(boxed) => {
                 let fs = &boxed.value;
-                let _ = self.check_expr(&fs.iterable.value);
+                let iter_ty = self.check_expr(&fs.iterable.value);
+                let elem_ty = match self.shallow(&iter_ty) {
+                    Type::Array(inner) => *inner,
+                    Type::String => Type::String,
+                    _ => Type::Unknown,
+                };
                 self.loop_depth += 1;
-                for v in &fs.variables {
-                    self.scopes.last_mut().unwrap().insert(v.clone(), Type::Infer);
+                match fs.variables.len() {
+                    // `for index, item in items`
+                    2 => {
+                        let scope = self.scopes.last_mut().unwrap();
+                        scope.insert(fs.variables[0].clone(), Type::Int);
+                        scope.insert(fs.variables[1].clone(), elem_ty);
+                    }
+                    _ => {
+                        for v in &fs.variables {
+                            self.scopes.last_mut().unwrap().insert(v.clone(), elem_ty.clone());
+                        }
+                    }
                 }
                 self.check_block(&fs.body);
                 self.loop_depth -= 1;
@@ -1294,7 +1577,7 @@ impl TypeChecker {
                 for arm in &ms.arms {
                     self.check_block(&arm.body);
                 }
-                Type::Infer
+                Type::Unknown
             }
             Stmt::TryCatch(boxed) => {
                 let tc = &boxed.value;
@@ -1310,7 +1593,7 @@ impl TypeChecker {
             }
             Stmt::UnsafeBlock(boxed) => {
                 self.check_block(&boxed.value.body);
-                Type::Infer
+                Type::Unknown
             }
             Stmt::Expect(boxed) => {
                 let _ = self.check_expr(&boxed.value.expr.value);
@@ -1341,6 +1624,10 @@ impl TypeChecker {
         }
     }
 
+    fn is_numeric(t: &Type) -> bool {
+        matches!(t, Type::Int | Type::Float)
+    }
+
     fn check_expr(&mut self, expr: &Expr) -> Type {
         match expr {
             Expr::Literal(lit) => match &lit.value {
@@ -1357,63 +1644,124 @@ impl TypeChecker {
                         return ty.clone();
                     }
                 }
-                if let Some(sig) = self.functions.get(name) {
-                    return Type::Function(sig.param_types.clone(), sig.return_type.clone());
+                if let Some(sig) = self.functions.get(name).cloned() {
+                    let (params, ret) = self.instantiate_sig(&sig);
+                    return Type::Function(params, Box::new(ret));
                 }
-                Type::Infer
+                // Imports, globals, classes and modules aren't typed yet.
+                Type::Unknown
             }
-            Expr::BinaryOp { op: _, left, right } => {
+            Expr::BinaryOp { op, left, right } => {
                 let l = self.check_expr(&left.value);
                 let r = self.check_expr(&right.value);
-                match (l, r) {
+                match op {
+                    BinaryOpKind::Eq
+                    | BinaryOpKind::Ne
+                    | BinaryOpKind::Lt
+                    | BinaryOpKind::Gt
+                    | BinaryOpKind::Le
+                    | BinaryOpKind::Ge
+                    | BinaryOpKind::And
+                    | BinaryOpKind::Or => return Type::Bool,
+                    _ => {}
+                }
+                let l = self.shallow(&l);
+                let r = self.shallow(&r);
+                match (&l, &r) {
                     (Type::Int, Type::Int) => Type::Int,
+                    (Type::Float, _) | (_, Type::Float) if Self::is_numeric(&l) && Self::is_numeric(&r) => Type::Float,
+                    (Type::Array(li), Type::Array(ri)) if *op == BinaryOpKind::Add => {
+                        let (li, ri) = (li.clone(), ri.clone());
+                        if let Err(msg) = self.check_type_equality(&ri, &li) {
+                            self.errors.push(CompileError::new(format!(
+                                "can't join {} and {} with `+`: {}",
+                                self.type_display(&l),
+                                self.type_display(&r),
+                                msg
+                            )));
+                        }
+                        Type::Array(li)
+                    }
                     (Type::Float, _) | (_, Type::Float) => Type::Float,
                     (Type::Bool, Type::Bool) => Type::Bool,
                     (Type::String, _) | (_, Type::String) => Type::String,
-                    _ => Type::Infer,
+                    // One side not known yet: the result has the other side's numeric type.
+                    (Type::Var(_), t) | (t, Type::Var(_)) if Self::is_numeric(t) => t.clone(),
+                    _ => Type::Unknown,
                 }
             }
-            Expr::UnaryOp { op: _, operand } => self.check_expr(&operand.value),
+            Expr::UnaryOp { op, operand } => {
+                let t = self.check_expr(&operand.value);
+                match op {
+                    UnaryOpKind::Not => Type::Bool,
+                    UnaryOpKind::Neg => t,
+                }
+            }
             Expr::Call { callee, args } => {
-                let _callee_ty = self.check_expr(&callee.value);
-                // If we know the function signature, pre-extract it to avoid borrow conflicts
+                // A named function with a known signature: instantiate it for
+                // this call and check every argument against it.
                 let known_sig = if let Expr::Identifier(name) = &callee.value {
-                    self.functions.get(name).cloned()
+                    let shadowed = self.scopes.iter().any(|s| s.contains_key(name));
+                    if shadowed { None } else { self.functions.get(name).cloned() }
                 } else {
                     None
                 };
 
-                if let Some(sig) = &known_sig {
+                if let Some(sig) = known_sig {
+                    let (params, ret) = self.instantiate_sig(&sig);
+                    let fname = self.identifier_name(&callee.value).unwrap_or_else(|| "?".to_string());
                     for (i, arg) in args.iter().enumerate() {
                         let arg_ty = self.check_expr(&arg.value);
-                        if i < sig.param_types.len() {
-                            let param_ty = &sig.param_types[i];
-                            if !matches!(param_ty, Type::Infer) {
-                                if let Err(msg) = self.check_type_equality(&arg_ty, param_ty) {
+                        if let Some(param_ty) = params.get(i) {
+                            if let Err(msg) = self.check_type_equality(&arg_ty, param_ty) {
+                                self.errors.push(CompileError::new(format!(
+                                    "argument {} of call to '{}': {}",
+                                    i, fname, msg
+                                )));
+                            }
+                        }
+                    }
+                    return ret;
+                }
+
+                // Calling a value: a lambda, a parameter, a variable.
+                let callee_ty = self.check_expr(&callee.value);
+                let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
+                match self.shallow(&callee_ty) {
+                    Type::Function(params, ret) => {
+                        if params.len() == arg_tys.len() {
+                            for (i, (arg_ty, param_ty)) in arg_tys.iter().zip(params.iter()).enumerate() {
+                                if let Err(msg) = self.check_type_equality(arg_ty, param_ty) {
                                     self.errors.push(CompileError::new(format!(
-                                        "argument {} of call to '{}': {}",
+                                        "argument {} of call to {}: {}",
                                         i,
-                                        self.identifier_name(&callee.value).unwrap_or("?".to_string()),
+                                        self.identifier_name(&callee.value)
+                                            .map(|n| format!("'{}'", n))
+                                            .unwrap_or_else(|| "this function".to_string()),
                                         msg
                                     )));
                                 }
                             }
                         }
+                        *ret
                     }
-                    return *sig.return_type.clone();
-                } else {
-                    for arg in args {
-                        self.check_expr(&arg.value);
+                    Type::Var(id) => {
+                        // A parameter used as a function: it must be one.
+                        let ret = self.fresh();
+                        let fn_ty = Type::Function(arg_tys, Box::new(ret.clone()));
+                        let _ = self.bind(id, &fn_ty);
+                        ret
                     }
+                    _ => Type::Unknown,
                 }
-                Type::Infer
             }
             Expr::MethodCall { object, method: _, args } => {
                 let _obj_ty = self.check_expr(&object.value);
                 for arg in args {
                     self.check_expr(&arg.value);
                 }
-                Type::Infer
+                // Methods aren't typed yet.
+                Type::Unknown
             }
             Expr::IfThenElse {
                 condition,
@@ -1423,40 +1771,94 @@ impl TypeChecker {
                 let _ = self.check_expr(&condition.value);
                 let then_ty = self.check_expr(&then_expr.value);
                 let else_ty = else_expr.as_ref().map(|e| self.check_expr(&e.value)).unwrap_or(Type::Nil);
-                if then_ty == else_ty { then_ty } else { Type::Infer }
+                if self.try_unify(&else_ty, &then_ty).is_ok() { then_ty } else { Type::Unknown }
             }
             Expr::Lambda { params, body } => {
-                let param_types: Vec<Type> = params
-                    .iter()
-                    .map(|p| {
-                        p.type_ann
-                            .as_ref()
-                            .map(|t| self.resolve_type_expr(t))
-                            .unwrap_or(Type::Infer)
-                    })
-                    .collect();
+                let mut param_types = Vec::new();
+                for p in params {
+                    let t = match &p.type_ann {
+                        Some(t) => self.resolve_type_expr(t),
+                        None => self.fresh(),
+                    };
+                    param_types.push(t);
+                }
+                // A lambda has its own scope and its own `return`s.
+                let prev_expected = self.expected_return.take();
+                let prev_saw = self.saw_return;
+                self.scopes.push(HashMap::new());
+                for (p, t) in params.iter().zip(param_types.iter()) {
+                    self.scopes.last_mut().unwrap().insert(p.name.clone(), t.clone());
+                }
                 let ret_ty = self.check_expr(&body.value);
+                self.scopes.pop();
+                self.expected_return = prev_expected;
+                self.saw_return = prev_saw;
                 Type::Function(param_types, Box::new(ret_ty))
             }
             Expr::Block(block) => self.check_block(block).unwrap_or(Type::Nil),
             Expr::Array(items) => {
                 if items.is_empty() {
-                    Type::Array(Box::new(Type::Infer))
+                    return Type::Array(Box::new(self.fresh()));
+                }
+                // Elements of different types make an array of their union.
+                let mut members: Vec<Type> = Vec::new();
+                for item in items {
+                    let t = self.check_expr(&item.value);
+                    let fits = members.clone().iter().any(|m| self.try_unify(&t, m).is_ok());
+                    if !fits {
+                        members.push(t);
+                    }
+                }
+                if members.len() == 1 {
+                    Type::Array(Box::new(members.remove(0)))
                 } else {
-                    Type::Array(Box::new(self.check_expr(&items[0].value)))
+                    Type::Array(Box::new(Type::Union(members)))
                 }
             }
             Expr::Tuple(items) => Type::Tuple(items.iter().map(|i| self.check_expr(&i.value)).collect()),
             Expr::Record(fields) => {
-                for (_, expr) in fields { self.check_expr(&expr.value); }
-                Type::Infer
+                let mut map = std::collections::HashMap::new();
+                for (name, expr) in fields {
+                    let t = self.check_expr(&expr.value);
+                    map.insert(name.clone(), t);
+                }
+                Type::Record(map)
             }
             Expr::Index { target, index } => {
-                let _ = self.check_expr(&target.value);
-                let _ = self.check_expr(&index.value);
-                Type::Infer
+                let target_ty = self.check_expr(&target.value);
+                let index_ty = self.check_expr(&index.value);
+                match self.shallow(&target_ty) {
+                    Type::Array(inner) => {
+                        if let Err(msg) = self.check_type_equality(&index_ty, &Type::Int) {
+                            self.errors.push(CompileError::new(format!(
+                                "an array index must be an Int: {}",
+                                msg
+                            )));
+                        }
+                        *inner
+                    }
+                    Type::String => Type::String,
+                    _ => Type::Unknown,
+                }
             }
-            Expr::MemberAccess { target, field: _ } => self.check_expr(&target.value),
+            Expr::MemberAccess { target, field } => {
+                let target_ty = self.check_expr(&target.value);
+                match self.shallow(&target_ty) {
+                    Type::Record(fields) => match fields.get(field) {
+                        Some(t) => t.clone(),
+                        None => {
+                            self.errors.push(CompileError::new(format!(
+                                "no field `{}` on {}",
+                                field,
+                                self.type_display(&target_ty)
+                            )));
+                            Type::Error
+                        }
+                    },
+                    // Classes, modules and built-in properties aren't typed yet.
+                    _ => Type::Unknown,
+                }
+            }
             Expr::Range { start, end, .. } => {
                 self.check_expr(&start.value);
                 self.check_expr(&end.value);
@@ -1466,7 +1868,18 @@ impl TypeChecker {
             Expr::BcAnnotation { expr, .. } => self.check_expr(&expr.value),
             Expr::ErrorPropagate(inner) => {
                 let ty = self.check_expr(&inner.value);
-                if let Type::Result(ok, _) = ty { *ok } else { Type::Infer }
+                match self.shallow(&ty) {
+                    Type::Result(ok, _) => *ok,
+                    Type::Option(inner) => *inner,
+                    Type::Var(_) | Type::Unknown | Type::Error => Type::Unknown,
+                    other => {
+                        self.errors.push(CompileError::new(format!(
+                            "`?` works on a Result or an Option, but this is {}",
+                            self.type_display(&other)
+                        )));
+                        Type::Error
+                    }
+                }
             }
             Expr::Await(inner) => {
                 if !self.in_async {
@@ -1475,12 +1888,12 @@ impl TypeChecker {
                     ));
                 }
                 let ty = self.check_expr(&inner.value);
-                match ty {
+                match self.shallow(&ty) {
                     Type::Future(inner_ty) => *inner_ty,
-                    Type::Infer => Type::Infer,
-                    _ => {
+                    Type::Var(_) | Type::Unknown | Type::Error => Type::Unknown,
+                    other => {
                         self.errors.push(crate::error::CompileError::new(
-                            format!("cannot `await` non-Future type {:?}", ty),
+                            format!("cannot `await` non-Future type {}", self.type_display(&other)),
                         ));
                         Type::Error
                     }
@@ -1489,7 +1902,7 @@ impl TypeChecker {
             Expr::MatchExpression { value, arms } => {
                 let _ = self.check_expr(&value.value);
                 for arm in arms { self.check_block(&arm.body); }
-                Type::Infer
+                Type::Unknown
             }
             Expr::Is { value, .. } => {
                 self.check_expr(&value.value);
@@ -1677,5 +2090,141 @@ mod tests {
         // Nil is not a Record, so this should fail
         let result = check_src("func f() { let x: { name: String } = nil }");
         assert!(result.is_err(), "expected Err for Nil vs Record mismatch");
+    }
+
+    // ===== Inference (decision 13): type variables, no "matches anything" =====
+
+    fn assert_err(src: &str, needle: &str) {
+        match check_src(src) {
+            Ok(()) => panic!("expected an error containing {:?}, but it passed:\n{}", needle, src),
+            Err(e) => {
+                let msg = format!("{:?}", e);
+                assert!(msg.contains(needle), "expected error containing {:?}, got {}", needle, msg);
+            }
+        }
+    }
+
+    #[test]
+    fn test_infer_return_type_flows_to_caller() {
+        // Before: an unannotated function returned "anything".
+        assert_err(
+            "func g() { return 1 } func f() { let s: String = g() }",
+            "type mismatch",
+        );
+    }
+
+    #[test]
+    fn test_infer_return_type_before_definition() {
+        // The caller comes first in the file; the callee's type still flows.
+        assert_err(
+            "func f() { let s: String = g() } func g() { return 1 }",
+            "type mismatch",
+        );
+    }
+
+    #[test]
+    fn test_infer_param_from_use() {
+        // `x` goes to a Float parameter, so `g` takes a Float.
+        assert_err(
+            "func g(x) { __math_sqrt(x) } func f() { g(\"a\") }",
+            "argument 0 of call to 'g'",
+        );
+    }
+
+    #[test]
+    fn test_unannotated_returns_must_agree() {
+        assert_err(
+            "func f(c: Bool) { if c { return 1 } return \"a\" }",
+            "return type mismatch in 'f'",
+        );
+    }
+
+    #[test]
+    fn test_early_return_checked_against_annotation() {
+        assert_err(
+            "func f(c: Bool) -> Int { if c { return \"a\" } return 1 }",
+            "return type mismatch in 'f'",
+        );
+    }
+
+    #[test]
+    fn test_comparison_is_bool() {
+        assert_ok("func f() { let b: Bool = 1 < 2 }");
+        assert_ok("func f(a: Int) { let b: Bool = a == 3 and true }");
+        assert_ok("func f() { let b: Bool = not(false) }");
+    }
+
+    #[test]
+    fn test_assignment_type_checked() {
+        assert_err("func f() { var x = 1  x = \"a\" }", "can't assign String to `x`");
+        assert_ok("func f() { var x = 1  x = 2 }");
+    }
+
+    #[test]
+    fn test_let_without_value_needs_one() {
+        assert_err("func f() { let x }", "can't work out the type of `x`");
+        assert_ok("func f() { var x  x = 3 }");
+        assert_ok("func f() { let x: Int }");
+    }
+
+    #[test]
+    fn test_generic_function_per_call() {
+        assert_ok("func id<T>(x: T) -> T { x } func f() { let a: Int = id(1)  let b: String = id(\"s\") }");
+        assert_err("func id<T>(x: T) -> T { x } func f() { let c: String = id(1) }", "type mismatch");
+    }
+
+    #[test]
+    fn test_unannotated_function_is_generic_at_call_sites() {
+        assert_ok("func id(x) { x } func f() { let a: Int = id(1)  let b: String = id(\"s\") }");
+    }
+
+    #[test]
+    fn test_lambda_called_with_wrong_type() {
+        assert_err(
+            "func f() { let g = (x: Int) -> x + 1  g(\"a\") }",
+            "argument 0 of call to 'g'",
+        );
+    }
+
+    #[test]
+    fn test_record_field_types() {
+        assert_err("func f() { let p = { \"name\": \"a\" }  let n: Int = p.name }", "type mismatch");
+        assert_err("func f() { let p = { \"name\": \"a\" }  let n = p.age }", "no field `age`");
+        assert_err("func f() { let x: { name: String } = { \"name\": 1 } }", "type mismatch");
+    }
+
+    #[test]
+    fn test_array_index_and_elements() {
+        assert_err("func f() { let xs = [1, 2]  let s: String = xs[0] }", "type mismatch");
+        assert_err("func f() { let xs = [1, 2]  let v = xs[\"a\"] }", "array index must be an Int");
+        assert_ok("func f() { let xs: [Int | String] = [1, \"a\"] }");
+    }
+
+    #[test]
+    fn test_for_loop_variable_typed() {
+        assert_err("func f() { for x in [1, 2] { let s: String = x } }", "type mismatch");
+        assert_err("func f() { for i in 0...3 { let s: String = i } }", "type mismatch");
+    }
+
+    #[test]
+    fn test_question_mark_needs_result() {
+        assert_err("func f() { let x = 1  let y = x? }", "`?` works on a Result or an Option");
+    }
+
+    #[test]
+    fn test_lambda_forms_parse_and_check() {
+        // Inferred parameter, both arrows, several parameters.
+        assert_err("func f() { let g = (x) -> __math_sqrt(x)  g(\"a\") }", "argument 0 of call to 'g'");
+        assert_ok("func f() { let add = (a, b) => a + b  let n: Int = add(1, 2) }");
+        assert_err("func f() { let add = (a: Int, b: Int) -> a + b  let s: String = add(1, 2) }", "type mismatch");
+        assert_ok("func f() { let k = () -> 42  let n: Int = k() }");
+        // Still a parenthesized expression or a tuple when there's no arrow.
+        assert_ok("func f(x: Int) { let y: Int = (x) + 1  let t = (x, 2) }");
+    }
+
+    #[test]
+    fn test_unknown_still_lenient() {
+        // Method calls aren't typed yet: they stay compatible with anything.
+        assert_ok("func f(xs: [Int]) { let n: Int = xs.count()  let s: String = xs.first() }");
     }
 }
