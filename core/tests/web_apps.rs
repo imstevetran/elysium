@@ -1,6 +1,6 @@
 //! Phase 9: example apps built with `--target web` work in a real browser.
 //! Each app is served from this test and driven by `tests/web/<app>.test.js`
-//! in headless Chrome (clicks, typing, time travel, and the shop's core
+//! in headless Chrome, through `tests/web/drive.mjs` (clicks, typing, time travel, and the shop's core
 //! module as `.wasm`). Skipped (with a note) where Chrome isn't installed.
 
 use std::io::{BufRead, BufReader, Write};
@@ -54,6 +54,11 @@ fn example_apps_work_in_the_browser() {
         eprintln!("Chrome isn't installed; skipping the web app test");
         return;
     };
+    // Node drives Chrome (tests/web/drive.mjs).
+    if Command::new("node").arg("--version").output().is_err() {
+        eprintln!("node isn't installed; skipping the web app test");
+        return;
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = std::env::temp_dir().join(format!("ely-web-test-{}", std::process::id()));
     let mut failures = Vec::new();
@@ -82,14 +87,14 @@ fn example_apps_work_in_the_browser() {
         std::fs::copy(root.join(format!("tests/web/{}.test.js", app)), dir.join("app.test.js")).unwrap();
         let port = serve(dir.clone());
         let profile = work.join(format!("{}-profile", app));
-        let out = Command::new(&chrome)
-            .args(["--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox", "--virtual-time-budget=10000", "--dump-dom"])
-            .arg(format!("--user-data-dir={}", profile.display()))
+        let out = Command::new("node")
+            .arg(root.join("tests/web/drive.mjs"))
+            .arg(&chrome)
             .arg(format!("http://127.0.0.1:{}/test.html", port))
+            .arg(&profile)
             .output()
             .unwrap();
-        let dom = String::from_utf8_lossy(&out.stdout);
-        let title = dom.split("<title>").nth(1).and_then(|t| t.split("</title>").next()).unwrap_or("(no page)").to_string();
+        let title = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if title != "PASS" {
             failures.push(format!("{}: {}", app, title));
         }

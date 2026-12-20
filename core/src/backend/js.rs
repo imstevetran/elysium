@@ -23,7 +23,7 @@ pub const UI_RUNTIME: &str = include_str!("js_ui.js");
 const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json",
     "math", "env", "http", "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain",
-    "langgraph",
+    "langgraph", "game",
 ];
 
 /// Names that are reserved in JavaScript but fine in Elysium.
@@ -462,6 +462,8 @@ impl<'a> JsEmitter<'a> {
                 }
                 match root {
                     Some(r) => self.line(&format!("__ui.mount({});", mangle(&r))),
+                    // No component: the page runs `main` (a game draws on a canvas).
+                    None if has_main => self.line("__ely.runMain(main);"),
                     None => self.line("__ely.panic(\"a web page needs a `component` to show\");"),
                 }
             }

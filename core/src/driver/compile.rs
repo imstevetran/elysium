@@ -780,9 +780,14 @@ fn core_names(entry: &ast::Program, here: &Path, wanted: &Path, names: &[(String
 pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> error::Result<PathBuf> {
     use crate::backend::js;
     let (program, type_checker) = load_checked(file, env, "web")?;
-    if !program.items.iter().any(|i| matches!(i.value, ast::Item::Component(_))) {
+    let shows = program.items.iter().any(|i| match &i.value {
+        ast::Item::Component(_) => true,
+        ast::Item::Function(f) => f.name == "main",
+        _ => false,
+    });
+    if !shows {
         return Err(error::CompileError::new(
-            "a web page needs a `component` to show. Add `component App { ... }`, or use --target js for a program without a page",
+            "a web page needs a `component` to show, or a `main` (a game). Add `component App { ... }`",
         ));
     }
     let project = file

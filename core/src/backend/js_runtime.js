@@ -673,6 +673,88 @@ const __ely = (() => {
     terminateAll: () => { workers.clear(); return null; },
   };
   const notYet = (mod) => new Proxy({}, { get: (_, k) => () => panic(mod + "." + String(k) + " isn't available on the JavaScript target yet") });
+  // ---------- game (decision 26) ----------
+  // An immediate-mode 2D game: `run` calls the frame function about 60 times
+  // a second with the seconds since the last frame, and it draws each time.
+  // In a page it draws on a <canvas>; without one (Node, specs) the input
+  // reads as idle and drawing does nothing, so game logic can be tested.
+  const game = (() => {
+    let ctx = null, W = 0, H = 0, start = 0;
+    const down = new Set(), pressed = new Set();
+    let mx = 0, my = 0, mdown = false, mpressed = false;
+    const col = (c) => (typeof c === "string" ? c : "#fff");
+    function run(title, width, height, frame) {
+      if (typeof document === "undefined") panic("a game needs a window or a browser: run it with `elysium run` or `--target web`");
+      W = width; H = height;
+      document.title = String(title);
+      const canvas = document.createElement("canvas");
+      const ratio = globalThis.devicePixelRatio || 1;
+      canvas.width = W * ratio; canvas.height = H * ratio;
+      canvas.style.cssText = `width:${W}px;height:${H}px;max-width:100vw;max-height:100vh;object-fit:contain;display:block;margin:auto;touch-action:none`;
+      canvas.tabIndex = 0;
+      document.body.style.cssText = "margin:0;background:#000;display:grid;place-items:center;min-height:100vh";
+      (document.getElementById("app") || document.body).appendChild(canvas);
+      canvas.focus();
+      ctx = canvas.getContext("2d");
+      ctx.scale(ratio, ratio);
+      const key = (e) => e.code || e.key;
+      addEventListener("keydown", (e) => {
+        if (!down.has(key(e))) pressed.add(key(e));
+        down.add(key(e));
+        if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
+      });
+      addEventListener("keyup", (e) => down.delete(key(e)));
+      const at = (e) => {
+        const r = canvas.getBoundingClientRect();
+        mx = ((e.clientX - r.left) / r.width) * W;
+        my = ((e.clientY - r.top) / r.height) * H;
+      };
+      canvas.addEventListener("pointerdown", (e) => { at(e); mdown = true; mpressed = true; canvas.setPointerCapture(e.pointerId); });
+      canvas.addEventListener("pointermove", at);
+      canvas.addEventListener("pointerup", () => { mdown = false; });
+      start = performance.now();
+      let last = start;
+      const tick = (now) => {
+        const dt = Math.min((now - last) / 1000, 0.1);
+        last = now;
+        try {
+          frame(dt);
+        } catch (e) {
+          if (e instanceof Panic) { writeErr("panic: " + e.message + "\n"); return; }
+          throw e;
+        }
+        pressed.clear();
+        mpressed = false;
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      return null;
+    }
+    return {
+      run,
+      clear: (c) => { if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(0, 0, W, H); } return null; },
+      rect: (x, y, w, h, c) => { if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(x, y, w, h); } return null; },
+      circle: (x, y, r, c) => {
+        if (ctx) { ctx.fillStyle = col(c); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
+        return null;
+      },
+      line: (x1, y1, x2, y2, c, w) => {
+        if (ctx) { ctx.strokeStyle = col(c); ctx.lineWidth = w ?? 2; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+        return null;
+      },
+      // `size` is the line height; letters are monospace, 0.6 of it wide.
+      text: (t, x, y, size, c) => {
+        if (ctx) { ctx.fillStyle = col(c); ctx.textBaseline = "top"; ctx.font = `bold ${size}px ui-monospace, Menlo, Consolas, monospace`; ctx.fillText(show(t), x, y + size * 0.1); }
+        return null;
+      },
+      keyDown: (k) => down.has(k),
+      keyPressed: (k) => pressed.has(k),
+      mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed,
+      width: () => W, height: () => H,
+      time: () => (start ? (performance.now() - start) / 1000 : 0),
+    };
+  })();
+
   const seal = (v) => { if (v !== null && typeof v === "object") Object.freeze(v); return v; };
 
   return {
@@ -684,7 +766,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, fs, string, regex, datetime, math, json, set, dict, env, exception, unique, jsobject, jsreflect, auth,
-    transport, http, worker, webworker: worker,
+    transport, http, worker, webworker: worker, game,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();

@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "math", "env", "http",
-    "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph",
+    "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game",
 ];
 
 /// The runtime crate, written next to each generated program.

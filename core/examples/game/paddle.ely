@@ -1,0 +1,102 @@
+/// Summary: Paddle — keep the ball up. The first Elysium game (decision 26).
+/// Move with the arrow keys or the mouse; Space starts again after a miss.
+/// Run it with `elysium run game/paddle.ely` (a window) or `--target web`.
+
+let W = 480.0
+let H = 640.0
+
+var ballX = 240.0
+var ballY = 200.0
+var speedX = 180.0
+var speedY = 240.0
+var paddleX = 190.0
+var score = 0
+var best = 0
+var over = false
+
+let PADDLE_W = 100.0
+let PADDLE_Y = 590.0
+let BALL_R = 10.0
+
+func restart() {
+    ballX = 240.0
+    ballY = 200.0
+    speedX = 180.0
+    speedY = 240.0
+    score = 0
+    over = false
+}
+
+/// Move everything on by `dt` seconds.
+func update(dt: Float) {
+    if over {
+        if game.keyPressed("Space") || game.mousePressed() {
+            restart()
+        }
+        return
+    }
+    // The paddle follows the keys, or the mouse when it moves.
+    if game.keyDown("ArrowLeft") {
+        paddleX = paddleX - 420.0 * dt
+    }
+    if game.keyDown("ArrowRight") {
+        paddleX = paddleX + 420.0 * dt
+    }
+    if game.mouseDown() {
+        paddleX = game.mouseX() - PADDLE_W / 2.0
+    }
+    paddleX = math.max(0.0, math.min(W - PADDLE_W, paddleX))
+
+    ballX = ballX + speedX * dt
+    ballY = ballY + speedY * dt
+    if ballX < BALL_R || ballX > W - BALL_R {
+        speedX = -speedX
+        ballX = math.max(BALL_R, math.min(W - BALL_R, ballX))
+    }
+    if ballY < BALL_R {
+        speedY = -speedY
+        ballY = BALL_R
+    }
+    // A hit sends the ball back up, a little faster each time.
+    let onPaddle = ballX > paddleX && ballX < paddleX + PADDLE_W
+    if speedY > 0.0 && onPaddle && ballY + BALL_R >= PADDLE_Y && ballY < PADDLE_Y {
+        speedY = -speedY * 1.05
+        speedX = speedX * 1.05
+        ballY = PADDLE_Y - BALL_R
+        score = score + 1
+        best = math.max(best, score)
+    }
+    if ballY > H + BALL_R {
+        over = true
+    }
+}
+
+func draw() {
+    game.clear("#14161f")
+    game.rect(paddleX, PADDLE_Y, PADDLE_W, 14.0, "#e8e6f0")
+    game.circle(ballX, ballY, BALL_R, "#f5b041")
+    game.text("SCORE " + score, 16.0, 16.0, 24.0, "#e8e6f0")
+    game.text("BEST " + best, W - 140.0, 16.0, 24.0, "#8a8799")
+    if over {
+        game.text("MISSED!", 170.0, 280.0, 40.0, "#f5b041")
+        game.text("PRESS SPACE OR TAP", 115.0, 340.0, 20.0, "#e8e6f0")
+    }
+}
+
+func main() {
+    game.run("Paddle", 480, 640, (dt) -> {
+        update(dt)
+        draw()
+    })
+}
+
+spec "paddle" {
+    feat "a miss ends the round and Space starts again" {
+        ballY = H + 20.0
+        update(0.0)
+        expect over == true
+        restart()
+        expect over == false
+        expect score == 0
+    }
+}

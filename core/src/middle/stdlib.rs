@@ -35,7 +35,7 @@ pub enum StdType {
 /// Modules whose every function is listed here: any other name is a mistake.
 pub const COMPLETE_MODULES: &[&str] = &[
     "console", "fs", "string", "regex", "datetime", "math", "json", "set", "dict", "env", "exception",
-    "worker",
+    "worker", "game",
 ];
 
 const TABLE: &[(&str, &str, &str)] = &[
@@ -200,6 +200,23 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("worker", "activeCount", "() -> Int"),
     ("worker", "terminate", "(String) -> Nil"),
     ("worker", "terminateAll", "() -> Nil"),
+    // game (decision 26): an immediate-mode 2D game. `run` calls the frame
+    // function with the seconds since the last frame; it draws each time.
+    ("game", "run", "(String, Int, Int, Any) -> Nil"),
+    ("game", "clear", "(String) -> Nil"),
+    ("game", "rect", "(Num, Num, Num, Num, String) -> Nil"),
+    ("game", "circle", "(Num, Num, Num, String) -> Nil"),
+    ("game", "line", "(Num, Num, Num, Num, String, Num=) -> Nil"),
+    ("game", "text", "(Any, Num, Num, Num, String) -> Nil"),
+    ("game", "keyDown", "(String) -> Bool"),
+    ("game", "keyPressed", "(String) -> Bool"),
+    ("game", "mouseX", "() -> Float"),
+    ("game", "mouseY", "() -> Float"),
+    ("game", "mouseDown", "() -> Bool"),
+    ("game", "mousePressed", "() -> Bool"),
+    ("game", "width", "() -> Float"),
+    ("game", "height", "() -> Float"),
+    ("game", "time", "() -> Float"),
     // http / transport: a failed request gives nil
     ("http", "request", "(String, String, Any=, Any=) -> String?"),
     ("http", "get", "(String, Any=) -> String?"),
@@ -290,7 +307,8 @@ mod tests {
     fn every_signature_parses() {
         for (m, f, s) in TABLE {
             let sig = parse_sig(s);
-            assert!(sig.params.len() <= 4, "{}.{}", m, f);
+            // Drawing takes the most: `game.line(x1, y1, x2, y2, color, width)`.
+            assert!(sig.params.len() <= 6, "{}.{}", m, f);
         }
         let s = signature("fs", "readFile").unwrap();
         assert!(matches!(s.ret, StdType::Plain(Type::Option(_))));

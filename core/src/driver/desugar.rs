@@ -1015,6 +1015,7 @@ fn desugar_builtin_in_expr(expr: &mut ast::Expr) {
                 "env" => "__env_",
                 "http" => "__http_",
                 "worker" => "__worker_",
+                "game" => "__game_",
                 // JS runtime builtins — jsobject.* / JsObject.* methods desugar to portable calls
                 "jsobject" => "__jsobject_",
                 "JsObject" => "__jsobject_",
