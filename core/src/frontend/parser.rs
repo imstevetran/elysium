@@ -970,6 +970,10 @@ impl Parser {
             self.parse_for_stmt()
         } else if self.peek_is(&Token::While) {
             self.parse_while_stmt()
+        } else if self.peek_is(&Token::Break) {
+            self.parse_break_stmt()
+        } else if self.peek_is(&Token::Continue) {
+            self.parse_continue_stmt()
         } else if self.peek_is(&Token::Return) {
             self.parse_return_stmt()
         } else if self.peek_is(&Token::Match) {
@@ -1248,15 +1252,14 @@ impl Parser {
     fn parse_for_stmt(&mut self) -> Result<Node<Stmt>> {
         let start = self.advance_span_start(); // "for"
         let variable = self.expect_identifier()?;
-        self.expect(&Token::In)?; // TODO: need "in" keyword token
-        // Actually `for item in ...` — we parse "in" as an identifier for now
+        self.expect(&Token::In)?;
         let iterable = self.parse_expr()?;
         let body = self.parse_block()?;
         let (_, end) = self.last_span();
         Ok(Node::new(
             Stmt::For(Box::new(Node::new(
                 For {
-                    variable,
+                    variables: vec![variable],
                     iterable: Box::new(Node::new(iterable, crate::error::SourceSpan::new(start, end - start))),
                     body,
                 },
@@ -1579,6 +1582,32 @@ impl Parser {
             Stmt::Throw(Box::new(Node::new(
                 Throw {
                     value: Box::new(Node::new(value, crate::error::SourceSpan::new(start, end - start))),
+                },
+                crate::error::SourceSpan::new(start, end - start),
+            ))),
+            crate::error::SourceSpan::new(start, end - start),
+        ))
+    }
+
+    fn parse_break_stmt(&mut self) -> Result<Node<Stmt>> {
+        let start = self.advance_span_start(); // "break"
+        let (_, end) = self.last_span();
+        Ok(Node::new(
+            Stmt::Break(Box::new(Node::new(
+                Break {
+                },
+                crate::error::SourceSpan::new(start, end - start),
+            ))),
+            crate::error::SourceSpan::new(start, end - start),
+        ))
+    }
+
+    fn parse_continue_stmt(&mut self) -> Result<Node<Stmt>> {
+        let start = self.advance_span_start(); // "continue"
+        let (_, end) = self.last_span();
+        Ok(Node::new(
+            Stmt::Continue(Box::new(Node::new(
+                Continue {
                 },
                 crate::error::SourceSpan::new(start, end - start),
             ))),
@@ -2163,6 +2192,8 @@ impl Parser {
             (Token::Is, Token::Is) => true,
             (Token::Seal, Token::Seal) => true,
             (Token::Throw, Token::Throw) => true,
+            (Token::Break, Token::Break) => true,
+            (Token::Continue, Token::Continue) => true,
             (Token::Assign, Token::Assign) => true,
             (Token::Plus, Token::Plus) => true,
             (Token::Minus, Token::Minus) => true,
@@ -2288,6 +2319,7 @@ impl Parser {
             | (Token::Return, Token::Return) | (Token::Match, Token::Match)
             | (Token::Case, Token::Case) | (Token::Try, Token::Try) | (Token::Catch, Token::Catch)
             | (Token::Finally, Token::Finally) | (Token::Throw, Token::Throw) | (Token::Async, Token::Async)
+            | (Token::Break, Token::Break) | (Token::Continue, Token::Continue)
             | (Token::Await, Token::Await) | (Token::Class, Token::Class)
             | (Token::Init, Token::Init) | (Token::Enum, Token::Enum)
             | (Token::Component, Token::Component) | (Token::State, Token::State)

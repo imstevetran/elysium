@@ -8,6 +8,7 @@ pub struct TypeChecker {
     functions: HashMap<String, FunctionSignature>,
     errors: Vec<CompileError>,
     in_async: bool,
+    loop_depth: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +47,7 @@ impl TypeChecker {
             functions: HashMap::new(),
             errors: Vec::new(),
             in_async: false,
+            loop_depth: 0,
         };
         tc.register_builtins();
         tc
@@ -530,6 +532,25 @@ impl TypeChecker {
                     },
                 );
             }
+        }
+        // array.* builtins (for for-loop desugaring: __array_length, __array_get)
+        {
+            self.functions.insert(
+                "__array_length".to_string(),
+                FunctionSignature {
+                    param_types: vec![Type::Array(Box::new(Type::Infer))],
+                    return_type: Box::new(Type::Int),
+                    is_async: false,
+                },
+            );
+            self.functions.insert(
+                "__array_get".to_string(),
+                FunctionSignature {
+                    param_types: vec![Type::Array(Box::new(Type::Infer)), Type::Int],
+                    return_type: Box::new(Type::Infer),
+                    is_async: false,
+                },
+            );
         }
         // set.* builtins (mutable string set backed by hash table)
         {
@@ -1235,14 +1256,36 @@ impl TypeChecker {
             Stmt::For(boxed) => {
                 let fs = &boxed.value;
                 let _ = self.check_expr(&fs.iterable.value);
-                self.scopes.last_mut().unwrap().insert(fs.variable.clone(), Type::Infer);
+                self.loop_depth += 1;
+                for v in &fs.variables {
+                    self.scopes.last_mut().unwrap().insert(v.clone(), Type::Infer);
+                }
                 self.check_block(&fs.body);
+                self.loop_depth -= 1;
                 Type::Nil
             }
             Stmt::While(boxed) => {
                 let ws = &boxed.value;
                 let _ = self.check_expr(&ws.condition.value);
+                self.loop_depth += 1;
                 self.check_block(&ws.body);
+                self.loop_depth -= 1;
+                Type::Nil
+            }
+            Stmt::Break(_) => {
+                if self.loop_depth == 0 {
+                    self.errors.push(CompileError::new(
+                        "`break` outside of loop",
+                    ));
+                }
+                Type::Nil
+            }
+            Stmt::Continue(_) => {
+                if self.loop_depth == 0 {
+                    self.errors.push(CompileError::new(
+                        "`continue` outside of loop".to_string(),
+                    ));
+                }
                 Type::Nil
             }
             Stmt::Match(boxed) => {

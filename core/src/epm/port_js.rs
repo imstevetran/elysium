@@ -63,7 +63,7 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
         no_early_errors: true, disallow_ambiguous_jsx_like: true,
     })) {
         Ok(m) => m,
-        Err(e) => match try_parse(&fm, Syntax::Es(EsSyntax {
+        Err(_) => match try_parse(&fm, Syntax::Es(EsSyntax {
             jsx: true, fn_bind: true, decorators: true,
             decorators_before_export: false, import_attributes: true,
             allow_return_outside_function: true,
@@ -73,18 +73,11 @@ pub fn port_source(source: &str, lang: &str) -> Result<String> {
             export_default_from: true,
         })) {
             Ok(m) => m,
-            Err(e2) => {
-                eprintln!("DEBUG TS err: {:?}", e);
-                eprintln!("DEBUG ES err: {:?}", e2);
-                // Write stripped source for debugging
-                let debug_path = "/tmp/debug_stripped_source.js";
-                if let Err(ioe) = std::fs::write(debug_path, &fm.src) {
-                    eprintln!("DEBUG: could not write {}: {}", debug_path, ioe);
-                } else {
-                    eprintln!("DEBUG: wrote stripped source to {}", debug_path);
-                }
+            Err(_) => {
                 let text_result = port_source_raw_text(source, lang);
-                return Ok(port_post_process(&apply_inline_conversions(&text_result)));
+                let converted = apply_inline_conversions(&text_result);
+                let result = port_post_process(&converted);
+                return Ok(result);
             }
         }
     };
@@ -964,6 +957,9 @@ fn find_depth0_colon(inner: &[u8]) -> Option<usize> {
 /// multi-line function signatures, causing `fix_broken_functions` to detect them as
 /// broken and comment them out.
 ///
+/// Also handles let declarations with inline `//` comments whose value is on the next line,
+/// e.g. `export let X = // comment\n  Y;` → `export let X = Y;`
+///
 /// Merges continuation lines until we encounter a `{` body start with balanced parens.
 /// Example:
 ///   Line 1:  export function useState<S>(
@@ -1245,7 +1241,12 @@ fn fix_swc_garbled_trailing(s: &str) -> String {
         if let Some(cabs) = find_closing_quote_after_eq(&fixed, '"') {
             let after = &fixed[cabs + 1..];
             let at = after.trim_end_matches(')').trim();
-            if at.starts_with(',') || at.starts_with('\"') {
+            // Don't garbled-fix if what follows is a valid function call argument:
+            // `, "next"` or `, someVar` or `, some.method()` — all valid JS args.
+            let is_fn_arg = (at.starts_with(", ") && at.len() > 2)
+                || (at.starts_with(", ") && !at.starts_with(",\""))
+                || at.contains('\'') || at.contains('\"');
+            if (at.starts_with(',') || at.starts_with('\"')) && !is_fn_arg {
                 let base = &fixed[..cabs + 1];
                 fixed = if after.trim().ends_with(')') {
                     format!("{})", base)
@@ -1259,7 +1260,10 @@ fn fix_swc_garbled_trailing(s: &str) -> String {
         if let Some(cabs) = find_closing_quote_after_eq(&fixed, '\'') {
             let after = &fixed[cabs + 1..];
             let at = after.trim_end_matches(')').trim();
-            if at.starts_with(',') || at.starts_with('\'') {
+            // Don't garbled-fix if what follows is a valid function argument
+            // (e.g. `.replace(' at ', ' at ')` — `, ' at '` is a valid arg).
+            let is_fn_arg = at.starts_with(", ") && (at.contains("'") || at.contains("\""));
+            if (at.starts_with(',') || at.starts_with('\'')) && !is_fn_arg {
                 let base = &fixed[..cabs + 1];
                 fixed = if after.trim().ends_with(')') {
                     format!("{})", base)
@@ -1325,7 +1329,9 @@ fn fix_commented_block_bodies(s: &str) -> String {
         let trimmed = lines[i].trim();
         let is_commented_block =
             (trimmed.starts_with("// func ") || trimmed.starts_with("// if (")
-             || trimmed.starts_with("// for ") || trimmed.starts_with("// while ("))
+             || trimmed.starts_with("// for ") || trimmed.starts_with("// while (")
+             || trimmed.starts_with("// type ") || trimmed.starts_with("// interface ")
+             || trimmed.starts_with("// export type ") || trimmed.starts_with("// export interface "))
             && !trimmed.contains("// }")
             && !trimmed.starts_with("// }")
             && trimmed.contains('{');
@@ -1433,7 +1439,16 @@ fn convert_exports_to_lets(s: &str) -> String {
                     if bt.starts_with("//") || bt.starts_with("/*") || bt.starts_with("*") {
                         processed_body.push_str(bl);
                     } else {
-                        processed_body.push_str(&format!("{}{}", b_indent, bt));
+                        // Strip trailing comma from closing bracket/paren lines (`],`, `},`)
+                        // ONLY when they close the top-level module.exports property
+                        // (depth == 1 before counting, meaning they transition to 0).
+                        // Do NOT strip commas from mid-array nested closers (depth >= 2).
+                        let clean = if depth == 1 && (bt == "]," || bt == "}," || bt == "),") {
+                            bt.strip_suffix(',').unwrap_or(bt)
+                        } else {
+                            bt
+                        };
+                        processed_body.push_str(&format!("{}{}", b_indent, clean));
                     }
                     processed_body.push('\n');
                 }
@@ -1525,40 +1540,20 @@ fn port_post_process(s: &str) -> String {
 
     // Phase 0b: convert JS object literals to _dict() BEFORE any pattern commenting
     let s = convert_object_literals(&s);
-
-    // Phase 1: Fix import paths - shared/ -> ../shared/ for Elysium module resolution
+    
+    // Phase 1: Fix import paths
     let s = s.replace("import \"shared/", "import \"../shared/")
         .replace("import \"jsx/", "import \"./");
-    // Fix import paths that include ./src/ prefix — our output flattens src/ into the package dir
     let s = s.replace("import \"./src/", "import \"./");
-    // Fix import paths where JS forks import ../Something but are now in the same directory
     let s = s.replace("import \"../DefaultPrepareStackTraceV8\"", "import \"./DefaultPrepareStackTraceV8\"");
-
-    // Comment out bare module imports (e.g. `import "react" as React`, `import "react-dom" as ReactDOM`)
-    // These use Node module resolution which Elysium doesn't support.
     let s = comment_bare_imports(&s);
-
-    // Phase 1b: Fix garbled SWC output — trailing `","` after string literals
-    // SWC with no_early_errors sometimes merges adjacent string literal assignments
-    // producing `let X = "value","` instead of `let X = "value"`
     let s = fix_swc_garbled_trailing(&s);
-
-    // Phase 1c: Fix commented block-starters with orphan bodies.
-    // When a block-starter line (func, if, for, while) is already a comment,
-    // its body statements and closing brace remained active. Consume them.
+    
+    // Phase 1c: Fix commented block-starters with orphan bodies
     let s = fix_commented_block_bodies(&s);
-
+    
+    // Main processing loop
     let mut out: Vec<String> = Vec::new();
-    let lines: Vec<&str> = s.lines().collect();
-    let n = lines.len();
-    let mut i = 0;
-    // Track switch body: when inside switch, comment return/break/continue lines
-    let mut in_switch_body = false;
-    let mut switch_brace_depth = 0i32;
-    // Track paren depth for multi-line function calls like console.error(...)
-    // When paren_depth > 0, continuation argument lines are part of a valid call
-    // and should not be flagged as JS-only patterns.
-    let mut paren_depth: i32 = 0;
     let lines: Vec<&str> = s.lines().collect();
     let n = lines.len();
     let mut i = 0;
@@ -1622,17 +1617,24 @@ fn port_post_process(s: &str) -> String {
         // Track paren depth for multi-line function calls
         // When paren_depth > 0, continuation argument lines are part of a valid call
         // and should not be flagged as JS-only or single-quote patterns.
-        if !stripped.starts_with("//") && !stripped.starts_with("/*") && !stripped.starts_with("*") {
-            let opens_p = stripped.matches('(').count() as i32;
-            let closes_p = stripped.matches(')').count() as i32;
-            // Skip paren counting for Object.defineProperties/defineProperty lines,
-            // since `fix_inc_dec_define_property` post-process handles their inner content.
-            // This prevents an open-paren from masking subsequent continuation lines.
-            if stripped.contains("Object.defineProperties(") || stripped.contains("Object.defineProperty(") {
-                // Don't count parens for these lines
-            } else {
-                paren_depth += opens_p - closes_p;
+        if !stripped.starts_with("//") && !stripped.starts_with("/*") && !stripped.starts_with("*") && !stripped.starts_with("import") {
+            // Count parens that are OUTSIDE string literals, because parens inside
+            // strings (e.g. `'ort() call.'`) should not affect depth tracking.
+            let mut opens_p = 0i32;
+            let mut closes_p = 0i32;
+            let mut in_str = false;
+            let mut str_q = '"';
+            for ch in stripped.chars() {
+                if ch == '"' || ch == '\'' {
+                    if !in_str { in_str = true; str_q = ch; }
+                    else if ch == str_q { in_str = false; }
+                } else if !in_str {
+                    if ch == '(' { opens_p += 1; }
+                    else if ch == ')' { closes_p += 1; }
+                }
             }
+            paren_depth += opens_p - closes_p;
+            if paren_depth < 0 { paren_depth = 0; }
         }
 
         // If this line itself opens parens, we need to check patterns against it
@@ -1668,7 +1670,10 @@ fn port_post_process(s: &str) -> String {
             }
             found_dp
         };
-        let dangling_plus = ends_plus && not_dq && next_commented;
+        // Exclude `++` and `--` from dangling_plus — these are increment/decrement
+        // operators, not string concatenation continuations.
+        let dangling_plus = ends_plus && not_dq && next_commented
+            && !stripped.ends_with("++") && !stripped.ends_with("--");
 
         // Check for dangling `||` or `&&` at end of line (continuation was commented out)
         let ends_or_and = stripped.ends_with("||") || stripped.ends_with("&&");
@@ -1687,26 +1692,14 @@ fn port_post_process(s: &str) -> String {
         // Check for JS-only runtime patterns (outside string literals)
         let js_pat = find_js_runtime_pattern(stripped);
 
-        // Check for bare `arguments` keyword
-        let has_arguments = stripped.contains("arguments") && !in_string(stripped) && !stripped.starts_with("import");
+        // Check for bare `for (` patterns that SWC sometimes leaves in text fallback
+        // (AST path handles these properly via Stmt::For, but text fallback may emit them raw)
 
         // Check for bare `Object.` anywhere in the line — narrow to only truly unportable patterns
         let has_object_dot = stripped.contains("Object.getOwnPropertySymbols(") || stripped.contains("Object.setPrototypeOf(");
 
         // Check for JS `function` keyword anywhere
         let has_js_function = stripped.contains("function ") && !stripped.contains("func ");
-
-        // Check for .prototype access (JS runtime).
-        // Allow Object.prototype — that's standard JS property access on the runtime object
-        // (e.g. Object.prototype.hasOwnProperty), NOT prototype chain manipulation.
-        // Also allow constructors like Uint8Array.prototype, etc. where .prototype
-        // is a standard property, not chain manipulation.
-        // Also allow jsobject.xxx.prototype — Elysium JS runtime extension.
-        let has_prototype = stripped.contains(".prototype")
-            && !stripped.contains("Object.prototype")
-            && !stripped.contains("Error.prototype")
-            && !stripped.contains("Function.prototype")
-            && !stripped.starts_with("jsobject.");
 
         // Check for .length property access (JS runtime)
         let _has_js_length = stripped.contains(".length") && !stripped.contains("\"") && !stripped.starts_with("import");
@@ -1718,16 +1711,20 @@ fn port_post_process(s: &str) -> String {
             && !stripped.ends_with('{');
 
         // Check for JS regex literal patterns
-        let has_regex_or_or = stripped.starts_with('/') || stripped.contains(" = /") || stripped.contains("=  /")
-            || stripped.contains("= /") || stripped.contains("replace(/");
+        // Be careful: `= //` is an inline comment, not a regex
+        let has_regex_or_or = stripped.starts_with('/')
+            || (stripped.contains("= /") && !stripped.contains("= //"))
+            || stripped.contains("replace(/");
         // Check for `let {` destructuring (Flow/JS pattern)
         // Check for `|` pipe at start of line (Flow union type continuation)
         let has_pipe_line = stripped.starts_with("| ");
 
         // Check for standalone `: Type` annotation lines (Flow type annotation).
         // Exclude `: identifier =>` — that's a ternary else-branch with arrow function.
+        // Exclude `: nil` — that's a ternary else-branch with nil value.
         let has_colon_annotation = stripped.starts_with(": ") && !stripped.contains("://")
-            && !stripped.starts_with(": //") && !stripped.contains("=>");
+            && !stripped.starts_with(": //") && !stripped.contains("=>") && !stripped.contains("->")
+            && !stripped.starts_with(": nil") && !stripped.starts_with(": null");
 
         // Check for `case` keyword (JS switch statement) — valid Elysium syntax
         let _has_case_keyword = stripped.starts_with("case ") && stripped.ends_with(':');
@@ -1762,15 +1759,18 @@ fn port_post_process(s: &str) -> String {
 
         // Check for `Error.` runtime patterns — Error.stackTraceLimit, Error.prepareStackTrace, etc.
         // `throw Error(` and `new Error(` don't have a dot, so they won't match here
-        let has_error_dot = stripped.contains("Error.") && !stripped.starts_with("import");
+        // Error.prepareStackTrace is supported by Elysium's JS runtime extension and should be allowed.
+        let has_error_dot = stripped.contains("Error.") && !stripped.starts_with("import")
+            && !stripped.contains("Error.prepareStackTrace");
 
         // `try {` is valid Elysium syntax — both SWC and text-fallback paths produce correct output.
         // Keeping try blocks active prevents cascade-commenting from fix_depth_sweep when
         // try body is commented but catch/finally remains active with dangling `{`.
         // Disabled: let _has_try_bare = stripped.starts_with("try ") && stripped.ends_with('{');
 
-        // Check for `RunInRootFrame.` as JS-only runtime
-        let has_js_runtime_post = stripped.starts_with("RunInRootFrame.");
+        // Check for `RunInRootFrame.` as JS-only runtime (but allow `.DetermineComponentFrameRoot()`
+        // which is a local call — the object is defined above and this is valid Elysium)
+        let has_js_runtime_post = stripped.starts_with("RunInRootFrame.") && !stripped.starts_with("RunInRootFrame.DetermineComponentFrameRoot");
 
         // Check for `name?,` or `name?)` — Flow optional param that SWC preserves
         let has_optional_param = !in_string(stripped) && (
@@ -1801,8 +1801,8 @@ fn port_post_process(s: &str) -> String {
             || stripped.starts_with("Uint8ClampedArray(") || stripped.starts_with("ArrayBuffer(")
             || stripped.starts_with("DataView(") || stripped.starts_with("FinalizationRegistry(")
             || stripped.starts_with("AggregateError(") || stripped.starts_with("WeakMap(")
-            || stripped.starts_with("WeakSet(") || stripped.starts_with("Map(")
-            || stripped.starts_with("Set(") || stripped.starts_with("Promise(")
+            || stripped.starts_with("WeakSet(")
+            || stripped.starts_with("Promise(")
             || stripped.starts_with("WeakRef("))
             && !in_string(stripped);
 
@@ -1811,10 +1811,13 @@ fn port_post_process(s: &str) -> String {
             || stripped.contains("String.fromCodePoint")
             || stripped.contains("String.raw");
 
+        // Also skip lines that start with a string literal — those are array values, not params.
+        let starts_with_string = stripped.starts_with('"') || stripped.starts_with('\'');
         let has_bare_param = stripped.ends_with(',') && !in_string(stripped)
             && !stripped.contains(' ') && !stripped.contains('(')
             && !stripped.starts_with("import") && !stripped.starts_with("export")
             && !stripped.contains(']') && !stripped.contains('}')
+            && !starts_with_string
             && stripped.len() > 1;
 
         // Check for orphaned type annotation params after strip_param_type_annotations.
@@ -1833,9 +1836,6 @@ fn port_post_process(s: &str) -> String {
 
         // Check for `if ?` garbled ternary (from `__DEV__ ? ... : ...`)
         let has_garbled_ternary = stripped.starts_with("if ?") || stripped.starts_with("  if ?");
-
-        // Check for bare `break` or `continue` keywords (JS switch/loop statements)
-        let has_break_keyword = (stripped.starts_with("break") || stripped.starts_with("continue")) && !in_string(stripped);
 
         // Check for `? ` at line start (garbled JS ternary operator).
         // Skip if followed by `//` (inline JS comment on the ternary branch).
@@ -1857,15 +1857,20 @@ fn port_post_process(s: &str) -> String {
             || (stripped.starts_with("func ") && stripped.contains("): ["));
 
         // Check for `let x` without `=` (uninitialized variable — Elysium requires `=`)
+        // But `let X;` where X is a simple identifier is valid Elysium (initializes to nil).
+        // Only flag when the declaration has commas/continuations from garbled Flow types.
         let has_bare_decl = !in_string(stripped) && !stripped.contains('=') && (
-            (stripped.starts_with("let ") && !stripped.starts_with("let {"))
-            || (stripped.starts_with("var ") && !stripped.starts_with("var {"))
-            || (stripped.starts_with("const ") && !stripped.starts_with("const {"))
+            (stripped.starts_with("let ") && !stripped.starts_with("let {")
+                && (stripped.contains(',') || stripped.contains('>') || stripped.ends_with(',')))
+            || (stripped.starts_with("var ") && !stripped.starts_with("var {")
+                && (stripped.contains(',') || stripped.contains('>') || stripped.ends_with(',')))
+            || (stripped.starts_with("const ") && !stripped.starts_with("const {")
+                && (stripped.contains(',') || stripped.contains('>') || stripped.ends_with(',')))
         );
 
         // Check for `({` bare object literal or `({...})` pattern
-        let has_object_literal_parens = stripped.starts_with("({") || stripped == "({"
-            || stripped == "})" || stripped == "})";
+        // Note: `})` standalone is valid Elysium (closes a func body), not an object pattern.
+        let has_object_literal_parens = stripped.starts_with("({") || stripped == "({";
 
 
         // Check for empty object literal `{}` — not valid in Elysium
@@ -1873,14 +1878,24 @@ fn port_post_process(s: &str) -> String {
 
         // Check for `let x =` with no value — RHS is commented out on next line
         // e.g. `let OMITTED_PROP_ERROR =` followed by `// 'string...`
+        // BUT: `// $FlowFixMe[...]` between `let x =` and its actual value
+        // should be skipped — it's a type suppression, not a missing RHS.
         let ends_with_equals = stripped.ends_with('=') && !stripped.starts_with("==") && !stripped.ends_with("==")
-            && !stripped.starts_with("import") && !stripped.contains("=>") && !in_string(stripped);
-        let has_dangling_assign = ends_with_equals && i + 1 < n && {
-            let nxt = lines[i + 1].trim();
-            // Don't treat as dangling if the next line is a comparison (contains `==` or `!=`),
-            // e.g. `let message =\n  "typeof-error" == "object"` — that's a valid value.
-            if nxt.contains("==") || nxt.contains("!=") { false }
-            else { nxt.starts_with("//") || nxt.is_empty() || nxt.starts_with('\'') || nxt.starts_with('"') }
+            && !stripped.starts_with("import") && !stripped.contains("=>") && !stripped.contains("->") && !in_string(stripped);
+        let has_dangling_assign = ends_with_equals && {
+            // Scan forward past FlowFixMe/FlowIssue comments to find the actual next line
+            let mut scan_j = i + 1;
+            loop {
+                if scan_j >= n { break false; }
+                let nxt = lines[scan_j].trim();
+                if nxt.is_empty() { scan_j += 1; continue; }
+                // Skip Flow type suppression comments between `x =` and its value
+                if nxt.starts_with("// $FlowFixMe[") || nxt.starts_with("// $FlowIssue[") {
+                    scan_j += 1; continue;
+                }
+                if nxt.contains("==") || nxt.contains("!=") { break false; }
+                break nxt.starts_with("//") || nxt.is_empty() || nxt.starts_with('\'') || nxt.starts_with('"');
+            }
         };
 
         // Check for `let jsx = true` or similar placeholder assignments that are really
@@ -1901,10 +1916,12 @@ fn port_post_process(s: &str) -> String {
             && !stripped.starts_with("import");
 
         // Check for JS `in` operator (e.g. `names[i] in ObjectPrototype`)
-        let has_in_operator = stripped.contains(" in ") && !in_string(stripped)
-            && !stripped.contains("\" in ") && !stripped.contains(" in \"")
-            && !stripped.starts_with("import") && !stripped.starts_with("//")
-            && !stripped.starts_with("for ");
+        // Strip inline // comments before checking, to avoid matching ` in ` inside comments.
+        let stripped_before_comment = stripped.split("//").next().unwrap_or(stripped).trim();
+        let has_in_operator = stripped_before_comment.contains(" in ") && !in_string(stripped_before_comment)
+            && !stripped_before_comment.contains("\" in ") && !stripped_before_comment.contains(" in \"")
+            && !stripped_before_comment.starts_with("import") && !stripped_before_comment.starts_with("//")
+            && !stripped_before_comment.starts_with("for ");
 
         // Check for stray `return (` from inside commented func body
         // Check for standalone `return (...)` with bare parens that don't close on same line (Flow cast residue)
@@ -1928,11 +1945,12 @@ fn port_post_process(s: &str) -> String {
         let has_type_body_continuation = (stripped.contains("Iterable<") || stripped.contains("Exclude<") || stripped.contains("SuspenseListRow"))
             && !stripped.starts_with("import") && !in_string(stripped);
 
+        // Check for JS arrow function with block body: `expr => {` — unambiguous JS syntax.
+        let has_arrow_block = false;
+
         // Skip JS-only pattern checks for continuation lines inside multi-line function calls.
         // When paren_depth > 0, argument lines like strings, identifiers with commas, etc.
         // should pass through normally — they are arguments to a valid Elysium call, not JS constructs.
-        // Also skip for lines starting with valid Elysium control flow — these are correctly
-        // ported by SWC and match heuristics only bc they contain JS operators like `||`, `typeof`, `in`.
         let skip_patterns = paren_depth > 0
             || stripped.starts_with("if (")
             || stripped.starts_with("while (")
@@ -1942,8 +1960,8 @@ fn port_post_process(s: &str) -> String {
             || stripped.starts_with("switch (")
             || stripped.starts_with("catch ");
 
-        if !skip_patterns && (has_eslint || has_stack_trace || dangling_plus || dangling_or_and || has_arguments
-            || has_object_dot || has_js_function || has_prototype || has_dangling_else
+        if !skip_patterns && (has_eslint || has_stack_trace || dangling_plus || dangling_or_and
+            || has_object_dot || has_js_function || has_dangling_else
             || has_regex_or_or || js_pat.is_some() || has_pipe_line
             || has_colon_annotation || has_array_is || has_gt_flow_type
             || has_console_window_process || has_render_keyword
@@ -1951,7 +1969,7 @@ fn port_post_process(s: &str) -> String {
             || has_js_runtime_post || has_optional_param
             || has_return_type_brace || has_js_builtin || has_js_static_method || has_bare_param
             || has_stripped_type_annotation || has_type_alias || has_jsx_generic_debris || has_gt_tail
-            || has_garbled_ternary || has_break_keyword || has_question_line || has_garbled_generic
+            || has_garbled_ternary || has_question_line || has_garbled_generic
             || has_single_quote || has_return_type_array || has_bare_decl || has_object_literal_parens || has_dangling_assign || has_shadow_assign
             || has_dev_ternary || has_in_operator || has_continued_type_entry
             || has_flow_variance || has_bare_gt || has_type_body_continuation
@@ -2048,41 +2066,18 @@ fn port_post_process(s: &str) -> String {
         "let createTask = if true && console.createTask then // eslint-disable-next-line react-internal/no-production-logging\n      console.createTask else () -> nil",
         "// eslint-disable-next-line react-internal/no-production-logging\nlet createTask = if true && console.createTask then console.createTask else () -> nil"
     );
-
-    // Remove empty if (true) { } blocks
     let result = result.replace("\nif (true) {\n}\n", "\n");
     let result = result.replace("\nif (true) {\n}\n", "\n");
-
-    // Remove orphaned braces from fully-commented blocks
     let result = result.replace("\n}\nif (true) {\n} else {\n}\n", "\n");
-
-    // Remove empty else blocks with only comments inside
     let result = remove_empty_else(&result);
-
-    // Convert inline array-of-objects `[{key: val}]` to `[_dict()]` + property
     let result = convert_inline_array_objects(&result);
-
-    // Split chained assignments: `a = b = expr` -> `b = expr` then `a = expr`
     let result = split_chained_assignments(&result);
-
-    // Convert inline anonymous func expressions to lambdas.
     let result = convert_anon_func_to_lambda(&result);
-
-    // Convert destructuring `let {X, Y} = obj` → `let X = obj.X; let Y = obj.Y`
     let result = convert_destructuring_lets(&result);
-
-    // Remove trailing `)` from parenthesized expressions that were split
     let result = fix_extra_parens(&result);
-
-    // Convert `if (!x)` to `if not(x)` — Elysium doesn't support unary `!`.
     let result = convert_not_operator(&result);
-    // Also handle standalone `!(...)` in expression context
     let result = convert_not_parens(&result);
-
-    // Fix parenthesized assignments: `(x = expr)` -> `x = expr`
     let result = fix_paren_assignment(&result);
-
-    // ===== Multi-line ternary fix: convert multi-line `? :` to `if then else` =====
     let result = fix_multiline_ternary(&result);
 
     // ===== Convert _dict() -> {} for empty object literals =====
@@ -2111,11 +2106,10 @@ fn port_post_process(s: &str) -> String {
     // Elysium syntax before JS-construct detection.
     let result = fix_js_switch(&result);
 
-    // ===== Handle broken function bodies =====
+// Handle broken function bodies
     let result = fix_broken_functions(&result);
 
-    // ===== Strip Flow/TS type annotations from `let`/`const`/`var` declarations =====
-    // e.g. `let x: boolean = true` → `let x = true`, `let x: boolean` → `let x`
+    // Strip Flow/TS type annotations from `let`/`const`/`var` declarations
     let result = strip_decl_type_annotations(&result);
 
     // ===== Iterative depth sweep =====
@@ -2125,11 +2119,82 @@ fn port_post_process(s: &str) -> String {
     // Lines like `} else {`, `} catch {`, `} finally {` that follow a commented
     // control flow header need to be commented to avoid brace imbalance.
     let result = fix_dangling_catch_else(&result);
+    // Lines like `} else {`, `} catch {`, `} finally {` that follow a commented
+    // control flow header need to be commented to avoid brace imbalance.
+    let result = fix_dangling_catch_else(&result);
+
+    // ===== Strip Flow method return type annotations =====
+    // Pattern: `X(...): Type {` → `X(...) {` (Flow return type on methods)
+    let result = result.lines().map(|line| {
+        let trimmed = line.trim();
+        if trimmed.ends_with(" {") && !trimmed.starts_with("//") && !trimmed.starts_with("/*") {
+            // Skip arrow function syntax: `(error) => {` has `=>` between `)` and `{`
+            if trimmed.contains("=>") || trimmed.contains("->") {
+                return line.to_string();
+            }
+            // Look for `): Type` pattern: `) ` or `):` followed by type then ` {`
+            if let Some(close_paren) = trimmed.rfind(')') {
+                let after_paren = &trimmed[close_paren+1..];
+                // after_paren is like ": [string, string] {" or " : Type {"
+                // Strip everything between close paren and ` {`
+                if let Some(brace_pos) = after_paren.rfind(" {") {
+                    let between = after_paren[..brace_pos].trim();
+                    if !between.is_empty() && between != " {" {
+                        // There's a return type annotation between `)` and ` {`
+                        let indent = &line[..line.len().saturating_sub(trimmed.len())];
+                        let before_type = &trimmed[..close_paren+1];
+                        return format!("{}{} {{", indent, before_type);
+                    }
+                }
+            }
+        }
+        line.to_string()
+    }).collect::<Vec<_>>().join("\n");
+
+    // ===== Clean up function param whitespace =====
+    // After stripping type annotations, params may have extra whitespace:
+    // `func mapIntoArray(   children,   array,   escapedPrefix,   nameSoFar,   callback, )`
+    // Normalize to: `func mapIntoArray(children, array, escapedPrefix, nameSoFar, callback, )`
+    let result = clean_func_params(&result);
 
     // ===== Fix dangling brace blocks (safety net) =====
     // Lines with both `}` and `{` (like `} else {`) get commented if adjacent
     // to already-commented lines. This prevents partial brace damage.
     let result = fix_dangling_brace_blocks(&result);
+
+    // ===== Convert JS method shorthand in object literals =====
+    // JS: `Method() { ... }` → `func Method() { ... }`
+    // This runs BEFORE second broken-functions pass to avoid confusion.
+    let result = result.lines().map(|line| {
+        let trimmed = line.trim();
+        // Skip commented/empty lines
+        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with("*") {
+            return line.to_string();
+        }
+        // Check if line is a method shorthand: starts with identifier, contains `(...) {`
+        // Must NOT contain `=` — that would be an assignment, not a method definition.
+        // Must NOT contain `func (` — that would be a function expression argument, not a method body.
+        // E.g. `mapIntoArray(..., func (child) {` is a call, not a method def.
+        if !trimmed.starts_with("func ") && !trimmed.starts_with("let ") && !trimmed.starts_with("var ")
+            && !trimmed.starts_with("if ") && !trimmed.starts_with("try ") && !trimmed.starts_with("for ")
+            && !trimmed.starts_with("while ") && !trimmed.starts_with("throw ") && !trimmed.starts_with("return ")
+            && !trimmed.starts_with("}") && !trimmed.starts_with("{") && !trimmed.starts_with("set:")
+            && !trimmed.starts_with("set(") && !trimmed.starts_with("get(") && !trimmed.starts_with("jsobject.")
+            && !trimmed.starts_with("import") && !trimmed.starts_with("//") && !trimmed.starts_with("switch ")
+            && !trimmed.starts_with("(") // exclude arrow function params and callbacks
+            && trimmed.contains('(') && trimmed.contains(") {")
+            && !trimmed.contains('=')
+            && !trimmed.contains("func (") && !trimmed.contains("func(")
+            && !trimmed.contains("function(") && !trimmed.contains("function (")
+            // Exclude callback patterns where `) {` comes from `() {` (anonymous callback argument)
+            // E.g. `mapChildren(children, () {` is a call with callback, not a method definition.
+            && !trimmed.contains(", () {")
+        {
+            let indent = &line[..line.len().saturating_sub(trimmed.len())];
+            return format!("{}func {}", indent, trimmed);
+        }
+        line.to_string()
+    }).collect::<Vec<_>>().join("\n");
 
     // ===== Second pass: fix broken functions after depth sweep =====
     // fix_depth_sweep may have commented additional func/if headers, creating orphan bodies.
@@ -2158,9 +2223,14 @@ fn port_post_process(s: &str) -> String {
     // of other patterns. This ensures every instance is caught.
     let result = final_typeof_conversion(&result);
 
-    // ===== Final pass: convert JS switch/case to Elysium switch =====
-    // JS: switch(x) { case y: body; break; default: body; }
-    // Elysium: switch x { case y then { body } else { body } }
+    // ===== Convert `delete X.prop` → `X.prop = nil` =====
+    // Elysium has no `delete` keyword. Property deletion is expressed as assignment to nil.
+    let result = convert_delete_to_assign_nil(&result);
+
+    // ===== Final pass: convert any remaining JS switch/case to Elysium switch =====
+    // Switches nested inside case bodies (from the first pass) may not have been
+    // converted. Run fix_js_switch again — it skips already-converted Elysium switches
+    // (those with `then {` in the next 10 lines).
     let result = fix_js_switch(&result);
 
     // ===== Final pass: normalize lowercase type names in type annotations =====
@@ -2404,7 +2474,8 @@ fn fix_dangling_plus(s: &str) -> String {
     let mut i = 0;
     while i < lines.len() {
         let trimmed = lines[i].trim();
-        if trimmed.ends_with('+') && !trimmed.starts_with('"') && !trimmed.starts_with("//") {
+        // Exclude `++` and `--` — these are increment/decrement, not string concat
+        if trimmed.ends_with('+') && !trimmed.ends_with("++") && !trimmed.starts_with('"') && !trimmed.starts_with("//") {
             let mut j = i + 1;
             let mut next_commented = false;
             while j < lines.len() {
@@ -2444,10 +2515,44 @@ fn fix_dangling_operator_chain(s: &str) -> String {
         if trimmed.ends_with("||") || trimmed.ends_with("&&") {
             let mut j = i + 1;
             let mut next_commented = false;
+            let mut next_active_chain = false; // whether the chain continues past the comment
             while j < n {
                 let sj = lines[j].trim();
                 if sj.is_empty() { j += 1; continue; }
-                if sj.starts_with("//") { next_commented = true; }
+                // A comment line like `// $FlowFixMe[...]` is just an inline annotation
+                // between two active `&&`/`||` chain members. Don't treat it as a break
+                // — check if there's an active chain continuation after the comment.
+                if sj.starts_with("//") {
+                    // Look ahead for the next active line after this comment
+                    let mut k = j + 1;
+                    while k < n {
+                        let sk = lines[k].trim();
+                        if sk.is_empty() { k += 1; continue; }
+                        if sk.starts_with("//") || sk.starts_with("/*") || sk.starts_with("*") {
+                            k += 1;
+                            continue;
+                        }
+                        // Found the next active line — does it continue the chain?
+                        // The chain continues if it also ends with `||`, `&&` or contains an `&&`/`||`
+                        // (meaning the same logical expression spans multiple lines).
+                        // Also `) {` or `)` followed by `&&`/`||` means the chain closes.
+                        let chain_ends_here = sk.ends_with(") {") || sk == ")";
+                        // Also treat `=` as chain ender
+                        let is_chain_ender = chain_ends_here || sk.ends_with('=');
+                        if !is_chain_ender && (sk.ends_with("&&") || sk.ends_with("||") || sk.contains("&&") || sk.contains("||") || sk.contains("!=") || sk.contains("==") || sk.starts_with("returnValue") || sk.starts_with("typeof")) {
+                            next_active_chain = true;
+                        }
+                        break;
+                    }
+                    // If the chain continues past the comment, mark as not-commented
+                    if next_active_chain {
+                        break;
+                    }
+                    next_commented = true;
+                } else {
+                    // Next non-empty line is active — chain is not broken
+                    next_commented = false;
+                }
                 break;
             }
             if next_commented && !to_comment[i] {
@@ -2612,17 +2717,49 @@ fn fix_dangling_bare_lines(s: &str) -> String {
         let cs = lines[i].trim();
         if cs.is_empty() || cs.starts_with("//") || cs.starts_with("/*") || cs.starts_with("*") { continue; }
 
+        // Check for bare string lines that might be orphaned from commented code.
+        // Only flag if the IMMEDIATE preceding non-empty line is a comment or string
+        // concatenation, not if there's active structural code (like `let X = [`).
         if cs.starts_with('"') && !cs.starts_with("\"typeof-") && !cs.starts_with("\"react-") {
             let is_comparison = cs.contains("==") || cs.contains("!=") || cs.contains(" in ") || cs.contains("then") || cs.contains("else");
             if !is_comparison && (cs.contains('+') || cs.ends_with("\",") || cs.ends_with('"')) {
                 let mut has_context = false;
-                let mut j = i as i32 - 1;
-                while j >= 0 && j >= i as i32 - 10 {
-                    let ps = lines[j as usize].trim();
-                    if ps.is_empty() { j -= 1; continue; }
-                    if ps.starts_with("//") { has_context = true; break; }
-                    if ps.starts_with('"') && !ps.starts_with("//") && ps.contains('+') { has_context = true; break; }
-                    j -= 1;
+                // Scan backwards past empty and comment lines
+                for j in (0..i).rev() {
+                    let ps = lines[j].trim();
+                    if ps.is_empty() { continue; }
+                    if ps.starts_with("//") {
+                        // This string is orphaned — but check if there's another
+                        // active string before the comment. If so, the comment is
+                        // between two parts of a valid chain (e.g. a JS inline comment).
+                        let mut k = j as i32 - 1;
+                        let mut found_preceding_active = false;
+                        while k >= 0 && k >= j as i32 - 5 {
+                            let ks = lines[k as usize].trim();
+                            if ks.is_empty() { k -= 1; continue; }
+                            if ks.starts_with('"') && ks.contains('+') {
+                                found_preceding_active = true;
+                            }
+                            break;
+                        }
+                        if !found_preceding_active {
+                            has_context = true;
+                        }
+                        break;
+                    }
+                    // If the preceding active line is another string continuation,
+                    // this is a valid multi-line string expression, not orphaned.
+                    if ps.starts_with('"') && ps.contains('+') {
+                        break;
+                    }
+                    // If we hit active structural code (let declaration, array/object brackets,
+                    // import/export, control flow, function calls), stop — the string is not orphaned.
+                    if ps.contains('=') || ps.contains('[') || ps.contains('(') || ps.contains('{')
+                        || ps.starts_with("import") || ps.starts_with("export")
+                        || ps.starts_with("let ") || ps.starts_with("const ") || ps.starts_with("var ")
+                    {
+                        break;
+                    }
                 }
                 if has_context { to_comment[i] = true; }
             }
@@ -2636,7 +2773,16 @@ fn fix_dangling_bare_lines(s: &str) -> String {
                 let ps = lines[j as usize].trim();
                 if ps.is_empty() { j -= 1; continue; }
                 if ps.starts_with("//") { has_context = true; break; }
-                if ps.starts_with('\'') && !ps.starts_with("//") && ps.contains("' +") { has_context = true; break; }
+                // Don't propagate orphaned label through a chain of active single-quoted strings.
+                // Continue scanning past sibling strings to find the true predecessor.
+                if ps.starts_with('\'') && !ps.starts_with("//") && ps.contains("' +") { j -= 1; continue; }
+                // Stop at active structural code
+                if ps.contains('=') || ps.contains('[') || ps.contains('(') || ps.contains('{')
+                    || ps.starts_with("import") || ps.starts_with("export")
+                    || ps.starts_with("let ") || ps.starts_with("const ") || ps.starts_with("var ")
+                {
+                    break;
+                }
                 j -= 1;
             }
             if has_context { to_comment[i] = true; }
@@ -2650,12 +2796,23 @@ fn fix_dangling_bare_lines(s: &str) -> String {
                 let ps = lines[j as usize].trim();
                 if ps.is_empty() { j -= 1; continue; }
                 if ps.starts_with("//") { has_context = true; break; }
-                // Scan through string continuations, call headers, braces, and control flow
+                // Scan through string continuations, braces, and control flow
                 if ps.starts_with('\'') || ps.starts_with('"') { j -= 1; continue; }
                 if ps == "}" || ps == "{" || ps == "}," { j -= 1; continue; }
-                if ps.contains('(') || ps.contains(')') { j -= 1; continue; }
                 if ps.starts_with("if ") || ps.starts_with("else") || ps.starts_with("for ") || ps.starts_with("while ") { j -= 1; continue; }
-                // Stop at other active code
+                // If we hit a line with more `(` than `)` (a paren-opener like a function call
+                // header or control flow), and it's active (not commented), this `)` belongs to
+                // a valid multi-line expression — stop without flagging as orphaned.
+                let opens_p = ps.matches('(').count() as i32;
+                let closes_p = ps.matches(')').count() as i32;
+                if opens_p > closes_p {
+                    // Active function call header found — this `)` is legitimate.
+                    break;
+                }
+                // If we hit a line with more `)` than `(` (a paren-closer), scan past it
+                // to find the opener.
+                if opens_p < closes_p { j -= 1; continue; }
+                // Stop at other active code (balanced parens on this line or no parens)
                 break;
             }
             if has_context { to_comment[i] = true; }
@@ -3021,17 +3178,42 @@ fn fix_depth_sweep(s: &str) -> String {
             let closes_p = cs.matches(')').count() as i32;
 
             if brace_depth + opens_b - closes_b < 0 || paren_depth + opens_p - closes_p < 0 {
-                // Absorb the imbalance: clamp depth so subsequent valid brace
-                // lines don't also go negative (cascade commenting).
-                // The commented line will be skipped on the next pass, so the
-                // corresponding `{` opener will become the real problem found.
-                brace_depth = (brace_depth + opens_b - closes_b).max(0);
-                paren_depth = (paren_depth + opens_p - closes_p).max(0);
-                let trimmed = lines[i].trim_start().to_string();
-                let indent = lines[i][..lines[i].len().saturating_sub(trimmed.len())].to_string();
-                lines[i] = format!("{}// {}", indent, trimmed.trim());
-                changed = true;
+                // Protect lines that are pure closing braces — they are always
+                // legitimate closers and never the cause of imbalance.
+                if closes_b > opens_b && closes_b > 0 && opens_b == 0 {
+                    // Pure `}` closer: just clamp depth, don't comment.
+                    // The real missing `{` will be found on the next iteration.
+                    brace_depth = (brace_depth + opens_b - closes_b).max(0);
+                    paren_depth = (paren_depth + opens_p - closes_p).max(0);
+                // Protect valid Elysium control flow headers from being wrongfully
+                // commented due to depth imbalance from earlier commented code.
+                // Just clamp depth so the unbalanced `{` opener gets found instead.
+                } else if cs.starts_with("if (")
+                    || cs.starts_with("while (")
+                    || cs.starts_with("for (")
+                    || cs.starts_with("do {")
+                    || cs.starts_with("func ")
+                    || cs.starts_with("switch (")
+                    || cs.starts_with("try {")
+                    // Protect function-call-with-callback patterns like
+                    // `mapChildren(children, () => {` — these are valid Elysium
+                    // expression statements that open parens and a brace block.
+                    || cs.contains("() {")
+                    || cs.contains(") -> {")
+                {
+                    brace_depth = (brace_depth + opens_b - closes_b).max(0);
+                    paren_depth = (paren_depth + opens_p - closes_p).max(0);
+                } else {
+                    let trimmed = lines[i].trim_start().to_string();
+                    let indent = lines[i][..lines[i].len().saturating_sub(trimmed.len())].to_string();
+                    let stripped = trimmed.trim();
+                    lines[i] = format!("{}// {}", indent, stripped);
+                    changed = true;
+                    brace_depth += opens_b - closes_b;
+                    paren_depth += opens_p - closes_p;
+                }
             } else {
+                // Normal line: update depth tracking
                 brace_depth += opens_b - closes_b;
                 paren_depth += opens_p - closes_p;
             }
@@ -3047,6 +3229,32 @@ fn fix_depth_sweep(s: &str) -> String {
                 let opens_b = cs.matches('{').count() as i32;
                 let closes_b = cs.matches('}').count() as i32;
                 if opens_b > closes_b && brace_depth > 0 && !cs.starts_with("func ") && !cs.starts_with("if (") {
+                    // Skip `) {` lines — they close parens and open a block, NOT an unbalanced brace opener.
+                    // Also skip other multi-line control flow headers and object literal/method patterns.
+                    let is_balanced_opener = cs.starts_with(") {")
+                        || cs.starts_with("let ") || cs.starts_with("var ") || cs.starts_with("const ")
+                        || cs.starts_with("while (")
+                        || cs.starts_with("for (")
+                        || cs.starts_with("switch (")
+                        || cs.starts_with("do {")
+                        || cs.starts_with("try {")
+                        || cs.starts_with("} else {")
+                        || cs.starts_with("} catch")
+                        || cs.starts_with("} finally")
+                        || cs.ends_with("() {")
+                        || cs.ends_with(") {")
+                        || cs.ends_with("} {")
+                        || cs.ends_with("-> {")
+                        || cs.ends_with("=> {")
+                        || cs.starts_with("set:") || cs.starts_with("set(")
+                        || cs.starts_with("set ") || cs.starts_with("get(")
+                        || cs.starts_with("get ")
+                        || cs.starts_with("jsobject.")
+                        || cs.starts_with("prototypeModified")
+                        || cs.contains("): [");
+                    if is_balanced_opener {
+                        continue;
+                    }
                     let trimmed = lines[i].trim_start().to_string();
                     let indent = lines[i][..lines[i].len().saturating_sub(trimmed.len())].to_string();
                     lines[i] = format!("{}// {}", indent, trimmed.trim());
@@ -3062,6 +3270,18 @@ fn fix_depth_sweep(s: &str) -> String {
                     }
                     // Don't comment func headers — split functions have `(` on one line and `)` on the next
                     if cs.starts_with("func ") && cs.contains('(') {
+                        continue;
+                    }
+                    // Don't comment multi-line control flow headers where parens
+                    // span multiple lines (while, if, for, switch).
+                    if cs.starts_with("while (") || cs.starts_with("if (")
+                        || cs.starts_with("for (") || cs.starts_with("switch (")
+                    {
+                        continue;
+                    }
+                    // Don't comment multi-line function call headers like
+                    // `prevProps = jsobject.getOwnPropertyDescriptor(`
+                    if cs.contains("(") && cs.contains("=") {
                         continue;
                     }
                     let opens_p = cs.matches('(').count() as i32;
@@ -3352,6 +3572,14 @@ fn fix_multiline_ternary(s: &str) -> String {
         // and there's a continuation line that has `:`
         // Pattern: `  condition ?` then next line(s) have values
         // Skip if `?` is followed by `//` (inline JS comment on the ternary branch)
+        // Skip if `? ` starts the line (after trim) — this means the `?` came from a
+        // template literal conversion, not a standalone ternary condition.
+        // E.g. throw exception.create(... + "..." + condition ? val1 : val2 + "...")
+        if trimmed.starts_with("? ") {
+            out.push(lines[i].to_string());
+            i += 1;
+            continue;
+        }
         if trimmed.contains('?') && !trimmed.contains(':') && !trimmed.contains("//") {
             // Find `:` in continuation lines
             let mut j = i + 1;
@@ -3410,6 +3638,44 @@ fn fix_multiline_ternary(s: &str) -> String {
 /// Remove empty else blocks
 fn remove_empty_else(s: &str) -> String {
     s.replace("else {\n}", "")
+}
+
+/// Clean up extra whitespace in function parameters left after type annotation removal.
+/// E.g. `func mapIntoArray(   children,   array,   ...)` → `func mapIntoArray(children, array, ...)`
+fn clean_func_params(s: &str) -> String {
+    let mut result = String::with_capacity(s.len());
+    for line in s.lines() {
+        let trimmed = line.trim();
+        // Only process lines starting with `func ...(...) ... {` or `func ...(...) {`
+        if trimmed.starts_with("func ") && trimmed.contains('(') && trimmed.contains(')') {
+            // Clean up extra whitespace inside parentheses
+            let mut cleaned = String::with_capacity(line.len());
+            let mut paren_depth: i32 = 0;
+            for ch in line.chars() {
+                if ch == '(' {
+                    paren_depth += 1;
+                    cleaned.push(ch);
+                } else if ch == ')' {
+                    paren_depth -= 1;
+                    cleaned.push(ch);
+                } else if paren_depth > 0 && ch == ' ' {
+                    // Inside parens, collapse consecutive spaces
+                    if cleaned.ends_with(' ') || cleaned.ends_with('(') {
+                        // Skip this space (already have one or just opened paren)
+                    } else {
+                        cleaned.push(' ');
+                    }
+                } else {
+                    cleaned.push(ch);
+                }
+            }
+            result.push_str(&cleaned);
+        } else {
+            result.push_str(line);
+        }
+        result.push('\n');
+    }
+    result
 }
 
 /// Final cleanup: convert any remaining `typeof X` to `"typeof-X"` patterns.
@@ -3478,30 +3744,22 @@ fn fix_js_switch(s: &str) -> String {
             i += 1;
             continue;
         }
-        // Detect switch: line matching `switch (expr) {` or `switch expr) {` (after SWC partial strip)
-        // or `switch expr {` (after SWC already stripped parens from the discriminant)
-        let sw_match = trimmed.starts_with("switch ") && (trimmed.contains('(') || trimmed.contains(" {"));
+        // Detect unconverted JS switch: `switch (expr) {` or `switch expr {`
+        // without Elysium-style `then` in the next 10 lines.
+        let sw_match = trimmed.starts_with("switch ") && (trimmed.contains('(') || trimmed.contains(" {"))
+            && !lines.iter().skip(i + 1).take(10).any(|l| l.trim().contains(" then {"));
         if sw_match {
-            // Extract the expression after `switch`
             let sw_text = trimmed.strip_prefix("switch ").unwrap_or(trimmed);
             out.push_str(&lines[i][..lines[i].len().saturating_sub(trimmed.len())]); // indent
             out.push_str("switch ");
-            // Extract inner expression between parens: switch (expr) { → expr
-            // Also handle: switch (expr).prop { → expr.prop
             let inner = if let Some(open) = sw_text.find('(') {
                 let after_open = &sw_text[open + 1..];
-                // Find matching closing paren (simple approach: find first ')')
-                // sw_text = `(expr).prop {` → after_open = `expr).prop {`
                 if let Some(close) = after_open.find(')') {
                     let mut expr = after_open[..close].trim().to_string();
-                    // Append anything after `)` up to `{`
                     let after_paren = after_open[close + 1..].trim_end_matches('{').trim();
-                    if !after_paren.is_empty() {
-                        expr.push_str(after_paren);
-                    }
+                    if !after_paren.is_empty() { expr.push_str(after_paren); }
                     expr
                 } else {
-                    // No closing paren — use text after open paren, strip trailing `{`
                     after_open.trim_end_matches('{').trim().to_string()
                 }
             } else {
@@ -3509,11 +3767,11 @@ fn fix_js_switch(s: &str) -> String {
             };
             out.push_str(&inner);
             out.push_str(" {\n");
-            // Capture switch indent BEFORE incrementing i, for the closing brace
             let sw_indent = &lines[i][..lines[i].len().saturating_sub(trimmed.len())];
             i += 1;
-            // Parse case arms until closing brace
-            let mut case_brace_depth = 1i32; // we're inside switch's { }
+            // Parse case arms until the switch's closing `}`
+            // Track ALL braces (including case/default lines) for correctness.
+            let mut case_brace_depth = 1i32;
             while i < n && case_brace_depth > 0 {
                 let cl = lines[i];
                 let ct = cl.trim();
@@ -3523,40 +3781,39 @@ fn fix_js_switch(s: &str) -> String {
                     i += 1;
                     continue;
                 }
-                // Count braces to track depth — but don't consume the closing } yet
                 let opens = ct.bytes().filter(|&b| b == b'{').count() as i32;
                 let closes = ct.bytes().filter(|&b| b == b'}').count() as i32;
                 let new_depth = case_brace_depth + opens - closes;
                 if new_depth <= 0 {
-                    // This line has the switch's closing `}` — emit what we have, then the `}`
-                    // Don't emit this line as-is; emit it as the closing `}` of the Elysium switch
                     out.push_str(sw_indent);
                     out.push_str("}\n");
                     i += 1;
                     break;
                 }
                 case_brace_depth = new_depth;
-                // Process case/default lines
                 let indent = &cl[..cl.len().saturating_sub(ct.len())];
                 if ct.starts_with("case ") && ct.contains(':') {
-                    // case x: or case x: { 
                     let cond = ct.strip_prefix("case ")
                         .and_then(|s| s.find(':').map(|pos| s[..pos].trim()))
                         .unwrap_or("");
-                    // Consume body lines until next case/default/closing brace
                     let mut body_lines: Vec<&str> = Vec::new();
-                    let mut _brace_d = 0i32;
+                    let mut body_depth = if ct.contains(": {") || ct.contains(":{") { 1i32 } else { 0i32 };
                     let mut j = i + 1;
                     while j < n {
                         let bj = lines[j].trim();
-                        if bj.starts_with("case ") || bj.starts_with("default:") || bj.starts_with("}") { break; }
-                        // Strip `break;` lines from body
-                        if bj == "break;" || bj.starts_with("break ") { j += 1; continue; }
-                        if bj.starts_with("//") || bj.starts_with("/*") || bj.starts_with("*") || bj.is_empty() {
-                            body_lines.push(lines[j]);
-                        } else {
-                            body_lines.push(lines[j]);
+                        if !bj.starts_with("//") && !bj.starts_with("/*") && !bj.starts_with("*") {
+                            for b in bj.bytes() {
+                                if b == b'{' { body_depth += 1; }
+                                else if b == b'}' { body_depth -= 1; }
+                            }
+                            if body_depth <= 0 && bj.contains('}') {
+                                // Found the `}` closing this case body — skip past it
+                                j += 1;
+                                break;
+                            }
                         }
+                        if bj == "break;" || bj.starts_with("break ") { j += 1; continue; }
+                        body_lines.push(lines[j]);
                         j += 1;
                     }
                     out.push_str(&indent);
@@ -3575,14 +3832,29 @@ fn fix_js_switch(s: &str) -> String {
                     }
                     out.push_str(&indent);
                     out.push_str("}\n");
+                    // Skip past the `}` that closed this case. The case's `{` 
+                    // incremented case_brace_depth; manually decrement.
+                    case_brace_depth -= opens;
                     i = j;
                     continue;
                 } else if ct == "default:" || ct.starts_with("default:") {
+                    let body_indent = &indent[..];
                     let mut body_lines: Vec<&str> = Vec::new();
+                    let mut body_depth = if ct.contains(": {") || ct.contains(":{") { 1i32 } else { 0i32 };
                     let mut j = i + 1;
                     while j < n {
                         let bj = lines[j].trim();
-                        if bj.starts_with("case ") || bj.starts_with("default:") || bj.starts_with("}") { break; }
+                        if !bj.starts_with("//") && !bj.starts_with("/*") && !bj.starts_with("*") {
+                            for b in bj.bytes() {
+                                if b == b'{' { body_depth += 1; }
+                                else if b == b'}' { body_depth -= 1; }
+                            }
+                            if body_depth <= 0 && bj.contains('}') {
+                                // Found the `}` closing this default body — skip past it
+                                j += 1;
+                                break;
+                            }
+                        }
                         if bj == "break;" || bj.starts_with("break ") { j += 1; continue; }
                         body_lines.push(lines[j]);
                         j += 1;
@@ -3595,6 +3867,7 @@ fn fix_js_switch(s: &str) -> String {
                     }
                     out.push_str(&indent);
                     out.push_str("}\n");
+                    case_brace_depth -= opens;
                     i = j;
                     continue;
                 }
@@ -3611,23 +3884,27 @@ fn fix_js_switch(s: &str) -> String {
     out
 }
 fn split_chained_assignments(s: &str) -> String {
-    if !s.contains("let ") { return s.to_string(); }
+    if !s.contains("let ") && !s.contains("const ") && !s.contains("var ") { return s.to_string(); }
     let mut result = String::new();
     for line in s.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with("let ") && trimmed.matches('=').count() > 1
-            && !trimmed.starts_with("//") && !trimmed.contains("==")
-            && !trimmed.contains("_dict(") // _dict(...) has internal = for each property
+        // Match `let X = Y = expr` or `let X = (Y = expr)` (parenthesized chained assignment)
+        if (trimmed.starts_with("let ") || trimmed.starts_with("const ") || trimmed.starts_with("var "))
+            && !trimmed.starts_with("//")
         {
-            let parts: Vec<&str> = trimmed.splitn(2, "let ").collect();
-            let after = parts.last().unwrap_or(&trimmed);
-            if let Some((_name, rest)) = after.split_once(" = ") {
-                if rest.contains("=") && !rest.starts_with("=") {
-                    // Only split if there are multiple `=`
-                    // Just comment for now, this is rare
-                    let indent = &line[..line.len().saturating_sub(trimmed.len())];
-                    result.push_str(&format!("{}// {} (chained assignment)\n", indent, trimmed));
-                    continue;
+            let kw = if trimmed.starts_with("let ") { "let " } else if trimmed.starts_with("const ") { "const " } else { "var " };
+            let after_kw = trimmed.strip_prefix(kw).unwrap_or(trimmed);
+            if let Some((lhs, rhs)) = after_kw.split_once(" = ") {
+                // Strip outer parens: `(Y = expr)` → `Y = expr`
+                let rhs_clean = rhs.trim().strip_prefix('(').and_then(|r| r.strip_suffix(')')).unwrap_or(rhs.trim());
+                if rhs_clean.contains(" = ") && !rhs_clean.contains("==") && !rhs_clean.contains("_dict(") {
+                    if let Some((inner_lhs, inner_rhs)) = rhs_clean.split_once(" = ") {
+                        let indent = &line[..line.len().saturating_sub(trimmed.len())];
+                        // Emit the inner assignment, then the outer let
+                        result.push_str(&format!("{}{} = {}\n", indent, inner_lhs.trim(), inner_rhs.trim()));
+                        result.push_str(&format!("{}let {} = {}\n", indent, lhs.trim(), inner_lhs.trim()));
+                        continue;
+                    }
                 }
             }
         }
@@ -3739,12 +4016,17 @@ fn convert_not_operator(s: &str) -> String {
             continue;
         }
         // Handle `if (!x)` by first converting any `(!` inside the condition
+        // Also handle `while (!x)` — same pattern
         if i + 4 < chars.len()
-            && chars[i] == 'i' && chars[i+1] == 'f'
-            && chars[i+2] == ' ' && chars[i+3] == '('
+            && ((chars[i] == 'i' && chars[i+1] == 'f' && chars[i+2] == ' ' && chars[i+3] == '(')
+                || (chars[i] == 'w' && chars[i+1] == 'h' && chars[i+2] == 'i' && chars[i+3] == 'l' && chars[i+4] == 'e' && chars[i+5] == ' ' && chars[i+6] == '('))
         {
-            result.push_str("if (");
-            i += 4;
+            let is_while = chars[i] == 'w';
+            let keyword = if is_while { "while " } else { "if " };
+            let kw_len = if is_while { 7 } else { 4 }; // "if (".len() or "while (".len()
+            result.push_str(keyword);
+            result.push('(');
+            i += kw_len;
             // Find the matching `)` and check if it contains `!identifier`
             let inner_start = i;
             let mut depth = 1i32;
@@ -3758,7 +4040,37 @@ fn convert_not_operator(s: &str) -> String {
                 let inner: String = chars[inner_start..j-1].iter().collect();
                 let inner = inner.trim();
                 if let Some(stripped) = inner.strip_prefix('!') {
-                    result.push_str(&format!("not({}))", stripped.trim()));
+                    let stripped = stripped.trim();
+                    if stripped.contains("||") || stripped.contains("&&") {
+                        // Complex: `!` applies to only the first operand in the expression.
+                        // E.g. `if (!child || child.key != mappedChild.key)`
+                        // → `!` negates only `child`, not the whole condition.
+                        // Convert `!operand` to `not(operand)` and preserve the rest.
+                        // Find the first `||` or `&&` to split off the negated operand.
+                        let first_op = {
+                            let mut found = stripped.len();
+                            for (idx, _) in stripped.match_indices("||") {
+                                found = idx; break;
+                            }
+                            if found == stripped.len() {
+                                for (idx, _) in stripped.match_indices("&&") {
+                                    found = idx; break;
+                                }
+                            }
+                            found
+                        };
+                        if first_op > 0 && first_op < stripped.len() {
+                            let negated = &stripped[..first_op].trim();
+                            let rest = &stripped[first_op..];
+                            result.push_str(&format!("not({}) {}", negated, rest));
+                        } else {
+                            result.push_str(&format!("not({})", stripped));
+                        }
+                        result.push(')'); // close the if condition's paren
+                    } else {
+                        // Simple negation: `!x` → `not(x)`
+                        result.push_str(&format!("not({}))", stripped));
+                    }
                 } else {
                     result.push_str(&format!("{})", inner));
                 }
@@ -3777,9 +4089,56 @@ fn convert_not_parens(s: &str) -> String {
     s.to_string() // Placeholder - most not() cases handled by convert_not_operator
 }
 
+/// Convert `delete X.prop` → `X.prop = nil`
+/// Elysium has no `delete` keyword. Property deletion is expressed as assignment to nil.
+fn convert_delete_to_assign_nil(s: &str) -> String {
+    s.lines()
+        .map(|line| {
+            let trimmed = line.trim();
+            if trimmed.starts_with("delete ") && !trimmed.starts_with("//") && !trimmed.starts_with("/*") && !trimmed.starts_with("*") {
+                // delete X → X = nil
+                let target = trimmed.strip_prefix("delete ").unwrap_or(trimmed);
+                let target = target.trim_end_matches(';');
+                let indent = &line[..line.len().saturating_sub(line.trim_start().len())];
+                format!("{}{} = nil", indent, target)
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Fix parenthesized assignments: `(x = expr)` → `x = expr`
 fn fix_paren_assignment(s: &str) -> String {
-    s.to_string() // Placeholder
+    let mut result = String::new();
+    for line in s.lines() {
+        let trimmed = line.trim();
+        let indent = &line[..line.len().saturating_sub(line.trim_start().len())];
+        if !trimmed.starts_with("//") && !trimmed.starts_with("/*") && !trimmed.starts_with("*") {
+            // Pattern: `x = (y = expr)` → `x = y = expr`
+            if let Some(eq_pos) = trimmed.find(" = (") {
+                let lhs = &trimmed[..eq_pos];
+                let rest = &trimmed[eq_pos + 4..]; // skip " = ("
+                if let Some(close_paren) = rest.rfind(')') {
+                    let inner = &rest[..close_paren];
+                    if inner.contains(" = ") {
+                        result.push_str(&format!("{}{} = {}\n", indent, lhs, inner));
+                        continue;
+                    }
+                }
+            }
+            // Fix: `(x = expr)` standalone → `x = expr`
+            if trimmed.starts_with('(') && trimmed.contains(" = ") && trimmed.ends_with(')') {
+                let inner = &trimmed[1..trimmed.len() - 1];
+                result.push_str(&format!("{}{}\n", indent, inner));
+                continue;
+            }
+        }
+        result.push_str(line);
+        result.push('\n');
+    }
+    result
 }
 
 /// Convert inline array-of-objects `[{key: val}]` to `[_dict()]`
@@ -4003,7 +4362,9 @@ fn convert_object_literals(s: &str) -> String {
             }
 
             if contains_code {
-                // This is a JS object with method bodies — pass through unmodified
+                // This is a JS object with method bodies — pass through unmodified.
+                // Method shorthand (e.g. `DetermineComponentFrameRoot() {`) will be
+                // handled by add_func_to_methods() in a later post-process step.
                 for k in i..j {
                     out.push(lines[k].to_string());
                 }
@@ -4238,7 +4599,6 @@ fn find_js_runtime_pattern(s: &str) -> Option<&'static str> {
     // Elysium supports: try/catch/finally, console.{error,warn,log} in JS runtime
     // Object. is supported via the jsobject extension and the JS runtime global.
     let start_patterns: &[&str] = &[
-        "this.",
         "window.",
         "process.",
         "require(",
@@ -4252,31 +4612,10 @@ fn find_js_runtime_pattern(s: &str) -> Option<&'static str> {
         }
     }
 
-    // Check for prototype access/assignment at statement level.
-    // Match .prototype followed by . (method), = (assign), [ (index), or end.
-    // This avoids matching .prototype inside function arguments (followed by ) or ,).
-    // Exclude standard built-in prototypes: Object.prototype, Error.prototype, Function.prototype
-    // which are valid JS runtime property accesses, not prototype chain manipulation.
-    if let Some(pos) = before_paren.find(".prototype") {
-        // Check if preceded by a standard built-in constructor
-        let prefix = before_paren[..pos].trim_end();
-        let is_standard_proto = prefix.ends_with("Object") || prefix.ends_with("Error")
-            || prefix.ends_with("Function") || prefix.ends_with("Array")
-            || prefix.ends_with("String") || prefix.ends_with("Number")
-            || prefix.ends_with("Boolean") || prefix.ends_with("Symbol")
-            || prefix.ends_with("RegExp") || prefix.ends_with("Date")
-            || prefix.ends_with("Promise") || prefix.ends_with("Map")
-            || prefix.ends_with("Set") || prefix.ends_with("WeakMap")
-            || prefix.ends_with("WeakSet");
-        if !is_standard_proto {
-            let after = before_paren[pos + 10..].trim_start();
-            if after.starts_with('.') || after.starts_with('=') || after.starts_with('[') || after.is_empty() {
-                return Some("prototype");
-            }
-        }
+    // 'prototype' as standalone assignment target — kept as review note only
+    if before_paren.starts_with("prototype ") || before_paren.starts_with("prototype.") || before_paren.starts_with("prototype=") {
+        return Some("prototype");
     }
-
-    // 'prototype' as standalone assignment target
     if before_paren.starts_with("prototype ") || before_paren.starts_with("prototype.") || before_paren.starts_with("prototype=") {
         return Some("prototype");
     }
@@ -4949,18 +5288,72 @@ fn process_stmt(stmt: &Stmt, out: &mut String, indent: &str, source: &str, start
             let init_text = span_str(source, &for_of.left, start_offset);
             let var_name = init_text.split_whitespace().last().unwrap_or("item");
             let expr_text = apply_inline_expr(span_str(source, &for_of.right, start_offset));
-            let brace = if for_of.body.is_block() { " {" } else { "" };
-            out.push_str(indent); out.push_str(&format!("for {} in {}{}\n", var_name, expr_text, brace));
+            out.push_str(indent); out.push_str(&format!("for {} in {}\n", var_name, expr_text));
+            match &*for_of.body {
+                Stmt::Block(block) => {
+                    let inner_indent = format!("{}  ", indent);
+                    for s in &block.stmts {
+                        process_stmt(s, out, &inner_indent, source, start_offset);
+                    }
+                }
+                body_stmt => {
+                    let inner_indent = format!("{}  ", indent);
+                    process_stmt(body_stmt, out, &inner_indent, source, start_offset);
+                }
+            }
         }
         Stmt::ForIn(for_in) => {
             let init_text = span_str(source, &for_in.left, start_offset);
             let var_name = init_text.split_whitespace().last().unwrap_or("key");
             let expr_text = apply_inline_expr(span_str(source, &for_in.right, start_offset));
-            let brace = if for_in.body.is_block() { " {" } else { "" };
-            out.push_str(indent); out.push_str(&format!("for {} in {}{}\n", var_name, expr_text, brace));
+            out.push_str(indent); out.push_str(&format!("for {} in {}\n", var_name, expr_text));
+            match &*for_in.body {
+                Stmt::Block(block) => {
+                    let inner_indent = format!("{}  ", indent);
+                    for s in &block.stmts {
+                        process_stmt(s, out, &inner_indent, source, start_offset);
+                    }
+                }
+                body_stmt => {
+                    let inner_indent = format!("{}  ", indent);
+                    process_stmt(body_stmt, out, &inner_indent, source, start_offset);
+                }
+            }
         }
         Stmt::While(ws) => { out.push_str(indent); out.push_str(&apply_inline_expr(span_str(source, ws, start_offset))); out.push('\n'); }
-        Stmt::DoWhile(dw) => { out.push_str(indent); out.push_str(&apply_inline_expr(span_str(source, dw, start_offset))); out.push('\n'); }
+        Stmt::DoWhile(dw) => {
+            // JS: do { body } while (test)
+            // Elysium: while true { body; if not(test) { break } }
+            let test_text = apply_inline_expr(span_str(source, &dw.test, start_offset));
+            match &*dw.body {
+                Stmt::Block(block) => {
+                    out.push_str(indent);
+                    out.push_str("while true {\n");
+                    let inner_indent = format!("{}  ", indent);
+                    for s in &block.stmts {
+                        process_stmt(s, out, &inner_indent, source, start_offset);
+                    }
+                    out.push_str(&inner_indent);
+                    out.push_str(&format!("if not({}) {{\n", test_text));
+                    out.push_str(&format!("{}    break\n", inner_indent));
+                    out.push_str(&format!("{}  }}\n", inner_indent));
+                    out.push_str(indent);
+                    out.push_str("}\n");
+                }
+                body_stmt => {
+                    out.push_str(indent);
+                    out.push_str("while true {\n");
+                    let inner_indent = format!("{}  ", indent);
+                    process_stmt(body_stmt, out, &inner_indent, source, start_offset);
+                    out.push_str(&inner_indent);
+                    out.push_str(&format!("if not({}) {{\n", test_text));
+                    out.push_str(&format!("{}    break\n", inner_indent));
+                    out.push_str(&format!("{}  }}\n", inner_indent));
+                    out.push_str(indent);
+                    out.push_str("}\n");
+                }
+            }
+        }
         Stmt::Try(ts) => {
             // JS: try { body } catch(e) { body } finally { body }
             // Elysium: try { body } catch e { body } finally { body }
@@ -5039,10 +5432,11 @@ fn process_stmt(stmt: &Stmt, out: &mut String, indent: &str, source: &str, start
             out.push('\n');
         }
         Stmt::Break(_) | Stmt::Continue(_) => {
-            // Comment out — Elysium doesn't have break/continue
+            // Elysium now supports break/continue natively
             let text = span_str(source, stmt, start_offset);
             out.push_str(indent);
-            out.push_str(&format!("// {} -- no Elysium equivalent\n", text));
+            out.push_str(&apply_inline_expr(&text.trim().trim_end_matches(';').to_string()));
+            out.push('\n');
         }
         Stmt::Block(block) => {
             let text = span_str(source, block, start_offset);
@@ -5135,9 +5529,12 @@ fn emit_if_stmt(if_stmt: &IfStmt, out: &mut String, indent: &str, source: &str, 
         }
     }
     
-    // Emit closing brace
-    out.push_str(indent);
-    out.push_str("}\n");
+    // Emit closing brace — only standalone when there's no else clause
+    // (else/else-if handlers emit their own `} else {` prefix)
+    if if_stmt.alt.is_none() {
+        out.push_str(indent);
+        out.push_str("}\n");
+    }
     
     // Emit alternate (else / else if)
     if let Some(alt) = &if_stmt.alt {
@@ -5191,8 +5588,7 @@ fn emit_else_if(else_if: &IfStmt, out: &mut String, indent: &str, source: &str, 
     if let Some(inner_alt) = &else_if.alt {
         match &**inner_alt {
             Stmt::If(nested_else_if) => {
-                out.push_str(indent);
-                out.push_str("}\n");
+                // No standalone closer — emit_else_if starts with `} else if`
                 emit_else_if(nested_else_if, out, indent, source, start_offset);
             }
             else_body => {
@@ -5433,7 +5829,8 @@ fn apply_inline_conversions(s: &str) -> String {
         }
     }
 
-    // Single-quote to double-quote
+    // Single-quote to double-quote — convert all single-quoted strings.
+    // Handle contractions (don't, can't) by checking the char after the closing quote.
     {
         let chars: Vec<char> = r.chars().collect();
         let mut result = String::with_capacity(r.len());
@@ -5444,17 +5841,15 @@ fn apply_inline_conversions(s: &str) -> String {
                     let mut j = i + 1;
                     while j < chars.len() && chars[j] != '\'' { j += 1; }
                     if j < chars.len() {
-                        let has_space = chars[i+1..j].contains(&' ');
-                        let short = j - i - 1 <= 1;
-                        if !has_space || short {
-                            let after_is_alpha = j + 1 < chars.len() && chars[j+1].is_ascii_alphabetic();
-                            if !after_is_alpha {
-                                result.push('"');
-                                for k in (i+1)..j { result.push(chars[k]); }
-                                result.push('"');
-                                i = j + 1;
-                                continue;
-                            }
+                        // Check the char after closing quote — if it's alphabetic,
+                        // this is likely a contraction (don't, can't, won't) not a string
+                        let after_is_alpha = j + 1 < chars.len() && chars[j+1].is_ascii_alphabetic();
+                        if !after_is_alpha {
+                            result.push('"');
+                            for k in (i+1)..j { result.push(chars[k]); }
+                            result.push('"');
+                            i = j + 1;
+                            continue;
                         }
                     }
                 }
@@ -5472,6 +5867,12 @@ fn apply_inline_conversions(s: &str) -> String {
     r = r.replace("const ", "let ");
     r = r.replace("function ", "func ");
     r = r.replace("Function ", "func ");
+
+    // Arrow function syntax: `=>` → ` -> ` in Elysium (both block-body and expression-body lambdas).
+    // Order matters: replace `) => {` before ` => {` to avoid partial matches.
+    r = r.replace(") => {", ") -> {");
+    r = r.replace(" => {", " -> {");
+    r = r.replace(" => ", " -> ");
 
     if r.contains('`') { r = convert_template_literal(&r); }
     r = r.replace("?.", ".");
@@ -5518,6 +5919,28 @@ fn apply_inline_conversions(s: &str) -> String {
     // Map JS Symbol constructor to Elysium's native unique type
     if r.contains("Symbol(") {
         r = r.replace("Symbol(", "unique(");
+    }
+
+    // Map(...) → Dict(...) — Elysium's Dict is the equivalent of JS Map
+    if r.contains("Map(") {
+        let mut buf = String::with_capacity(r.len());
+        let chars2: Vec<char> = r.chars().collect();
+        let mut i = 0;
+        while i < chars2.len() {
+            // Match standalone `Map(` but not `WeakMap(` or string literals
+            if i + 3 < chars2.len() && chars2[i] == 'M' && chars2[i+1] == 'a' && chars2[i+2] == 'p' && chars2[i+3] == '(' {
+                // Check it's not preceded by a letter (to avoid WeakMap)
+                let prev_letter = i > 0 && chars2[i-1].is_ascii_alphanumeric();
+                if !prev_letter {
+                    buf.push_str("Dict(");
+                    i += 4;
+                    continue;
+                }
+            }
+            buf.push(chars2[i]);
+            i += 1;
+        }
+        r = buf;
     }
 
     // typeof X → "typeof-X" — Elysium has no typeof operator, string comparison keeps structure
@@ -5660,7 +6083,8 @@ fn apply_inline_conversions(s: &str) -> String {
 
     // throw new Error(x) → throw exception.create(x)
     // Also handle: throw Error(x) → throw exception.create(x)
-    {
+    // Loop to handle multiple throw Error statements
+    loop {
         let throw_err_new = "throw new Error(";
         let throw_err = "throw Error(";
         if let Some(pos) = r.find(throw_err_new) {
@@ -5693,6 +6117,8 @@ fn apply_inline_conversions(s: &str) -> String {
             let arg = &after[..end];
             let rest = &after[end + 1..];
             r = format!("{}throw exception.create({}){}", before, arg.trim(), rest);
+        } else {
+            break;
         }
     }
 
@@ -6122,10 +6548,6 @@ fn generate_review_report(result: &str, file_path: &Path) -> String {
             i += 1;
             continue;
         }
-        // Commented throw
-        if trimmed.starts_with("// throw") {
-            reviews.push(format!("  `// throw` — {}:{}: throw statement was commented (may need `throw exception.create(...)`)", file_name, i + 1));
-        }
         // Commented export type
         if trimmed.starts_with("// export type") || trimmed.starts_with("// export interface") {
             if i == 0 || !reviews.last().map_or(false, |r| r.contains("type/interface")) {
@@ -6535,5 +6957,80 @@ export function disableLogs(): void {
         ).unwrap();
         assert!(r5.contains("let bracketSpacing = false"), "got:\n{}", r5);
         assert!(r5.contains("let singleQuote = true"), "got:\n{}", r5);
+    }
+
+    #[test]
+    fn test_multi_line_console_error_not_commented() {
+        // Multi-line console.error arguments should NOT be orphan-commented
+        let js = r#"
+function startTransition() {
+  console.error(
+    'We expected inner Transitions to have transferred the outer types set and ' +
+      'that you cannot add to the outer Transition while inside the inner.' +
+      'This is a bug in React.',
+  );
+}
+"#;
+        let r = port_source(js, "javascript").unwrap();
+        let lines: Vec<&str> = r.lines().collect();
+        for line in &lines {
+            let trimmed = line.trim();
+            if trimmed.starts_with("'We expected") || trimmed.starts_with("'that you") || trimmed.starts_with("'This is") {
+                assert!(!trimmed.starts_with("//"), "string continuation should NOT be commented:\n  {}", line);
+            }
+        }
+        // The closing paren should also not be commented
+        let has_commented_paren = lines.iter().any(|l| l.trim() == "// )" || l.trim() == "// ),");
+        assert!(!has_commented_paren, "closing paren should not be commented as orphan:\n{}", r);
+        // The console.error header must remain active
+        assert!(r.contains("console.error("), "console.error should be active:\n{}", r);
+    }
+
+    #[test]
+    fn test_multi_line_throw_error_not_commented() {
+        // Multi-line throw Error arguments should NOT be orphan-commented
+        let js = r#"
+function startGestureTransition() {
+  if (provider == null) {
+    throw Error(
+      'A Timeline is required as the first argument to startGestureTransition.',
+    );
+  }
+}
+"#;
+        let r = port_source(js, "javascript").unwrap();
+        // The closing paren should not be commented
+        let has_commented_paren = r.lines().any(|l| l.trim() == "// )" || l.trim() == "// ),");
+        assert!(!has_commented_paren, "closing paren should not be commented as orphan:\n{}", r);
+        // throw must remain active (Error → exception.create by SWC codegen)
+        assert!(r.contains("throw exception.create(") || r.contains("throw Error("), "throw should be active:\n{}", r);
+    }
+
+    #[test]
+    fn test_multi_line_console_warn_not_commented() {
+        // Multi-line console.warn arguments should NOT be orphan-commented
+        let js = r#"
+function warnAboutTransitionSubscriptions(prevTransition, currentTransition) {
+  if (true) {
+    if (prevTransition == null && currentTransition._updatedFibers) {
+      let updatedFibersCount = currentTransition._updatedFibers.size
+      currentTransition._updatedFibers.clear()
+      if (updatedFibersCount > 10) {
+        console.warn(
+          'Detected a large number of updates inside startTransition. ' +
+            'If this is due to a subscription please re-write it to use React provided hooks. ' +
+            'Otherwise concurrent mode guarantees are off the table.',
+        )
+      }
+    }
+  }
+}
+"#;
+        let r = port_source(js, "javascript").unwrap();
+        // The console.warn header must remain active (Elysium JS runtime supports it)
+        assert!(r.contains("console.warn("), "console.warn should be active:\n{}", r);
+        // The closing paren should not be commented
+        let has_commented_paren = r.lines().any(|l| l.trim() == "// )" || l.trim() == "// ),");
+        assert!(!has_commented_paren, "closing paren should not be commented as orphan:\n{}", r);
     }
 }

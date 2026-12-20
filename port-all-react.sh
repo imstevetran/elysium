@@ -5,9 +5,9 @@ set -e
 
 ELYSIUM="./target/debug/elysium"
 SRC_DIR="/tmp/react-src-tmp/packages/react"
-OUT_DIR="packages/react"
+OUT_DIR="/Users/stevetran/ellysium-pl/packages/react"
 SHARED_SRC_DIR="/tmp/react-src-tmp/packages/shared"
-SHARED_OUT_DIR="packages/react/shared"
+SHARED_OUT_DIR="/Users/stevetran/ellysium-pl/packages/react/shared"
 
 echo "=== Porting all React JS files ==="
 echo "Source: $SRC_DIR"

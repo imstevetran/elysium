@@ -383,7 +383,7 @@ impl<'a> Linter<'a> {
             Stmt::For(boxed) => {
                 let fs = &boxed.value;
                 self.declared_names.push(ScopeEntry {
-                    name: fs.variable.clone(),
+                    name: fs.variables[0].clone(),
                     offset: stmt.span.offset,
                     length: stmt.span.length,
                 });
@@ -430,6 +430,8 @@ impl<'a> Linter<'a> {
             Stmt::Wait(_) => {},
             Stmt::Seal(_) => {},
             Stmt::Throw(_) => {},
+            Stmt::Break(_) => {},
+            Stmt::Continue(_) => {},
             Stmt::Bench(boxed) => {
                 self.check_block(&boxed.value.body);
             }

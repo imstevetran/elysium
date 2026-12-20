@@ -300,11 +300,14 @@ pub fn lower(program: &HirProgram, first_line: u32) -> MirProgram {
 
 struct MirLowerer {
     next_block: usize,
+    /// Stack of (cond_block_idx, end_block_idx) for enclosing loops.
+    /// Used by break/continue statements.
+    loop_stack: Vec<(usize, usize)>,
 }
 
 impl MirLowerer {
     fn new() -> Self {
-        Self { next_block: 1 }
+        Self { next_block: 1, loop_stack: Vec::new() }
     }
 
     fn fresh_block(&mut self) -> usize {
@@ -416,8 +419,10 @@ impl MirLowerer {
             HirStmt::Return(_, line) => *line,
             HirStmt::If { line, .. } => *line,
             HirStmt::For { line, .. } => *line,
-            HirStmt::While { line, .. } => *line,
-            HirStmt::Match { line, .. } => *line,
+    HirStmt::While { line, .. } => *line,
+    HirStmt::Break(line) => *line,
+    HirStmt::Continue(line) => *line,
+    HirStmt::Match { line, .. } => *line,
             HirStmt::Bench(_, line) => *line,
             HirStmt::Wait(_, line) => *line,
             HirStmt::Seal(_, line) => *line,
@@ -1013,10 +1018,24 @@ impl MirLowerer {
                 });
                 self.lower_block_stmts(body, stmts);
             }
+            HirStmt::Break(_line) => {
+                if let Some((_cond_idx, end_idx)) = self.loop_stack.last() {
+                    stmts.push(MirStmt::Jump(*end_idx));
+                }
+                // If no enclosing loop, emit nothing (parser should prevent this via type checker)
+            }
+            HirStmt::Continue(_line) => {
+                if let Some((cond_idx, _end_idx)) = self.loop_stack.last() {
+                    stmts.push(MirStmt::Jump(*cond_idx));
+                }
+            }
             HirStmt::While { condition, body, line: _ } => {
                 let cond_idx = self.fresh_block();
                 let body_idx = self.fresh_block();
                 let end_idx = self.fresh_block();
+
+                // Push loop context so break/continue can find the right blocks
+                self.loop_stack.push((cond_idx, end_idx));
 
                 stmts.push(MirStmt::Jump(cond_idx));
                 stmts.push(MirStmt::Jump(cond_idx));
@@ -1034,6 +1053,9 @@ impl MirLowerer {
                 body_stmts.push(MirStmt::Jump(cond_idx));
                 stmts.append(&mut body_stmts);
                 stmts.push(MirStmt::Jump(end_idx));
+
+                // Pop loop context
+                self.loop_stack.pop();
             }
             HirStmt::Match { value, arms, line: _ } => {
                 let _match_val = self.lower_expr(value);

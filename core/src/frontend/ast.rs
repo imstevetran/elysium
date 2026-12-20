@@ -170,6 +170,10 @@ pub enum Stmt {
     Throw(Box<Node<Throw>>),
     /// Destructuring let: `let {X, Y} = obj` — unpacks fields into individual bindings.
     LetDestruct(Box<Node<LetDestruct>>),
+    /// Break statement: `break` — exits the enclosing loop.
+    Break(Box<Node<Break>>),
+    /// Continue statement: `continue` — jumps to the next iteration of the enclosing loop.
+    Continue(Box<Node<Continue>>),
 }
 
 #[derive(Debug, Clone)]
@@ -211,7 +215,9 @@ pub struct If {
 
 #[derive(Debug, Clone)]
 pub struct For {
-    pub variable: String,
+    /// Loop variable(s). For `for item in items` → ["item"].
+    /// For `for index, item in items` (enumerate) → ["index", "item"].
+    pub variables: Vec<String>,
     pub iterable: Box<Node<Expr>>,
     pub body: Block,
 }
@@ -328,6 +334,16 @@ pub struct Throw {
 pub struct LetDestruct {
     pub names: Vec<String>,
     pub value: Box<Node<Expr>>,
+}
+
+/// A break statement: `break` — exits the enclosing loop.
+#[derive(Debug, Clone)]
+pub struct Break {
+}
+
+/// A continue statement: `continue` — jumps to the next iteration of the enclosing loop.
+#[derive(Debug, Clone)]
+pub struct Continue {
 }
 
 /// An expression.

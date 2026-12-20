@@ -21,6 +21,10 @@ pub enum Token {
     In,
     #[token("while")]
     While,
+    #[token("break")]
+    Break,
+    #[token("continue")]
+    Continue,
     #[token("return")]
     Return,
     #[token("match")]

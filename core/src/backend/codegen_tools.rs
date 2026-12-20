@@ -181,6 +181,7 @@ fn collect_calls_in_stmt(stmt: &Stmt, calls: &mut HashSet<String>) {
             collect_calls_in_expr(&expect.value.expr.value, calls);
         }
         Stmt::Todo(_) | Stmt::Question(_) | Stmt::Wait(_) | Stmt::Seal(_) | Stmt::Throw(_) => {},
+        Stmt::Break(_) | Stmt::Continue(_) => {},
         Stmt::Bench(boxed) => {
             collect_calls_in_block(&boxed.value.body, calls);
         }

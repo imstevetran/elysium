@@ -96,6 +96,8 @@ pub enum HirStmt {
     Seal(HirExpr, u32),
     /// Throw statement: `throw <expr>` — raises an exception.
     Throw(HirExpr, u32),
+    Break(u32),
+    Continue(u32),
     Parallel {
         blocks: Vec<HirBlock>,
         line: u32,
@@ -351,7 +353,7 @@ impl<'a> Lowerer<'a> {
             A::Stmt::For(boxed) => {
                 let fs = &boxed.value;
                 HirStmt::For {
-                    variable: fs.variable.clone(),
+                    variable: fs.variables.first().cloned().unwrap_or_default(),
                     iterable: self.lower_expr_from_node(&fs.iterable),
                     body: self.lower_block(&fs.body),
                     line,
@@ -408,6 +410,12 @@ impl<'a> Lowerer<'a> {
             A::Stmt::Throw(boxed) => {
                 let expr = self.lower_expr(&boxed.value.value.value);
                 HirStmt::Throw(expr, line)
+            }
+            A::Stmt::Break(_) => {
+                HirStmt::Break(line)
+            }
+            A::Stmt::Continue(_) => {
+                HirStmt::Continue(line)
             }
             A::Stmt::Parallel(boxed) => {
                 let blocks = boxed.value.items.iter().map(|s| self.lower_block_inline(s)).collect();

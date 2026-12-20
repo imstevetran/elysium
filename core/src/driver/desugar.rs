@@ -2,6 +2,388 @@
 
 use crate::ast;
 
+/// Desugar `for item in items { body }` into:
+///   var __idx = 0
+///   while __idx < __array_length(items) {
+///     let item = __array_get(items, __idx)
+///     body
+///     __idx = __idx + 1
+///   }
+///
+/// Also handles `for i, item in items { }` (enumerate) and destructuring.
+/// Must run before type checking and other desugar passes.
+pub fn desugar_for_loops(program: &mut ast::Program) {
+    for item in &mut program.items {
+        match &mut item.value {
+            ast::Item::Function(f) => {
+                desugar_for_in_block(&mut f.body);
+            }
+            ast::Item::Class(c) => {
+                for method in &mut c.methods {
+                    desugar_for_in_block(&mut method.body);
+                }
+            }
+            ast::Item::Component(c) => {
+                desugar_for_in_block(&mut c.body);
+            }
+            ast::Item::Spec(s) => {
+                for feat in &mut s.feats {
+                    desugar_for_in_block(&mut feat.body);
+                }
+            }
+            ast::Item::Worker(w) => {
+                desugar_for_in_block(&mut w.body);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn desugar_for_in_block(block: &mut ast::Block) {
+    let mut new_stmts: Vec<ast::Node<ast::Stmt>> = Vec::new();
+    for stmt in &mut block.statements {
+        match &stmt.value {
+            ast::Stmt::For(boxed) => {
+                let span = stmt.span.clone();
+                let fs = &boxed.value;
+                let variables = fs.variables.clone();
+                let iterable = fs.iterable.value.clone();
+                let mut body_stmts = Vec::new();
+
+                // Build the index variable (unique-ish)
+                let idx_var = format!("__for_idx_{}", variables.first().cloned().unwrap_or_default());
+
+                // For each variable, add `let <varname> = __array_get(<iterable>, <idx_var>)`
+                if variables.len() == 1 {
+                    // Simple: for item in items
+                    let get_item = ast::Expr::Call {
+                        callee: Box::new(ast::Node::new(
+                            ast::Expr::Identifier("__array_get".into()),
+                            span.clone(),
+                        )),
+                        args: vec![
+                            ast::Node::new(iterable.clone(), span.clone()),
+                            ast::Node::new(ast::Expr::Identifier(idx_var.clone()), span.clone()),
+                        ],
+                    };
+                    body_stmts.push(ast::Node::new(
+                        ast::Stmt::Let(Box::new(ast::Node::new(
+                            ast::Let {
+                                name: variables[0].clone(),
+                                type_ann: None,
+                                value: Some(get_item),
+                                is_mutable: false,
+                                is_only: false,
+                                is_private: false,
+                                is_lazy: false,
+                                bc_reason: None,
+                            },
+                            span.clone(),
+                        ))),
+                        span.clone(),
+                    ));
+                } else {
+                    // Enumerate: for index, item in items
+                    // First variable is the index (just assign __idx to it)
+                    let index_assign = ast::Expr::Identifier(idx_var.clone());
+                    body_stmts.push(ast::Node::new(
+                        ast::Stmt::Let(Box::new(ast::Node::new(
+                            ast::Let {
+                                name: variables[0].clone(),
+                                type_ann: None,
+                                value: Some(index_assign),
+                                is_mutable: false,
+                                is_only: false,
+                                is_private: false,
+                                is_lazy: false,
+                                bc_reason: None,
+                            },
+                            span.clone(),
+                        ))),
+                        span.clone(),
+                    ));
+                    // Second (and beyond) variables use __array_get
+                    for v in &variables[1..] {
+                        let get_item = ast::Expr::Call {
+                            callee: Box::new(ast::Node::new(
+                                ast::Expr::Identifier("__array_get".into()),
+                                span.clone(),
+                            )),
+                            args: vec![
+                                ast::Node::new(iterable.clone(), span.clone()),
+                                ast::Node::new(ast::Expr::Identifier(idx_var.clone()), span.clone()),
+                            ],
+                        };
+                        body_stmts.push(ast::Node::new(
+                            ast::Stmt::Let(Box::new(ast::Node::new(
+                                ast::Let {
+                                    name: v.clone(),
+                                    type_ann: None,
+                                    value: Some(get_item),
+                                    is_mutable: false,
+                                    is_only: false,
+                                    is_private: false,
+                                    is_lazy: false,
+                                    bc_reason: None,
+                                },
+                                span.clone(),
+                            ))),
+                            span.clone(),
+                        ));
+                    }
+                }
+
+                // Add the original body
+                for s in &fs.body.statements {
+                    body_stmts.push(s.clone());
+                }
+
+                // Add the increment: __idx = __idx + 1
+                let inc = ast::Expr::BinaryOp {
+                    op: ast::BinaryOpKind::Add,
+                    left: Box::new(ast::Node::new(
+                        ast::Expr::Identifier(idx_var.clone()),
+                        span.clone(),
+                    )),
+                    right: Box::new(ast::Node::new(
+                        ast::Expr::Literal(ast::Node::new(ast::Literal::Int(1), span.clone())),
+                        span.clone(),
+                    )),
+                };
+                body_stmts.push(ast::Node::new(
+                    ast::Stmt::Assign(Box::new(ast::Node::new(
+                        ast::Assign {
+                            target: Box::new(ast::Node::new(
+                                ast::Expr::Identifier(idx_var.clone()),
+                                span.clone(),
+                            )),
+                            value: Box::new(ast::Node::new(inc, span.clone())),
+                        },
+                        span.clone(),
+                    ))),
+                    span.clone(),
+                ));
+
+                let body_block = ast::Block { statements: body_stmts };
+
+                // var __idx = 0
+                new_stmts.push(ast::Node::new(
+                    ast::Stmt::Let(Box::new(ast::Node::new(
+                        ast::Let {
+                            name: idx_var.clone(),
+                            type_ann: None,
+                            value: Some(ast::Expr::Literal(ast::Node::new(ast::Literal::Int(0), span.clone()))),
+                            is_mutable: true,
+                            is_only: false,
+                            is_private: false,
+                            is_lazy: false,
+                            bc_reason: None,
+                        },
+                        span.clone(),
+                    ))),
+                    span.clone(),
+                ));
+
+                // while __idx < __array_length(iterable) { body_block }
+                let len_call = ast::Expr::Call {
+                    callee: Box::new(ast::Node::new(
+                        ast::Expr::Identifier("__array_length".into()),
+                        span.clone(),
+                    )),
+                    args: vec![ast::Node::new(iterable.clone(), span.clone())],
+                };
+                let condition = ast::Expr::BinaryOp {
+                    op: ast::BinaryOpKind::Lt,
+                    left: Box::new(ast::Node::new(
+                        ast::Expr::Identifier(idx_var.clone()),
+                        span.clone(),
+                    )),
+                    right: Box::new(ast::Node::new(len_call, span.clone())),
+                };
+                new_stmts.push(ast::Node::new(
+                    ast::Stmt::While(Box::new(ast::Node::new(
+                        ast::While {
+                            condition: Box::new(ast::Node::new(condition, span.clone())),
+                            body: body_block,
+                        },
+                        span.clone(),
+                    ))),
+                    span.clone(),
+                ));
+            }
+            _ => {
+                // Recurse into inner blocks
+                desugar_for_in_stmt(&mut stmt.value);
+                new_stmts.push(stmt.clone());
+            }
+        }
+    }
+    block.statements = new_stmts;
+}
+
+fn desugar_for_in_stmt(stmt: &mut ast::Stmt) {
+    match stmt {
+        ast::Stmt::If(boxed) => {
+            desugar_for_in_block(&mut boxed.value.then_block);
+            if let Some(eb) = &mut boxed.value.else_block {
+                desugar_for_in_block(eb);
+            }
+        }
+        ast::Stmt::For(boxed) => {
+            desugar_for_in_block(&mut boxed.value.body);
+        }
+        ast::Stmt::While(boxed) => {
+            desugar_for_in_block(&mut boxed.value.body);
+        }
+        ast::Stmt::Match(boxed) => {
+            for arm in &mut boxed.value.arms {
+                desugar_for_in_block(&mut arm.body);
+            }
+        }
+        ast::Stmt::TryCatch(boxed) => {
+            desugar_for_in_block(&mut boxed.value.try_block);
+            desugar_for_in_block(&mut boxed.value.catch_block);
+            if let Some(fb) = &mut boxed.value.finally_block {
+                desugar_for_in_block(fb);
+            }
+        }
+        ast::Stmt::OnlyGuard(boxed) => {
+            desugar_for_in_block(&mut boxed.value.body);
+        }
+        ast::Stmt::UnsafeBlock(boxed) => {
+            desugar_for_in_block(&mut boxed.value.body);
+        }
+        ast::Stmt::Bench(boxed) => {
+            desugar_for_in_block(&mut boxed.value.body);
+        }
+        ast::Stmt::Expr(expr) => {
+            desugar_for_in_expr(&mut expr.value);
+        }
+        ast::Stmt::Let(boxed) => {
+            if let Some(val) = &mut boxed.value.value {
+                desugar_for_in_expr(val);
+            }
+        }
+        ast::Stmt::Return(ret) => {
+            if let Some(e) = ret {
+                desugar_for_in_expr(&mut e.value);
+            }
+        }
+        ast::Stmt::Assign(boxed) => {
+            desugar_for_in_expr(&mut boxed.value.target.value);
+            desugar_for_in_expr(&mut boxed.value.value.value);
+        }
+        ast::Stmt::BcAssert(boxed) => {
+            desugar_for_in_expr(&mut boxed.value.condition.value);
+        }
+        ast::Stmt::Expect(boxed) => {
+            desugar_for_in_expr(&mut boxed.value.expr.value);
+        }
+        ast::Stmt::Parallel(boxed) => {
+            for item in &mut boxed.value.items {
+                desugar_for_in_stmt(&mut item.value);
+            }
+        }
+        ast::Stmt::Seal(boxed) => {
+            desugar_for_in_expr(&mut boxed.value.value.value);
+        }
+        ast::Stmt::Throw(boxed) => {
+            desugar_for_in_expr(&mut boxed.value.value.value);
+        }
+        ast::Stmt::Break(_) | ast::Stmt::Continue(_) => {}
+        _ => {}
+    }
+}
+
+fn desugar_for_in_expr(expr: &mut ast::Expr) {
+    match expr {
+        ast::Expr::Literal(_) | ast::Expr::Identifier(_) => {}
+        ast::Expr::BinaryOp { left, right, .. } => {
+            desugar_for_in_expr(&mut left.value);
+            desugar_for_in_expr(&mut right.value);
+        }
+        ast::Expr::UnaryOp { operand, .. } => {
+            desugar_for_in_expr(&mut operand.value);
+        }
+        ast::Expr::Call { callee, args } => {
+            desugar_for_in_expr(&mut callee.value);
+            for arg in args {
+                desugar_for_in_expr(&mut arg.value);
+            }
+        }
+        ast::Expr::MethodCall { object, args, .. } => {
+            desugar_for_in_expr(&mut object.value);
+            for arg in args {
+                desugar_for_in_expr(&mut arg.value);
+            }
+        }
+        ast::Expr::Block(block) => {
+            desugar_for_in_block(block);
+        }
+        ast::Expr::Array(items) => {
+            for item in items {
+                desugar_for_in_expr(&mut item.value);
+            }
+        }
+        ast::Expr::Tuple(items) => {
+            for item in items {
+                desugar_for_in_expr(&mut item.value);
+            }
+        }
+        ast::Expr::IfThenElse {
+            condition,
+            then_expr,
+            else_expr,
+        } => {
+            desugar_for_in_expr(&mut condition.value);
+            desugar_for_in_expr(&mut then_expr.value);
+            if let Some(e) = else_expr {
+                desugar_for_in_expr(&mut e.value);
+            }
+        }
+        ast::Expr::Lambda { body, .. } => {
+            desugar_for_in_expr(&mut body.value);
+        }
+        ast::Expr::Index { target, index } => {
+            desugar_for_in_expr(&mut target.value);
+            desugar_for_in_expr(&mut index.value);
+        }
+        ast::Expr::MemberAccess { target, .. } => {
+            desugar_for_in_expr(&mut target.value);
+        }
+        ast::Expr::Range { start, end, .. } => {
+            desugar_for_in_expr(&mut start.value);
+            desugar_for_in_expr(&mut end.value);
+        }
+        ast::Expr::Spread(inner) => {
+            desugar_for_in_expr(&mut inner.value);
+        }
+        ast::Expr::BcAnnotation { expr: inner, .. } => {
+            desugar_for_in_expr(&mut inner.value);
+        }
+        ast::Expr::ErrorPropagate(inner) => {
+            desugar_for_in_expr(&mut inner.value);
+        }
+        ast::Expr::Await(inner) => {
+            desugar_for_in_expr(&mut inner.value);
+        }
+        ast::Expr::MatchExpression { value, arms } => {
+            desugar_for_in_expr(&mut value.value);
+            for arm in arms {
+                desugar_for_in_block(&mut arm.body);
+            }
+        }
+        ast::Expr::Record(fields) => {
+            for (_, e) in fields {
+                desugar_for_in_expr(&mut e.value);
+            }
+        }
+        ast::Expr::Is { value, .. } => {
+            desugar_for_in_expr(&mut value.value);
+        }
+    }
+}
+
 /// Desugar destructuring `let {X, Y} = obj` into `let X = obj.X; let Y = obj.Y`.
 /// Also handles array destructuring `let [a, b] = list`.
 /// Must run before type checking and other desugar passes.
@@ -143,6 +525,7 @@ fn desugar_destruct_in_stmt(stmt: &mut ast::Stmt) {
         ast::Stmt::Throw(boxed) => {
             desugar_destruct_in_expr(&mut boxed.value.value.value);
         }
+        ast::Stmt::Break(_) | ast::Stmt::Continue(_) => {}
         ast::Stmt::Todo(_) | ast::Stmt::Question(_) | ast::Stmt::Wait(_) => {}
         ast::Stmt::LetDestruct(_) => unreachable!("LetDestruct should be desugared before this pass"),
     }
@@ -308,6 +691,7 @@ fn desugar_module_calls_in_stmt(stmt: &mut ast::Node<ast::Stmt>, aliases: &std::
         ast::Stmt::Wait(_) => {},
         ast::Stmt::Seal(_) => {},
         ast::Stmt::Throw(_) => {},
+        ast::Stmt::Break(_) | ast::Stmt::Continue(_) => {},
         ast::Stmt::Bench(boxed) => {
             desugar_module_calls_in_block(&mut boxed.value.body, aliases);
         }
@@ -507,6 +891,7 @@ fn desugar_builtin_in_stmt(stmt: &mut ast::Node<ast::Stmt>) {
         ast::Stmt::Wait(_) => {}
         ast::Stmt::Seal(_) => {}
         ast::Stmt::Throw(_) => {}
+        ast::Stmt::Break(_) | ast::Stmt::Continue(_) => {}
         ast::Stmt::Bench(boxed) => {
             desugar_builtin_in_block(&mut boxed.value.body);
         }
