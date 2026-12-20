@@ -1,0 +1,30 @@
+/// Summary: the shop's prices, as a core module. The app (Flutter) calls
+/// it through dart:ffi and the web page through wasm; elysium.json lists it
+/// under "core", so it is compiled to native code.
+
+/// The total of the prices with tax, rounded to cents.
+func total(prices: [Float], taxPercent: Float) -> Float {
+    var sum = 0.0
+    for p in prices {
+        sum = sum + p
+    }
+    let withTax = sum * (1.0 + taxPercent / 100.0)
+    math.round(withTax * 100.0) / 100.0
+}
+
+/// A product's address: "Arion HUD Pro!" → "arion-hud-pro".
+func slug(title: String) -> String {
+    let dashed = regex.replace("[^a-z0-9]+", title.toLower(), "-")
+    regex.replace("^-+|-+$", dashed, "")
+}
+
+/// A short line for the cart: "3 items, 14.97".
+func cartLine(prices: [Float], taxPercent: Float) -> String {
+    let n = prices.length
+    let word = if n == 1 { "item" } else { "items" }
+    "" + n + " " + word + ", " + total(prices, taxPercent)
+}
+
+private func unused() -> Int {
+    1
+}

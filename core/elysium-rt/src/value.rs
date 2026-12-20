@@ -282,6 +282,11 @@ pub fn set_writer(w: impl FnMut(&str) + 'static) {
     OUT.with(|o| *o.borrow_mut() = Some(Box::new(w)));
 }
 
+/// Back to writing to standard output.
+pub fn clear_writer() {
+    OUT.with(|o| *o.borrow_mut() = None);
+}
+
 pub fn write_out(text: &str) {
     let used = OUT.with(|o| match o.borrow_mut().as_mut() {
         Some(w) => {

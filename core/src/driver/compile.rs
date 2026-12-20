@@ -1,5 +1,6 @@
 //! Compile pipeline: type-check → MIR → LLVM → link.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -314,43 +315,172 @@ pub fn build_native(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bo
     let mode = if test { rust::RustMode::Test } else { rust::RustMode::Run };
     let code = rust::emit_program(&program, Some(&type_checker), mode);
 
-    let cache = native_cache();
-    let rt = cache.join("elysium-rt");
-    for (name, text) in rust::RUNTIME_FILES {
-        write_if_changed(&rt.join(name), text)?;
-    }
     let name = format!("ely_{}{}", flutter_name(file), if test { "_test" } else { "" });
-    let app = cache.join("apps").join(&name);
-    let manifest = format!(
-        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[dependencies]\nelysium-rt = {{ path = {rt:?} }}\n\n[profile.dev]\nopt-level = 1\n\n[workspace]\n",
-        name = name,
-        rt = rt.display().to_string()
-    );
-    write_if_changed(&app.join("Cargo.toml"), &manifest)?;
-    write_if_changed(&app.join("src/main.rs"), &code)?;
-
-    let out = Command::new("cargo")
-        .args(["build", "--offline", "--quiet", "--message-format=short"])
-        .current_dir(&app)
-        .env("CARGO_TARGET_DIR", cache.join("target"))
-        .output()
-        .map_err(|e| error::CompileError::new(format!("couldn't start cargo (is Rust installed?): {}", e)))?;
-    if !out.status.success() {
-        let text = String::from_utf8_lossy(&out.stderr);
-        let first: Vec<&str> = text.lines().filter(|l| l.contains("error")).take(8).collect();
-        return Err(error::CompileError::new(format!(
-            "the native backend made Rust that doesn't build (a compiler bug; --target js runs it). The Rust is in {}:\n{}",
-            app.join("src/main.rs").display(),
-            first.join("\n")
-        )));
-    }
-    let built = cache.join("target").join("debug").join(&name);
+    let app = native_cache().join("apps").join(&name);
+    write_crate(&app, &name, &code, CrateKind::Bin)?;
+    cargo_build(&app, None, false, &[])?;
+    let built = native_cache().join("target").join("debug").join(&name);
     let dest = output.unwrap_or_else(|| {
         let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "a".into());
         file.with_file_name(stem)
     });
     fs::copy(&built, &dest).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", dest.display(), e)))?;
     Ok(dest)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum CrateKind {
+    Bin,
+    /// A core module: a dynamic library (and a static one), or `.wasm`.
+    Lib,
+}
+
+/// The runtime crate, next to the generated crates in `dir`'s parent.
+fn write_runtime(dir: &std::path::Path) -> error::Result<()> {
+    for (name, text) in crate::backend::rust::RUNTIME_FILES {
+        write_if_changed(&dir.join(name), text)?;
+    }
+    Ok(())
+}
+
+/// A generated crate in `dir`, using the runtime at `../elysium-rt`.
+fn write_crate(dir: &std::path::Path, name: &str, code: &str, kind: CrateKind) -> error::Result<()> {
+    let parent = dir.parent().expect("a crate folder has a parent");
+    let rt = if parent.ends_with("apps") { parent.parent().unwrap().join("elysium-rt") } else { parent.join("elysium-rt") };
+    write_runtime(&rt)?;
+    let rel = if parent.ends_with("apps") { "../../elysium-rt" } else { "../elysium-rt" };
+    let (lib, main) = match kind {
+        CrateKind::Bin => ("", "src/main.rs"),
+        CrateKind::Lib => ("[lib]\ncrate-type = [\"cdylib\", \"staticlib\"]\n\n", "src/lib.rs"),
+    };
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n{lib}[dependencies]\nelysium-rt = {{ path = \"{rel}\" }}\n\n[profile.dev]\nopt-level = 1\n\n[profile.release]\nopt-level = \"s\"\nlto = true\n\n[workspace]\n"
+    );
+    write_if_changed(&dir.join("Cargo.toml"), &manifest)?;
+    write_if_changed(&dir.join(main), code)
+}
+
+/// `cargo build --offline` in a generated crate, with the shared target folder.
+fn cargo_build(dir: &std::path::Path, triple: Option<&str>, release: bool, envs: &[(String, String)]) -> error::Result<()> {
+    let mut cmd = Command::new("cargo");
+    cmd.args(["build", "--offline", "--quiet", "--message-format=short"]);
+    if release {
+        cmd.arg("--release");
+    }
+    if let Some(t) = triple {
+        cmd.args(["--target", t]);
+    }
+    let out = cmd
+        .current_dir(dir)
+        .env("CARGO_TARGET_DIR", native_cache().join("target"))
+        .envs(envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .output()
+        .map_err(|e| error::CompileError::new(format!("couldn't start cargo (is Rust installed?): {}", e)))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr);
+    if let Some(t) = triple {
+        if text.contains("may not be installed") || text.contains("can't find crate for `core`") || text.contains("can't find crate for `std`") {
+            return Err(error::CompileError::new(format!(
+                "Rust can't build for {t} yet. Add it once with:\n  rustup target add {t}"
+            )));
+        }
+    }
+    let first: Vec<&str> = text.lines().filter(|l| l.contains("error")).take(8).collect();
+    Err(error::CompileError::new(format!(
+        "the native backend made Rust that doesn't build (a compiler bug; --target js runs it). The Rust is in {}:\n{}",
+        dir.join("src").display(),
+        first.join("\n")
+    )))
+}
+
+/// The module name of a core file: `pricing.ely` → `pricing`.
+pub fn core_name(file: &std::path::Path) -> String {
+    flutter_name(&file.to_path_buf())
+}
+
+/// A core module's program, its Rust library code, and its exported functions.
+/// Only data crosses into a core module, so a signature that takes or gives
+/// a class, an enum or a function is an error here, before anything is built.
+pub fn core_library(file: &PathBuf, env: &str) -> error::Result<(String, Vec<String>)> {
+    use crate::backend::rust;
+    let (program, type_checker) = load_checked(file, env, "native")?;
+    let own: HashSet<String> = {
+        let source = read_source(file)?;
+        let mut parser = parser::Parser::new(&source);
+        let p = parser.parse_program()?;
+        p.items
+            .iter()
+            .filter_map(|i| match &i.value {
+                ast::Item::Function(f) => Some(f.name.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let not_data: HashSet<String> = program
+        .items
+        .iter()
+        .filter_map(|i| match &i.value {
+            ast::Item::Class(c) => Some(c.name.clone()),
+            ast::Item::Enum(e) => Some(e.name.clone()),
+            _ => None,
+        })
+        .collect();
+    fn bad(t: &ast::TypeExpr, not_data: &HashSet<String>) -> Option<String> {
+        use ast::TypeExpr::*;
+        match t {
+            Named(n) if not_data.contains(n) => Some(n.clone()),
+            Function(..) => Some(rust::type_text(t)),
+            Generic(_, ts) | Union(ts) | Tuple(ts) => ts.iter().find_map(|t| bad(t, not_data)),
+            Array(t) | Option(t) => bad(t, not_data),
+            Result(a, b) => bad(a, not_data).or_else(|| bad(b, not_data)),
+            Record(fs) => fs.iter().find_map(|(_, t)| bad(t, not_data)),
+            _ => None,
+        }
+    }
+    let mut names = Vec::new();
+    for f in rust::exported_functions(&program) {
+        if !own.contains(&f.name) {
+            continue;
+        }
+        let types = f.params.iter().filter_map(|p| p.type_ann.as_ref()).chain(f.return_type.as_ref());
+        for t in types {
+            if let Some(b) = bad(t, &not_data) {
+                return Err(error::CompileError::new(format!(
+                    "{}: `{}` is called from the app, so only data can cross: numbers, text, Bool, nil, and lists and records of them. It uses `{}`; make the function `private`, or pass the data it needs",
+                    file.display(),
+                    f.name,
+                    b
+                )));
+            }
+        }
+        names.push(f.name.clone());
+    }
+    Ok((rust::emit_library(&program, Some(&type_checker), &core_name(file)), names))
+}
+
+/// `elysium build --target lib`: a core module as a library for this computer,
+/// with Dart bindings (`core_<m>.dart`) that open it.
+pub fn build_lib(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::Result<PathBuf> {
+    let (code, _) = core_library(file, env)?;
+    let m = core_name(file);
+    let name = format!("ely_core_{}", m);
+    let dir = native_cache().join("apps").join(&name);
+    write_crate(&dir, &name, &code, CrateKind::Lib)?;
+    cargo_build(&dir, None, true, &[])?;
+    let ext = if cfg!(target_os = "macos") { "dylib" } else if cfg!(windows) { "dll" } else { "so" };
+    let prefix = if cfg!(windows) { "" } else { "lib" };
+    let built = native_cache().join("target/release").join(format!("{}{}.{}", prefix, name, ext));
+    let out_dir = output.unwrap_or_else(|| file.with_file_name(format!("{}_lib", m)));
+    fs::create_dir_all(&out_dir).map_err(|e| error::CompileError::new(format!("couldn't create {}: {}", out_dir.display(), e)))?;
+    let lib = out_dir.join(format!("{}{}.{}", prefix, name, ext));
+    fs::copy(&built, &lib).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", lib.display(), e)))?;
+    let abs = lib.canonicalize().unwrap_or(lib.clone());
+    let dart = crate::backend::bindings::dart(&m, crate::backend::bindings::DartLoad::Path(&abs.to_string_lossy()));
+    write_file(&out_dir.join(format!("core_{}.dart", m)), &dart)?;
+    write_file(&out_dir.join("elysium_rt.dart"), crate::backend::dart::RUNTIME)?;
+    Ok(lib)
 }
 
 /// Build natively and run, returning the program's exit code.
@@ -431,15 +561,14 @@ pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error:
             "a Flutter app needs a `component` to show. Add `component App { ... }`, or use --target dart for a program without a screen",
         ));
     }
-    // `ui.mobile` in elysium.json: the app's name and id.
-    let mobile = file
+    // `ui.mobile` in elysium.json: the app's name and id; `core`: its core modules.
+    let project = file
         .canonicalize()
         .ok()
         .and_then(|f| f.parent().map(|d| d.to_path_buf()))
         .and_then(|d| crate::epm::manifest::find_project_root(&d))
-        .and_then(|root| crate::epm::manifest::load_manifest(&root).ok())
-        .map(|m| m.ui.mobile)
-        .unwrap_or_default();
+        .and_then(|root| crate::epm::manifest::load_manifest(&root).ok().map(|m| (root, m)));
+    let mobile = project.as_ref().map(|(_, m)| m.ui.mobile.clone()).unwrap_or_default();
     if !mobile.target.is_empty() && mobile.target != "flutter" {
         return Err(error::CompileError::new(format!(
             "elysium.json: `ui.mobile.target` is \"{}\", but phone apps are built with \"flutter\" (native widgets are planned for Phase 11)",
@@ -460,11 +589,162 @@ pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error:
         }
         let _ = fs::remove_dir_all(dir.join("test"));
     }
-    let code = dart::emit_program(&program, Some(&type_checker), dart::DartMode::Flutter);
+    let core = match &project {
+        Some((root, m)) if !m.core.is_empty() => flutter_core(file, root, &m.core, dir, &name, env)?,
+        _ => std::collections::HashMap::new(),
+    };
+    let code = dart::emit_program_with_core(&program, Some(&type_checker), dart::DartMode::Flutter, core);
     write_file(&dir.join("lib/main.dart"), &code)?;
     write_file(&dir.join("lib/elysium_rt.dart"), dart::RUNTIME)?;
     write_file(&dir.join("lib/elysium_ui.dart"), dart::UI_RUNTIME)?;
     Ok(dir.to_path_buf())
+}
+
+/// The core modules of a Flutter app (decision 24): each becomes a Rust
+/// crate in `elysium_core/`, built by `hook/build.dart` for the platform
+/// Flutter builds for, and called through `lib/core_<m>.dart`. Returns the
+/// app's names for their functions.
+fn flutter_core(
+    file: &PathBuf,
+    root: &Path,
+    core: &[String],
+    dir: &Path,
+    package: &str,
+    env: &str,
+) -> error::Result<std::collections::HashMap<String, (String, String)>> {
+    use crate::backend::bindings;
+    // How the app imports each file: `import "./pricing.ely" as pricing`.
+    let source = read_source(file)?;
+    let entry = parser::Parser::new(&source).parse_program()?;
+    let here = file.canonicalize().ok().and_then(|f| f.parent().map(|d| d.to_path_buf())).unwrap_or_default();
+    let mut map = std::collections::HashMap::new();
+    let mut modules = Vec::new();
+    for rel in core {
+        let core_file = root.join(rel);
+        let wanted = core_file.canonicalize().map_err(|_| {
+            error::CompileError::new(format!("elysium.json: the core module {} doesn't exist", core_file.display()))
+        })?;
+        let (code, names) = core_library(&wanted, env)?;
+        let m = core_name(&wanted);
+        write_crate(&dir.join("elysium_core").join(&m), &format!("ely_core_{}", m), &code, CrateKind::Lib)?;
+        write_file(&dir.join(format!("lib/core_{}.dart", m)), &bindings::dart(&m, bindings::DartLoad::Asset { package }))?;
+        for item in &entry.items {
+            if let ast::Item::Import(path, alias) = &item.value {
+                if here.join(path).canonicalize().ok().as_ref() == Some(&wanted) {
+                    for n in &names {
+                        let local = alias.as_ref().map(|a| format!("{}_{}", a, n)).unwrap_or_else(|| n.clone());
+                        map.insert(local, (m.clone(), n.clone()));
+                    }
+                }
+            }
+        }
+        modules.push(m);
+    }
+    let cargo = Command::new("sh")
+        .args(["-c", "command -v cargo"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "cargo".into());
+    write_if_changed(&dir.join("hook/build.dart"), &flutter_hook(&modules, &cargo))?;
+    // The hook's packages.
+    let pubspec_path = dir.join("pubspec.yaml");
+    let mut pubspec = fs::read_to_string(&pubspec_path).map_err(|e| error::CompileError::new(format!("couldn't read {}: {}", pubspec_path.display(), e)))?;
+    if !pubspec.contains("\n  hooks:") {
+        pubspec = pubspec.replacen("\ndependencies:\n", "\ndependencies:\n  hooks: ^2.2.0\n  code_assets: ^2.2.0\n", 1);
+        write_file(&pubspec_path, &pubspec)?;
+    }
+    Ok(map)
+}
+
+fn flutter_hook(modules: &[String], cargo: &str) -> String {
+    let list = modules.iter().map(|m| format!("'{}'", m)).collect::<Vec<_>>().join(", ");
+    format!(
+        r#"// Generated by Elysium: builds the app's core modules (the Rust crates in
+// elysium_core/) for the platform Flutter is building for.
+import 'dart:io';
+
+import 'package:code_assets/code_assets.dart';
+import 'package:hooks/hooks.dart';
+
+const modules = [{list}];
+const cargo = {cargo:?};
+
+void main(List<String> args) async {{
+  await build(args, (input, output) async {{
+    if (!input.config.buildCodeAssets) return;
+    final code = input.config.code;
+    final os = code.targetOS;
+    final arch = code.targetArchitecture;
+    final env = <String, String>{{}};
+    final String triple;
+    if (os == OS.iOS) {{
+      final sim = code.iOS.targetSdk == IOSSdk.iPhoneSimulator;
+      triple = arch == Architecture.x64 ? 'x86_64-apple-ios' : (sim ? 'aarch64-apple-ios-sim' : 'aarch64-apple-ios');
+      final v = code.iOS.deploymentVersion;
+      env['IPHONEOS_DEPLOYMENT_TARGET'] = '${{v.major}}.${{v.minor}}';
+    }} else if (os == OS.android) {{
+      final (t, clang) = switch (arch) {{
+        Architecture.arm64 => ('aarch64-linux-android', 'aarch64-linux-android'),
+        Architecture.arm => ('armv7-linux-androideabi', 'armv7a-linux-androideabi'),
+        Architecture.x64 => ('x86_64-linux-android', 'x86_64-linux-android'),
+        Architecture.ia32 => ('i686-linux-android', 'i686-linux-android'),
+        _ => throw UnsupportedError('Android on $arch'),
+      }};
+      triple = t;
+      final bin = File.fromUri(code.cCompiler!.compiler).parent.path;
+      final api = code.android.targetNdkApi < 21 ? 21 : code.android.targetNdkApi;
+      env['CARGO_TARGET_${{t.toUpperCase().replaceAll('-', '_')}}_LINKER'] = '$bin/$clang$api-clang';
+    }} else if (os == OS.macOS) {{
+      triple = arch == Architecture.x64 ? 'x86_64-apple-darwin' : 'aarch64-apple-darwin';
+      final v = code.macOS.deploymentVersion;
+      env['MACOSX_DEPLOYMENT_TARGET'] = '${{v.major}}.${{v.minor}}';
+    }} else if (os == OS.linux) {{
+      triple = arch == Architecture.arm64 ? 'aarch64-unknown-linux-gnu' : 'x86_64-unknown-linux-gnu';
+    }} else if (os == OS.windows) {{
+      triple = arch == Architecture.arm64 ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+    }} else {{
+      throw UnsupportedError('core modules on $os');
+    }}
+    final target = input.outputDirectoryShared.resolve('cargo/');
+    env['CARGO_TARGET_DIR'] = target.toFilePath();
+    // Only what cargo needs: Xcode's build settings (SDKROOT, LD, ...) would
+    // otherwise reach the build scripts Rust compiles for this computer.
+    for (final k in ['PATH', 'HOME', 'USER', 'TMPDIR', 'LANG', 'CARGO_HOME', 'RUSTUP_HOME', 'RUSTUP_TOOLCHAIN']) {{
+      final v = Platform.environment[k];
+      if (v != null) env[k] = v;
+    }}
+    for (final m in modules) {{
+      final crate = input.packageRoot.resolve('elysium_core/$m/');
+      final r = await Process.run(
+        File(cargo).existsSync() ? cargo : 'cargo',
+        ['build', '--offline', '--release', '--quiet', '--target', triple],
+        workingDirectory: crate.toFilePath(),
+        environment: env,
+        includeParentEnvironment: false,
+      );
+      if (r.exitCode != 0) {{
+        throw Exception('Building the core module $m for $triple failed. If Rust can\'t build for it yet, run `rustup target add $triple`.\n${{r.stderr}}');
+      }}
+      final lib = switch (os) {{
+        OS.windows => 'ely_core_$m.dll',
+        OS.macOS || OS.iOS => 'libely_core_$m.dylib',
+        _ => 'libely_core_$m.so',
+      }};
+      output.assets.code.add(CodeAsset(
+        package: input.packageName,
+        name: 'elysium_$m',
+        linkMode: DynamicLoadingBundled(),
+        file: target.resolve('$triple/release/$lib'),
+      ));
+      output.dependencies.add(crate.resolve('src/lib.rs'));
+      output.dependencies.add(crate.resolve('Cargo.toml'));
+    }}
+  }});
+}}
+"#
+    )
 }
 
 /// Build for JavaScript and run it with Node, passing on its exit code.

@@ -20,6 +20,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("Cargo.toml", include_str!("../../elysium-rt/Cargo.toml")),
     ("src/lib.rs", include_str!("../../elysium-rt/src/lib.rs")),
     ("src/value.rs", include_str!("../../elysium-rt/src/value.rs")),
+    ("src/ffi.rs", include_str!("../../elysium-rt/src/ffi.rs")),
     ("src/modules.rs", include_str!("../../elysium-rt/src/modules.rs")),
     ("src/arc.rs", include_str!("../../elysium-rt/src/arc.rs")),
     ("src/task.rs", include_str!("../../elysium-rt/src/task.rs")),
@@ -33,6 +34,8 @@ pub enum RustMode {
     Run,
     /// Run every `spec` and report.
     Test,
+    /// A core module: a library other languages call (decision 24).
+    Lib,
 }
 
 /// Where the value of a block's last statement goes.
@@ -74,6 +77,61 @@ pub struct RustEmitter<'a> {
     current_class: Option<String>,
     /// Emitting a file's top-level code: destructured names are globals.
     in_module_main: bool,
+}
+
+/// A file's functions that other languages can call: the top-level ones
+/// that aren't `private` (and aren't the file's own top-level code).
+pub fn exported_functions(program: &Program) -> Vec<&Function> {
+    program
+        .items
+        .iter()
+        .filter_map(|i| match &i.value {
+            Item::Function(f) if !f.is_private && !is_module_main(&f.name) && !f.is_getter && !f.is_setter => Some(f),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A type as written: `List<Float>`, `String?`.
+pub fn type_text(t: &TypeExpr) -> String {
+    match t {
+        TypeExpr::Named(n) => n.clone(),
+        TypeExpr::Generic(n, args) => format!("{}<{}>", n, args.iter().map(type_text).collect::<Vec<_>>().join(", ")),
+        TypeExpr::Array(t) => format!("List<{}>", type_text(t)),
+        TypeExpr::Option(t) => format!("{}?", type_text(t)),
+        TypeExpr::Result(a, b) => format!("Result<{}, {}>", type_text(a), type_text(b)),
+        TypeExpr::Union(ts) => ts.iter().map(type_text).collect::<Vec<_>>().join(" | "),
+        TypeExpr::Function(ps, r) => format!("({}) -> {}", ps.iter().map(type_text).collect::<Vec<_>>().join(", "), type_text(r)),
+        TypeExpr::Tuple(ts) => format!("({})", ts.iter().map(type_text).collect::<Vec<_>>().join(", ")),
+        TypeExpr::Record(fs) => format!("{{{}}}", fs.iter().map(|(n, t)| format!("{}: {}", n, type_text(t))).collect::<Vec<_>>().join(", ")),
+        TypeExpr::Infer => "_".into(),
+    }
+}
+
+/// A core module as a library: the program, plus its C entry points
+/// `ely_<name>_call`, `ely_<name>_alloc` and `ely_<name>_free`.
+pub fn emit_library(program: &Program, tc: Option<&TypeChecker>, name: &str) -> String {
+    let mut code = emit_program(program, tc, RustMode::Lib);
+    let n = ident(name);
+    code.push_str(&format!(
+        r#"
+#[no_mangle]
+pub unsafe extern "C" fn ely_{n}_call(name: *const u8, name_len: usize, args: *const u8, args_len: usize) -> *mut u8 {{
+    elysium_rt::ffi::c_call(__init, __dispatch, name, name_len, args, args_len)
+}}
+
+#[no_mangle]
+pub extern "C" fn ely_{n}_alloc(len: usize) -> *mut u8 {{
+    elysium_rt::ffi::alloc(len)
+}}
+
+#[no_mangle]
+pub unsafe extern "C" fn ely_{n}_free(ptr: *mut u8, len: usize) {{
+    elysium_rt::ffi::free(ptr, len)
+}}
+"#
+    ));
+    code
 }
 
 pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: RustMode) -> String {
@@ -355,6 +413,53 @@ impl<'a> RustEmitter<'a> {
                 } else {
                     self.line(&format!("    run_main(|| {{ __register(); {} Ok(V::Nil) }});", init_calls));
                 }
+                self.line("}");
+            }
+            RustMode::Lib => {
+                // The top level runs once, before the first call.
+                self.line("fn __init() -> R {");
+                self.indent += 1;
+                self.line("__register();");
+                if !init_calls.is_empty() {
+                    self.line(&init_calls);
+                }
+                if let Some(m) = root_main {
+                    self.push_scope();
+                    for s in &m.body.statements {
+                        if matches!(s.value, Stmt::Let(_)) {
+                            self.emit_stmt(&s.value, &Tail::None);
+                        }
+                    }
+                    self.pop_scope();
+                }
+                self.line("Ok(V::Nil)");
+                self.indent -= 1;
+                self.line("}");
+                self.line("");
+                self.line("fn __dispatch(name: &str, a: Vec<V>) -> Option<R> {");
+                self.indent += 1;
+                self.line("Some(match name {");
+                self.indent += 1;
+                for f in exported_functions(program) {
+                    let args: Vec<String> = f
+                        .params
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let v = if p.is_rest { format!("rest(&a, {})", i) } else { format!("arg(&a, {})", i) };
+                            match p.type_ann.as_ref().map(type_text) {
+                                Some(t) if t.contains("Float") => format!("elysium_rt::ffi::coerce({}, {})", v, rust_str(&t)),
+                                _ => v,
+                            }
+                        })
+                        .collect();
+                    let line = format!("{} => f_{}({}),", rust_str(&f.name), ident(&f.name), args.join(", "));
+                    self.line(&line);
+                }
+                self.line("_ => return None,");
+                self.indent -= 1;
+                self.line("})");
+                self.indent -= 1;
                 self.line("}");
             }
             RustMode::Test => {

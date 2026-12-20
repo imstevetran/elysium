@@ -9,12 +9,13 @@ use crate::error::{CompileError, Result};
 /// Every target, with what it makes.
 pub const TARGETS: &[(&str, &str)] = &[
     ("native", "a native program for this computer, through Rust and LLVM (also: macos)"),
+    ("lib", "a core module as a library for this computer, with Dart bindings"),
     ("llvm", "the older native backend that writes LLVM directly (being replaced by native)"),
     ("js", "one JavaScript file for Node and browsers"),
     ("dart", "a Dart program for the command line"),
     ("flutter", "a Flutter app project (iOS and Android) from your components"),
     ("ios", "a Flutter app, built for the iOS Simulator"),
-    ("android", "a Flutter app, built as an Android debug APK"),
+    ("android", "a Flutter app, built as an Android debug APK (arm64)"),
     ("web", "planned (Phase 9): use js for now"),
     ("wasm32", "planned (Phase 8): use js for now"),
 ];
@@ -58,6 +59,10 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
             println!("Wrote {}", p.display());
             true
         }),
+        "lib" => super::compile::build_lib(file, output, env).map(|p| {
+            println!("Wrote {} and its Dart bindings", p.display());
+            true
+        }),
         "js" => super::build_js(file, output, env, false).map(|p| {
             println!("Wrote {}", p.display());
             true
@@ -73,7 +78,7 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
             super::build_flutter(file, &dir, env)?;
             match target {
                 "ios" => flutter(&dir, &["build", "ios", "--simulator", "--debug"])?,
-                "android" => flutter(&dir, &["build", "apk", "--debug"])?,
+                "android" => flutter(&dir, &["build", "apk", "--debug", "--target-platform", "android-arm64"])?,
                 _ => println!("Wrote the Flutter app to {} (run it with `flutter run` there)", dir.display()),
             }
             Ok(true)

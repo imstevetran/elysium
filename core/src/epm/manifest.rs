@@ -29,6 +29,10 @@ pub struct Manifest {
     /// SSR (Server-Side Rendering) configuration — when the code targets a server runtime
     #[serde(default)]
     pub ssr: SsrConfig,
+    /// Core modules (decision 24): files compiled to native code (or wasm),
+    /// which the app's UI code calls through generated bindings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub core: Vec<String>,
 }
 
 /// UI build targets.

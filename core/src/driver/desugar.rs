@@ -630,8 +630,52 @@ fn desugar_destruct_in_expr(expr: &mut ast::Expr) {
 
 pub fn desugar_module_calls(program: &mut ast::Program, aliases: &std::collections::HashSet<String>) {
     for item in &mut program.items {
-        if let ast::Item::Function(f) = &mut item.value {
-            desugar_module_calls_in_block(&mut f.body, aliases);
+        match &mut item.value {
+            ast::Item::Function(f) => desugar_module_calls_in_block(&mut f.body, aliases),
+            ast::Item::Component(c) => {
+                for s in &mut c.state_vars {
+                    if let Some(e) = &mut s.initial_value {
+                        desugar_module_calls_in_expr(e, aliases);
+                    }
+                }
+                desugar_module_calls_in_block(&mut c.body, aliases);
+                if let Some(v) = &mut c.view {
+                    desugar_module_calls_in_view(v, aliases);
+                }
+            }
+            ast::Item::Spec(s) => {
+                for feat in &mut s.feats {
+                    desugar_module_calls_in_block(&mut feat.body, aliases);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn desugar_module_calls_in_view(v: &mut ast::ViewNode, aliases: &std::collections::HashSet<String>) {
+    for a in &mut v.args {
+        desugar_module_calls_in_expr(&mut a.value, aliases);
+    }
+    for h in &mut v.handlers {
+        desugar_module_calls_in_block(&mut h.body, aliases);
+    }
+    desugar_module_calls_in_children(&mut v.children, aliases);
+}
+
+fn desugar_module_calls_in_children(children: &mut [ast::ViewChild], aliases: &std::collections::HashSet<String>) {
+    for c in children {
+        match c {
+            ast::ViewChild::View(v) => desugar_module_calls_in_view(v, aliases),
+            ast::ViewChild::If { cond, then, els } => {
+                desugar_module_calls_in_expr(cond, aliases);
+                desugar_module_calls_in_children(then, aliases);
+                desugar_module_calls_in_children(els, aliases);
+            }
+            ast::ViewChild::For { iter, body, .. } => {
+                desugar_module_calls_in_expr(iter, aliases);
+                desugar_module_calls_in_children(body, aliases);
+            }
         }
     }
 }

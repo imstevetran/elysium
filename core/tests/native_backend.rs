@@ -78,3 +78,50 @@ fn specs_pass_natively() {
         assert!(run.status.success() && out.contains("ALL TESTS PASSED"), "{}:\n{}\n{}", name, out, String::from_utf8_lossy(&run.stderr));
     }
 }
+
+/// Decision 24: a core module built as a library is called from Dart
+/// through dart:ffi, with floats, lists, text and errors crossing.
+#[test]
+fn core_module_is_called_from_dart() {
+    if !have_cargo() || Command::new("dart").arg("--version").output().is_err() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-core-lib-{}", std::process::id()));
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "lib"])
+        .arg(root.join("examples/shop/pricing.ely"))
+        .arg("-o")
+        .arg(&work)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    std::fs::write(
+        work.join("main.dart"),
+        "import 'core_pricing.dart' as pricing;\n\
+         void main() {\n\
+           print(pricing.call('total', [[4.99, 9.98], 10]));\n\
+           print(pricing.call('slug', ['Arion HUD Pro!']));\n\
+           try { pricing.call('unused', []); } catch (e) { print('error: $e'); }\n\
+         }\n",
+    )
+    .unwrap();
+    let run = Command::new("dart").args(["run", "main.dart"]).current_dir(&work).output().unwrap();
+    let out = String::from_utf8_lossy(&run.stdout).to_string();
+    let _ = std::fs::remove_dir_all(&work);
+    assert_eq!(out, "16.47\narion-hud-pro\nerror: this core module has no function `unused`\n", "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+/// Only data crosses into a core module: a class in a signature is an error.
+#[test]
+fn core_module_signatures_carry_only_data() {
+    let dir = std::env::temp_dir().join(format!("ely-core-bad-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("bad.ely");
+    std::fs::write(&file, "class Cart {\n    let total: Float\n}\n\nfunc price(c: Cart) -> Float {\n    c.total\n}\n").unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["build", "--target", "lib"]).arg(&file).output().unwrap();
+    let err = String::from_utf8_lossy(&build.stderr).to_string();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!build.status.success());
+    assert!(err.contains("`price` is called from the app, so only data can cross") && err.contains("`Cart`"), "{}", err);
+}

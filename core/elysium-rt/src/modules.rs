@@ -698,11 +698,22 @@ impl<'a> JsonParser<'a> {
     }
 }
 
-fn json_fields<'a>(it: impl Iterator<Item = (&'a str, &'a V)>) -> String {
-    format!("{{{}}}", it.map(|(k, v)| format!("{}:{}", json_quote(k), json_stringify(v))).collect::<Vec<_>>().join(","))
+fn json_fields<'a>(it: impl Iterator<Item = (&'a str, &'a V)>, wire: bool) -> String {
+    format!("{{{}}}", it.map(|(k, v)| format!("{}:{}", json_quote(k), stringify(v, wire))).collect::<Vec<_>>().join(","))
 }
 
 pub fn json_stringify(v: &V) -> String {
+    stringify(v, false)
+}
+
+/// JSON for values crossing into another language: floats keep their point
+/// (`2.0`), so a Float stays a Float on the other side.
+pub fn wire_stringify(v: &V) -> String {
+    stringify(v, true)
+}
+
+fn stringify(v: &V, wire: bool) -> String {
+    let again = |x: &V| stringify(x, wire);
     match v {
         V::Nil => "null".into(),
         V::Bool(b) => b.to_string(),
@@ -710,21 +721,21 @@ pub fn json_stringify(v: &V) -> String {
         V::Float(x) => {
             if !x.is_finite() {
                 "null".into()
-            } else if *x == x.trunc() && x.abs() < 1e21 {
+            } else if !wire && *x == x.trunc() && x.abs() < 1e21 {
                 format!("{}", *x as i64)
             } else {
                 show_float(*x)
             }
         }
         V::Str(t) => json_quote(t),
-        V::List(l) | V::Set(l) => format!("[{}]", l.borrow().iter().map(json_stringify).collect::<Vec<_>>().join(",")),
-        V::Rec(r) => json_fields(r.borrow().iter().map(|(k, v)| (&**k, v)).collect::<Vec<_>>().into_iter()),
-        V::Obj(o) => json_fields(o.fields.borrow().iter().map(|(k, v)| (*k, v)).collect::<Vec<_>>().into_iter()),
+        V::List(l) | V::Set(l) => format!("[{}]", l.borrow().iter().map(again).collect::<Vec<_>>().join(",")),
+        V::Rec(r) => json_fields(r.borrow().iter().map(|(k, v)| (&**k, v)).collect::<Vec<_>>().into_iter(), wire),
+        V::Obj(o) => json_fields(o.fields.borrow().iter().map(|(k, v)| (*k, v)).collect::<Vec<_>>().into_iter(), wire),
         V::Res(r) => {
             if r.ok {
-                format!("{{\"$result\":\"ok\",\"value\":{}}}", json_stringify(&r.value))
+                format!("{{\"$result\":\"ok\",\"value\":{}}}", again(&r.value))
             } else {
-                format!("{{\"$result\":\"err\",\"error\":{}}}", json_stringify(&r.value))
+                format!("{{\"$result\":\"err\",\"error\":{}}}", again(&r.value))
             }
         }
         V::Var(x) => format!("{{\"$enum\":{},\"$tag\":{}}}", json_quote(x.enum_name), json_quote(x.tag)),

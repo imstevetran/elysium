@@ -11,6 +11,7 @@
 
 pub mod arc;
 pub mod channel;
+pub mod ffi;
 pub mod modules;
 pub mod task;
 pub mod ui;

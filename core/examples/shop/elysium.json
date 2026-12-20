@@ -1,0 +1,9 @@
+{
+  "name": "shop",
+  "version": "0.1.0",
+  "entry": "app.ely",
+  "core": ["pricing.ely"],
+  "ui": {
+    "mobile": { "name": "shop", "org": "dev.elysium" }
+  }
+}

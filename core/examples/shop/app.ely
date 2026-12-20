@@ -1,0 +1,25 @@
+/// Summary: a cart whose prices come from the core module `pricing`.
+import "./pricing.ely" as pricing
+
+component App {
+    state prices: [Float] = [4.99, 9.98]
+    state title = "Arion HUD Pro!"
+
+    Screen(title: "Shop") {
+        Text(pricing.cartLine(prices, 10.0), size: 18, bold: true)
+        Text("Address: /" + pricing.slug(title))
+        Row(spacing: 8) {
+            TextField(value <- title, placeholder: "Product name")
+            Button(label: "Add 2.50") onClick {
+                prices = prices + [2.5]
+            }
+        }
+    }
+}
+
+spec "pricing" {
+    feat "adds tax and rounds to cents" {
+        expect pricing.total([4.99, 9.98], 10.0) == 16.47
+        expect pricing.slug("Arion HUD Pro!") == "arion-hud-pro"
+    }
+}
