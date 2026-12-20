@@ -1,0 +1,67 @@
+// A rocket dodging falling rocks: the arrow keys (or a finger) steer it.
+// The rocket is a picture, assets/rocket.png, drawn four times its size.
+
+let W = 360.0
+let H = 540.0
+let SIZE = 64.0
+
+var x = 148.0
+var rocks: [Float] = [40.0, 0.0, 200.0, -260.0, 300.0, -520.0]
+var hits = 0
+
+/// Move the rocket and the rocks on by `dt` seconds.
+func update(dt: Float) {
+    if game.keyDown("ArrowLeft") { x = x - 260.0 * dt }
+    if game.keyDown("ArrowRight") { x = x + 260.0 * dt }
+    if game.mouseDown() { x = game.mouseX() - SIZE / 2.0 }
+    x = math.max(0.0, math.min(W - SIZE, x))
+    var i = 0
+    while i < rocks.length {
+        let ry = rocks[i + 1] + 200.0 * dt
+        let hit = ry + 20.0 > H - SIZE - 20.0 && ry < H - 20.0 && rocks[i] + 20.0 > x + 12.0 && rocks[i] < x + SIZE - 12.0
+        if hit {
+            hits = hits + 1
+            game.tone(120.0, 0.2)
+        }
+        rocks[i + 1] = if ry > H || hit then -40.0 else ry
+        i = i + 2
+    }
+}
+
+func draw() {
+    game.clear("#0b0d17")
+    var i = 0
+    while i < rocks.length {
+        game.rect(rocks[i], rocks[i + 1], 20.0, 20.0, "#8a8799")
+        i = i + 2
+    }
+    game.image("rocket.png", x, H - SIZE - 20.0, SIZE, SIZE)
+    game.text("HITS " + hits, 12.0, 12.0, 20.0, "#e8e6f0")
+}
+
+func main() {
+    game.run("Rocket", 360, 540, (dt) -> {
+        update(dt)
+        draw()
+    })
+}
+
+spec "rocket" {
+    it "steers between the walls" {
+        x = 148.0
+        update(0.5)
+        expect x == 148.0
+        x = -50.0
+        update(0.0)
+        expect x == 0.0
+    }
+
+    it "counts a rock that lands on it" {
+        hits = 0
+        x = 148.0
+        rocks = [170.0, H - SIZE - 30.0]
+        update(0.05)
+        expect hits == 1
+        expect rocks[1] == -40.0
+    }
+}

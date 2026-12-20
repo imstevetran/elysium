@@ -245,6 +245,7 @@ func main() {
 | `game.keyDown(key)`, `game.keyPressed(key)` | A key held down, or pressed since the last frame. Keys use the web's names: `"ArrowLeft"`, `"Space"`, `"KeyA"`, `"Digit1"`, `"Enter"` |
 | `game.mouseX()`, `game.mouseY()`, `game.mouseDown()`, `game.mousePressed()` | The mouse; on phones, the finger |
 | `game.width()`, `game.height()`, `game.time()` | The game's size, and seconds since it started |
+| `game.image(name, x, y, w?, h?)` | Draws the picture `assets/<name>` (a PNG), at its own size unless `w` and `h` are given. Pixels stay crisp when it's scaled up |
 | `game.tone(freq, seconds, volume?)` | Plays a beep: a square wave of `freq` Hz (volume 0–1, default 0.3). It doesn't wait for the sound to end |
 
 Colours are names (`"orange"`) or hex (`"#f5b041"`). The game keeps its size and is scaled to fit the window or screen.
@@ -253,7 +254,9 @@ Each target draws with its own best tool. A native build draws with **wgpu** (Me
 
 A tone sounds the same everywhere: natively it's played through **cpal**, on the web through WebAudio, and on phones and Flutter desktops through a small plugin (`elysium_game/`, Swift and Kotlin) that the build adds to the project when the program uses `game`. Without a sound device, or in a test, the game plays on in silence.
 
-Not yet: recorded sounds, images and multi-touch.
+Pictures live in an `assets` folder beside the program. Every build takes them along: next to a native program, into a web build, and into a Flutter app's bundle (listed in its pubspec). `elysium run` reads them where they are. A picture that is still loading on the web or a phone isn't drawn yet; natively it's loaded on first use, and a missing one stops the game with its path. `examples/game/rocket.ely` steers a picture of a rocket.
+
+Not yet: recorded sounds, sprite sheets (parts of a picture) and multi-touch.
 
 #### Rules every backend follows
 

@@ -680,6 +680,9 @@ const __ely = (() => {
   // reads as idle and drawing does nothing, so game logic can be tested.
   const game = (() => {
     let ctx = null, W = 0, H = 0, start = 0, audio = null;
+    // Pictures from the game's assets folder, by name. One that is still
+    // loading isn't drawn yet.
+    const images = new Map();
     const down = new Set(), pressed = new Set();
     let mx = 0, my = 0, mdown = false, mpressed = false;
     const col = (c) => (typeof c === "string" ? c : "#fff");
@@ -697,6 +700,8 @@ const __ely = (() => {
       canvas.focus();
       ctx = canvas.getContext("2d");
       ctx.scale(ratio, ratio);
+      // Pixel art stays crisp when scaled, as on every target.
+      ctx.imageSmoothingEnabled = false;
       const key = (e) => e.code || e.key;
       addEventListener("keydown", (e) => {
         if (!down.has(key(e))) pressed.add(key(e));
@@ -745,6 +750,18 @@ const __ely = (() => {
       // `size` is the line height; letters are monospace, 0.6 of it wide.
       text: (t, x, y, size, c) => {
         if (ctx) { ctx.fillStyle = col(c); ctx.textBaseline = "top"; ctx.font = `bold ${size}px ui-monospace, Menlo, Consolas, monospace`; ctx.fillText(show(t), x, y + size * 0.1); }
+        return null;
+      },
+      image: (name, x, y, w, h) => {
+        if (!ctx) return null;
+        let img = images.get(name);
+        if (!img) {
+          img = new Image();
+          img.onerror = () => writeErr(`can't load the image assets/${name}\n`);
+          img.src = "assets/" + name;
+          images.set(name, img);
+        }
+        if (img.complete && img.naturalWidth) ctx.drawImage(img, x, y, w ?? img.naturalWidth, h ?? img.naturalHeight);
         return null;
       },
       // A square wave, faded in and out over 5 ms (the same on every target).

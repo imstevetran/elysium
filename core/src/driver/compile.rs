@@ -310,6 +310,13 @@ fn write_if_changed(path: &std::path::Path, text: &str) -> error::Result<()> {
 /// Build a native program: Elysium → Rust → `cargo build` (offline).
 /// Returns the path of the built program.
 pub fn build_native(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool) -> error::Result<PathBuf> {
+    build_native_with(file, output, env, test, !test)
+}
+
+/// `assets`: copy the program's `assets` folder beside the build. A
+/// throwaway build that's run at once (`elysium run`) reads them where
+/// they are instead.
+fn build_native_with(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool, assets: bool) -> error::Result<PathBuf> {
     use crate::backend::rust;
     let (program, type_checker) = load_checked(file, env, "native")?;
     let mode = if test { rust::RustMode::Test } else { rust::RustMode::Run };
@@ -325,7 +332,51 @@ pub fn build_native(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bo
         file.with_file_name(stem)
     });
     fs::copy(&built, &dest).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", dest.display(), e)))?;
+    // A game finds its pictures in `assets` beside the program.
+    if assets {
+        copy_assets(file, dest.parent().unwrap_or(Path::new(".")))?;
+    }
     Ok(dest)
+}
+
+/// The `assets` folder beside a program (pictures for `game.image`), if it has one.
+pub(crate) fn assets_of(file: &Path) -> Option<PathBuf> {
+    let dir = file.parent().unwrap_or(Path::new(".")).join("assets");
+    dir.is_dir().then_some(dir)
+}
+
+/// Copy a program's `assets` folder into `into/assets`, and return the
+/// folders copied (relative, like `assets/ships/`), for a Flutter pubspec.
+pub(crate) fn copy_assets(file: &Path, into: &Path) -> error::Result<Vec<String>> {
+    let Some(from) = assets_of(file) else { return Ok(Vec::new()) };
+    let to = into.join("assets");
+    if fs::canonicalize(&from).ok() == fs::canonicalize(&to).ok() {
+        return Ok(Vec::new());
+    }
+    let mut dirs = Vec::new();
+    copy_tree(&from, &to, "assets/", &mut dirs)?;
+    Ok(dirs)
+}
+
+fn copy_tree(from: &Path, to: &Path, rel: &str, dirs: &mut Vec<String>) -> error::Result<()> {
+    let fail = |e: std::io::Error| error::CompileError::new(format!("couldn't copy the assets to {}: {}", to.display(), e));
+    fs::create_dir_all(to).map_err(fail)?;
+    dirs.push(rel.to_string());
+    let mut entries: Vec<_> = fs::read_dir(from).map_err(fail)?.filter_map(|e| e.ok()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = e.path();
+        if path.is_dir() {
+            copy_tree(&path, &to.join(&name), &format!("{}{}/", rel, name), dirs)?;
+        } else {
+            fs::copy(&path, to.join(&name)).map_err(fail)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -526,8 +577,12 @@ pub fn build_wasm(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::
 /// Build natively and run, returning the program's exit code.
 pub fn run_native_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32> {
     let dest = std::env::temp_dir().join(format!("elysium-native-{}", std::process::id()));
-    let exe = build_native(file, Some(dest.clone()), env, test)?;
-    let status = Command::new(&exe)
+    let exe = build_native_with(file, Some(dest.clone()), env, test, false)?;
+    let mut cmd = Command::new(&exe);
+    if let Some(assets) = assets_of(file) {
+        cmd.env("ELYSIUM_ASSETS", assets);
+    }
+    let status = cmd
         .status()
         .map_err(|e| error::CompileError::new(format!("couldn't run {}: {}", exe.display(), e)))?;
     let _ = fs::remove_file(&dest);
@@ -672,6 +727,20 @@ pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error:
     write_file(&dir.join("lib/main.dart"), &code)?;
     write_file(&dir.join("lib/elysium_rt.dart"), dart::RUNTIME)?;
     write_file(&dir.join("lib/elysium_ui.dart"), dart::UI_RUNTIME)?;
+    // Pictures for game.image, listed in the pubspec so Flutter bundles them.
+    let dirs = copy_assets(file, dir)?;
+    if !dirs.is_empty() {
+        let pubspec_path = dir.join("pubspec.yaml");
+        let pubspec = fs::read_to_string(&pubspec_path).map_err(|e| error::CompileError::new(format!("couldn't read {}: {}", pubspec_path.display(), e)))?;
+        if !pubspec.contains("\n  assets:\n") {
+            let list: String = dirs.iter().map(|d| format!("    - {}\n", d)).collect();
+            let pubspec = match pubspec.find("\nflutter:\n") {
+                Some(i) => format!("{}\nflutter:\n  assets:\n{}{}", &pubspec[..i], list, &pubspec[i + "\nflutter:\n".len()..]),
+                None => format!("{}\nflutter:\n  assets:\n{}", pubspec, list),
+            };
+            write_file(&pubspec_path, &pubspec)?;
+        }
+    }
     // A game gets its sound from a small plugin in the project (decision 28).
     if code.contains("$ely.call(\"game\"") {
         flutter_game_plugin(dir)?;
@@ -923,6 +992,7 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
     }
     let code = js::emit_web(&program, Some(&type_checker), js::WebOptions { core, time_travel });
     write_file(&dir.join("app.js"), &code)?;
+    copy_assets(file, dir)?;
     // The project's name when this file is its entry; else the file's.
     let this = file.canonicalize().ok();
     let title = project

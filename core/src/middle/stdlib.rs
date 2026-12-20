@@ -209,6 +209,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "line", "(Num, Num, Num, Num, String, Num=) -> Nil"),
     ("game", "text", "(Any, Num, Num, Num, String) -> Nil"),
     ("game", "tone", "(Num, Num, Num=) -> Nil"),
+    ("game", "image", "(String, Num, Num, Num=, Num=) -> Nil"),
     ("game", "keyDown", "(String) -> Bool"),
     ("game", "keyPressed", "(String) -> Bool"),
     ("game", "mouseX", "() -> Float"),

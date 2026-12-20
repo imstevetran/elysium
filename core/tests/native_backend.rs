@@ -175,39 +175,60 @@ fn core_module_runs_as_wasm() {
 /// Skipped (with a note) where there's no GPU.
 #[test]
 fn game_draws_on_the_gpu() {
+    let Some(px) = capture("paddle", 45, 480, 640) else { return };
+    assert_eq!(px(375, 380), (0xf5, 0xb0, 0x41), "the ball");
+    assert_eq!(px(240, 597), (0xe8, 0xe6, 0xf0), "the paddle");
+    assert_eq!(px(20, 300), (0x14, 0x16, 0x1f), "the background");
+}
+
+/// `game.image` draws a picture from the `assets` folder beside the
+/// program (copied beside the build), scaled with crisp pixels and with
+/// its clear pixels showing what's behind.
+#[test]
+fn game_draws_pictures() {
+    let Some(px) = capture("rocket", 30, 360, 540) else { return };
+    // The rocket is 16×16, drawn 64×64 at (148, 456).
+    let at = |col: usize, row: usize| px(148 + col * 4 + 2, 456 + row * 4 + 2);
+    assert_eq!(at(7, 5), (0x3a, 0x86, 0xff), "the window");
+    assert_eq!(at(2, 11), (0xe5, 0x39, 0x35), "a fin");
+    assert_eq!(at(0, 0), (0x0b, 0x0d, 0x17), "a clear corner");
+    assert_eq!(px(50, 110), (0x8a, 0x87, 0x99), "a rock");
+}
+
+/// Build `examples/game/<name>.ely`, run `frames` frames offscreen, and
+/// give the frame's pixels as (red, green, blue). None without a GPU.
+fn capture(name: &str, frames: u32, w: usize, h: usize) -> Option<impl Fn(usize, usize) -> (u8, u8, u8)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let work = std::env::temp_dir().join(format!("ely-game-{}", std::process::id()));
+    let work = std::env::temp_dir().join(format!("ely-game-{}-{}", name, std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
-    let exe = work.join("paddle");
+    // Not in the temp folder itself, so the build copies the assets as a
+    // kept build would.
+    let exe = work.join(name);
     let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
         .arg("build")
-        .arg(root.join("examples/game/paddle.ely"))
+        .arg(root.join(format!("examples/game/{}.ely", name)))
         .arg("-o")
         .arg(&exe)
         .output()
         .unwrap();
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
     let shot = work.join("shot.bmp");
-    let run = Command::new(&exe).env("ELYSIUM_GAME_CAPTURE", &shot).env("ELYSIUM_GAME_FRAMES", "45").output().unwrap();
+    let run = Command::new(&exe).env("ELYSIUM_GAME_CAPTURE", &shot).env("ELYSIUM_GAME_FRAMES", frames.to_string()).output().unwrap();
     let err = String::from_utf8_lossy(&run.stderr).to_string();
     if err.contains("no GPU") || err.contains("no device") {
         eprintln!("no GPU here; skipping the game drawing test");
         let _ = std::fs::remove_dir_all(&work);
-        return;
+        return None;
     }
     assert!(run.status.success(), "{}", err);
     let bmp = std::fs::read(&shot).unwrap();
     let _ = std::fs::remove_dir_all(&work);
-    let (w, h) = (480usize, 640usize);
     assert_eq!(bmp.len(), 54 + w * h * 4);
     // Rows are stored bottom-up, blue-green-red.
-    let px = |x: usize, y: usize| {
+    Some(move |x: usize, y: usize| {
         let i = 54 + ((h - 1 - y) * w + x) * 4;
         (bmp[i + 2], bmp[i + 1], bmp[i])
-    };
-    assert_eq!(px(375, 380), (0xf5, 0xb0, 0x41), "the ball");
-    assert_eq!(px(240, 597), (0xe8, 0xe6, 0xf0), "the paddle");
-    assert_eq!(px(20, 300), (0x14, 0x16, 0x1f), "the background");
+    })
 }
 
 /// Decision 27: a UI app on the desktop is a Flutter desktop app, built on

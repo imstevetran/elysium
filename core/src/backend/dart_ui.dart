@@ -7,7 +7,9 @@ library;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/scheduler.dart' show Ticker;
-import 'package:flutter/services.dart' show KeyDownEvent, KeyUpEvent, MethodChannel, PhysicalKeyboardKey;
+import 'dart:ui' as ui;
+
+import 'package:flutter/services.dart' show KeyDownEvent, KeyUpEvent, MethodChannel, PhysicalKeyboardKey, rootBundle;
 import 'package:material_ui/material_ui.dart';
 
 import 'elysium_rt.dart' as ely;
@@ -59,6 +61,21 @@ class _Game {
 
   /// What the last frame drew, as text (for tests): `circle 375 380 10 #f5b041`.
   final List<String> drawn = [];
+
+  /// Pictures from the app's assets, by name: null while one is loading
+  /// (it isn't drawn until it has loaded).
+  final Map<String, ui.Image?> images = {};
+
+  Future<void> _load(String name) async {
+    images[name] = null;
+    try {
+      final data = await rootBundle.load('assets/$name');
+      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+      images[name] = (await codec.getNextFrame()).image;
+    } catch (e) {
+      debugPrint("can't load the image assets/$name: $e");
+    }
+  }
 
   double _n(dynamic v) => (v as num?)?.toDouble() ?? 0;
   Color _c(dynamic v) => _color(v) ?? const Color(0xFFFFFFFF);
@@ -112,6 +129,19 @@ class _Game {
           textDirection: TextDirection.ltr,
         )..layout();
         p.paint(cv, Offset(x, y + size * 0.1));
+      });
+      return null;
+    },
+    'image': (a) {
+      final name = '${a[0]}';
+      if (!images.containsKey(name)) _load(name);
+      final (x, y) = (_n(a[1]), _n(a[2]));
+      double? given(int i) => a.length > i && a[i] != null ? _n(a[i]) : null;
+      _draw('image $name ${_t(x)} ${_t(y)}', (cv) {
+        final img = images[name];
+        if (img == null) return;
+        final w = given(3) ?? img.width.toDouble(), h = given(4) ?? img.height.toDouble();
+        cv.drawImageRect(img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), Rect.fromLTWH(x, y, w, h), Paint()..filterQuality = FilterQuality.none);
       });
       return null;
     },

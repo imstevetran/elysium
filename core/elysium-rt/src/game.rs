@@ -16,8 +16,16 @@ use std::collections::HashSet;
 /// What the frame drew and what the player is doing.
 #[derive(Default)]
 pub(crate) struct State {
-    /// x, y, r, g, b, a for each corner of each triangle, in game pixels.
+    /// x, y, u, v, r, g, b, a for each corner of each triangle, in game
+    /// pixels; u, v say where in the image the corner is (shapes use a
+    /// white image).
     pub verts: Vec<f32>,
+    /// Where each run of triangles starts (a corner index) and the image
+    /// it's drawn with (-1: none, for shapes).
+    pub runs: Vec<(usize, i32)>,
+    /// The images loaded so far, by id; `image_ids` finds them by name.
+    pub images: Vec<Image>,
+    pub image_ids: std::collections::HashMap<String, usize>,
     pub clear: [f32; 4],
     pub down: HashSet<String>,
     pub pressed: HashSet<String>,
@@ -26,6 +34,31 @@ pub(crate) struct State {
     pub mouse_pressed: bool,
     pub size: (f64, f64),
     pub time: f64,
+}
+
+/// A picture from the game's assets, as RGBA bytes.
+pub(crate) struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Floats per corner.
+pub(crate) const STRIDE: usize = 8;
+
+impl State {
+    /// Start a frame: nothing drawn yet.
+    pub fn reset(&mut self) {
+        self.verts.clear();
+        self.runs.clear();
+    }
+
+    /// The triangles that follow are drawn with image `id` (-1: none).
+    fn using(&mut self, id: i32) {
+        if self.runs.last().map(|r| r.1) != Some(id) {
+            self.runs.push((self.verts.len() / STRIDE, id));
+        }
+    }
 }
 
 thread_local! {
@@ -68,7 +101,7 @@ pub fn color(c: &V) -> [f32; 4] {
 
 fn tri(v: &mut Vec<f32>, p: [(f32, f32); 3], c: [f32; 4]) {
     for (x, y) in p {
-        v.extend_from_slice(&[x, y, c[0], c[1], c[2], c[3]]);
+        v.extend_from_slice(&[x, y, 0.0, 0.0, c[0], c[1], c[2], c[3]]);
     }
 }
 
@@ -78,8 +111,82 @@ fn quad(v: &mut Vec<f32>, x: f32, y: f32, w: f32, h: f32, c: [f32; 4]) {
 }
 
 fn draw(f: impl FnOnce(&mut Vec<f32>)) -> R {
-    STATE.with(|s| f(&mut s.borrow_mut().verts));
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.using(-1);
+        f(&mut s.verts)
+    });
     Ok(V::Nil)
+}
+
+/// `game.image(name, x, y, w?, h?)`: the picture `assets/<name>`, at its
+/// own size unless `w` and `h` are given.
+fn image(a: &[V]) -> R {
+    let name = show(a.first().unwrap_or(&V::Nil));
+    let Some(id) = load(&name)? else { return Ok(V::Nil) };
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let (iw, ih) = (s.images[id].width as f32, s.images[id].height as f32);
+        let given = |i: usize, own: f32| if a.len() > i && !matches!(a[i], V::Nil) { num_at(a, i) } else { own };
+        let (x, y, w, h) = (num_at(a, 1), num_at(a, 2), given(3, iw), given(4, ih));
+        s.using(id as i32);
+        for (px, py, u, v) in [(x, y, 0.0, 0.0), (x + w, y, 1.0, 0.0), (x, y + h, 0.0, 1.0), (x + w, y, 1.0, 0.0), (x + w, y + h, 1.0, 1.0), (x, y + h, 0.0, 1.0)] {
+            s.verts.extend_from_slice(&[px, py, u, v, 1.0, 1.0, 1.0, 1.0]);
+        }
+    });
+    Ok(V::Nil)
+}
+
+/// Where the game's pictures are: `ELYSIUM_ASSETS` (set by `elysium run`),
+/// else the `assets` folder beside the program.
+#[cfg(feature = "game")]
+fn assets() -> std::path::PathBuf {
+    match std::env::var("ELYSIUM_ASSETS") {
+        Ok(dir) => dir.into(),
+        Err(_) => std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("assets"))).unwrap_or_else(|| "assets".into()),
+    }
+}
+
+/// The id of image `name`, loading it the first time. None without a window.
+#[cfg(feature = "game")]
+fn load(name: &str) -> Result<Option<usize>, Ctl> {
+    if let Some(id) = STATE.with(|s| s.borrow().image_ids.get(name).copied()) {
+        return Ok(Some(id));
+    }
+    let path = assets().join(name);
+    let image = decode(&path).map_err(|e| Ctl::Panic(format!("can't load the image {}: {}", path.display(), e)))?;
+    Ok(Some(STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.images.push(image);
+        let id = s.images.len() - 1;
+        s.image_ids.insert(name.to_string(), id);
+        id
+    })))
+}
+
+#[cfg(not(feature = "game"))]
+fn load(_: &str) -> Result<Option<usize>, Ctl> {
+    Ok(None)
+}
+
+/// A PNG file as RGBA bytes.
+#[cfg(feature = "game")]
+fn decode(path: &std::path::Path) -> Result<Image, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0; reader.output_buffer_size().ok_or("the image is too big")?];
+    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let pixels = &buf[..info.line_size * info.height as usize];
+    let rgba: Vec<u8> = match info.color_type {
+        png::ColorType::Rgba => pixels.to_vec(),
+        png::ColorType::Rgb => pixels.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => pixels.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        other => return Err(format!("unsupported colours ({:?})", other)),
+    };
+    Ok(Image { width: info.width, height: info.height, rgba })
 }
 
 pub fn call(name: &str, a: &[V]) -> Option<R> {
@@ -90,7 +197,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 s.clear = c;
-                s.verts.clear();
+                s.reset();
             });
             Ok(V::Nil)
         }
@@ -128,6 +235,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             let c = color(a.get(4).unwrap_or(&V::Nil));
             draw(|v| text(v, &t, x, y, size, c))
         }
+        "image" => image(a),
         "tone" => {
             let freq = num_at(a, 0).max(1.0);
             let secs = num_at(a, 1).max(0.0);
@@ -273,11 +381,13 @@ mod tests {
     fn drawing_makes_triangles_and_input_is_idle() {
         call("clear", &[V::Str("black".into())]);
         call("rect", &[V::Int(0), V::Int(0), V::Int(10), V::Int(10), V::Str("red".into())]);
-        // Two triangles of three corners, six numbers each.
-        assert_eq!(STATE.with(|s| s.borrow().verts.len()), 36);
+        // Two triangles of three corners, eight numbers each.
+        assert_eq!(STATE.with(|s| s.borrow().verts.len()), 48);
         assert!(matches!(call("keyDown", &[V::Str("Space".into())]), Some(Ok(V::Bool(false)))));
         call("text", &[V::Str("A".into()), V::Int(0), V::Int(0), V::Int(10), V::Str("red".into())]);
         // "A" has 18 dots.
-        assert_eq!(STATE.with(|s| s.borrow().verts.len()), 36 + 18 * 36);
+        assert_eq!(STATE.with(|s| s.borrow().verts.len()), 48 + 18 * 48);
+        // Shapes are one run, without an image.
+        assert_eq!(STATE.with(|s| s.borrow().runs.clone()), vec![(0, -1)]);
     }
 }
