@@ -595,10 +595,15 @@ fn flutter_name(file: &PathBuf) -> String {
 pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error::Result<PathBuf> {
     use crate::backend::dart;
     let (program, type_checker) = load_checked(file, env, "flutter")?;
-    let has_component = program.items.iter().any(|i| matches!(i.value, ast::Item::Component(_)));
-    if !has_component {
+    // A component to show, or a `main` that runs a game (decision 26).
+    let shows = program.items.iter().any(|i| match &i.value {
+        ast::Item::Component(_) => true,
+        ast::Item::Function(f) => f.name == "main",
+        _ => false,
+    });
+    if !shows {
         return Err(error::CompileError::new(
-            "a Flutter app needs a `component` to show. Add `component App { ... }`, or use --target dart for a program without a screen",
+            "a Flutter app needs a `component` to show, or a `main` (a game). Add `component App { ... }`, or use --target dart for a program without a screen",
         ));
     }
     // `ui.mobile` in elysium.json: the app's name and id; `core`: its core modules.

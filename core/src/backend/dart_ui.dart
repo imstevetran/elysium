@@ -6,6 +6,8 @@
 library;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:flutter/services.dart' show KeyDownEvent, KeyUpEvent, PhysicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import 'elysium_rt.dart' as ely;
@@ -24,8 +26,231 @@ void start(dynamic Function() setup, Widget Function()? root) {
     }
   };
   ely.errWriter = (s) => debugPrint(s.trimRight());
+  ely.modules['game'] = _game.module();
   ely.runMain(setup);
+  // A program with no component may have started a game in `main`.
+  if (root == null && _game.frame != null) {
+    // A game fills the screen (black around it), not an app's frame.
+    runApp(const Directionality(
+      textDirection: TextDirection.ltr,
+      child: ColoredBox(color: Color(0xFF000000), child: SafeArea(child: GameView())),
+    ));
+    return;
+  }
   runApp(ElysiumApp(home: root == null ? const SizedBox.shrink() : root()));
+}
+
+// ==== Games (decision 26) ====
+// `game.run` in `main` remembers the game; the app then shows a GameView. A
+// ticker calls the frame function every frame; what it draws is recorded and
+// painted, scaled to fit the screen. Touches act as the mouse.
+
+class _Game {
+  dynamic frame;
+  String title = '';
+  double width = 0, height = 0, time = 0;
+  final Set<String> down = {}, pressed = {};
+  double mouseX = 0, mouseY = 0;
+  bool mouseDown = false, mousePressed = false;
+  Color clear = const Color(0xFF000000);
+  List<void Function(Canvas)> drawing = [];
+
+  /// What the last frame drew, as text (for tests): `circle 375 380 10 #f5b041`.
+  final List<String> drawn = [];
+
+  double _n(dynamic v) => (v as num?)?.toDouble() ?? 0;
+  Color _c(dynamic v) => _color(v) ?? const Color(0xFFFFFFFF);
+  String _t(double v) => v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(1);
+
+  void _draw(String what, void Function(Canvas) f) {
+    drawing.add(f);
+    drawn.add(what);
+  }
+
+  Map<String, dynamic Function(List<dynamic>)> module() => {
+    'run': (a) {
+      title = '${a[0]}';
+      width = _n(a[1]);
+      height = _n(a[2]);
+      frame = a[3];
+      return null;
+    },
+    'clear': (a) {
+      clear = _c(a[0]);
+      drawing = [];
+      drawn
+        ..clear()
+        ..add('clear ${a[0]}');
+      return null;
+    },
+    'rect': (a) {
+      final (x, y, w, h, c) = (_n(a[0]), _n(a[1]), _n(a[2]), _n(a[3]), _c(a[4]));
+      _draw('rect ${_t(x)} ${_t(y)} ${_t(w)} ${_t(h)} ${a[4]}', (cv) => cv.drawRect(Rect.fromLTWH(x, y, w, h), Paint()..color = c));
+      return null;
+    },
+    'circle': (a) {
+      final (x, y, r, c) = (_n(a[0]), _n(a[1]), _n(a[2]), _c(a[3]));
+      _draw('circle ${_t(x)} ${_t(y)} ${_t(r)} ${a[3]}', (cv) => cv.drawCircle(Offset(x, y), r, Paint()..color = c));
+      return null;
+    },
+    'line': (a) {
+      final (x1, y1, x2, y2, c) = (_n(a[0]), _n(a[1]), _n(a[2]), _n(a[3]), _c(a[4]));
+      final w = a.length > 5 && a[5] != null ? _n(a[5]) : 2.0;
+      _draw('line ${_t(x1)} ${_t(y1)} ${_t(x2)} ${_t(y2)} ${a[4]}', (cv) => cv.drawLine(Offset(x1, y1), Offset(x2, y2), Paint()
+        ..color = c
+        ..strokeWidth = w));
+      return null;
+    },
+    'text': (a) {
+      final s = ely.show(a[0]);
+      final (x, y, size, c) = (_n(a[1]), _n(a[2]), _n(a[3]), _c(a[4]));
+      _draw('text "$s" ${_t(x)} ${_t(y)}', (cv) {
+        final p = TextPainter(
+          text: TextSpan(text: s, style: TextStyle(color: c, fontSize: size, fontWeight: FontWeight.bold, fontFamily: 'monospace', fontFamilyFallback: const ['Menlo', 'Courier', 'Roboto Mono', 'Courier New'], height: 1)),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        p.paint(cv, Offset(x, y + size * 0.1));
+      });
+      return null;
+    },
+    'keyDown': (a) => down.contains('${a[0]}'),
+    'keyPressed': (a) => pressed.contains('${a[0]}'),
+    'mouseX': (a) => mouseX,
+    'mouseY': (a) => mouseY,
+    'mouseDown': (a) => mouseDown,
+    'mousePressed': (a) => mousePressed,
+    'width': (a) => width,
+    'height': (a) => height,
+    'time': (a) => time,
+  };
+}
+
+final _game = _Game();
+
+/// The game's state, for tests: what the last frame drew.
+List<String> get gameDrawn => List.unmodifiable(_game.drawn);
+
+/// Keys named as on the web (`ArrowLeft`, `Space`, `KeyA`, `Digit1`), from
+/// where they are on the keyboard (USB usage codes, which release builds keep).
+String? _keyName(PhysicalKeyboardKey k) {
+  final u = k.usbHidUsage & 0xFFFF;
+  if (u >= 0x04 && u <= 0x1d) return 'Key${String.fromCharCode(0x41 + u - 0x04)}';
+  if (u >= 0x1e && u <= 0x26) return 'Digit${u - 0x1d}';
+  return const {
+    0x27: 'Digit0', 0x28: 'Enter', 0x29: 'Escape', 0x2a: 'Backspace', 0x2b: 'Tab', 0x2c: 'Space',
+    0x4f: 'ArrowRight', 0x50: 'ArrowLeft', 0x51: 'ArrowDown', 0x52: 'ArrowUp',
+    0xe0: 'ControlLeft', 0xe1: 'ShiftLeft', 0xe2: 'AltLeft', 0xe5: 'ShiftRight',
+  }[u];
+}
+
+class GameView extends StatefulWidget {
+  const GameView({super.key});
+  @override
+  State<GameView> createState() => _GameViewState();
+}
+
+class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin {
+  late final Ticker _ticker;
+  Duration _last = Duration.zero;
+  final _focus = FocusNode();
+  Size _screen = Size.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_tick)..start();
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _tick(Duration now) {
+    final dt = ((now - _last).inMicroseconds / 1e6).clamp(0.0, 0.1);
+    _last = now;
+    _game.time = now.inMicroseconds / 1e6;
+    _game.drawing = [];
+    _game.drawn.clear();
+    try {
+      _game.frame(dt);
+    } on ely.Panic catch (e) {
+      _ticker.stop();
+      debugPrint('panic: ${e.message}');
+      return;
+    }
+    _game.pressed.clear();
+    _game.mousePressed = false;
+    setState(() {});
+  }
+
+  /// Screen position → game position (the game is scaled to fit, centred).
+  void _pointer(Offset p, {bool? down}) {
+    final s = _scale(_screen);
+    _game.mouseX = (p.dx - (_screen.width - _game.width * s) / 2) / s;
+    _game.mouseY = (p.dy - (_screen.height - _game.height * s) / 2) / s;
+    if (down == true) _game.mousePressed = true;
+    if (down != null) _game.mouseDown = down;
+  }
+
+  double _scale(Size screen) =>
+      _game.width == 0 ? 1 : (screen.width / _game.width) < (screen.height / _game.height) ? screen.width / _game.width : screen.height / _game.height;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      focusNode: _focus,
+      autofocus: true,
+      onKeyEvent: (node, e) {
+        final name = _keyName(e.physicalKey);
+        if (name == null) return KeyEventResult.ignored;
+        if (e is KeyDownEvent) {
+          _game.pressed.add(name);
+          _game.down.add(name);
+        } else if (e is KeyUpEvent) {
+          _game.down.remove(name);
+        }
+        return KeyEventResult.handled;
+      },
+      child: ColoredBox(
+        color: const Color(0xFF000000),
+        child: LayoutBuilder(builder: (context, box) {
+          _screen = box.biggest;
+          return Listener(
+            onPointerDown: (e) => _pointer(e.localPosition, down: true),
+            onPointerMove: (e) => _pointer(e.localPosition),
+            onPointerHover: (e) => _pointer(e.localPosition),
+            onPointerUp: (e) => _pointer(e.localPosition, down: false),
+            child: CustomPaint(size: Size.infinite, painter: _GamePainter(_game.drawing, _game.clear, _scale(_screen))),
+          );
+        }),
+      ),
+    );
+  }
+}
+
+class _GamePainter extends CustomPainter {
+  final List<void Function(Canvas)> drawing;
+  final Color clear;
+  final double scale;
+  _GamePainter(this.drawing, this.clear, this.scale);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = _game.width * scale, h = _game.height * scale;
+    canvas.translate((size.width - w) / 2, (size.height - h) / 2);
+    canvas.clipRect(Rect.fromLTWH(0, 0, w, h));
+    canvas.scale(scale);
+    canvas.drawRect(Rect.fromLTWH(0, 0, _game.width, _game.height), Paint()..color = clear);
+    for (final d in drawing) {
+      d(canvas);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GamePainter old) => true;
 }
 
 // ==== Time travel ====

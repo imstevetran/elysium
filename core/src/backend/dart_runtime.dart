@@ -1043,6 +1043,17 @@ final Map<String, Map<String, Fn>> modules = {
   },
   'worker': _worker,
   'webworker': _worker,
+  'game': _headlessGame,
+};
+
+// `game` (decision 26) without a screen: input reads as idle and drawing does
+// nothing, so game logic is tested with specs. Flutter apps put the real one
+// in place (`dart_ui.dart`).
+final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
+  'run': (a) => panic('a game needs a screen: run it with --target ios, android or flutter'),
+  for (final n in ['clear', 'rect', 'circle', 'line', 'text']) n: (a) => null,
+  for (final n in ['keyDown', 'keyPressed', 'mouseDown', 'mousePressed']) n: (a) => false,
+  for (final n in ['mouseX', 'mouseY', 'width', 'height', 'time']) n: (a) => 0.0,
 };
 
 /// `fs.readFile(p)` → `call("fs", "readFile", [p])`.
