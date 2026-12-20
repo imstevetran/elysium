@@ -74,6 +74,17 @@ fn main() {
         cli::Commands::Install { package } => install::cmd_install(package.as_deref()),
         cli::Commands::Publish { path } => publish::cmd_publish(path.as_deref()),
         cli::Commands::PortJs { file, output, lang } => driver::port_js_file(file, output, lang),
+        cli::Commands::Port { dir, output } => {
+            let out = output.clone().unwrap_or_else(|| {
+                let name = dir.canonicalize().ok().and_then(|d| d.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_else(|| "lib".into());
+                dir.with_file_name(format!("{}_ely", name))
+            });
+            elysium::epm::port_exact::port_package(dir, &out).map(|files| {
+                for f in files {
+                    println!("Wrote {}", f.display());
+                }
+            })
+        }
     };
 
     if let Err(e) = result {

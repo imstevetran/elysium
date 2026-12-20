@@ -147,6 +147,15 @@ pub enum Commands {
         #[arg(long)]
         force: bool,
     },
+    /// Port a JavaScript package (a folder with package.json) to Elysium
+    /// exactly, with its tests: the result runs with no edits by hand.
+    Port {
+        /// The package's folder
+        dir: PathBuf,
+        /// Where to write the port (default: `<name>_ely` beside the package)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
     /// Port a TypeScript or JavaScript file to Elysium (.ely).
     /// .jsx / .tsx files are automatically written as .elyx.
     PortJs {

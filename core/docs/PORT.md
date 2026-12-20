@@ -1,0 +1,70 @@
+# Porting a JavaScript package: `elysium port`
+
+`elysium port <package folder>` ports a JavaScript package to Elysium
+exactly, with its tests, so the result runs and passes the package's own
+tests with no edits by hand, on every target.
+
+```
+elysium port node_modules/ms -o ms_ely
+elysium test ms_ely/ms_test.ely              # native
+elysium test --target js ms_ely/ms_test.ely
+elysium test --target dart ms_ely/ms_test.ely
+```
+
+It writes `<name>.ely`, the library, and `<name>_test.ely`, its tests.
+The library's export is a function with the package's name (`ms.ms("2h")`).
+
+## Exact, not approximate
+
+The port works on the parsed program, not on its text, and keeps
+JavaScript's meaning:
+
+- Every value is `Any`, as in JavaScript. Functions are `-> Any`, and a
+  function that can throw (or calls one that can) is `throws`.
+- Where Elysium and JavaScript differ, the port calls the `js` module, which
+  gives JavaScript's meaning on every target: `+` on text and numbers
+  (`js.add`), `/` (`js.div`), truthiness in conditions and `||` / `&&`
+  (`js.truthy`), `typeof`, `String(x)` and numbers written as JavaScript
+  writes them (`js.str`), `parseFloat`, `isFinite`, `Math.round`, and
+  regular expressions (`js.exec`).
+- A missing argument is `nil`, as in JavaScript (`ms("1m")` is
+  `ms.ms("1m", nil)`).
+- A parameter the function changes becomes a copy (`options_` and
+  `var options`), because Elysium's parameters can't be changed.
+- Cases of a `switch` that share a body each get a copy of it.
+- Property reads are record reads: `options.long` is `options["long"]`.
+
+Something it can't carry over exactly stops the port with the file and
+line (`index.js:12: a for ... in loop isn't supported yet`), rather than
+writing code that is quietly wrong.
+
+## Tests
+
+mocha's `describe` / `it` become `spec` / `feat` (a nested `describe` is
+its own `spec`, named by both). expect.js assertions become `expect`:
+
+| expect.js | Elysium |
+| --- | --- |
+| `expect(a).to.be(b)`, `.to.equal(b)`, `.to.eql(b)` | `expect a == b` |
+| `expect(a).to.not.be(b)` | `expect a != b` |
+| `expect(a).to.be.ok()` | `expect js.truthy(a)` |
+| `expect(a).to.be.a('number')` | `expect (js.typeof(a) == "number")` |
+| `expect(fn).to.throwError()` | the function's body in a `try`, then `expect threw` |
+
+## What ports today
+
+CommonJS modules that export one function, with top-level `var`s and
+functions; `if`, `switch`, `while`, `return`, `throw new Error(...)`;
+string, number, boolean, `null` / `undefined`, array and object literals;
+`Math.*`, `JSON.stringify` / `parse`, `String`, `Number`, `parseFloat`,
+`isFinite`, `isNaN`, regular expressions with `.exec` / `.test`, and the
+common string methods.
+
+Ported and passing their own tests on every target:
+
+| Package | Tests |
+| --- | --- |
+| `ms` 2.1.3 | 49 / 49 |
+
+Not yet: `for` loops, functions as values, classes and `this`, `try` in
+the library, template strings, more than one file, ES modules.
