@@ -36,6 +36,10 @@ pub struct TypeChecker {
     current_fn: String,
     /// `let x` declarations with no value and no type, to report if never given one.
     pending_lets: Vec<(String, Type)>,
+    /// Enum name -> its variant names, in declaration order.
+    enums: HashMap<String, Vec<String>>,
+    /// Variant name -> (enum name, field types).
+    variants: HashMap<String, (String, Vec<Type>)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +92,8 @@ impl TypeChecker {
             saw_return: false,
             current_fn: String::new(),
             pending_lets: Vec::new(),
+            enums: HashMap::new(),
+            variants: HashMap::new(),
         };
         tc.register_builtins();
         tc
@@ -907,6 +913,7 @@ impl TypeChecker {
                     let resolved = self.resolve_type_expr(&ta.type_expr);
                     self.types.insert(ta.name.clone(), resolved);
                 }
+                Item::Enum(e) => self.register_enum(e),
                 _ => {}
             }
         }
@@ -1615,12 +1622,14 @@ impl TypeChecker {
                 val_ty
             }
             Stmt::BcAssert(assert) => {
-                let _cond = self.check_expr(&assert.value.condition.value);
+                let cond = self.check_expr(&assert.value.condition.value);
+                self.expect_bool(&cond, "`bc` check");
                 Type::Nil
             }
             Stmt::If(boxed) => {
                 let ifs = &boxed.value;
-                let _ = self.check_expr(&ifs.condition.value);
+                let cond = self.check_expr(&ifs.condition.value);
+                self.expect_bool(&cond, "`if`");
                 let then_ty = self.check_block(&ifs.then_block);
                 let _else_ty = ifs
                     .else_block
@@ -1656,7 +1665,8 @@ impl TypeChecker {
             }
             Stmt::While(boxed) => {
                 let ws = &boxed.value;
-                let _ = self.check_expr(&ws.condition.value);
+                let cond = self.check_expr(&ws.condition.value);
+                self.expect_bool(&cond, "`while`");
                 self.loop_depth += 1;
                 self.check_block(&ws.body);
                 self.loop_depth -= 1;
@@ -1680,11 +1690,8 @@ impl TypeChecker {
             }
             Stmt::Match(boxed) => {
                 let ms = &boxed.value;
-                let _ = self.check_expr(&ms.value.value);
-                for arm in &ms.arms {
-                    self.check_block(&arm.body);
-                }
-                Type::Unknown
+                let value_ty = self.check_expr(&ms.value.value);
+                self.check_match(&value_ty, &ms.arms)
             }
             Stmt::TryCatch(boxed) => {
                 let tc = &boxed.value;
@@ -1694,7 +1701,8 @@ impl TypeChecker {
             }
             Stmt::OnlyGuard(boxed) => {
                 let og = &boxed.value;
-                let _ = self.check_expr(&og.condition.value);
+                let cond = self.check_expr(&og.condition.value);
+                self.expect_bool(&cond, "`only`");
                 let body_ty = self.check_block(&og.body);
                 body_ty.unwrap_or(Type::Nil)
             }
@@ -1731,6 +1739,196 @@ impl TypeChecker {
         }
     }
 
+    /// Decision 15: conditions are Bool; there is no "truthiness".
+    fn expect_bool(&mut self, t: &Type, what: &str) {
+        let shown = self.shallow(t);
+        let hint = match &shown {
+            Type::Bool | Type::Unknown | Type::Error => return,
+            Type::Var(_) => {
+                let _ = self.check_type_equality(t, &Type::Bool);
+                return;
+            }
+            Type::Option(_) | Type::Nil => "Compare it with nil instead, for example `x != nil`",
+            Type::Int | Type::Float => "Compare it instead, for example `x != 0`",
+            Type::String => "Compare it instead, for example `x != \"\"`",
+            Type::Array(_) => "Check its length instead, for example `xs.length > 0`",
+            _ => "Compare it to get true or false",
+        };
+        self.errors.push(CompileError::new(format!(
+            "the condition of {} must be true or false (Bool), but this is {}. {}",
+            what,
+            self.type_display(&shown),
+            hint
+        )));
+    }
+
+    fn register_enum(&mut self, e: &Enum) {
+        let enum_ty = Type::Named(e.name.clone(), vec![]);
+        self.types.insert(e.name.clone(), enum_ty.clone());
+        let mut names = Vec::new();
+        for v in &e.variants {
+            let mut fields = Vec::new();
+            for f in &v.fields {
+                let t = match &f.type_ann {
+                    Some(t) => self.resolve_type_expr(t),
+                    // Positional field written as a type: `Circle(Float)`.
+                    None if self.types.contains_key(&f.name) => self.types[&f.name].clone(),
+                    None => Type::Unknown,
+                };
+                fields.push(t);
+            }
+            names.push(v.name.clone());
+            // Variants with fields are constructors: `Circle(2.0)`.
+            if !fields.is_empty() && !self.functions.contains_key(&v.name) {
+                self.functions.insert(
+                    v.name.clone(),
+                    FunctionSignature {
+                        param_types: fields.clone(),
+                        return_type: Box::new(enum_ty.clone()),
+                        is_async: false,
+                    },
+                );
+            }
+            self.variants.insert(v.name.clone(), (e.name.clone(), fields));
+        }
+        self.enums.insert(e.name.clone(), names);
+    }
+
+    /// Check a `match` (or `switch`): bind each arm's pattern variables,
+    /// require the arms to cover every case (decision 15), and give the match
+    /// the arms' common type.
+    fn check_match(&mut self, value_ty: &Type, arms: &[MatchArm]) -> Type {
+        let mut catch_all = false;
+        let mut covered: Vec<String> = Vec::new();
+        let mut enum_name: Option<String> = match self.shallow(value_ty) {
+            Type::Named(n, _) if self.enums.contains_key(&n) => Some(n),
+            _ => None,
+        };
+        let mut arm_types: Vec<Type> = Vec::new();
+
+        for arm in arms {
+            self.push_scope();
+            match &arm.pattern {
+                Pattern::Wildcard => catch_all = true,
+                Pattern::Binding(name) => {
+                    if let Some((en, fields)) = self.variants.get(name).cloned().filter(|(_, f)| f.is_empty()) {
+                        // A unit variant: `case Red`.
+                        let _ = fields;
+                        enum_name.get_or_insert(en);
+                        covered.push(name.clone());
+                    } else if name == "none" {
+                        covered.push("none".into());
+                    } else {
+                        catch_all = true;
+                        self.declare(name, value_ty.clone(), BindKind::Let);
+                    }
+                }
+                Pattern::EnumVariant { name, bindings } => {
+                    let field_tys: Vec<Type> = if let Some((en, fields)) = self.variants.get(name).cloned() {
+                        enum_name.get_or_insert(en.clone());
+                        let _ = self.check_type_equality(value_ty, &Type::Named(en, vec![]));
+                        fields
+                    } else {
+                        match (name.as_str(), self.shallow(value_ty)) {
+                            ("ok", Type::Result(o, _)) => vec![*o],
+                            ("err", Type::Result(_, e)) => vec![*e],
+                            ("some", Type::Option(i)) => vec![*i],
+                            _ => vec![],
+                        }
+                    };
+                    for (i, b) in bindings.iter().enumerate() {
+                        if b == "_" {
+                            continue;
+                        }
+                        let t = field_tys.get(i).cloned().unwrap_or(Type::Unknown);
+                        self.declare(b, t, BindKind::Let);
+                    }
+                    covered.push(name.clone());
+                }
+                Pattern::Literal(lit) => {
+                    let lit_ty = match lit {
+                        Literal::Int(_) => Type::Int,
+                        Literal::Float(_) => Type::Float,
+                        Literal::Bool(b) => {
+                            covered.push(b.to_string());
+                            Type::Bool
+                        }
+                        Literal::String(_) => Type::String,
+                        Literal::Char(_) => Type::Char,
+                        Literal::Nil => {
+                            covered.push("none".into());
+                            Type::Nil
+                        }
+                    };
+                    if self.try_unify(&lit_ty, value_ty).is_err() {
+                        self.errors.push(CompileError::new(format!(
+                            "this case is {}, but the value being matched is {}",
+                            self.type_display(&lit_ty),
+                            self.type_display(value_ty)
+                        )));
+                    }
+                }
+                Pattern::OnlyType(_) => {}
+            }
+            let t = self.check_block(&arm.body).unwrap_or(Type::Nil);
+            arm_types.push(t);
+            self.pop_scope();
+        }
+
+        if !catch_all {
+            let missing: Vec<String> = if let Some(en) = &enum_name {
+                self.enums[en].iter().filter(|v| !covered.contains(v)).cloned().collect()
+            } else {
+                match self.shallow(value_ty) {
+                    Type::Bool => ["true", "false"].iter().filter(|v| !covered.iter().any(|c| c == *v)).map(|v| v.to_string()).collect(),
+                    Type::Result(_, _) => ["ok", "err"].iter().filter(|v| !covered.iter().any(|c| c == *v)).map(|v| format!("{}(...)", v)).collect(),
+                    Type::Option(_) => {
+                        let mut m = Vec::new();
+                        if !covered.iter().any(|c| c == "some") { m.push("some(...)".to_string()); }
+                        if !covered.iter().any(|c| c == "none") { m.push("nil".to_string()); }
+                        m
+                    }
+                    _ => {
+                        // ok/err or some/none patterns on a value not typed yet.
+                        let has = |n: &str| covered.iter().any(|c| c == n);
+                        if has("ok") || has("err") {
+                            ["ok", "err"].iter().filter(|v| !has(v)).map(|v| format!("{}(...)", v)).collect()
+                        } else if has("some") || has("none") {
+                            ["some", "none"].iter().filter(|v| !has(v)).map(|v| v.to_string()).collect()
+                        } else if has("true") && has("false") {
+                            vec![]
+                        } else {
+                            vec!["every other value".to_string()]
+                        }
+                    }
+                }
+            };
+            if !missing.is_empty() {
+                let what = enum_name.clone().unwrap_or_else(|| self.type_display(value_ty));
+                let list = missing.iter().map(|m| format!("`{}`", m)).collect::<Vec<_>>().join(", ");
+                self.errors.push(CompileError::new(format!(
+                    "this match on {} doesn't handle {}. Add a case for each, or `case _ =>` for the rest (`else` in a switch)",
+                    what, list
+                )));
+            }
+        }
+
+        // The match's value: the arms' common type, if they agree.
+        let mut result: Option<Type> = None;
+        for t in arm_types {
+            match &result {
+                None => result = Some(t),
+                Some(r) => {
+                    let r = r.clone();
+                    if self.try_unify(&t, &r).is_err() {
+                        return Type::Unknown;
+                    }
+                }
+            }
+        }
+        result.unwrap_or(Type::Nil)
+    }
+
     fn is_numeric(t: &Type) -> bool {
         matches!(t, Type::Int | Type::Float)
     }
@@ -1755,6 +1953,11 @@ impl TypeChecker {
                     let (params, ret) = self.instantiate_sig(&sig);
                     return Type::Function(params, Box::new(ret));
                 }
+                if let Some((en, fields)) = self.variants.get(name) {
+                    if fields.is_empty() {
+                        return Type::Named(en.clone(), vec![]);
+                    }
+                }
                 // Imports, globals, classes and modules aren't typed yet.
                 Type::Unknown
             }
@@ -1769,7 +1972,14 @@ impl TypeChecker {
                     | BinaryOpKind::Le
                     | BinaryOpKind::Ge
                     | BinaryOpKind::And
-                    | BinaryOpKind::Or => return Type::Bool,
+                    | BinaryOpKind::Or => {
+                        if matches!(op, BinaryOpKind::And | BinaryOpKind::Or) {
+                            let word = if *op == BinaryOpKind::And { "`and`" } else { "`or`" };
+                            self.expect_bool(&l, word);
+                            self.expect_bool(&r, word);
+                        }
+                        return Type::Bool;
+                    }
                     _ => {}
                 }
                 let l = self.shallow(&l);
@@ -1800,11 +2010,22 @@ impl TypeChecker {
             Expr::UnaryOp { op, operand } => {
                 let t = self.check_expr(&operand.value);
                 match op {
-                    UnaryOpKind::Not => Type::Bool,
+                    UnaryOpKind::Not => {
+                        self.expect_bool(&t, "`not`");
+                        Type::Bool
+                    }
                     UnaryOpKind::Neg => t,
                 }
             }
             Expr::Call { callee, args } => {
+                // `not(x)` is the word form of `!x`.
+                if let Expr::Identifier(name) = &callee.value {
+                    if name == "not" && args.len() == 1 && !self.functions.contains_key("not") {
+                        let t = self.check_expr(&args[0].value);
+                        self.expect_bool(&t, "`not`");
+                        return Type::Bool;
+                    }
+                }
                 // A named function with a known signature: instantiate it for
                 // this call and check every argument against it.
                 let known_sig = if let Expr::Identifier(name) = &callee.value {
@@ -1875,7 +2096,8 @@ impl TypeChecker {
                 then_expr,
                 else_expr,
             } => {
-                let _ = self.check_expr(&condition.value);
+                let cond = self.check_expr(&condition.value);
+                self.expect_bool(&cond, "`if`");
                 let then_ty = self.check_expr(&then_expr.value);
                 let else_ty = else_expr.as_ref().map(|e| self.check_expr(&e.value)).unwrap_or(Type::Nil);
                 if self.try_unify(&else_ty, &then_ty).is_ok() { then_ty } else { Type::Unknown }
@@ -2007,9 +2229,8 @@ impl TypeChecker {
                 }
             }
             Expr::MatchExpression { value, arms } => {
-                let _ = self.check_expr(&value.value);
-                for arm in arms { self.check_block(&arm.body); }
-                Type::Unknown
+                let value_ty = self.check_expr(&value.value);
+                self.check_match(&value_ty, arms)
             }
             Expr::Is { value, .. } => {
                 self.check_expr(&value.value);
@@ -2353,6 +2574,49 @@ mod tests {
         assert_ok("func f() { var g = nil  g = 3  g = 4 }");
         assert_err("func f() { var g = nil  g = 3  g = \"a\" }", "can't assign String to `g`");
         assert_err("func f() { var g = nil  g = 3  let n: Int = g }", "this may be nil");
+    }
+
+    const SHAPE: &str = "enum Shape {\n Circle(radius: Float)\n Rectangle(width: Float, height: Float)\n Dot\n}\n";
+
+    #[test]
+    fn test_match_enum_exhaustive() {
+        assert_ok(&format!("{}func area(s: Shape) -> Float {{ match s {{\n case Circle(r) => 3.14 * r * r\n case Rectangle(w, h) => w * h\n case Dot => 0.0\n }} }}", SHAPE));
+        assert_err(&format!("{}func area(s: Shape) -> Float {{ match s {{\n case Circle(r) => 3.14 * r * r\n case Dot => 0.0\n }} }}", SHAPE), "doesn't handle `Rectangle`");
+        assert_ok(&format!("{}func area(s: Shape) -> Float {{ match s {{\n case Circle(r) => r\n case _ => 0.0\n }} }}", SHAPE));
+    }
+
+    #[test]
+    fn test_match_pattern_variables_typed() {
+        assert_err(&format!("{}func f(s: Shape) {{ match s {{\n case Circle(r) => {{ let t: String = r }}\n case _ => {{ }}\n }} }}", SHAPE), "type mismatch");
+        assert_ok(&format!("{}func f() {{ let s = Circle(1.0)  let d = Dot }}", SHAPE));
+        assert_err(&format!("{}func f() {{ let s = Circle(\"a\") }}", SHAPE), "argument 0 of call to 'Circle'");
+    }
+
+    #[test]
+    fn test_match_bool_and_literals() {
+        assert_ok("func f(b: Bool) { match b {\n case true => print(1)\n case false => print(2)\n } }");
+        assert_err("func f(b: Bool) { match b {\n case true => print(1)\n } }", "doesn't handle `false`");
+        assert_err("func f(n: Int) { match n {\n case 1 => print(1)\n } }", "doesn't handle `every other value`");
+        assert_err("func f(n: Int) { match n {\n case \"a\" => print(1)\n case _ => print(2)\n } }", "this case is String");
+    }
+
+    #[test]
+    fn test_switch_without_else_must_cover_everything() {
+        assert_err("func f(n: Int) { switch n { case 1 then { print(1) } } }", "doesn't handle");
+        assert_ok("func f(n: Int) { switch n { case 1 then { print(1) } else { print(2) } } }");
+    }
+
+    #[test]
+    fn test_conditions_are_bool() {
+        assert_err("func f(n: Int) { if n { print(1) } }", "must be true or false (Bool), but this is Int");
+        assert_err("func f(s: String) { while s { print(1) } }", "this is String");
+        assert_err("func f(x: Int?) { if x { print(1) } }", "x != nil");
+        assert_err("func f(n: Int) { let b = not(n) }", "condition of `not`");
+        assert_err("func f(n: Int) { let b = n and true }", "condition of `and`");
+        assert_err("func f(n: Int) { let b = true || n }", "condition of `or`");
+        assert_ok("func f(n: Int) { if n != 0 { print(1) } }");
+        // A parameter used as a condition is inferred to be a Bool.
+        assert_err("func g(c) { if c { print(1) } } func f() { g(3) }", "argument 0 of call to 'g'");
     }
 
     #[test]

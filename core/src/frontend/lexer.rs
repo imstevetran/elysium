@@ -177,8 +177,10 @@ pub enum Token {
     #[token(">=")]
     GtEq,
     #[token("&&")]
+    #[token("and")]
     AndAnd,
     #[token("||")]
+    #[token("or")]
     OrOr,
     #[token("!")]
     Bang,

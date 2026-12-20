@@ -66,3 +66,6 @@ The stricter type checker rejects some ported code. Fix these in `port_js.rs`, n
 
 1. **Multi-line Flow union types lose the initializer.** `let x: | "off" | "all" = "off"` spread over several lines is ported as `let x` followed by commented-out type lines, so the `= "off"` value is lost. The checker now reports `can't work out the type of x`. Seen in `packages/react/shared/ReactFeatureFlags*.ely` (`eprh_enableExhaustiveEffectDependenciesCompilerLint`).
 2. **JavaScript `let` becomes Elysium `let`, but JavaScript `let` can change.** Port JavaScript `let` as `var` when it's reassigned, and JavaScript `const` as `let`. Seen in `packages/react/shared/formatProdErrorMessage.ely` (`url`).
+3. **JavaScript `a || "default"` is a value, not a condition.** In Elysium `||` / `or` only take Bools. Port it with the default operator `a ?? "default"` once it exists (planned with code generation), or as `if a != nil then a else "default"`. Seen in `packages/react/shared/DefaultPrepareStackTrace*.ely`.
+4. **JavaScript truthiness (`if (x)`, `!x` on non-Bools) needs an explicit comparison:** `x != nil`, `x != 0`, `x != ""`, `xs.length > 0`.
+5. **JavaScript `switch` without `default` must get an `else`** (Elysium requires every case to be handled).

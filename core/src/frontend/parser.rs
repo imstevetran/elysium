@@ -937,6 +937,16 @@ impl Parser {
         Ok(Block { statements: stmts })
     }
 
+    /// A `match` arm body: a `{ ... }` block, or one statement or expression
+    /// (`case Circle(r) => 3.14 * r * r`).
+    fn parse_arm_body(&mut self) -> Result<Block> {
+        if self.peek_is(&Token::LBrace) {
+            return self.parse_block();
+        }
+        let stmt = self.parse_stmt()?;
+        Ok(Block { statements: vec![stmt] })
+    }
+
     fn parse_statements_until_rbrace(&mut self) -> Result<Vec<Node<Stmt>>> {
         let mut stmts = Vec::new();
         while !self.peek_is(&Token::RBrace) && self.pos < self.tokens.len() {
@@ -1295,7 +1305,7 @@ impl Parser {
             self.expect(&Token::Case)?;
             let pattern = self.parse_pattern()?;
             self.expect(&Token::Arrow)?;
-            let body = self.parse_block()?;
+            let body = self.parse_arm_body()?;
             arms.push(MatchArm { pattern, body });
         }
         self.expect(&Token::RBrace)?;
