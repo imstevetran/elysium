@@ -18,8 +18,8 @@ use super::source::{has_imports, read_source};
 use super::stubs::{filter_stubs, filter_stubs_raw};
 
 pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) -> error::Result<()> {
-    if target != "js" && target != "native" {
-        return Err(error::CompileError::new(format!("unknown target `{}`: use js or native", target)));
+    if target != "js" && target != "native" && target != "dart" {
+        return Err(error::CompileError::new(format!("unknown target `{}`: use js, dart or native", target)));
     }
     let test_path = path.as_ref().cloned().unwrap_or_else(|| PathBuf::from("core/examples/"));
 
@@ -59,7 +59,7 @@ pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) 
         println!("[{}]", file.display());
         let source = read_source(file)?;
 
-        if target == "js" {
+        if target == "js" || target == "dart" {
             // Run the specs for real on the reference backend.
             let has_specs = parser::Parser::new(&source)
                 .parse_program()
@@ -69,7 +69,8 @@ pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) 
                 println!("  (no specs found)");
                 continue;
             }
-            match super::compile::run_js_status(file, env, true) {
+            let run = if target == "js" { super::compile::run_js_status(file, env, true) } else { super::compile::run_dart_status(file, env, true) };
+            match run {
                 Ok(0) => {}
                 Ok(_) => all_passed = false,
                 Err(e) => {

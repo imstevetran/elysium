@@ -2116,7 +2116,8 @@ impl TypeChecker {
                         msg
                     )));
                 }
-                val_ty
+                // An assignment gives no value: `(t) -> { t.done = true }` returns nil.
+                Type::Nil
             }
             Stmt::BcAssert(assert) => {
                 let cond = self.check_expr(&assert.value.condition.value);
@@ -3211,6 +3212,8 @@ impl TypeChecker {
                         }
                         Type::Array(li)
                     }
+                    // Text joined with anything is text: "x = " + 1.5 is a String.
+                    (Type::String, _) | (_, Type::String) if *op == BinaryOpKind::Add => Type::String,
                     (Type::Float, _) | (_, Type::Float) => Type::Float,
                     (Type::Bool, Type::Bool) => Type::Bool,
                     (Type::String, _) | (_, Type::String) => Type::String,

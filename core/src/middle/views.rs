@@ -311,7 +311,13 @@ impl TypeChecker {
     fn check_component_use(&mut self, v: &ViewNode, sig: &ComponentSig) {
         let mut given: Vec<String> = Vec::new();
         for (i, a) in v.args.iter().enumerate() {
+            // A function passed to a component is called later, on an event,
+            // so it may change state like an event handler.
+            let callback = matches!(a.value, crate::ast::Expr::Lambda { .. });
+            let now = self.in_handler || callback;
+            let prev = std::mem::replace(&mut self.in_handler, now);
             let t = self.check_expr(&a.value);
+            self.in_handler = prev;
             let prop = match &a.name {
                 Some(n) => sig.props.iter().find(|p| &p.0 == n),
                 None => sig.props.get(i),

@@ -14,6 +14,14 @@ actual(native) func storageDir() -> String {
     "/tmp"
 }
 
+actual(dart) func storageDir() -> String {
+    env.get("TMPDIR") ?? "/tmp"
+}
+
+actual(dart) func targetName() -> String {
+    "Dart"
+}
+
 actual(js) func targetName() -> String {
     "JavaScript"
 }

@@ -9,7 +9,7 @@ Person: {"name": "Alice", "age": "30"}
 Response: {"status": "ok", "data": {"id": "123", "type": "user"}}
 Dict name: Elysium
 City: Tokyo
-sqrt(2) = 1.4142135623730951, sum = 15
+sqrt(2) = 1.4142135623730951, sum = 15.0
 ELYSIUM_DEMO_GREETING: (not set)
 Trimmed + Uppercase: 'ELYSIUM LANG' length: 12
 Items: ["a", "b", "c"]

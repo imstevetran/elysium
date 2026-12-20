@@ -681,6 +681,7 @@ const __ely = (() => {
     toThrow, caught, isPanic, checkFailed, noMatch, panic, expect, todo, question, runSpecs, sleep, sleepAsync,
     benchStart, benchEnd, schedule, toInt, toFloat, str, runMain, seal,
     floor: Math.floor, ceil: Math.ceil, round: Math.round,
+    sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, fs, string, regex, datetime, math, json, set, dict, env, exception, unique, jsobject, jsreflect, auth,
     transport, http, worker, webworker: worker,

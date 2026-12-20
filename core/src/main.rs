@@ -11,26 +11,20 @@ fn main() {
     let result = match &cli.command {
         cli::Commands::Build { file, output, emit_ir, debug, env, target } => {
             let env = driver::resolve_env_alias(file, env);
-            if target == "js" {
-                driver::build_js(file, output.clone(), &env, false).map(|_| ())
-            } else if target != "native" {
-                Err(elysium::error::CompileError::new(format!("unknown target `{}`: use native or js", target)))
-            } else if driver::is_elyx_file(file) {
-                driver::build_elyx(file, output.clone(), *emit_ir)
-            } else {
-                driver::compile_file(file, output.clone(), *emit_ir, *debug, &env)
+            match driver::build_for(target, file, output.clone(), &env) {
+                Ok(true) => Ok(()),
+                Err(e) => Err(e),
+                Ok(false) if driver::is_elyx_file(file) => driver::build_elyx(file, output.clone(), *emit_ir),
+                Ok(false) => driver::compile_file(file, output.clone(), *emit_ir, *debug, &env),
             }
         }
         cli::Commands::Run { file, debug, emit_ir, env, target } => {
             let env = driver::resolve_env_alias(file, env);
-            if target == "js" {
-                driver::run_js(file, &env, false)
-            } else if target != "native" {
-                Err(elysium::error::CompileError::new(format!("unknown target `{}`: use native or js", target)))
-            } else if driver::is_elyx_file(file) {
-                driver::build_elyx(file, None, false)
-            } else {
-                driver::compile_and_run(file, *debug, *emit_ir, &env)
+            match driver::run_for(target, file, &env) {
+                Ok(true) => Ok(()),
+                Err(e) => Err(e),
+                Ok(false) if driver::is_elyx_file(file) => driver::build_elyx(file, None, false),
+                Ok(false) => driver::compile_and_run(file, *debug, *emit_ir, &env),
             }
         }
         cli::Commands::Check { file, env } => {

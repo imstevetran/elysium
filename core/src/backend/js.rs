@@ -1228,6 +1228,7 @@ impl<'a> JsEmitter<'a> {
 fn builtin_function(name: &str) -> Option<&'static str> {
     Some(match name {
         "len" | "length" => "__ely.length",
+        "sum" => "__ely.sum",
         "sqrt" => "Math.sqrt",
         "abs" => "Math.abs",
         "min" => "Math.min",

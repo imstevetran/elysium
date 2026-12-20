@@ -527,12 +527,23 @@ impl Parser {
         if self.peek_is(&Token::LParen) {
             self.advance(); // "("
             let mut types = Vec::new();
-            types.push(self.parse_type_expr()?);  // use parse_type_expr for union inside parens
-            while self.peek_is(&Token::Comma) {
-                self.advance(); // ","
-                types.push(self.parse_type_expr()?);
+            if !self.peek_is(&Token::RParen) {
+                types.push(self.parse_type_expr()?); // use parse_type_expr for union inside parens
+                while self.peek_is(&Token::Comma) {
+                    self.advance(); // ","
+                    types.push(self.parse_type_expr()?);
+                }
             }
             self.expect(&Token::RParen)?;
+            // A function type: `(Todo) -> Nil`, `() -> Int`.
+            if self.peek_is(&Token::Arrow) {
+                self.advance();
+                let ret = self.parse_type_expr()?;
+                return Ok(TypeExpr::Function(types, Box::new(ret)));
+            }
+            if types.is_empty() {
+                return Err(self.error("`()` needs `-> Type` after it, for a function type"));
+            }
             if types.len() == 1 {
                 Ok(types.into_iter().next().unwrap())
             } else {

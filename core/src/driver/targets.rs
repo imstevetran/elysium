@@ -1,0 +1,100 @@
+//! `--target`: what `build` and `run` make (decisions 5 and 7). Every target
+//! either runs the program with the same meaning or refuses it clearly.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use crate::error::{CompileError, Result};
+
+/// Every target, with what it makes.
+pub const TARGETS: &[(&str, &str)] = &[
+    ("native", "a native program for this computer, through LLVM (also: macos)"),
+    ("js", "one JavaScript file for Node and browsers"),
+    ("dart", "a Dart program for the command line"),
+    ("flutter", "a Flutter app project (iOS and Android) from your components"),
+    ("ios", "a Flutter app, built for the iOS Simulator"),
+    ("android", "a Flutter app, built as an Android debug APK"),
+    ("web", "planned (Phase 9): use js for now"),
+    ("wasm32", "planned (Phase 8): use js for now"),
+];
+
+fn unknown(target: &str) -> CompileError {
+    let list: Vec<String> = TARGETS.iter().map(|(t, what)| format!("  {:<8} {}", t, what)).collect();
+    CompileError::new(format!("unknown target `{}`. The targets are:\n{}", target, list.join("\n")))
+}
+
+fn planned(target: &str) -> CompileError {
+    let what = TARGETS.iter().find(|(t, _)| *t == target).map(|t| t.1).unwrap_or("");
+    CompileError::new(format!("--target {} isn't built yet: {}", target, what))
+}
+
+fn flutter_dir(file: &PathBuf, output: Option<PathBuf>) -> PathBuf {
+    output.unwrap_or_else(|| {
+        let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
+        file.with_file_name(format!("{}_flutter", stem))
+    })
+}
+
+fn flutter(dir: &PathBuf, args: &[&str]) -> Result<()> {
+    let status = Command::new("flutter")
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .map_err(|e| CompileError::new(format!("couldn't start flutter (is the Flutter SDK installed?): {}", e)))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(CompileError::new(format!("`flutter {}` failed", args.join(" "))))
+    }
+}
+
+/// `elysium build --target <target>`. Returns false for native, which the caller builds.
+pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &str) -> Result<bool> {
+    match target {
+        "native" | "macos" => Ok(false),
+        "js" => super::build_js(file, output, env, false).map(|p| {
+            println!("Wrote {}", p.display());
+            true
+        }),
+        "dart" => {
+            let dir = output.unwrap_or_else(|| file.with_extension("dart_out"));
+            let main = super::build_dart(file, &dir, env, false)?;
+            println!("Wrote {} (run it with `dart run {}`)", main.display(), main.display());
+            Ok(true)
+        }
+        "flutter" | "ios" | "android" => {
+            let dir = flutter_dir(file, output);
+            super::build_flutter(file, &dir, env)?;
+            match target {
+                "ios" => flutter(&dir, &["build", "ios", "--simulator", "--debug"])?,
+                "android" => flutter(&dir, &["build", "apk", "--debug"])?,
+                _ => println!("Wrote the Flutter app to {} (run it with `flutter run` there)", dir.display()),
+            }
+            Ok(true)
+        }
+        "web" | "wasm32" => Err(planned(target)),
+        other => Err(unknown(other)),
+    }
+}
+
+/// `elysium run --target <target>`. Returns false for native, which the caller runs.
+pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
+    match target {
+        "native" | "macos" => Ok(false),
+        "js" => super::run_js(file, env, false).map(|_| true),
+        "dart" => super::run_dart(file, env, false).map(|_| true),
+        "flutter" | "ios" | "android" => {
+            let dir = flutter_dir(file, None);
+            super::build_flutter(file, &dir, env)?;
+            let device = match target {
+                "ios" => vec!["run", "-d", "iPhone"],
+                "android" => vec!["run", "-d", "android"],
+                _ => vec!["run"],
+            };
+            flutter(&dir, &device)?;
+            Ok(true)
+        }
+        "web" | "wasm32" => Err(planned(target)),
+        other => Err(unknown(other)),
+    }
+}

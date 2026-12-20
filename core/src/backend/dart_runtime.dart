@@ -1,0 +1,1438 @@
+// ==== Elysium runtime for Dart (the command line and Flutter) ====
+// Generated programs import this file as `$ely`. Values are plain Dart
+// values: int, double, String, bool, null, List, Map (records), Set,
+// functions, and the classes below.
+// ignore_for_file: non_constant_identifier_names, prefer_function_declarations_over_variables
+library;
+
+import 'dart:async';
+import 'dart:convert' as cv;
+import 'dart:io' as io;
+import 'dart:math' as math_;
+import 'dart:typed_data';
+
+// ---------- output ----------
+// Flutter replaces these to show output in its console.
+void Function(String) writer = (s) => io.stdout.write(s);
+void Function(String) errWriter = (s) => io.stderr.write(s);
+// On the command line the program ends when `main` is done, even with
+// scheduled functions waiting.
+bool exitWhenDone = true;
+bool _failed = false;
+
+void write(String s) => writer(s);
+void writeErr(String s) => errWriter(s);
+
+// ---------- errors ----------
+/// A bug found while running (a failed check, a position outside a list).
+/// `catch` doesn't catch it: the program stops.
+class Panic implements Exception {
+  final String message;
+  Panic(this.message);
+  @override
+  String toString() => message;
+}
+
+/// An Elysium `throw` of any value.
+class Thrown implements Exception {
+  final dynamic value;
+  Thrown(this.value);
+  @override
+  String toString() => messageOf(value);
+}
+
+/// `x?` on an `err` / `nil`: returns it from the enclosing function.
+class Propagate {
+  final dynamic result;
+  Propagate(this.result);
+}
+
+class ExpectFailed implements Exception {
+  final String message;
+  ExpectFailed(this.message);
+  @override
+  String toString() => message;
+}
+
+Never panic(dynamic msg) => throw Panic('$msg');
+
+/// Dart `Error`s (a wrong type, a missing method) are bugs too.
+bool isPanic(Object e) => e is Panic || e is ExpectFailed || e is Error;
+
+String messageOf(dynamic v) {
+  if (v is Exc) return v.message;
+  if (v is Thrown) return messageOf(v.value);
+  if (v is Panic) return v.message;
+  if (v is Exception || v is Error) return v.toString();
+  return show(v);
+}
+
+// ---------- Elysium values ----------
+/// An instance of an Elysium class.
+abstract class Obj {
+  String get $type;
+  Map<String, dynamic> $fields();
+}
+
+/// An enum value: `Circle(2.0)`, `Red`.
+class Variant {
+  final String enumName;
+  final String tag;
+  final List<dynamic> values;
+  final List<String> names;
+  const Variant(this.enumName, this.tag, this.values, this.names);
+}
+
+class Result {
+  final bool ok;
+  final dynamic value;
+  final dynamic error;
+  const Result(this.ok, this.value, this.error);
+}
+
+/// An exception value (`exception.create`, or a caught error).
+class Exc {
+  final String message;
+  final String stack;
+  Exc(this.message, this.stack);
+}
+
+class Unique {
+  final int id;
+  final dynamic description;
+  Unique(this.id, this.description);
+}
+
+// ---------- showing values ----------
+String showFloat(double n) {
+  if (n.isFinite && n == n.truncateToDouble()) return n.toStringAsFixed(1);
+  return n.toString();
+}
+
+String show(dynamic v, [bool nested = false]) {
+  if (v == null) return 'nil';
+  if (v is int) return v.toString();
+  if (v is double) return showFloat(v);
+  if (v is String) return nested ? cv.jsonEncode(v) : v;
+  if (v is bool) return v.toString();
+  if (v is Function) return '<function>';
+  if (v is List) return '[${v.map((x) => show(x, true)).join(', ')}]';
+  if (v is Result) return v.ok ? 'ok(${show(v.value, true)})' : 'err(${show(v.error, true)})';
+  if (v is Variant) return v.values.isEmpty ? v.tag : '${v.tag}(${v.values.map((x) => show(x, true)).join(', ')})';
+  if (v is Exc) return 'Exception: ${v.message}';
+  if (v is Set) return '{${v.map((x) => show(x, true)).join(', ')}}';
+  if (v is Unique) return 'unique(${v.description ?? ''})';
+  if (v is Obj) {
+    final f = v.$fields();
+    return '${v.$type}(${f.keys.map((k) => '$k: ${show(f[k], true)}').join(', ')})';
+  }
+  // Records print like JSON, as on the other targets.
+  if (v is Map) return '{${v.keys.map((k) => '${cv.jsonEncode('$k')}: ${show(v[k], true)}').join(', ')}}';
+  return v.toString();
+}
+
+/// `print` writes one line; `console.write` writes without the line break.
+dynamic print(List<dynamic> args) {
+  write('${args.map((a) => show(a)).join()}\n');
+  return null;
+}
+
+dynamic writeOut(List<dynamic> args) {
+  write(args.map((a) => show(a)).join());
+  return null;
+}
+
+// ---------- numbers ----------
+// Whole numbers are 64-bit; going past that is a panic, not a wrong answer.
+int iadd(dynamic a, dynamic b) {
+  final int r = a + b;
+  if (((a ^ r) & (b ^ r)) < 0) panic('whole number too big: $a + $b');
+  return r;
+}
+
+int isub(dynamic a, dynamic b) {
+  final int r = a - b;
+  if (((a ^ b) & (a ^ r)) < 0) panic('whole number too big: $a - $b');
+  return r;
+}
+
+int imul(dynamic a, dynamic b) {
+  final int r = a * b;
+  if (a != 0 && (r ~/ a != b || (a == -1 && b == -9223372036854775808))) panic('whole number too big: $a * $b');
+  return r;
+}
+
+int idiv(dynamic a, dynamic b) {
+  if (b == 0) panic('division by zero');
+  return a ~/ b;
+}
+
+int imod(dynamic a, dynamic b) {
+  if (b == 0) panic('division by zero');
+  return (a as int).remainder(b as int);
+}
+
+dynamic div(dynamic a, dynamic b) {
+  if (a is int && b is int) return idiv(a, b);
+  return a / b;
+}
+
+dynamic mod(dynamic a, dynamic b) {
+  if (a is int && b is int) return imod(a, b);
+  return (a as num).remainder(b);
+}
+
+dynamic add(dynamic a, dynamic b) {
+  if (a is String || b is String) return (a is String ? a : show(a)) + (b is String ? b : show(b));
+  if (a is List && b is List) return <dynamic>[...a, ...b];
+  return a + b;
+}
+
+int _cmp(dynamic a, dynamic b) {
+  if (a is num && b is num) return a.compareTo(b);
+  if (a is String && b is String) return a.compareTo(b);
+  panic("can't compare ${typeName(a)} with ${typeName(b)}");
+}
+
+bool lt(dynamic a, dynamic b) => _cmp(a, b) < 0;
+bool gt(dynamic a, dynamic b) => _cmp(a, b) > 0;
+bool le(dynamic a, dynamic b) => _cmp(a, b) <= 0;
+bool ge(dynamic a, dynamic b) => _cmp(a, b) >= 0;
+
+/// Values from Elysium's Float functions are doubles even when whole (`math.pow(2, 3)` is 8.0).
+dynamic toD(dynamic v) => v is int ? v.toDouble() : v;
+
+// ---------- equality and types ----------
+bool eq(dynamic a, dynamic b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null) return false;
+  if (a is num && b is num) return a == b;
+  if (a is List) return b is List && a.length == b.length && List.generate(a.length, (i) => eq(a[i], b[i])).every((x) => x);
+  if (a is Map) return b is Map && a.length == b.length && a.keys.every((k) => b.containsKey(k) && eq(a[k], b[k]));
+  if (a is Variant) return b is Variant && a.tag == b.tag && eq(a.values, b.values);
+  if (a is Result) return b is Result && a.ok == b.ok && eq(a.value, b.value) && eq(a.error, b.error);
+  if (a is Unique || b is Unique) return false;
+  if (a is Obj) return b is Obj && a.$type == b.$type && eq(a.$fields(), b.$fields());
+  if (a is Set) return b is Set && a.length == b.length && a.every(b.contains);
+  return a == b;
+}
+
+String typeName(dynamic v) {
+  if (v == null) return 'Nil';
+  if (v is int) return 'Int';
+  if (v is double) return 'Float';
+  if (v is String) return 'String';
+  if (v is bool) return 'Bool';
+  if (v is Function) return 'Function';
+  if (v is List) return 'Array';
+  if (v is Result) return 'Result';
+  if (v is Variant) return v.enumName;
+  if (v is Exc) return 'exception';
+  if (v is Obj) return v.$type;
+  return 'Record';
+}
+
+bool isType(dynamic v, String t) {
+  switch (t) {
+    case 'Int':
+      return v is int;
+    case 'Float':
+    case 'Number':
+      return v is num;
+    case 'String':
+      return v is String;
+    case 'Bool':
+      return v is bool;
+    case 'Nil':
+      return v == null;
+    case 'Array':
+      return v is List;
+    case 'Function':
+      return v is Function;
+    case 'Record':
+    case 'Object':
+      return v is Map || v is Obj;
+    case 'exception':
+    case 'Exception':
+      return v is Exc;
+  }
+  if (v is Variant) return v.enumName == t || v.tag == t;
+  if (v is Obj) return v.$type == t;
+  return false;
+}
+
+// ---------- collections ----------
+int length(dynamic x) {
+  if (x == null) panic("can't take the length of nil");
+  if (x is String) return x.length;
+  if (x is List) return x.length;
+  if (x is Set) return x.length;
+  if (x is Map) return x.length;
+  if (x is Obj) return x.$fields().length;
+  panic("a ${typeName(x)} has no length");
+}
+
+dynamic at(dynamic t, dynamic i) {
+  if (t == null) panic("can't read [${show(i, true)}] of nil");
+  if (t is List || t is String) {
+    if (i is! int) panic('a position must be a whole number, not ${show(i, true)}');
+    final n = t is String ? t.length : (t as List).length;
+    if (i < 0 || i >= n) {
+      panic(t is String
+          ? 'position $i is outside the text (it has $n characters)'
+          : 'position $i is outside the list (it has $n items)');
+    }
+    return t[i];
+  }
+  if (t is Map) return t[i];
+  if (t is Obj) return t.$fields()['$i'];
+  panic("can't read [${show(i, true)}] of a ${typeName(t)}");
+}
+
+final Expando<bool> _sealed = Expando<bool>();
+
+dynamic seal(dynamic v) {
+  if (v is List || v is Map || v is Set || v is Obj) _sealed[v as Object] = true;
+  return v;
+}
+
+void _checkNotSealed(dynamic t) {
+  if (t is Object && !(t is num || t is String || t is bool) && _sealed[t] == true) panic("this value is sealed, so it can't be changed");
+}
+
+dynamic setAt(dynamic t, dynamic i, dynamic v) {
+  if (t == null) panic("can't set [${show(i, true)}] of nil");
+  _checkNotSealed(t);
+  if (t is List) {
+    if (i is! int || i < 0 || i >= t.length) panic('position $i is outside the list (it has ${t.length} items)');
+    t[i] = v;
+  } else if (t is Map) {
+    t[i] = v;
+  } else {
+    panic("can't set [${show(i, true)}] of a ${typeName(t)}");
+  }
+  return v;
+}
+
+/// `x.f`: records are maps; class instances go through `get`, which reads the field.
+dynamic member(dynamic t, String f, dynamic Function(dynamic) get) {
+  if (t == null) panic("can't read `$f` of nil");
+  if (t is Map) return t[f];
+  if (f == 'length' && (t is String || t is List || t is Set)) return length(t);
+  if (t is Exc) {
+    if (f == 'message') return t.message;
+    if (f == 'stack') return t.stack;
+  }
+  if (t is Variant) {
+    final i = t.names.indexOf(f);
+    if (i >= 0) return t.values[i];
+  }
+  if (t is Result) {
+    if (f == 'value') return t.value;
+    if (f == 'error') return t.error;
+  }
+  if (t is Unique && f == 'description') return t.description;
+  if (t is Obj) return get(t);
+  panic("a ${typeName(t)} has no `$f`");
+}
+
+List<dynamic> range(dynamic a, dynamic b, bool inclusive) {
+  final out = <dynamic>[];
+  for (var i = a as int; inclusive ? i <= b : i < b; i++) {
+    out.add(i);
+  }
+  return out;
+}
+
+Iterable<dynamic> iter(dynamic x) {
+  if (x == null) panic("can't loop over nil");
+  if (x is List) return x;
+  if (x is String) return x.split('');
+  if (x is Set) return x.toList();
+  if (x is Map) return x.keys.toList();
+  if (x is int) return range(0, x, false);
+  if (x is Obj) return x.$fields().keys.toList();
+  panic("can't loop over a ${typeName(x)}");
+}
+
+List<dynamic> enumerate(dynamic x) {
+  var i = 0;
+  return iter(x).map((v) => <dynamic>[i++, v]).toList();
+}
+
+dynamic destruct(dynamic v, int i, String name) {
+  if (v is List) return at(v, i);
+  return member(v, name, (o) => (o as Obj).$fields()[name]);
+}
+
+int _jsCompare(dynamic x, dynamic y) {
+  if (x is num && y is num) return x.compareTo(y);
+  return show(x).compareTo(show(y));
+}
+
+dynamic _arg(List a, int i) => i < a.length ? a[i] : null;
+
+String _replaceAll(String s, String a, String b) => a.isEmpty ? s : s.split(a).join(b);
+
+String _jsSlice(String s, dynamic a, dynamic b) {
+  final n = s.length;
+  int norm(dynamic x, int d) {
+    if (x == null) return d;
+    var v = x as int;
+    if (v < 0) v += n;
+    return v.clamp(0, n);
+  }
+
+  final start = norm(a, 0), end = norm(b, n);
+  return start < end ? s.substring(start, end) : '';
+}
+
+List<dynamic> _listSlice(List l, dynamic a, dynamic b) {
+  final n = l.length;
+  int norm(dynamic x, int d) {
+    if (x == null) return d;
+    var v = x as int;
+    if (v < 0) v += n;
+    return v.clamp(0, n);
+  }
+
+  final start = norm(a, 0), end = norm(b, n);
+  return start < end ? l.sublist(start, end) : <dynamic>[];
+}
+
+// Methods on built-in values: "abc".length(), list.push(4), ...
+final Map<String, dynamic Function(String, List)> stringMethods = {
+  'length': (s, a) => s.length,
+  'isEmpty': (s, a) => s.isEmpty,
+  'startsWith': (s, a) => s.startsWith(a[0]),
+  'endsWith': (s, a) => s.endsWith(a[0]),
+  'contains': (s, a) => s.contains(a[0]),
+  'includes': (s, a) => s.contains(a[0]),
+  'toUpper': (s, a) => s.toUpperCase(),
+  'toLower': (s, a) => s.toLowerCase(),
+  'toUpperCase': (s, a) => s.toUpperCase(),
+  'toLowerCase': (s, a) => s.toLowerCase(),
+  'trim': (s, a) => s.trim(),
+  'trimStart': (s, a) => s.trimLeft(),
+  'trimEnd': (s, a) => s.trimRight(),
+  'charAt': (s, a) => (a[0] >= 0 && a[0] < s.length) ? s[a[0]] : '',
+  'charCodeAt': (s, a) => s.codeUnitAt(a[0]),
+  'indexOf': (s, a) => s.indexOf(a[0]),
+  'lastIndexOf': (s, a) => s.lastIndexOf(a[0]),
+  'slice': (s, a) => _jsSlice(s, _arg(a, 0), _arg(a, 1)),
+  'substring': (s, a) {
+    int c(dynamic x, int d) => x == null ? d : (x as int).clamp(0, s.length);
+    var x = c(_arg(a, 0), 0), y = c(_arg(a, 1), s.length);
+    if (x > y) {
+      final t = x;
+      x = y;
+      y = t;
+    }
+    return s.substring(x, y);
+  },
+  'replace': (s, a) => _replaceAll(s, a[0], a[1]),
+  'replaceAll': (s, a) => _replaceAll(s, a[0], a[1]),
+  'split': (s, a) => <dynamic>[...s.split(a[0])],
+  'padStart': (s, a) => s.padLeft(a[0], _arg(a, 1) ?? ' '),
+  'padEnd': (s, a) => s.padRight(a[0], _arg(a, 1) ?? ' '),
+  'repeat': (s, a) => s * (a[0] as int),
+  'concat': (s, a) => s + a.map((x) => show(x)).join(),
+  'search': (s, a) => s.indexOf(RegExp(a[0])),
+  'toString': (s, a) => s,
+  'toInt': (s, a) => toInt(s),
+  'toFloat': (s, a) => toFloat(s),
+};
+
+final Map<String, dynamic Function(List, List)> arrayMethods = {
+  'length': (l, a) => l.length,
+  'count': (l, a) => l.length,
+  'isEmpty': (l, a) => l.isEmpty,
+  'push': (l, a) {
+    _checkNotSealed(l);
+    l.addAll(a);
+    return null;
+  },
+  'append': (l, a) {
+    _checkNotSealed(l);
+    l.addAll(a);
+    return null;
+  },
+  'pop': (l, a) {
+    _checkNotSealed(l);
+    return l.isEmpty ? null : l.removeLast();
+  },
+  'first': (l, a) => l.isEmpty ? null : l.first,
+  'last': (l, a) => l.isEmpty ? null : l.last,
+  'contains': (l, a) => l.any((y) => eq(a[0], y)),
+  'includes': (l, a) => l.any((y) => eq(a[0], y)),
+  'indexOf': (l, a) => l.indexWhere((y) => eq(a[0], y)),
+  'map': (l, a) => l.map((x) => a[0](x)).toList(),
+  'filter': (l, a) => l.where((x) => a[0](x) == true).toList(),
+  'reduce': (l, a) => l.fold(a[1], (acc, x) => a[0](acc, x)),
+  'forEach': (l, a) {
+    for (final x in l) {
+      a[0](x);
+    }
+    return null;
+  },
+  'find': (l, a) {
+    for (final x in l) {
+      if (a[0](x) == true) return x;
+    }
+    return null;
+  },
+  'any': (l, a) => l.any((x) => a[0](x) == true),
+  'all': (l, a) => l.every((x) => a[0](x) == true),
+  'join': (l, a) => l.map((x) => show(x)).join(_arg(a, 0) ?? ','),
+  'reversed': (l, a) => l.reversed.toList(),
+  'reverse': (l, a) {
+    final r = l.reversed.toList();
+    l.setAll(0, r);
+    return l;
+  },
+  'sorted': (l, a) {
+    final c = <dynamic>[...l];
+    c.sort(a.isNotEmpty && a[0] != null ? (x, y) => (a[0](x, y) as num).sign.toInt() : _jsCompare);
+    return c;
+  },
+  'sort': (l, a) {
+    l.sort(a.isNotEmpty && a[0] != null ? (x, y) => (a[0](x, y) as num).sign.toInt() : _jsCompare);
+    return l;
+  },
+  'slice': (l, a) => _listSlice(l, _arg(a, 0), _arg(a, 1)),
+  'concat': (l, a) => <dynamic>[...l, for (final x in a) ...(x is List ? x : [x])],
+  'insert': (l, a) {
+    l.insert(a[0], a[1]);
+    return null;
+  },
+  'remove': (l, a) {
+    at(l, a[0]);
+    return l.removeAt(a[0]);
+  },
+  'toString': (l, a) => show(l),
+};
+
+/// `o.name(args)`: built-in values by name; class instances through `invoke`.
+dynamic method(dynamic o, String name, List<dynamic> args, dynamic Function(dynamic, List) invoke) {
+  if (o == null) panic("can't call `$name` on nil");
+  if (o is String && stringMethods.containsKey(name)) return stringMethods[name]!(o, args);
+  // "hello".sha256(), "a".base64Encode(): the `string` module's functions.
+  if (o is String && modules['string']!.containsKey(name)) return modules['string']![name]!(<dynamic>[o, ...args]);
+  if (o is List && arrayMethods.containsKey(name)) return arrayMethods[name]!(o, args);
+  if (o is Map) {
+    final f = o[name];
+    if (f is Function) return Function.apply(f, args);
+  }
+  if (o is Obj) return invoke(o, args);
+  if (name == 'toString') return show(o);
+  if (name == 'length' || name == 'count') return length(o);
+  if (o is Set) return call('set', name, <dynamic>[o, ...args]);
+  panic("a ${typeName(o)} has no `$name`");
+}
+
+// ---------- Result and Option ----------
+Result ok(dynamic value) => Result(true, value, null);
+Result err(dynamic error) => Result(false, null, error);
+bool isOk(dynamic r) => r is Result && r.ok;
+bool isErr(dynamic r) => r is Result && !r.ok;
+bool tagIs(dynamic v, String tag) => v is Variant && v.tag == tag;
+dynamic field(dynamic v, int i) => (v as Variant).values[i];
+
+dynamic propagate(dynamic r) {
+  if (r == null) throw Propagate(null);
+  if (r is Result) {
+    if (!r.ok) throw Propagate(r);
+    return r.value;
+  }
+  return r;
+}
+
+// ---------- exceptions ----------
+Exc createException(dynamic message) => Exc('${message ?? ''}', StackTrace.current.toString());
+Object toThrow(dynamic v) => v is Exception || v is Error ? v as Object : Thrown(v);
+
+dynamic caught(Object e) {
+  if (e is Thrown) return e.value;
+  return Exc(messageOf(e), '');
+}
+
+Never checkFailed(String message) => panic('check failed: $message');
+Never noMatch(dynamic v) => panic('no case matched ${show(v, true)}');
+
+// ---------- tests ----------
+dynamic expect(dynamic cond) {
+  if (cond != true) throw ExpectFailed('expected true, got ${show(cond, true)}');
+  return null;
+}
+
+dynamic todo(dynamic msg) {
+  writeErr('TODO${msg != null ? ': $msg' : ''}\n');
+  return null;
+}
+
+dynamic question(dynamic msg) {
+  writeErr('QUESTION${msg != null ? ': $msg' : ''}\n');
+  return null;
+}
+
+Future<void> runSpecs(List<List<dynamic>> specs) async {
+  var passed = 0, failed = 0;
+  for (final s in specs) {
+    write('${s[0]}\n');
+    for (final f in s[1] as List) {
+      try {
+        final r = (f[1] as Function)();
+        if (r is Future) await r;
+        passed++;
+        write('  ✓ ${f[0]}\n');
+      } catch (e) {
+        failed++;
+        final why = e is Thrown ? 'threw ${messageOf(e.value)}' : (e is Panic || e is ExpectFailed ? e.toString() : messageOf(e));
+        write('  ✗ ${f[0]}: $why\n');
+      }
+    }
+  }
+  write('$passed passed, $failed failed\n');
+  if (failed > 0) _failed = true;
+  await _finish();
+}
+
+// ---------- time ----------
+dynamic sleep(dynamic ms) {
+  io.sleep(Duration(milliseconds: (ms as num).toInt()));
+  return null;
+}
+
+Future<dynamic> sleepAsync(dynamic ms) => Future.delayed(Duration(milliseconds: (ms as num).toInt()));
+
+Stopwatch benchStart() => Stopwatch()..start();
+
+dynamic benchEnd(Stopwatch t) {
+  write('bench: ${(t.elapsedMicroseconds / 1e6).toStringAsFixed(6)} s\n');
+  return null;
+}
+
+int _intervalMs(String spec) {
+  final s = spec.trim().toLowerCase();
+  const units = {
+    'second': 1000, 'seconds': 1000, 'minute': 60000, 'minutes': 60000, 'hour': 3600000, 'hours': 3600000,
+    'day': 86400000, 'days': 86400000, 'week': 604800000, 'weeks': 604800000,
+  };
+  var m = RegExp(r'^every\s+(\d+)?\s*(second|seconds|minute|minutes|hour|hours|day|days|week|weeks)$').firstMatch(s);
+  if (m != null) return (m.group(1) != null ? int.parse(m.group(1)!) : 1) * units[m.group(2)]!;
+  const aliases = {'minutely': 60000, 'hourly': 3600000, 'daily': 86400000, 'weekly': 604800000, 'monthly': 2592000000, 'every month': 2592000000};
+  if (aliases.containsKey(s)) return aliases[s]!;
+  m = RegExp(r'^\*/(\d+) \* \* \* \*$').firstMatch(s);
+  if (m != null) return int.parse(m.group(1)!) * 60000;
+  if (s == '* * * * *') return 60000;
+  m = RegExp(r'^0 \*/(\d+) \* \* \*$').firstMatch(s);
+  if (m != null) return int.parse(m.group(1)!) * 3600000;
+  return 86400000; // time-of-day and weekday schedules: check daily
+}
+
+dynamic schedule(String spec, Function fn) {
+  Timer.periodic(Duration(milliseconds: _intervalMs(spec)), (_) {
+    try {
+      fn();
+    } catch (e) {
+      report(e);
+    }
+  });
+  return null;
+}
+
+// ---------- conversions ----------
+dynamic toInt(dynamic v) {
+  if (v is int) return v;
+  if (v is double) return v.isFinite ? v.truncate() : null;
+  final m = RegExp(r'^\s*([+-]?\d+)').firstMatch('$v');
+  return m == null ? null : int.tryParse(m.group(1)!);
+}
+
+dynamic toFloat(dynamic v) {
+  if (v is num) return v.toDouble();
+  final m = RegExp(r'^\s*([+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)').firstMatch('$v');
+  return m == null ? null : double.tryParse(m.group(1)!);
+}
+
+String str(dynamic v) => show(v);
+
+// ---------- global functions ----------
+dynamic builtin(String name, List<dynamic> a) {
+  switch (name) {
+    case 'len':
+    case 'length':
+      return length(a[0]);
+    case 'sum':
+      return (a.length == 1 && a[0] is List ? a[0] as List : a).fold<num>(0, (p, x) => p + x);
+    case 'sqrt':
+      return math_.sqrt(a[0]);
+    case 'abs':
+      return (a[0] as num).abs();
+    case 'min':
+      return a.reduce((x, y) => x < y ? x : y);
+    case 'max':
+      return a.reduce((x, y) => x > y ? x : y);
+    case 'floor':
+      return (a[0] as num).floor();
+    case 'ceil':
+      return (a[0] as num).ceil();
+    case 'round':
+      return (a[0] as num).round();
+    case 'toString':
+    case 'str':
+      return show(a[0]);
+    case 'toInt':
+    case 'int':
+    case 'parseInt':
+      return toInt(a[0]);
+    case 'toFloat':
+    case 'float':
+    case 'parseFloat':
+      return toFloat(a[0]);
+    case 'typeOf':
+    case 'typeof':
+      return typeName(a[0]);
+    case 'assert':
+      if (a[0] != true) panic('assertion failed${a.length > 1 && a[1] != null ? ': ${a[1]}' : ''}');
+      return null;
+    case 'panic':
+      panic(a.isEmpty ? 'panic' : show(a[0]));
+  }
+  panic('no function `$name`');
+}
+
+// ---------- running ----------
+void report(Object e) {
+  if (e is Panic) {
+    writeErr('error: ${e.message}\n');
+  } else if (e is Thrown) {
+    writeErr('Uncaught: ${messageOf(e.value)}\n');
+  } else if (e is StackOverflowError) {
+    writeErr('error: too many nested calls (stack overflow)\n');
+  } else if (e is ExpectFailed) {
+    writeErr('error: ${e.message}\n');
+  } else {
+    writeErr('Uncaught: ${messageOf(e)}\n');
+  }
+  _failed = true;
+}
+
+Future<void> _finish() async {
+  if (!exitWhenDone) return;
+  try {
+    await io.stdout.flush();
+    await io.stderr.flush();
+  } catch (_) {}
+  io.exit(_failed ? 1 : 0);
+}
+
+void runMain(dynamic Function() main) {
+  try {
+    final r = main();
+    if (r is Future) {
+      r.then((_) => _finish(), onError: (Object e) {
+        report(e);
+        _finish();
+      });
+    } else {
+      _finish();
+    }
+  } catch (e) {
+    report(e);
+    _finish();
+  }
+}
+
+// ---------- modules ----------
+typedef Fn = dynamic Function(List<dynamic>);
+
+final Map<String, Map<String, Fn>> modules = {
+  'console': {
+    'print': print,
+    'write': writeOut,
+    'log': print,
+    'info': print,
+    'debug': print,
+    'warn': (a) => writeErr('${a.map((x) => show(x)).join()}\n'),
+    'error': (a) => writeErr('${a.map((x) => show(x)).join()}\n'),
+  },
+  'fs': {
+    'readFile': (a) {
+      try {
+        return io.File('${a[0]}').readAsStringSync();
+      } catch (_) {
+        return null;
+      }
+    },
+    'writeFile': (a) {
+      io.File('${a[0]}').writeAsStringSync(show(a[1]));
+      return true;
+    },
+    'appendFile': (a) {
+      io.File('${a[0]}').writeAsStringSync(show(a[1]), mode: io.FileMode.append);
+      return true;
+    },
+    'exists': (a) => io.FileSystemEntity.typeSync('${a[0]}') != io.FileSystemEntityType.notFound,
+    'remove': (a) => _tryBool(() => io.FileSystemEntity.typeSync('${a[0]}') == io.FileSystemEntityType.directory
+        ? io.Directory('${a[0]}').deleteSync(recursive: true)
+        : io.File('${a[0]}').deleteSync()),
+    'removeFile': (a) => _tryBool(() => io.File('${a[0]}').deleteSync()),
+    'createDir': (a) {
+      io.Directory('${a[0]}').createSync(recursive: true);
+      return true;
+    },
+    'removeDir': (a) => _tryBool(() => io.Directory('${a[0]}').deleteSync(recursive: true)),
+    'rename': (a) => _tryBool(() => io.File('${a[0]}').renameSync('${a[1]}')),
+    'copyFile': (a) => _tryBool(() => io.File('${a[0]}').copySync('${a[1]}')),
+    'listDir': (a) => <dynamic>[...io.Directory('${a[0]}').listSync().map((e) => e.uri.pathSegments.where((s) => s.isNotEmpty).last)],
+  },
+  'string': {
+    for (final e in stringMethods.entries) e.key: (a) => e.value(show(a[0]), a.sublist(1)),
+    'sha256': (a) => _hex(sha256(bytesOf(a[0]))),
+    'md5': (a) => _hex(md5(bytesOf(a[0]))),
+    'hmac': (a) {
+      final enc = _arg(a, 2) ?? 'hex';
+      if (enc != 'hex' && enc != 'base64' && enc != 'base64url') panic('string.hmac gives hex, base64 or base64url, not ${show(enc, true)}');
+      return _encode(hmacSha256(bytesOf(a[1]), bytesOf(a[0])), enc);
+    },
+    'hexEncode': (a) => _hex(bytesOf(a[0])),
+    'hexDecode': (a) {
+      final s = '${a[0]}';
+      if (!RegExp(r'^([0-9a-fA-F]{2})*$').hasMatch(s)) return null;
+      return fromBytes(Uint8List.fromList([for (var i = 0; i < s.length; i += 2) int.parse(s.substring(i, i + 2), radix: 16)]));
+    },
+    'base64Encode': (a) => cv.base64Encode(bytesOf(a[0])),
+    'base64Decode': (a) {
+      final b = _fromB64(a[0]);
+      return b == null ? null : fromBytes(b);
+    },
+    'base64urlEncode': (a) => _encode(bytesOf(a[0]), 'base64url'),
+    'base64urlDecode': (a) {
+      final b = _fromB64(a[0]);
+      return b == null ? null : fromBytes(b);
+    },
+    'pbkdf2': (a) => _hex(pbkdf2(bytesOf(a[0]), bytesOf(a[1]), _arg(a, 2) ?? 100000, 32)),
+    'uuid': (a) => uuid(),
+  },
+  'regex': {
+    'test': (a) => RegExp(a[0]).hasMatch('${a[1]}'),
+    'match': (a) => RegExp(a[0]).firstMatch('${a[1]}')?.group(0),
+    'matchAll': (a) => <dynamic>[...RegExp(a[0]).allMatches('${a[1]}').map((m) => m.group(0))],
+    'search': (a) => RegExp(a[0]).firstMatch('${a[1]}')?.start ?? -1,
+    'replace': (a) => '${a[1]}'.replaceAll(RegExp(a[0]), '${a[2]}'),
+    'split': (a) => <dynamic>['${a[1]}'.split(RegExp(a[0]))].expand((x) => x).toList(),
+  },
+  'datetime': {
+    'now': (a) => DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    'parse': (a) {
+      final d = DateTime.tryParse('${a[0]}');
+      return d == null ? null : d.millisecondsSinceEpoch ~/ 1000;
+    },
+    'fromTimestamp': (a) => _iso(a[0]),
+    'toString': (a) => _iso(a[0]),
+    'addMinutes': (a) => a[0] + a[1] * 60,
+    'addSeconds': (a) => a[0] + a[1],
+    'addHours': (a) => a[0] + a[1] * 3600,
+    'addDays': (a) => a[0] + a[1] * 86400,
+    'diffSeconds': (a) => a[0] - a[1],
+    'timestamp': (a) => a[0],
+    'year': (a) => _d(a[0]).year,
+    'month': (a) => _d(a[0]).month,
+    'day': (a) => _d(a[0]).day,
+    'hour': (a) => _d(a[0]).hour,
+    'minute': (a) => _d(a[0]).minute,
+    'second': (a) => _d(a[0]).second,
+    'weekday': (a) => _d(a[0]).weekday % 7,
+    'format': (a) {
+      final d = _d(a[0]);
+      String p(int n) => n.toString().padLeft(2, '0');
+      final map = {'%Y': '${d.year}', '%m': p(d.month), '%d': p(d.day), '%H': p(d.hour), '%M': p(d.minute), '%S': p(d.second)};
+      return '${_arg(a, 1) ?? '%Y-%m-%d %H:%M:%S'}'.replaceAllMapped(RegExp('%[YmdHMS]'), (m) => map[m.group(0)]!);
+    },
+  },
+  'math': {
+    'sqrt': (a) => math_.sqrt(a[0]),
+    'abs': (a) => (a[0] as num).abs(),
+    'floor': (a) => (a[0] as num).floor(),
+    'ceil': (a) => (a[0] as num).ceil(),
+    'round': (a) => (a[0] as num).round(),
+    'pow': (a) => math_.pow(a[0], a[1]).toDouble(),
+    'min': (a) => a.reduce((x, y) => x < y ? x : y),
+    'max': (a) => a.reduce((x, y) => x > y ? x : y),
+    'sin': (a) => math_.sin(a[0]),
+    'cos': (a) => math_.cos(a[0]),
+    'tan': (a) => math_.tan(a[0]),
+    'log': (a) => math_.log(a[0]),
+    'log2': (a) => math_.log(a[0]) / math_.ln2,
+    'log10': (a) => math_.log(a[0]) / math_.ln10,
+    'exp': (a) => math_.exp(a[0]),
+    'random': (a) => _random.nextDouble(),
+    'square': (a) => a[0] * a[0],
+    'double': (a) => a[0] + a[0],
+    'mean': (a) {
+      final l = _asList(a[0]);
+      return l.isEmpty ? 0.0 : l.fold<num>(0, (p, b) => p + b) / l.length;
+    },
+    'sum': (a) => _asList(a[0]).fold<num>(0, (p, b) => p + b),
+    'dot': (a) {
+      final x = _asList(a[0]), y = _asList(a[1]);
+      num d = 0;
+      for (var i = 0; i < math_.min(x.length, y.length); i++) {
+        d += x[i] * y[i];
+      }
+      return d.toDouble();
+    },
+    'euclidean': (a) {
+      final x = _asList(a[0]), y = _asList(a[1]);
+      num d = 0;
+      for (var i = 0; i < math_.min(x.length, y.length); i++) {
+        d += (x[i] - y[i]) * (x[i] - y[i]);
+      }
+      return math_.sqrt(d);
+    },
+    'cosineSimilarity': (a) {
+      final x = _asList(a[0]), y = _asList(a[1]);
+      num dot = 0, na = 0, nb = 0;
+      for (var i = 0; i < math_.min(x.length, y.length); i++) {
+        dot += x[i] * y[i];
+        na += x[i] * x[i];
+        nb += y[i] * y[i];
+      }
+      return na != 0 && nb != 0 ? dot / math_.sqrt(na * nb) : 0.0;
+    },
+  },
+  'json': {
+    'buildArray': (a) => <dynamic>[...a],
+    'free': (a) => null,
+    'parse': (a) => jsonParse(a[0]),
+    'stringify': (a) => jsonStringify(a[0]),
+    'get': (a) {
+      dynamic o = a[0] is String ? jsonParse(a[0]) : a[0];
+      final k = a[1];
+      final path = k is String && k.contains('.') ? k.split('.') : [k];
+      for (final p in path) {
+        if (o is Map && o.containsKey(p)) {
+          o = o[p];
+        } else if (o is List && int.tryParse('$p') != null && int.parse('$p') < o.length) {
+          o = o[int.parse('$p')];
+        } else {
+          return null;
+        }
+      }
+      return o;
+    },
+    'buildObject': (a) => <String, dynamic>{for (var i = 0; i + 1 < a.length; i += 2) '${a[i]}': a[i + 1]},
+    'buildMessage': (a) => <String, dynamic>{'role': a[0], 'content': a[1]},
+  },
+  'set': {
+    'create': (a) => <dynamic>{},
+    'add': (a) {
+      (a[0] as Set).add(a[1]);
+      return null;
+    },
+    'has': (a) => (a[0] as Set).contains(a[1]),
+    'delete': (a) => (a[0] as Set).remove(a[1]),
+    'values': (a) => <dynamic>[...(a[0] as Set)],
+    'length': (a) => (a[0] as Set).length,
+    'clear': (a) {
+      (a[0] as Set).clear();
+      return null;
+    },
+    'free': (a) => null,
+    'union': (a) => <dynamic>{...(a[0] as Set), ...(a[1] as Set)},
+    'intersection': (a) => (a[0] as Set).intersection(a[1] as Set),
+    'difference': (a) => (a[0] as Set).difference(a[1] as Set),
+    'subset': (a) => (a[0] as Set).every((x) => (a[1] as Set).contains(x)),
+  },
+  // dict: values are handles (strings), as on the other targets.
+  'dict': {
+    'create': (a) {
+      final h = 'dict_${++_dictCount}';
+      _dicts[h] = <dynamic, dynamic>{};
+      return h;
+    },
+    'set': (a) {
+      _dictOf(a[0])[a[1]] = a[2];
+      return null;
+    },
+    'get': (a) => _dictOf(a[0])[a[1]],
+    'has': (a) => _dictOf(a[0]).containsKey(a[1]),
+    'delete': (a) {
+      final d = _dictOf(a[0]);
+      final had = d.containsKey(a[1]);
+      d.remove(a[1]);
+      return had;
+    },
+    'keys': (a) => <dynamic>[..._dictOf(a[0]).keys],
+    'values': (a) => <dynamic>[..._dictOf(a[0]).values],
+    'length': (a) => _dictOf(a[0]).length,
+    'clear': (a) {
+      _dictOf(a[0]).clear();
+      return null;
+    },
+    'free': (a) {
+      _dicts.remove(a[0]);
+      return null;
+    },
+  },
+  'env': {
+    'get': (a) => _env.containsKey(a[0]) ? _env[a[0]] : io.Platform.environment[a[0]],
+    'has': (a) => _env.containsKey(a[0]) || io.Platform.environment.containsKey(a[0]),
+    'set': (a) {
+      _env['${a[0]}'] = show(a[1]);
+      return null;
+    },
+  },
+  'exception': {
+    'create': (a) => createException(_arg(a, 0)),
+    'message': (a) => a[0] is Exc ? (a[0] as Exc).message : messageOf(a[0]),
+    'stackTrace': (a) => a[0] is Exc ? (a[0] as Exc).stack : '',
+    'print': (a) {
+      writeErr('Exception: ${a[0] == null ? 'nil' : (a[0] is Exc ? (a[0] as Exc).message : messageOf(a[0]))}\n');
+      return null;
+    },
+  },
+  'unique': {
+    'create': (a) => Unique(++_uniqueCount, _arg(a, 0)),
+    'create_nil': (a) => Unique(++_uniqueCount, null),
+    'description': (a) => (a[0] as Unique).description,
+    'toString': (a) => show(a[0]),
+    'equals': (a) => identical(a[0], a[1]),
+  },
+  'auth': _auth,
+  'transport': {
+    'get': (a) => _httpSync('GET', a[0], null, _arg(a, 1)),
+    'post': (a) => _httpSync('POST', a[0], _arg(a, 1), _arg(a, 2)),
+    'put': (a) => _httpSync('PUT', a[0], _arg(a, 1), _arg(a, 2)),
+    'delete': (a) => _httpSync('DELETE', a[0], null, _arg(a, 1)),
+    'patch': (a) => _httpSync('PATCH', a[0], _arg(a, 1), _arg(a, 2)),
+  },
+  'http': {
+    'request': (a) => _httpSync('${a[0]}'.toUpperCase(), a[1], _arg(a, 2), _arg(a, 3)),
+    'get': (a) => _httpSync('GET', a[0], null, _arg(a, 1)),
+    'post': (a) => _httpSync('POST', a[0], _arg(a, 1), _arg(a, 2)),
+  },
+  'worker': _worker,
+  'webworker': _worker,
+};
+
+/// `fs.readFile(p)` → `call("fs", "readFile", [p])`.
+dynamic call(String module, String name, List<dynamic> args) {
+  final m = modules[module];
+  final f = m == null ? null : m[name];
+  if (f == null) panic('$module.$name isn\'t available on the Dart target yet');
+  return f(args);
+}
+
+/// `math.pi`: module values.
+dynamic modValue(String module, String name) {
+  if (module == 'math') {
+    if (name == 'pi') return math_.pi;
+    if (name == 'e') return math_.e;
+  }
+  final f = modules[module]?[name];
+  if (f != null) return (List<dynamic> a) => f(a);
+  panic('$module has no `$name`');
+}
+
+bool _tryBool(void Function() f) {
+  try {
+    f();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+final _random = math_.Random();
+final Map<String, String> _env = {};
+final Map<String, Map<dynamic, dynamic>> _dicts = {};
+var _dictCount = 0;
+var _uniqueCount = 0;
+
+Map<dynamic, dynamic> _dictOf(dynamic h) {
+  final d = _dicts[h];
+  if (d == null) panic('no dict ${show(h, true)} (it was freed or never created)');
+  return d;
+}
+
+List<dynamic> _asList(dynamic v) => v is String ? ((jsonParse(v) ?? <dynamic>[]) as List) : (v is List ? v : <dynamic>[]);
+
+DateTime _d(dynamic t) => DateTime.fromMillisecondsSinceEpoch((t as int) * 1000);
+String _iso(dynamic t) => DateTime.fromMillisecondsSinceEpoch((t as int) * 1000, isUtc: true).toIso8601String();
+
+// ---------- JSON ----------
+dynamic jsonParse(dynamic s) {
+  try {
+    return _fromJson(cv.jsonDecode('$s'));
+  } catch (_) {
+    return null;
+  }
+}
+
+dynamic _fromJson(dynamic v) {
+  if (v is List) return <dynamic>[...v.map(_fromJson)];
+  if (v is Map) return <String, dynamic>{for (final e in v.entries) '${e.key}': _fromJson(e.value)};
+  return v;
+}
+
+String jsonStringify(dynamic v) {
+  if (v == null) return 'null';
+  if (v is bool) return '$v';
+  if (v is int) return '$v';
+  if (v is double) {
+    if (!v.isFinite) return 'null';
+    return v == v.truncateToDouble() && v.abs() < 1e21 ? v.toInt().toString() : v.toString();
+  }
+  if (v is String) return cv.jsonEncode(v);
+  if (v is List) return '[${v.map(jsonStringify).join(',')}]';
+  if (v is Set) return '[${v.map(jsonStringify).join(',')}]';
+  if (v is Map) return '{${v.entries.map((e) => '${cv.jsonEncode('${e.key}')}:${jsonStringify(e.value)}').join(',')}}';
+  if (v is Obj) return jsonStringify(v.$fields());
+  if (v is Result) return v.ok ? '{"\$result":"ok","value":${jsonStringify(v.value)}}' : '{"\$result":"err","error":${jsonStringify(v.error)}}';
+  if (v is Variant) return '{"\$enum":${cv.jsonEncode(v.enumName)},"\$tag":${cv.jsonEncode(v.tag)}}';
+  if (v is Exc) return '{"\$exception":true,"message":${cv.jsonEncode(v.message)}}';
+  return 'null';
+}
+
+// ---------- bytes ----------
+// Strings are text (UTF-8 when encoded). Decoding bytes that aren't text
+// gives a string of byte values, which the encoders write back as those bytes.
+final Set<String> _binary = {};
+
+Uint8List bytesOf(dynamic v) {
+  final s = '$v';
+  if (_binary.contains(s)) return Uint8List.fromList(s.codeUnits);
+  return Uint8List.fromList(cv.utf8.encode(s));
+}
+
+String fromBytes(List<int> b) {
+  try {
+    return cv.utf8.decode(b);
+  } catch (_) {
+    final s = String.fromCharCodes(b);
+    if (_binary.length > 10000) _binary.clear();
+    _binary.add(s);
+    return s;
+  }
+}
+
+String _hex(List<int> b) => b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+
+String _encode(List<int> b, String enc) {
+  if (enc == 'hex') return _hex(b);
+  final s = cv.base64Encode(b);
+  return enc == 'base64url' ? s.replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '') : s;
+}
+
+Uint8List? _fromB64(dynamic v) {
+  var s = '$v'.replaceAll('-', '+').replaceAll('_', '/');
+  if (!RegExp(r'^[A-Za-z0-9+/]*={0,2}$').hasMatch(s)) return null;
+  s = s.replaceAll('=', '');
+  s = s.padRight((s.length + 3) ~/ 4 * 4, '=');
+  try {
+    return cv.base64Decode(s);
+  } catch (_) {
+    return null;
+  }
+}
+
+String uuid() {
+  final r = math_.Random.secure();
+  final b = List<int>.generate(16, (_) => r.nextInt(256));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  final h = _hex(b);
+  return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+}
+
+// ---------- hashing (no packages needed) ----------
+const List<int> _k256 = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+int _rotr(int x, int n) => ((x >> n) | (x << (32 - n))) & 0xffffffff;
+
+Uint8List sha256(List<int> msg) {
+  final h = <int>[0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  final bitLen = msg.length * 8;
+  final data = <int>[...msg, 0x80];
+  while (data.length % 64 != 56) {
+    data.add(0);
+  }
+  for (var i = 7; i >= 0; i--) {
+    data.add((bitLen >> (i * 8)) & 0xff);
+  }
+  final w = List<int>.filled(64, 0);
+  for (var off = 0; off < data.length; off += 64) {
+    for (var i = 0; i < 16; i++) {
+      w[i] = (data[off + 4 * i] << 24) | (data[off + 4 * i + 1] << 16) | (data[off + 4 * i + 2] << 8) | data[off + 4 * i + 3];
+    }
+    for (var i = 16; i < 64; i++) {
+      final s0 = _rotr(w[i - 15], 7) ^ _rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+      final s1 = _rotr(w[i - 2], 17) ^ _rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & 0xffffffff;
+    }
+    var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+    for (var i = 0; i < 64; i++) {
+      final s1 = _rotr(e, 6) ^ _rotr(e, 11) ^ _rotr(e, 25);
+      final ch = (e & f) ^ ((~e & 0xffffffff) & g);
+      final t1 = (hh + s1 + ch + _k256[i] + w[i]) & 0xffffffff;
+      final s0 = _rotr(a, 2) ^ _rotr(a, 13) ^ _rotr(a, 22);
+      final maj = (a & b) ^ (a & c) ^ (b & c);
+      final t2 = (s0 + maj) & 0xffffffff;
+      hh = g;
+      g = f;
+      f = e;
+      e = (d + t1) & 0xffffffff;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) & 0xffffffff;
+    }
+    h[0] = (h[0] + a) & 0xffffffff;
+    h[1] = (h[1] + b) & 0xffffffff;
+    h[2] = (h[2] + c) & 0xffffffff;
+    h[3] = (h[3] + d) & 0xffffffff;
+    h[4] = (h[4] + e) & 0xffffffff;
+    h[5] = (h[5] + f) & 0xffffffff;
+    h[6] = (h[6] + g) & 0xffffffff;
+    h[7] = (h[7] + hh) & 0xffffffff;
+  }
+  final out = Uint8List(32);
+  for (var i = 0; i < 8; i++) {
+    out[4 * i] = (h[i] >> 24) & 0xff;
+    out[4 * i + 1] = (h[i] >> 16) & 0xff;
+    out[4 * i + 2] = (h[i] >> 8) & 0xff;
+    out[4 * i + 3] = h[i] & 0xff;
+  }
+  return out;
+}
+
+Uint8List hmacSha256(List<int> key, List<int> msg) {
+  var k = key.length > 64 ? sha256(key) : key;
+  final kk = List<int>.filled(64, 0)..setRange(0, k.length, k);
+  final inner = sha256([...kk.map((x) => x ^ 0x36), ...msg]);
+  return sha256([...kk.map((x) => x ^ 0x5c), ...inner]);
+}
+
+Uint8List pbkdf2(List<int> password, List<int> salt, int iterations, int length) {
+  final out = <int>[];
+  var block = 1;
+  while (out.length < length) {
+    var u = hmacSha256(password, [...salt, (block >> 24) & 0xff, (block >> 16) & 0xff, (block >> 8) & 0xff, block & 0xff]);
+    final t = Uint8List.fromList(u);
+    for (var i = 1; i < iterations; i++) {
+      u = hmacSha256(password, u);
+      for (var j = 0; j < t.length; j++) {
+        t[j] ^= u[j];
+      }
+    }
+    out.addAll(t);
+    block++;
+  }
+  return Uint8List.fromList(out.sublist(0, length));
+}
+
+Uint8List md5(List<int> msg) {
+  const s = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+  ];
+  final k = List<int>.generate(64, (i) => ((math_.sin(i + 1.0)).abs() * 4294967296.0).floor() & 0xffffffff);
+  var a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+  final bitLen = msg.length * 8;
+  final data = <int>[...msg, 0x80];
+  while (data.length % 64 != 56) {
+    data.add(0);
+  }
+  for (var i = 0; i < 8; i++) {
+    data.add((bitLen >> (i * 8)) & 0xff);
+  }
+  int rotl(int x, int c) => ((x << c) | (x >> (32 - c))) & 0xffffffff;
+  for (var off = 0; off < data.length; off += 64) {
+    final m = List<int>.generate(16, (i) => data[off + 4 * i] | (data[off + 4 * i + 1] << 8) | (data[off + 4 * i + 2] << 16) | (data[off + 4 * i + 3] << 24));
+    var a = a0, b = b0, c = c0, d = d0;
+    for (var i = 0; i < 64; i++) {
+      int f, g;
+      if (i < 16) {
+        f = (b & c) | ((~b & 0xffffffff) & d);
+        g = i;
+      } else if (i < 32) {
+        f = (d & b) | ((~d & 0xffffffff) & c);
+        g = (5 * i + 1) % 16;
+      } else if (i < 48) {
+        f = b ^ c ^ d;
+        g = (3 * i + 5) % 16;
+      } else {
+        f = c ^ (b | (~d & 0xffffffff));
+        g = (7 * i) % 16;
+      }
+      f = (f + a + k[i] + m[g]) & 0xffffffff;
+      a = d;
+      d = c;
+      c = b;
+      b = (b + rotl(f, s[i])) & 0xffffffff;
+    }
+    a0 = (a0 + a) & 0xffffffff;
+    b0 = (b0 + b) & 0xffffffff;
+    c0 = (c0 + c) & 0xffffffff;
+    d0 = (d0 + d) & 0xffffffff;
+  }
+  final out = Uint8List(16);
+  for (final (i, v) in [a0, b0, c0, d0].indexed) {
+    for (var j = 0; j < 4; j++) {
+      out[4 * i + j] = (v >> (8 * j)) & 0xff;
+    }
+  }
+  return out;
+}
+
+// ---------- auth (everything lives in memory for the run) ----------
+final Map<String, dynamic> _sessions = {}, _apiKeys = {}, _tenants = {};
+final Map<dynamic, Set<dynamic>> _roles = {}, _perms = {};
+var _idCount = 0;
+String _newId(String p) => '${p}_${(++_idCount).toRadixString(36)}${_random.nextInt(1 << 30).toRadixString(36)}';
+Set<dynamic> _setOf(Map<dynamic, Set<dynamic>> m, dynamic k) => m.putIfAbsent(k, () => <dynamic>{});
+String _b64url(String s) => _encode(cv.utf8.encode(s), 'base64url');
+
+final Map<String, Fn> _auth = {
+  'sha256': (a) => _hex(sha256(bytesOf(a[0]))),
+  'md5': (a) => _hex(md5(bytesOf(a[0]))),
+  'hashPassword': (a) => _hex(sha256(bytesOf(a[0]))),
+  'verifyPassword': (a) => _hex(sha256(bytesOf(a[0]))) == a[1],
+  'jwtSign': (a) {
+    final head = _b64url('{"alg":"HS256","typ":"JWT"}');
+    final body = _b64url(a[1] is String ? a[1] : jsonStringify(a[1]));
+    return '$head.$body.${_encode(hmacSha256(bytesOf(a[0]), bytesOf('$head.$body')), 'base64url')}';
+  },
+  'jwtVerify': (a) {
+    final p = '${a[1]}'.split('.');
+    return p.length == 3 && _encode(hmacSha256(bytesOf(a[0]), bytesOf('${p[0]}.${p[1]}')), 'base64url') == p[2];
+  },
+  'jwtDecode': (a) {
+    final p = '${a[0]}'.split('.');
+    if (p.length < 2) return null;
+    final b = _fromB64(p[1]);
+    return b == null ? null : fromBytes(b);
+  },
+  'createSession': (a) {
+    final id = _newId('session');
+    _sessions[id] = a[0];
+    return id;
+  },
+  'getSession': (a) => _sessions[a[0]],
+  'destroySession': (a) => _sessions.remove(a[0]) != null,
+  'grantRole': (a) => _setOf(_roles, a[0]).add(a[1]) || true,
+  'revokeRole': (a) => _setOf(_roles, a[0]).remove(a[1]),
+  'hasRole': (a) => _setOf(_roles, a[0]).contains(a[1]),
+  'setRoles': (a) {
+    _roles[a[0]] = {for (final x in a.sublist(1)) ...(x is List ? x : [x])};
+    return true;
+  },
+  'grantPermission': (a) => _setOf(_perms, a[0]).add(a[1]) || true,
+  'revokePermission': (a) => _setOf(_perms, a[0]).remove(a[1]),
+  'checkPermission': (a) => _setOf(_perms, a[0]).contains(a[1]),
+  'checkAccess': (a) => _setOf(_perms, a[0]).contains(a[1]) || _setOf(_roles, a[0]).any((r) => _setOf(_perms, r).contains(a[1])),
+  'setPermissions': (a) {
+    _perms[a[0]] = {for (final x in a.sublist(1)) ...(x is List ? x : [x])};
+    return true;
+  },
+  'hasScope': (a) => '${a[0]}'.split(RegExp(r'[ ,]+')).contains(a[1]),
+  'generateApiKey': (a) {
+    final k = _newId('key');
+    _apiKeys[k] = _arg(a, 0);
+    return k;
+  },
+  'validateApiKey': (a) => _apiKeys.containsKey(a[0]),
+  'createTenant': (a) {
+    final id = _newId('tenant');
+    _tenants[id] = a[0];
+    return id;
+  },
+  'getTenant': (a) => _tenants[a[0]],
+  'listTenants': (a) => <dynamic>[..._tenants.keys],
+  'tenantContext': (a) => _tenants.containsKey(a[0]) ? a[0] : null,
+};
+
+// ---------- http ----------
+// Synchronous, like the other targets: on desktops it runs `curl`. Phones
+// can't block on the network, so there it is a clear error.
+dynamic _httpSync(String method, dynamic url, dynamic body, dynamic headers) {
+  final dev = RegExp(r'^__([a-z]+)__/').firstMatch('$url');
+  if (dev != null) panic("${dev.group(1)!.toUpperCase()} devices can't be reached from the Dart target yet");
+  if (io.Platform.isIOS || io.Platform.isAndroid) {
+    panic("http calls that wait for the answer aren't available on phones yet (use the native target)");
+  }
+  final args = ['-sS', '-X', method, '$url'];
+  if (headers is Map) {
+    for (final e in headers.entries) {
+      args.addAll(['-H', '${e.key}: ${e.value}']);
+    }
+  }
+  if (body != null) args.addAll(['--data-binary', '$body']);
+  try {
+    final r = io.Process.runSync('curl', args);
+    if (r.exitCode != 0) {
+      writeErr('http $method $url failed: ${'${r.stderr}'.trim()}\n');
+      return null;
+    }
+    return '${r.stdout}';
+  } catch (e) {
+    writeErr('http $method $url failed: $e\n');
+    return null;
+  }
+}
+
+// ---------- workers: each worker echoes what it's sent ----------
+final Map<String, List<dynamic>> _workers = {};
+var _workerCount = 0;
+
+List<dynamic> _workerOf(dynamic id) {
+  final w = _workers[id];
+  if (w == null) panic('no running worker ${show(id, true)}');
+  return w;
+}
+
+final Map<String, Fn> _worker = {
+  'create': (a) {
+    final id = 'worker_${++_workerCount}';
+    _workers[id] = <dynamic>[];
+    return id;
+  },
+  'isRunning': (a) => _workers.containsKey(a[0]),
+  'post': (a) {
+    _workerOf(a[0]).add(a[1]);
+    return true;
+  },
+  'receive': (a) {
+    final q = _workerOf(a[0]);
+    return q.isEmpty ? '' : q.removeAt(0);
+  },
+  'send': (a) {
+    _workerOf(a[0]);
+    return a[1];
+  },
+  'wait': (a) {
+    final q = _workerOf(a[0]);
+    return q.isEmpty ? '' : q.removeAt(0);
+  },
+  'activeCount': (a) => _workers.length,
+  'terminate': (a) {
+    _workers.remove(a[0]);
+    return null;
+  },
+  'terminateAll': (a) {
+    _workers.clear();
+    return null;
+  },
+};
+// ==== end of Elysium runtime ====

@@ -26,7 +26,7 @@ pub enum Commands {
         /// Target environment for stub resolution (default: local)
         #[arg(long, default_value = "local")]
         env: String,
-        /// What to build for: native (default) or js
+        /// What to build for: native (default), js, dart, flutter, ios, android (web and wasm32 are planned)
         #[arg(long, default_value = "native")]
         target: String,
     },
@@ -43,7 +43,7 @@ pub enum Commands {
         /// Target environment for stub resolution (default: local)
         #[arg(long, default_value = "local")]
         env: String,
-        /// What to run on: native (default) or js (Node)
+        /// What to run on: native (default), js (Node), dart, flutter, ios, android
         #[arg(long, default_value = "native")]
         target: String,
     },
@@ -115,7 +115,7 @@ pub enum Commands {
         /// Target environment for stub resolution (default: test)
         #[arg(long, default_value = "test")]
         env: String,
-        /// What to run the tests on: js (default, Node) or native (checks only, for now)
+        /// What to run the tests on: js (default, Node), dart, or native (checks only, for now)
         #[arg(long, default_value = "js")]
         target: String,
     },

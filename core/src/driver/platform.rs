@@ -8,7 +8,7 @@ use crate::error::{CompileError, Result};
 use std::collections::HashMap;
 
 /// The targets `actual(...)` can name.
-pub const TARGETS: &[&str] = &["native", "js"];
+pub const TARGETS: &[&str] = &["native", "js", "dart", "flutter"];
 
 fn sig_text(t: &Option<ast::TypeExpr>) -> String {
     match t {
@@ -112,8 +112,11 @@ pub fn select_platform(program: &mut ast::Program, target: Option<&str>) -> Resu
 
     let mut chosen: HashMap<String, Function> = HashMap::new();
     if let Some(t) = target {
+        // A Flutter app runs Dart, so `actual(dart)` serves it when there's no `actual(flutter)`.
+        let wanted: Vec<&str> = if t == "flutter" { vec!["flutter", "dart"] } else { vec![t] };
         for (name, list) in &actuals {
-            if let Some((_, f)) = list.iter().find(|(ts, _)| ts.iter().any(|x| x == t)) {
+            let found = wanted.iter().find_map(|w| list.iter().find(|(ts, _)| ts.iter().any(|x| x == w)));
+            if let Some((_, f)) = found {
                 chosen.insert(name.clone(), f.clone());
             }
         }

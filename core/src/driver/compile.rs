@@ -251,28 +251,122 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
 /// rewrites, so the backend sees `for` loops, records and module calls as
 /// written.
 pub fn build_js(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool) -> error::Result<PathBuf> {
-    let (_source, mut program) = if has_imports(file)? {
-        let (src, p, aliases) = load_with_imports(file)?;
-        (src, filter_stubs(p, &aliases, env))
-    } else {
-        let source = read_source(file)?;
-        let mut parser = parser::Parser::new(&source);
-        let program = parser.parse_program()?;
-        let program = filter_stubs_raw(program, env);
-        (source, program)
-    };
-    super::platform::select_platform(&mut program, Some("js"))?;
-    desugar_destructuring(&mut program);
-    desugar_contracts(&mut program);
-
-    let mut type_checker = type_checker::TypeChecker::new();
-    type_checker.check_program(&program)?;
-
+    let (program, type_checker) = load_checked(file, env, "js")?;
     let mode = if test { crate::backend::js::JsMode::Test } else { crate::backend::js::JsMode::Run };
     let js = crate::backend::js::emit_program(&program, Some(&type_checker), mode);
     let out = output.unwrap_or_else(|| file.with_extension("js"));
     fs::write(&out, js).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", out.display(), e)))?;
     Ok(out)
+}
+
+/// Load a program (with its imports), keep the bodies for `target`, desugar
+/// what every non-native backend shares, and type-check it.
+pub fn load_checked(file: &PathBuf, env: &str, target: &str) -> error::Result<(ast::Program, type_checker::TypeChecker)> {
+    let mut program = if file.extension().map_or(false, |e| e == "elyx") {
+        let source = read_source(file)?;
+        let elyx_file = crate::elyx::parse_elyx(&source)?;
+        ast::Program { items: vec![ast::Node::new(ast::Item::Component(elyx_file.component.value), elyx_file.component.span)] }
+    } else if has_imports(file)? {
+        let (_src, p, aliases) = load_with_imports(file)?;
+        filter_stubs(p, &aliases, env)
+    } else {
+        let source = read_source(file)?;
+        let mut parser = parser::Parser::new(&source);
+        let program = parser.parse_program()?;
+        filter_stubs_raw(program, env)
+    };
+    super::platform::select_platform(&mut program, Some(target))?;
+    desugar_destructuring(&mut program);
+    desugar_contracts(&mut program);
+    let mut type_checker = type_checker::TypeChecker::new();
+    type_checker.check_program(&program)?;
+    Ok((program, type_checker))
+}
+
+fn write_file(path: &std::path::Path, text: &str) -> error::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| error::CompileError::new(format!("couldn't create {}: {}", dir.display(), e)))?;
+    }
+    fs::write(path, text).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", path.display(), e)))
+}
+
+// ==================== Dart and Flutter targets (Phase 7) ====================
+
+/// Build for the Dart command line: `<dir>/main.dart` and its runtime.
+pub fn build_dart(file: &PathBuf, dir: &std::path::Path, env: &str, test: bool) -> error::Result<PathBuf> {
+    use crate::backend::dart;
+    let (program, type_checker) = load_checked(file, env, "dart")?;
+    let mode = if test { dart::DartMode::Test } else { dart::DartMode::Run };
+    let code = dart::emit_program(&program, Some(&type_checker), mode);
+    let main = dir.join("main.dart");
+    write_file(&main, &code)?;
+    write_file(&dir.join("elysium_rt.dart"), dart::RUNTIME)?;
+    Ok(main)
+}
+
+/// Build for Dart and run it with `dart run`, returning its exit code.
+pub fn run_dart_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32> {
+    let dir = std::env::temp_dir().join(format!("elysium-dart-{}", std::process::id()));
+    let main = build_dart(file, &dir, env, test)?;
+    let status = Command::new("dart")
+        .args(["run", "--offline"])
+        .arg(&main)
+        .status()
+        .map_err(|e| error::CompileError::new(format!("couldn't start dart (is the Dart or Flutter SDK installed?): {}", e)))?;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(status.code().unwrap_or(1))
+}
+
+pub fn run_dart(file: &PathBuf, env: &str, test: bool) -> error::Result<()> {
+    let code = run_dart_status(file, env, test)?;
+    if code != 0 {
+        std::process::exit(code);
+    }
+    Ok(())
+}
+
+/// The Flutter project name for a source file: `todo_app.ely` → `todo_app`.
+fn flutter_name(file: &PathBuf) -> String {
+    let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
+    let mut n: String = stem
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    if n.is_empty() || n.chars().next().unwrap().is_ascii_digit() {
+        n = format!("app_{}", n);
+    }
+    n
+}
+
+/// Build a Flutter project in `dir`: the program in `lib/`, and (the first
+/// time) the iOS and Android folders from `flutter create`.
+pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error::Result<PathBuf> {
+    use crate::backend::dart;
+    let (program, type_checker) = load_checked(file, env, "flutter")?;
+    let has_component = program.items.iter().any(|i| matches!(i.value, ast::Item::Component(_)));
+    if !has_component {
+        return Err(error::CompileError::new(
+            "a Flutter app needs a `component` to show. Add `component App { ... }`, or use --target dart for a program without a screen",
+        ));
+    }
+    let name = flutter_name(file);
+    if !dir.join("pubspec.yaml").exists() {
+        let status = Command::new("flutter")
+            .args(["create", "--no-pub", "--platforms", "ios,android", "--project-name", &name])
+            .arg(dir)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .map_err(|e| error::CompileError::new(format!("couldn't start flutter (is the Flutter SDK installed?): {}", e)))?;
+        if !status.success() {
+            return Err(error::CompileError::new("`flutter create` failed"));
+        }
+        let _ = fs::remove_dir_all(dir.join("test"));
+    }
+    let code = dart::emit_program(&program, Some(&type_checker), dart::DartMode::Flutter);
+    write_file(&dir.join("lib/main.dart"), &code)?;
+    write_file(&dir.join("lib/elysium_rt.dart"), dart::RUNTIME)?;
+    write_file(&dir.join("lib/elysium_ui.dart"), dart::UI_RUNTIME)?;
+    Ok(dir.to_path_buf())
 }
 
 /// Build for JavaScript and run it with Node, passing on its exit code.
