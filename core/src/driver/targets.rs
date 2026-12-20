@@ -8,7 +8,8 @@ use crate::error::{CompileError, Result};
 
 /// Every target, with what it makes.
 pub const TARGETS: &[(&str, &str)] = &[
-    ("native", "a native program for this computer, through LLVM (also: macos)"),
+    ("native", "a native program for this computer, through Rust and LLVM (also: macos)"),
+    ("llvm", "the older native backend that writes LLVM directly (being replaced by native)"),
     ("js", "one JavaScript file for Node and browsers"),
     ("dart", "a Dart program for the command line"),
     ("flutter", "a Flutter app project (iOS and Android) from your components"),
@@ -48,10 +49,15 @@ fn flutter(dir: &PathBuf, args: &[&str]) -> Result<()> {
     }
 }
 
-/// `elysium build --target <target>`. Returns false for native, which the caller builds.
+/// `elysium build --target <target>`. Returns false for llvm, which the caller builds.
 pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &str) -> Result<bool> {
     match target {
-        "native" | "macos" => Ok(false),
+        "llvm" => Ok(false),
+        "native" | "macos" if file.extension().map_or(false, |e| e == "elyx") => Ok(false),
+        "native" | "macos" => super::build_native(file, output, env, false).map(|p| {
+            println!("Wrote {}", p.display());
+            true
+        }),
         "js" => super::build_js(file, output, env, false).map(|p| {
             println!("Wrote {}", p.display());
             true
@@ -77,10 +83,12 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
     }
 }
 
-/// `elysium run --target <target>`. Returns false for native, which the caller runs.
+/// `elysium run --target <target>`. Returns false for llvm, which the caller runs.
 pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
     match target {
-        "native" | "macos" => Ok(false),
+        "llvm" => Ok(false),
+        "native" | "macos" if file.extension().map_or(false, |e| e == "elyx") => Ok(false),
+        "native" | "macos" => super::run_native(file, env, false).map(|_| true),
         "js" => super::run_js(file, env, false).map(|_| true),
         "dart" => super::run_dart(file, env, false).map(|_| true),
         "flutter" | "ios" | "android" => {

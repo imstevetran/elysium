@@ -290,6 +290,88 @@ fn write_file(path: &std::path::Path, text: &str) -> error::Result<()> {
     fs::write(path, text).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", path.display(), e)))
 }
 
+// ==================== Native target through Rust (decision 23) ====================
+
+/// Where native builds live: the runtime crate, one folder per program, and
+/// one shared Cargo target folder so the runtime is compiled once.
+fn native_cache() -> PathBuf {
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("elysium").join("native")
+}
+
+/// Write a file only when its text changed, so Cargo doesn't rebuild it.
+fn write_if_changed(path: &std::path::Path, text: &str) -> error::Result<()> {
+    if fs::read_to_string(path).map_or(false, |old| old == text) {
+        return Ok(());
+    }
+    write_file(path, text)
+}
+
+/// Build a native program: Elysium → Rust → `cargo build` (offline).
+/// Returns the path of the built program.
+pub fn build_native(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool) -> error::Result<PathBuf> {
+    use crate::backend::rust;
+    let (program, type_checker) = load_checked(file, env, "native")?;
+    let mode = if test { rust::RustMode::Test } else { rust::RustMode::Run };
+    let code = rust::emit_program(&program, Some(&type_checker), mode);
+
+    let cache = native_cache();
+    let rt = cache.join("elysium-rt");
+    for (name, text) in rust::RUNTIME_FILES {
+        write_if_changed(&rt.join(name), text)?;
+    }
+    let name = format!("ely_{}{}", flutter_name(file), if test { "_test" } else { "" });
+    let app = cache.join("apps").join(&name);
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[dependencies]\nelysium-rt = {{ path = {rt:?} }}\n\n[profile.dev]\nopt-level = 1\n\n[workspace]\n",
+        name = name,
+        rt = rt.display().to_string()
+    );
+    write_if_changed(&app.join("Cargo.toml"), &manifest)?;
+    write_if_changed(&app.join("src/main.rs"), &code)?;
+
+    let out = Command::new("cargo")
+        .args(["build", "--offline", "--quiet", "--message-format=short"])
+        .current_dir(&app)
+        .env("CARGO_TARGET_DIR", cache.join("target"))
+        .output()
+        .map_err(|e| error::CompileError::new(format!("couldn't start cargo (is Rust installed?): {}", e)))?;
+    if !out.status.success() {
+        let text = String::from_utf8_lossy(&out.stderr);
+        let first: Vec<&str> = text.lines().filter(|l| l.contains("error")).take(8).collect();
+        return Err(error::CompileError::new(format!(
+            "the native backend made Rust that doesn't build (a compiler bug; --target js runs it). The Rust is in {}:\n{}",
+            app.join("src/main.rs").display(),
+            first.join("\n")
+        )));
+    }
+    let built = cache.join("target").join("debug").join(&name);
+    let dest = output.unwrap_or_else(|| {
+        let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "a".into());
+        file.with_file_name(stem)
+    });
+    fs::copy(&built, &dest).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", dest.display(), e)))?;
+    Ok(dest)
+}
+
+/// Build natively and run, returning the program's exit code.
+pub fn run_native_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32> {
+    let dest = std::env::temp_dir().join(format!("elysium-native-{}", std::process::id()));
+    let exe = build_native(file, Some(dest.clone()), env, test)?;
+    let status = Command::new(&exe)
+        .status()
+        .map_err(|e| error::CompileError::new(format!("couldn't run {}: {}", exe.display(), e)))?;
+    let _ = fs::remove_file(&dest);
+    Ok(status.code().unwrap_or(1))
+}
+
+pub fn run_native(file: &PathBuf, env: &str, test: bool) -> error::Result<()> {
+    let code = run_native_status(file, env, test)?;
+    if code != 0 {
+        std::process::exit(code);
+    }
+    Ok(())
+}
+
 // ==================== Dart and Flutter targets (Phase 7) ====================
 
 /// Build for the Dart command line: `<dir>/main.dart` and its runtime.

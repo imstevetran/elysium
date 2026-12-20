@@ -1,14 +1,24 @@
-//! Elysium 2.0 Runtime
-//! This crate provides the runtime support for compiled Elysium programs.
-//! It is linked into Elysium binaries for ARC, async scheduling, channels, and UI.
+//! Elysium runtime for the native target.
+//!
+//! Generated Rust programs (decision 23) use [`prelude`]: values, the
+//! operations on them, and the standard modules. The older modules (`arc`,
+//! `task`, `channel`, `ui`) are kept for the planned typed fast paths.
 //!
 //! ```
-//! use elysium_rt::arc::Ref;
-//! let val = Ref::new(42);
-//! assert_eq!(*val.borrow().unwrap(), 42);
+//! use elysium_rt::prelude::*;
+//! assert_eq!(show(&add(V::Int(2), V::Int(3)).ok().unwrap()), "5");
 //! ```
 
 pub mod arc;
-pub mod task;
 pub mod channel;
+pub mod modules;
+pub mod task;
 pub mod ui;
+pub mod value;
+
+pub mod prelude {
+    pub use crate::modules::{call_mod, mod_value};
+    pub use crate::value::*;
+    pub use std::cell::RefCell;
+    pub use std::rc::Rc;
+}

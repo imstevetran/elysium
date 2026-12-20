@@ -1,0 +1,1388 @@
+//! Native backend (decision 23): Elysium → Rust source.
+//!
+//! The generated program uses `elysium_rt::prelude::*`. Every value is a `V`
+//! and every fallible operation returns `R`, so expressions end in `?`. Each
+//! function body runs in a closure whose result goes through `finish`, which
+//! turns `Ctl::Ret` (a `return` from inside a `try`, or `x?`) into the
+//! function's value. rustc (LLVM) then builds it for any target.
+
+use crate::ast::*;
+use crate::type_checker::{Type, TypeChecker};
+use std::collections::{HashMap, HashSet};
+
+pub const MODULES: &[&str] = &[
+    "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "math", "env", "http",
+    "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph",
+];
+
+/// The runtime crate, written next to each generated program.
+pub const RUNTIME_FILES: &[(&str, &str)] = &[
+    ("Cargo.toml", include_str!("../../elysium-rt/Cargo.toml")),
+    ("src/lib.rs", include_str!("../../elysium-rt/src/lib.rs")),
+    ("src/value.rs", include_str!("../../elysium-rt/src/value.rs")),
+    ("src/modules.rs", include_str!("../../elysium-rt/src/modules.rs")),
+    ("src/arc.rs", include_str!("../../elysium-rt/src/arc.rs")),
+    ("src/task.rs", include_str!("../../elysium-rt/src/task.rs")),
+    ("src/channel.rs", include_str!("../../elysium-rt/src/channel.rs")),
+    ("src/ui.rs", include_str!("../../elysium-rt/src/ui.rs")),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum RustMode {
+    /// Run `main`.
+    Run,
+    /// Run every `spec` and report.
+    Test,
+}
+
+/// Where the value of a block's last statement goes.
+#[derive(Clone, PartialEq)]
+enum Tail {
+    None,
+    Ret,
+    Set(String),
+}
+
+#[derive(Clone)]
+struct Local {
+    rust: String,
+    cell: bool,
+}
+
+pub struct RustEmitter<'a> {
+    tc: Option<&'a TypeChecker>,
+    out: String,
+    indent: usize,
+    /// variant name → (enum name, field names)
+    variants: HashMap<String, (String, Vec<String>)>,
+    /// class name → field names
+    classes: HashMap<String, Vec<String>>,
+    /// class name → method name → param count
+    methods: HashMap<String, HashMap<String, usize>>,
+    /// top-level function → (param count, rest position)
+    fns: HashMap<String, (usize, Option<usize>)>,
+    globals: HashSet<String>,
+    module_lets: HashSet<*const Let>,
+    locals: Vec<HashMap<String, Local>>,
+    class_fields: Option<HashSet<String>>,
+    /// Names closures in the current function use: a `var` among them is a cell.
+    captured: HashSet<String>,
+    /// For each `try` we're inside (in this function), the loop depth when it began.
+    tries: Vec<usize>,
+    loops: usize,
+    tmp: usize,
+    current_class: Option<String>,
+    /// Emitting a file's top-level code: destructured names are globals.
+    in_module_main: bool,
+}
+
+pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: RustMode) -> String {
+    let mut e = RustEmitter {
+        tc,
+        out: String::new(),
+        indent: 0,
+        variants: HashMap::new(),
+        classes: HashMap::new(),
+        methods: HashMap::new(),
+        fns: HashMap::new(),
+        globals: HashSet::new(),
+        module_lets: HashSet::new(),
+        locals: Vec::new(),
+        class_fields: None,
+        captured: HashSet::new(),
+        tries: Vec::new(),
+        loops: 0,
+        tmp: 0,
+        current_class: None,
+        in_module_main: false,
+    };
+    e.emit(program, mode);
+    e.out
+}
+
+fn rust_str(s: &str) -> String {
+    format!("{:?}", s)
+}
+
+fn float_text(f: f64) -> String {
+    if f.is_nan() {
+        "f64::NAN".into()
+    } else if f.is_infinite() {
+        if f > 0.0 { "f64::INFINITY".into() } else { "f64::NEG_INFINITY".into() }
+    } else {
+        format!("{:?}_f64", f)
+    }
+}
+
+/// A Rust identifier for an Elysium name (Elysium names are letters, digits and `_`).
+fn ident(name: &str) -> String {
+    name.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' }).collect()
+}
+
+fn is_builtin_function(name: &str) -> bool {
+    matches!(
+        name,
+        "len" | "length" | "sum" | "sqrt" | "abs" | "min" | "max" | "floor" | "ceil" | "round" | "toString" | "str" | "toInt"
+            | "int" | "parseInt" | "toFloat" | "float" | "parseFloat" | "typeOf" | "typeof" | "assert" | "panic"
+    )
+}
+
+/// Identifiers a piece of code mentions (closures use this to know what to capture).
+fn mentioned(debug: &str, out: &mut HashSet<String>) {
+    let mut rest = debug;
+    while let Some(i) = rest.find("Identifier(\"") {
+        rest = &rest[i + 12..];
+        if let Some(j) = rest.find('"') {
+            out.insert(rest[..j].to_string());
+            rest = &rest[j..];
+        }
+    }
+    // Assignments name their target the same way, and `x?`/`x = ...` in closures too.
+}
+
+/// Names used inside any closure in a function body.
+fn names_in_closures(debug: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut rest = debug;
+    while let Some(i) = rest.find("Lambda {") {
+        rest = &rest[i..];
+        // The lambda's text runs to its matching brace.
+        let mut depth = 0usize;
+        let mut end = rest.len();
+        for (k, c) in rest.char_indices() {
+            match c {
+                '{' | '(' | '[' => depth += 1,
+                '}' | ')' | ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = k + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        mentioned(&rest[..end], &mut out);
+        rest = &rest[8..];
+    }
+    out
+}
+
+impl<'a> RustEmitter<'a> {
+    fn line(&mut self, text: &str) {
+        for _ in 0..self.indent {
+            self.out.push_str("    ");
+        }
+        self.out.push_str(text);
+        self.out.push('\n');
+    }
+
+    fn fresh(&mut self, base: &str) -> String {
+        self.tmp += 1;
+        format!("__{}{}", base, self.tmp)
+    }
+
+    fn type_of(&self, e: &Expr) -> Type {
+        match self.tc {
+            Some(tc) => tc.type_of(e),
+            None => Type::Unknown,
+        }
+    }
+
+    fn push_scope(&mut self) {
+        self.locals.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.locals.pop();
+    }
+
+    fn declare(&mut self, name: &str, cell: bool) -> String {
+        let rust = format!("l_{}", ident(name));
+        if let Some(s) = self.locals.last_mut() {
+            s.insert(name.to_string(), Local { rust: rust.clone(), cell });
+        }
+        rust
+    }
+
+    fn local(&self, name: &str) -> Option<&Local> {
+        self.locals.iter().rev().find_map(|s| s.get(name))
+    }
+
+    fn is_local(&self, name: &str) -> bool {
+        self.local(name).is_some()
+    }
+
+    fn is_module(&self, name: &str) -> bool {
+        MODULES.contains(&name) && !self.is_local(name) && !self.globals.contains(name)
+    }
+
+    fn class_of(&self, e: &Expr) -> Option<String> {
+        if let Expr::Identifier(n) = e {
+            if (n == "this" || n == "self") && self.class_fields.is_some() {
+                return self.current_class.clone();
+            }
+        }
+        match self.type_of(e) {
+            Type::Named(n, _) if self.classes.contains_key(&n) => Some(n),
+            _ => None,
+        }
+    }
+
+    // ----- program -----
+
+    fn emit(&mut self, program: &Program, mode: RustMode) {
+        self.out.push_str("// Generated by the Elysium compiler (native backend, decision 23).\n");
+        self.out.push_str("#![allow(warnings)]\n#![recursion_limit = \"1024\"]\nuse elysium_rt::prelude::*;\n\n");
+
+        for item in &program.items {
+            match &item.value {
+                Item::Enum(en) => {
+                    for v in &en.variants {
+                        let fields = v
+                            .fields
+                            .iter()
+                            .enumerate()
+                            .map(|(i, f)| if f.name.is_empty() { format!("_{}", i) } else { f.name.clone() })
+                            .collect();
+                        self.variants.insert(v.name.clone(), (en.name.clone(), fields));
+                    }
+                }
+                Item::Class(c) => {
+                    self.classes.insert(c.name.clone(), c.fields.iter().map(|f| f.name.clone()).collect());
+                    let ms = c.methods.iter().map(|m| (m.name.clone(), m.params.len())).collect();
+                    self.methods.insert(c.name.clone(), ms);
+                }
+                Item::Function(f) => {
+                    self.fns.insert(f.name.clone(), (f.params.len(), f.params.iter().position(|p| p.is_rest)));
+                }
+                Item::Worker(w) => {
+                    self.fns.insert(w.name.clone(), (w.params.len(), None));
+                }
+                _ => {}
+            }
+        }
+
+        // Top-level variables of every file are globals.
+        let mut inits = Vec::new();
+        let mut root_main: Option<&Function> = None;
+        for item in &program.items {
+            if let Item::Function(f) = &item.value {
+                if is_module_main(&f.name) {
+                    for n in module_var_names(&f.body) {
+                        self.globals.insert(n);
+                    }
+                    for s in &f.body.statements {
+                        if let Stmt::Let(l) = &s.value {
+                            self.module_lets.insert(&l.value as *const Let);
+                        }
+                    }
+                    if f.name == "main" {
+                        root_main = Some(f);
+                    } else {
+                        inits.push(format!("f_{}()?;", ident(&f.name)));
+                    }
+                }
+            }
+        }
+        if !self.globals.is_empty() {
+            let mut names: Vec<String> = self.globals.iter().cloned().collect();
+            names.sort();
+            self.line("thread_local! {");
+            for n in names {
+                let line = format!("    static G_{}: RefCell<V> = RefCell::new(V::Nil);", ident(&n));
+                self.line(&line);
+            }
+            self.line("}");
+            self.line("");
+        }
+
+        let mut registrations = Vec::new();
+        let mut specs = Vec::new();
+        let mut has_main = false;
+        for item in &program.items {
+            match &item.value {
+                Item::Function(f) => {
+                    if f.name == "main" {
+                        has_main = true;
+                    }
+                    self.emit_function(f, None);
+                }
+                Item::Enum(en) => self.emit_enum(en),
+                Item::Class(c) => registrations.extend(self.emit_class(c)),
+                Item::Worker(w) => {
+                    let f = Function {
+                        name: w.name.clone(),
+                        params: w.params.clone(),
+                        return_type: None,
+                        body: w.body.clone(),
+                        is_async: true,
+                        is_private: false,
+                        is_lazy: false,
+                        is_getter: false,
+                        is_setter: false,
+                        schedule_expr: None,
+                        doc_comment: None,
+                        bc_reason: None,
+                        stub_envs: None,
+                        type_params: vec![],
+                        is_throws: false,
+                        platform: Platform::Common,
+                    };
+                    self.emit_function(&f, None);
+                }
+                Item::Spec(s) => specs.push(s),
+                Item::Component(c) => {
+                    let line = format!("// component {} is drawn by the Flutter target (--target flutter).", c.name);
+                    self.line(&line);
+                }
+                Item::TypeAlias(_) | Item::Import(..) | Item::Extension(_) => {}
+            }
+        }
+
+        self.line("fn __register() {");
+        for r in &registrations {
+            self.line(&format!("    {}", r));
+        }
+        self.line("}");
+        self.line("");
+        let init_calls = inits.join(" ");
+        match mode {
+            RustMode::Run => {
+                self.line("fn main() {");
+                if has_main {
+                    self.line(&format!("    run_main(|| {{ __register(); {} f_main() }});", init_calls));
+                } else {
+                    self.line(&format!("    run_main(|| {{ __register(); {} Ok(V::Nil) }});", init_calls));
+                }
+                self.line("}");
+            }
+            RustMode::Test => {
+                self.line("fn __setup() -> R {");
+                self.indent += 1;
+                self.line("__register();");
+                if !init_calls.is_empty() {
+                    self.line(&init_calls);
+                }
+                if let Some(m) = root_main {
+                    self.push_scope();
+                    for s in &m.body.statements {
+                        if matches!(s.value, Stmt::Let(_)) {
+                            self.emit_stmt(&s.value, &Tail::None);
+                        }
+                    }
+                    self.pop_scope();
+                }
+                self.line("Ok(V::Nil)");
+                self.indent -= 1;
+                self.line("}");
+                self.line("");
+                self.line("fn __specs() -> Vec<(&'static str, Vec<Feat>)> {");
+                self.indent += 1;
+                self.line("vec![");
+                self.indent += 1;
+                for s in specs {
+                    self.line(&format!("({}, vec![", rust_str(&s.name)));
+                    self.indent += 1;
+                    for feat in &s.feats {
+                        self.line(&format!("({}, Box::new(|| -> R {{", rust_str(&feat.name)));
+                        self.indent += 1;
+                        self.function_body(&[], &feat.body, false);
+                        self.indent -= 1;
+                        self.line("}) as Box<dyn Fn() -> R>),");
+                    }
+                    self.indent -= 1;
+                    self.line("]),");
+                }
+                self.indent -= 1;
+                self.line("]");
+                self.indent -= 1;
+                self.line("}");
+                self.line("");
+                self.line("fn main() {");
+                self.line("    run_tests(__setup, __specs);");
+                self.line("}");
+            }
+        }
+    }
+
+    fn emit_enum(&mut self, en: &Enum) {
+        for v in &en.variants {
+            let (_, fields) = self.variants[&v.name].clone();
+            let names: Vec<String> = fields.iter().map(|f| rust_str(f)).collect();
+            let params: Vec<String> = (0..fields.len()).map(|i| format!("a{}", i)).collect();
+            let line = format!(
+                "fn e_{}({}) -> V {{ variant({}, {}, vec![{}], &[{}]) }}",
+                ident(&v.name),
+                params.iter().map(|p| format!("{}: V", p)).collect::<Vec<_>>().join(", "),
+                rust_str(&en.name),
+                rust_str(&v.name),
+                params.join(", "),
+                names.join(", ")
+            );
+            self.line(&line);
+        }
+        self.line("");
+    }
+
+    /// Emits a class's constructor and methods; returns its method registrations.
+    fn emit_class(&mut self, c: &Class) -> Vec<String> {
+        let fields: HashSet<String> = c.fields.iter().map(|f| f.name.clone()).collect();
+        let field_list: Vec<String> = c.fields.iter().map(|f| rust_str(&f.name)).collect();
+        let name = ident(&c.name);
+        self.current_class = Some(c.name.clone());
+        let init = c.methods.iter().find(|m| m.name == "init");
+        self.push_scope();
+        match init {
+            None => {
+                let ps: Vec<String> = c.fields.iter().map(|f| format!("{}: V", self.declare(&f.name, false))).collect();
+                self.line(&format!("fn new_{}({}) -> R {{", name, ps.join(", ")));
+                self.line(&format!("    let l_this = obj({}, &[{}]);", rust_str(&c.name), field_list.join(", ")));
+                for f in &c.fields {
+                    let line = format!("    set_field(l_this.clone(), {}, l_{}.clone())?;", rust_str(&f.name), ident(&f.name));
+                    self.line(&line);
+                }
+                self.line("    Ok(l_this)");
+                self.line("}");
+            }
+            Some(m) => {
+                let ps: Vec<String> = m.params.iter().map(|p| format!("{}: V", self.declare(&p.name, false))).collect();
+                self.line(&format!("fn new_{}({}) -> R {{", name, ps.join(", ")));
+                self.indent += 1;
+                self.line(&format!("let l_this = obj({}, &[{}]);", rust_str(&c.name), field_list.join(", ")));
+                self.class_fields = Some(fields.clone());
+                self.declare("this", false);
+                self.line("finish((|| -> R {");
+                self.indent += 1;
+                self.prepare_function(&m.body);
+                self.emit_block_stmts(&m.body, &Tail::None);
+                self.line("Ok(V::Nil)");
+                self.indent -= 1;
+                self.line("})())?;");
+                self.line("Ok(l_this)");
+                self.indent -= 1;
+                self.line("}");
+            }
+        }
+        self.pop_scope();
+        let mut regs = Vec::new();
+        for m in c.methods.iter().filter(|m| m.name != "init") {
+            self.emit_function(m, Some(&fields));
+            let key = if m.is_getter {
+                format!("get:{}", m.name)
+            } else if m.is_setter {
+                format!("set:{}", m.name)
+            } else {
+                m.name.clone()
+            };
+            let args: Vec<String> = (0..m.params.len())
+                .map(|i| if m.params[i].is_rest { format!("rest(&a, {})", i) } else { format!("arg(&a, {})", i) })
+                .collect();
+            let sep = if args.is_empty() { "" } else { ", " };
+            regs.push(format!(
+                "register_method({}, {}, |t, a| m_{}_{}(t{}{}));",
+                rust_str(&c.name),
+                rust_str(&key),
+                name,
+                ident(&m.name),
+                sep,
+                args.join(", ")
+            ));
+        }
+        self.class_fields = None;
+        self.current_class = None;
+        self.line("");
+        regs
+    }
+
+    /// Work out which `var`s closures share, before emitting a body.
+    fn prepare_function(&mut self, body: &Block) {
+        self.captured = names_in_closures(&format!("{:?}", body));
+        self.tries.clear();
+        self.loops = 0;
+    }
+
+    /// The statements of a function or closure, run through `finish`.
+    fn function_body(&mut self, params: &[(String, String)], body: &Block, is_setter: bool) {
+        let _ = params;
+        self.line("finish((|| -> R {");
+        self.indent += 1;
+        let tail = if is_setter { Tail::None } else { Tail::Ret };
+        self.emit_block_stmts(body, &tail);
+        self.line("#[allow(unreachable_code)]");
+        self.line("Ok(V::Nil)");
+        self.indent -= 1;
+        self.line("})())");
+    }
+
+    fn emit_function(&mut self, f: &Function, class_fields: Option<&HashSet<String>>) {
+        let name = match (&self.current_class, class_fields) {
+            (Some(c), Some(_)) => format!("m_{}_{}", ident(c), ident(&f.name)),
+            _ => format!("f_{}", ident(&f.name)),
+        };
+        let saved_fields = self.class_fields.take();
+        let saved_captured = std::mem::take(&mut self.captured);
+        self.class_fields = class_fields.cloned();
+        self.prepare_function(&f.body);
+        self.push_scope();
+        let mut ps: Vec<String> = Vec::new();
+        if class_fields.is_some() {
+            self.declare("this", false);
+            ps.push("l_this: V".into());
+        }
+        let mut cells = Vec::new();
+        for p in &f.params {
+            let cell = self.captured.contains(&p.name) && assigns(&f.body, &p.name);
+            let r = self.declare(&p.name, cell);
+            ps.push(format!("{}: V", r));
+            if cell {
+                cells.push(r);
+            }
+        }
+        // Module-level code declares globals, not locals.
+        let saved_main = self.in_module_main;
+        self.in_module_main = class_fields.is_none() && is_module_main(&f.name);
+        self.line(&format!("fn {}({}) -> R {{", name, ps.join(", ")));
+        self.indent += 1;
+        for c in cells {
+            self.line(&format!("let {c} = cell({c});"));
+        }
+        self.function_body(&[], &f.body, f.is_setter);
+        self.in_module_main = saved_main;
+        self.indent -= 1;
+        self.line("}");
+        self.line("");
+        self.pop_scope();
+        self.class_fields = saved_fields;
+        self.captured = saved_captured;
+    }
+
+    // ----- statements -----
+
+    fn emit_block_stmts(&mut self, block: &Block, tail: &Tail) {
+        let n = block.statements.len();
+        for (i, stmt) in block.statements.iter().enumerate() {
+            let t = if i + 1 == n { tail.clone() } else { Tail::None };
+            self.emit_stmt(&stmt.value, &t);
+        }
+    }
+
+    fn emit_block(&mut self, block: &Block, tail: &Tail) {
+        self.push_scope();
+        self.emit_block_stmts(block, tail);
+        self.pop_scope();
+    }
+
+    /// `return v` here: out of the function, or out of the `try` closure we're in.
+    fn ret(&self, v: &str) -> String {
+        if self.tries.is_empty() {
+            format!("return Ok({});", v)
+        } else {
+            format!("return Err(Ctl::Ret({}));", v)
+        }
+    }
+
+    /// `break` / `continue`: native when the loop is inside the current `try`.
+    fn jump(&self, brk: bool) -> String {
+        match self.tries.last() {
+            Some(&depth) if self.loops <= depth => {
+                format!("return Err(Ctl::{});", if brk { "Brk" } else { "Cont" })
+            }
+            _ => (if brk { "break;" } else { "continue;" }).to_string(),
+        }
+    }
+
+    fn give(&mut self, tail: &Tail, v: String) {
+        match tail {
+            Tail::None => self.line(&format!("let _ = {};", v)),
+            Tail::Ret => {
+                let r = self.ret(&v);
+                self.line(&r);
+            }
+            Tail::Set(name) => self.line(&format!("{} = {};", name, v)),
+        }
+    }
+
+    fn assign_name(&mut self, name: &str, v: String) {
+        if let Some(l) = self.local(name).cloned() {
+            if l.cell {
+                self.line(&format!("{{ let __v = {}; *{}.borrow_mut() = __v; }}", v, l.rust));
+            } else {
+                self.line(&format!("{} = {};", l.rust, v));
+            }
+            return;
+        }
+        if let Some(fields) = &self.class_fields {
+            if fields.contains(name) {
+                self.line(&format!("set_field(l_this.clone(), {}, {})?;", rust_str(name), v));
+                return;
+            }
+        }
+        if self.globals.contains(name) {
+            self.line(&format!("{{ let __v = {}; G_{}.with(|c| *c.borrow_mut() = __v); }}", v, ident(name)));
+            return;
+        }
+        self.line(&format!("let _ = panic::<V>({})?;", rust_str(&format!("`{}` isn't a variable", name))));
+    }
+
+    fn emit_stmt(&mut self, stmt: &Stmt, tail: &Tail) {
+        match stmt {
+            Stmt::Let(l) => {
+                let l = &l.value;
+                let v = l.value.as_ref().map(|v| self.expr(v)).unwrap_or_else(|| "V::Nil".into());
+                if self.module_lets.contains(&(l as *const Let)) {
+                    self.line(&format!("{{ let __v = {}; G_{}.with(|c| *c.borrow_mut() = __v); }}", v, ident(&l.name)));
+                    return;
+                }
+                if l.name == "_" {
+                    self.line(&format!("let _ = {};", v));
+                    return;
+                }
+                let cell = l.is_mutable && self.captured.contains(&l.name);
+                let r = self.declare(&l.name, cell);
+                if cell {
+                    self.line(&format!("let {} = cell({});", r, v));
+                } else if l.is_mutable {
+                    self.line(&format!("let mut {}: V = {};", r, v));
+                } else {
+                    self.line(&format!("let {}: V = {};", r, v));
+                }
+            }
+            Stmt::LetDestruct(d) => {
+                let d = &d.value;
+                let v = self.expr(&d.value.value);
+                let tmp = self.fresh("d");
+                self.line(&format!("let {}: V = {};", tmp, v));
+                for (i, n) in d.names.iter().enumerate() {
+                    let value = format!("destruct({}.clone(), {}, {})?", tmp, i, rust_str(n));
+                    if self.globals.contains(n) && self.in_module_main && self.locals.len() <= 1 {
+                        self.line(&format!("{{ let __v = {}; G_{}.with(|c| *c.borrow_mut() = __v); }}", value, ident(n)));
+                    } else {
+                        let r = self.declare(n, false);
+                        self.line(&format!("let {}: V = {};", r, value));
+                    }
+                }
+            }
+            Stmt::Expr(e) => {
+                let e = &e.value;
+                match e {
+                    Expr::MatchExpression { value, arms } => self.emit_match(&value.value, arms, tail),
+                    Expr::Block(b) => {
+                        self.line("{");
+                        self.indent += 1;
+                        self.emit_block(b, tail);
+                        self.indent -= 1;
+                        self.line("}");
+                    }
+                    Expr::IfThenElse { condition, then_expr, else_expr } if *tail != Tail::None => {
+                        let c = self.expr(&condition.value);
+                        self.line(&format!("if truthy(&{}) {{", c));
+                        self.indent += 1;
+                        self.emit_stmt(&Stmt::Expr(then_expr.clone()), tail);
+                        self.indent -= 1;
+                        self.line("} else {");
+                        self.indent += 1;
+                        match else_expr {
+                            Some(x) => self.emit_stmt(&Stmt::Expr(x.clone()), tail),
+                            None => self.give(tail, "V::Nil".into()),
+                        }
+                        self.indent -= 1;
+                        self.line("}");
+                    }
+                    _ => {
+                        let v = self.expr(e);
+                        self.give(tail, v);
+                    }
+                }
+            }
+            Stmt::Return(r) => {
+                let v = match r {
+                    Some(e) => self.expr(&e.value),
+                    None => "V::Nil".into(),
+                };
+                let line = self.ret(&v);
+                self.line(&line);
+            }
+            Stmt::Assign(a) => {
+                let a = &a.value;
+                let v = self.expr(&a.value.value);
+                match &a.target.value {
+                    Expr::Index { target, index } => {
+                        let t = self.expr(&target.value);
+                        let i = self.expr(&index.value);
+                        self.line(&format!("{{ let __v = {}; set_at({}, {}, __v)?; }}", v, t, i));
+                    }
+                    Expr::MemberAccess { target, field } => {
+                        let t = self.expr(&target.value);
+                        self.line(&format!("{{ let __v = {}; set_field({}, {}, __v)?; }}", v, t, rust_str(field)));
+                    }
+                    Expr::Identifier(n) => self.assign_name(n, v),
+                    _ => self.line(&format!("let _ = {};", v)),
+                }
+            }
+            Stmt::BcAssert(b) => {
+                let b = &b.value;
+                let c = self.expr(&b.condition.value);
+                self.line(&format!("if !matches!({}, V::Bool(true)) {{ check_failed({})?; }}", c, rust_str(&b.message)));
+            }
+            Stmt::If(i) => {
+                let i = &i.value;
+                let c = self.expr(&i.condition.value);
+                self.line(&format!("if truthy(&{}) {{", c));
+                self.indent += 1;
+                self.emit_block(&i.then_block, tail);
+                self.indent -= 1;
+                match &i.else_block {
+                    Some(eb) => {
+                        self.line("} else {");
+                        self.indent += 1;
+                        self.emit_block(eb, tail);
+                        self.indent -= 1;
+                        self.line("}");
+                    }
+                    None => self.line("}"),
+                }
+            }
+            Stmt::For(f) => {
+                let f = &f.value;
+                self.push_scope();
+                match (&f.iterable.value, f.variables.len()) {
+                    (Expr::Range { start, end, inclusive }, 1) => {
+                        let s = self.expr(&start.value);
+                        let e = self.expr(&end.value);
+                        let i = self.fresh("i");
+                        self.line(&format!(
+                            "for {i} in range_ints({s}, {e}, {inc})? {{",
+                            inc = inclusive
+                        ));
+                        let v = self.declare(&f.variables[0], false);
+                        self.line(&format!("    let {}: V = V::Int({});", v, i));
+                    }
+                    (it, 1) => {
+                        let it = self.expr(it);
+                        let x = self.fresh("x");
+                        self.line(&format!("for {} in iter({})? {{", x, it));
+                        let v = self.declare(&f.variables[0], false);
+                        self.line(&format!("    let {}: V = {};", v, x));
+                    }
+                    (it, _) => {
+                        let it = self.expr(it);
+                        let (i, x) = (self.fresh("i"), self.fresh("x"));
+                        self.line(&format!("for ({}, {}) in iter({})?.into_iter().enumerate() {{", i, x, it));
+                        let a = self.declare(&f.variables[0], false);
+                        self.line(&format!("    let {}: V = V::Int({} as i64);", a, i));
+                        let bname = self.declare(&f.variables[1], false);
+                        self.line(&format!("    let {}: V = {};", bname, x));
+                    }
+                }
+                self.loops += 1;
+                self.indent += 1;
+                self.emit_block(&f.body, &Tail::None);
+                self.indent -= 1;
+                self.loops -= 1;
+                self.line("}");
+                self.pop_scope();
+            }
+            Stmt::While(w) => {
+                let w = &w.value;
+                let c = self.expr(&w.condition.value);
+                self.line(&format!("while truthy(&{}) {{", c));
+                self.loops += 1;
+                self.indent += 1;
+                self.emit_block(&w.body, &Tail::None);
+                self.indent -= 1;
+                self.loops -= 1;
+                self.line("}");
+            }
+            Stmt::Match(m) => {
+                let m = &m.value;
+                self.emit_match(&m.value.value, &m.arms, tail);
+            }
+            Stmt::TryCatch(t) => self.emit_try(&t.value, tail),
+            Stmt::OnlyGuard(g) => {
+                let g = &g.value;
+                let c = self.expr(&g.condition.value);
+                self.line(&format!("if truthy(&{}) {{", c));
+                self.indent += 1;
+                self.emit_block(&g.body, tail);
+                self.indent -= 1;
+                self.line("}");
+            }
+            Stmt::UnsafeBlock(u) => {
+                self.line("{");
+                self.indent += 1;
+                self.emit_block(&u.value.body, tail);
+                self.indent -= 1;
+                self.line("}");
+            }
+            Stmt::Expect(x) => {
+                let c = self.expr(&x.value.expr.value);
+                self.line(&format!("expect({})?;", c));
+            }
+            Stmt::Todo(t) => {
+                let msg = t.value.message.clone().map(|m| format!("Some({})", rust_str(&m))).unwrap_or("None".into());
+                self.line(&format!("todo({})?;", msg));
+            }
+            Stmt::Question(q) => {
+                let msg = q.value.message.clone().map(|m| format!("Some({})", rust_str(&m))).unwrap_or("None".into());
+                self.line(&format!("question({})?;", msg));
+            }
+            Stmt::Bench(b) => {
+                let t = self.fresh("t");
+                self.line(&format!("let {} = bench_start();", t));
+                self.line("{");
+                self.indent += 1;
+                self.emit_block(&b.value.body, &Tail::None);
+                self.indent -= 1;
+                self.line("}");
+                self.line(&format!("bench_end({})?;", t));
+            }
+            Stmt::Parallel(p) => {
+                for item in &p.value.items {
+                    self.line("{");
+                    self.indent += 1;
+                    self.push_scope();
+                    self.emit_stmt(&item.value, &Tail::None);
+                    self.pop_scope();
+                    self.indent -= 1;
+                    self.line("}");
+                }
+            }
+            Stmt::Wait(w) => self.line(&format!("sleep_ms(V::Int({}))?;", w.value.millis)),
+            Stmt::Seal(s) => {
+                let v = self.expr(&s.value.value.value);
+                self.line(&format!("seal({})?;", v));
+            }
+            Stmt::Throw(t) => {
+                let v = self.expr(&t.value.value.value);
+                self.line(&format!("throw({})?;", v));
+            }
+            Stmt::Break(_) => {
+                let j = self.jump(true);
+                self.line(&j);
+            }
+            Stmt::Continue(_) => {
+                let j = self.jump(false);
+                self.line(&j);
+            }
+        }
+    }
+
+    fn emit_try(&mut self, t: &TryCatch, tail: &Tail) {
+        let r = self.fresh("t");
+        let in_loop = self.loops > self.tries.last().copied().unwrap_or(0) || (self.tries.is_empty() && self.loops > 0);
+        self.line("{");
+        self.indent += 1;
+        self.tries.push(self.loops);
+        self.line(&format!("let {}: R = (|| -> R {{", r));
+        self.indent += 1;
+        self.emit_block(&t.try_block, tail);
+        self.line("#[allow(unreachable_code)]");
+        self.line("Ok(V::Nil)");
+        self.indent -= 1;
+        self.line("})();");
+        // The catch body runs in a closure too, so `return` in it works the same way.
+        let test = match &t.catch_pattern {
+            Some(Pattern::OnlyType(ty)) => format!("Err(e) if catchable(&e) && thrown_is(&e, {})", rust_str(ty)),
+            _ => "Err(e) if catchable(&e)".to_string(),
+        };
+        self.line(&format!("let {}: R = match {} {{", r, r));
+        self.indent += 1;
+        self.line(&format!("{} => (|| -> R {{", test));
+        self.indent += 1;
+        self.push_scope();
+        match &t.catch_pattern {
+            Some(Pattern::Binding(n)) => {
+                let d = self.declare(n, false);
+                self.line(&format!("let {}: V = caught(e);", d));
+            }
+            _ => self.line("let _ = e;"),
+        }
+        self.emit_block_stmts(&t.catch_block, tail);
+        self.pop_scope();
+        self.line("#[allow(unreachable_code)]");
+        self.line("Ok(V::Nil)");
+        self.indent -= 1;
+        self.line("})(),");
+        self.line("other => other,");
+        self.indent -= 1;
+        self.line("};");
+        self.tries.pop();
+        if let Some(fb) = &t.finally_block {
+            self.line("{");
+            self.indent += 1;
+            self.emit_block(fb, &Tail::None);
+            self.indent -= 1;
+            self.line("}");
+        }
+        let mut arms = vec![format!("Ok(_) => {{}}")];
+        if in_loop {
+            let (b, c) = (self.jump(true), self.jump(false));
+            arms.push(format!("Err(Ctl::Brk) => {{ {} }}", b));
+            arms.push(format!("Err(Ctl::Cont) => {{ {} }}", c));
+        }
+        arms.push("Err(e) => return Err(e),".into());
+        self.line(&format!("match {} {{ {} }}", r, arms.join(" ")));
+        self.indent -= 1;
+        self.line("}");
+    }
+
+    fn emit_match(&mut self, value: &Expr, arms: &[MatchArm], tail: &Tail) {
+        let v = self.expr(value);
+        let m = self.fresh("m");
+        self.line("{");
+        self.indent += 1;
+        self.line(&format!("let {}: V = {};", m, v));
+        let mut first = true;
+        let mut exhaustive = false;
+        for arm in arms {
+            let (test, binds) = self.pattern(&arm.pattern, &m);
+            let kw = if first { "if" } else { "} else if" };
+            first = false;
+            self.line(&format!("{} {} {{", kw, test));
+            self.indent += 1;
+            self.push_scope();
+            for (name, expr) in &binds {
+                let d = self.declare(name, false);
+                self.line(&format!("let {}: V = {};", d, expr));
+            }
+            self.emit_block_stmts(&arm.body, tail);
+            self.pop_scope();
+            self.indent -= 1;
+            if test == "true" {
+                exhaustive = true;
+                break;
+            }
+        }
+        if !arms.is_empty() {
+            if !exhaustive {
+                self.line("} else {");
+                self.line(&format!("    no_match(&{})?;", m));
+            }
+            self.line("}");
+        }
+        self.indent -= 1;
+        self.line("}");
+    }
+
+    fn pattern(&mut self, p: &Pattern, m: &str) -> (String, Vec<(String, String)>) {
+        match p {
+            Pattern::Wildcard => ("true".into(), vec![]),
+            Pattern::Binding(name) => {
+                if name == "nil" || name == "none" || name == "None" {
+                    return (format!("{}.is_nil()", m), vec![]);
+                }
+                if let Some((_, fields)) = self.variants.get(name) {
+                    if fields.is_empty() {
+                        return (format!("tag_is(&{}, {})", m, rust_str(name)), vec![]);
+                    }
+                }
+                ("true".into(), vec![(name.clone(), format!("{}.clone()", m))])
+            }
+            Pattern::Literal(l) => (format!("eq(&{}, &{})", m, self.literal(l)), vec![]),
+            Pattern::OnlyType(t) => (format!("is_type(&{}, {})", m, rust_str(t)), vec![]),
+            Pattern::EnumVariant { name, bindings } => {
+                let bind_each = |vals: Vec<String>| -> Vec<(String, String)> {
+                    bindings
+                        .iter()
+                        .zip(vals)
+                        .filter(|(b, _)| b.as_str() != "_")
+                        .map(|(b, v)| (b.clone(), v))
+                        .collect()
+                };
+                match name.as_str() {
+                    "ok" | "Ok" => (format!("is_ok(&{})", m), bind_each(vec![format!("res_value(&{})", m)])),
+                    "err" | "Err" => (format!("is_err(&{})", m), bind_each(vec![format!("res_value(&{})", m)])),
+                    "some" | "Some" => (format!("!{}.is_nil()", m), bind_each(vec![format!("{}.clone()", m)])),
+                    "none" | "None" | "nil" => (format!("{}.is_nil()", m), vec![]),
+                    _ => {
+                        let vals = (0..bindings.len()).map(|i| format!("field(&{}, {})", m, i)).collect();
+                        (format!("tag_is(&{}, {})", m, rust_str(name)), bind_each(vals))
+                    }
+                }
+            }
+        }
+    }
+
+    // ----- expressions -----
+
+    fn literal(&self, l: &Literal) -> String {
+        match l {
+            Literal::Int(n) => format!("V::Int({}_i64)", n),
+            Literal::Float(f) => format!("V::Float({})", float_text(*f)),
+            Literal::Bool(b) => format!("V::Bool({})", b),
+            Literal::String(s) => format!("s({})", rust_str(s)),
+            Literal::Char(c) => format!("s({})", rust_str(&c.to_string())),
+            Literal::Nil => "V::Nil".into(),
+        }
+    }
+
+    /// Items of a list, where `...xs` spreads.
+    fn vec_of(&mut self, args: &[Node<Expr>]) -> String {
+        if !args.iter().any(|a| matches!(a.value, Expr::Spread(_))) {
+            let items: Vec<String> = args.iter().map(|a| self.expr(&a.value)).collect();
+            return format!("vec![{}]", items.join(", "));
+        }
+        let mut parts = Vec::new();
+        for a in args {
+            match &a.value {
+                Expr::Spread(inner) => parts.push(format!("__v.extend(iter({})?);", self.expr(&inner.value))),
+                other => parts.push(format!("__v.push({});", self.expr(other))),
+            }
+        }
+        format!("{{ let mut __v: Vec<V> = Vec::new(); {} __v }}", parts.join(" "))
+    }
+
+    /// Arguments for a function with `n` params: nil fills missing ones; with
+    /// a spread or a rest param, they're unpacked from one list.
+    fn fixed_args(&mut self, args: &[Node<Expr>], n: usize, rest_at: Option<usize>) -> (Option<String>, String) {
+        if args.iter().any(|a| matches!(a.value, Expr::Spread(_))) || rest_at.is_some() {
+            let all = self.vec_of(args);
+            let parts: Vec<String> = (0..n)
+                .map(|i| if Some(i) == rest_at { format!("rest(&__a, {})", i) } else { format!("arg(&__a, {})", i) })
+                .collect();
+            return (Some(all), parts.join(", "));
+        }
+        let mut parts: Vec<String> = args.iter().take(n).map(|a| self.expr(&a.value)).collect();
+        while parts.len() < n {
+            parts.push("V::Nil".into());
+        }
+        (None, parts.join(", "))
+    }
+
+    fn call_fixed(&mut self, fname: &str, lead: Option<String>, args: &[Node<Expr>], n: usize, rest_at: Option<usize>) -> String {
+        let (packed, a) = self.fixed_args(args, n, rest_at);
+        let all: Vec<String> = lead.into_iter().chain(if a.is_empty() { None } else { Some(a) }).collect();
+        match packed {
+            Some(list) => format!("{{ let __a: Vec<V> = {}; {}({})? }}", list, fname, all.join(", ")),
+            None => format!("{}({})?", fname, all.join(", ")),
+        }
+    }
+
+    fn float_result(&self, e: &Expr, code: String) -> String {
+        if matches!(self.type_of(e), Type::Float) {
+            format!("to_d({})", code)
+        } else {
+            code
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) -> String {
+        match e {
+            Expr::Literal(l) => self.literal(&l.value),
+            Expr::Identifier(name) => self.identifier(name),
+            Expr::BinaryOp { op, left, right } => self.binary(*op, &left.value, &right.value),
+            Expr::UnaryOp { op, operand } => {
+                let v = self.expr(&operand.value);
+                match op {
+                    UnaryOpKind::Neg => format!("neg({})?", v),
+                    UnaryOpKind::Not => format!("not({})", v),
+                }
+            }
+            Expr::Call { callee, args } => {
+                let code = self.call(&callee.value, args);
+                if let Expr::Identifier(n) = &callee.value {
+                    if n.starts_with("__") && !self.is_local(n) {
+                        return self.float_result(e, code);
+                    }
+                }
+                code
+            }
+            Expr::MethodCall { object, method, args } => self.method_call(e, &object.value, method, args),
+            Expr::IfThenElse { condition, then_expr, else_expr } => {
+                let c = self.expr(&condition.value);
+                let t = self.expr(&then_expr.value);
+                let f = match else_expr {
+                    Some(x) => self.expr(&x.value),
+                    None => "V::Nil".into(),
+                };
+                format!("(if truthy(&{}) {{ {} }} else {{ {} }})", c, t, f)
+            }
+            Expr::Lambda { params, body } => self.lambda(params, &body.value),
+            Expr::Block(b) => {
+                let r = self.fresh("r");
+                let saved = std::mem::take(&mut self.out);
+                let saved_indent = self.indent;
+                self.indent = 1;
+                self.emit_block(b, &Tail::Set(r.clone()));
+                let inner = std::mem::replace(&mut self.out, saved);
+                self.indent = saved_indent;
+                format!("{{\n    let mut {r}: V = V::Nil;\n{inner}    {r}\n}}")
+            }
+            Expr::Array(items) | Expr::Tuple(items) => format!("list({})", self.vec_of(items)),
+            Expr::Record(fields) => {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|(k, v)| {
+                        let v = self.expr(&v.value);
+                        format!("({}, {})", rust_str(k), v)
+                    })
+                    .collect();
+                format!("rec(vec![{}])", parts.join(", "))
+            }
+            Expr::Index { target, index } => {
+                let t = self.expr(&target.value);
+                let i = self.expr(&index.value);
+                format!("at({}, {})?", t, i)
+            }
+            Expr::MemberAccess { target, field } => {
+                if let Expr::Identifier(m) = &target.value {
+                    if self.is_module(m) {
+                        return format!("mod_value({}, {})?", rust_str(m), rust_str(field));
+                    }
+                }
+                let t = self.expr(&target.value);
+                format!("get_field({}, {})?", t, rust_str(field))
+            }
+            Expr::Range { start, end, inclusive } => {
+                let s = self.expr(&start.value);
+                let en = self.expr(&end.value);
+                format!("range({}, {}, {})?", s, en, inclusive)
+            }
+            Expr::Spread(inner) => format!("list(iter({})?)", self.expr(&inner.value)),
+            Expr::BcAnnotation { expr, .. } => self.expr(&expr.value),
+            Expr::ErrorPropagate(inner) => format!("propagate({})?", self.expr(&inner.value)),
+            Expr::Await(inner) => self.expr(&inner.value),
+            Expr::MatchExpression { value, arms } => {
+                let r = self.fresh("r");
+                let saved = std::mem::take(&mut self.out);
+                let saved_indent = self.indent;
+                self.indent = 1;
+                let (value, arms) = (value.value.clone(), arms.clone());
+                self.emit_match(&value, &arms, &Tail::Set(r.clone()));
+                let inner = std::mem::replace(&mut self.out, saved);
+                self.indent = saved_indent;
+                format!("{{\n    let mut {r}: V = V::Nil;\n{inner}    {r}\n}}")
+            }
+            Expr::Is { value, type_name } => {
+                let v = self.expr(&value.value);
+                format!("b(is_type(&{}, {}))", v, rust_str(type_name))
+            }
+        }
+    }
+
+    fn lambda(&mut self, params: &[Param], body: &Expr) -> String {
+        // The closure gets its own copy of each outer local it uses (cells share).
+        let mut used = HashSet::new();
+        mentioned(&format!("{:?}", body), &mut used);
+        let mut copies: Vec<String> = used
+            .iter()
+            .filter(|n| !params.iter().any(|p| &p.name == *n))
+            .filter_map(|n| self.local(n).map(|l| l.rust.clone()))
+            .collect();
+        if self.class_fields.is_some() {
+            copies.push("l_this".into());
+        }
+        copies.sort();
+        copies.dedup();
+        let saved_tries = std::mem::take(&mut self.tries);
+        let saved_loops = self.loops;
+        self.loops = 0;
+        let saved_captured = self.captured.clone();
+        let inner_body = match body {
+            Expr::Block(b) => b.clone(),
+            other => Block {
+                statements: vec![Node::new(
+                    Stmt::Expr(Box::new(Node::new(other.clone(), crate::error::SourceSpan::new(0, 0)))),
+                    crate::error::SourceSpan::new(0, 0),
+                )],
+            },
+        };
+        self.captured.extend(names_in_closures(&format!("{:?}", inner_body)));
+        self.push_scope();
+        let mut header = Vec::new();
+        for (i, p) in params.iter().enumerate() {
+            let cell = self.captured.contains(&p.name) && assigns(&inner_body, &p.name);
+            let r = self.declare(&p.name, cell);
+            let value = if p.is_rest { format!("rest(&__a, {})", i) } else { format!("arg(&__a, {})", i) };
+            header.push(if cell { format!("let {} = cell({});", r, value) } else { format!("let {}: V = {};", r, value) });
+        }
+        let saved = std::mem::take(&mut self.out);
+        let saved_indent = self.indent;
+        self.indent = 2;
+        for h in &header {
+            self.line(h);
+        }
+        self.function_body(&[], &inner_body, false);
+        let inner = std::mem::replace(&mut self.out, saved);
+        self.indent = saved_indent;
+        self.pop_scope();
+        self.captured = saved_captured;
+        self.tries = saved_tries;
+        self.loops = saved_loops;
+        let clones: String = copies.iter().map(|c| format!("let {c} = {c}.clone(); ")).collect();
+        format!("{{ {}fun(move |__a: Vec<V>| -> R {{\n{}}}) }}", clones, inner)
+    }
+
+    fn identifier(&mut self, name: &str) -> String {
+        if name == "this" || name == "self" {
+            return "l_this.clone()".into();
+        }
+        if name == "nil" {
+            return "V::Nil".into();
+        }
+        if let Some(l) = self.local(name) {
+            return if l.cell { format!("{}.borrow().clone()", l.rust) } else { format!("{}.clone()", l.rust) };
+        }
+        if let Some(fields) = &self.class_fields {
+            if fields.contains(name) {
+                return format!("get_field(l_this.clone(), {})?", rust_str(name));
+            }
+        }
+        if self.globals.contains(name) {
+            return format!("G_{}.with(|c| c.borrow().clone())", ident(name));
+        }
+        if let Some((_, fields)) = self.variants.get(name).cloned() {
+            if fields.is_empty() {
+                return format!("e_{}()", ident(name));
+            }
+            let args: Vec<String> = (0..fields.len()).map(|i| format!("arg(&a, {})", i)).collect();
+            return format!("fun(|a| Ok(e_{}({})))", ident(name), args.join(", "));
+        }
+        if let Some((n, rest_at)) = self.fns.get(name).copied() {
+            let args: Vec<String> = (0..n)
+                .map(|i| if Some(i) == rest_at { format!("rest(&a, {})", i) } else { format!("arg(&a, {})", i) })
+                .collect();
+            return format!("fun(|a| f_{}({}))", ident(name), args.join(", "));
+        }
+        if self.classes.contains_key(name) {
+            let n = self.classes[name].len();
+            let args: Vec<String> = (0..n).map(|i| format!("arg(&a, {})", i)).collect();
+            return format!("fun(|a| new_{}({}))", ident(name), args.join(", "));
+        }
+        if is_builtin_function(name) || name == "print" {
+            let n = name.to_string();
+            return format!("fun(|a| builtin({}, a))", rust_str(&n));
+        }
+        if MODULES.contains(&name) {
+            return format!("s({})", rust_str(name));
+        }
+        format!("panic::<V>({})?", rust_str(&format!("`{}` isn't defined", name)))
+    }
+
+    fn binary(&mut self, op: BinaryOpKind, l: &Expr, r: &Expr) -> String {
+        use BinaryOpKind::*;
+        let lt = self.type_of(l);
+        let rt = self.type_of(r);
+        let a = self.expr(l);
+        let b = self.expr(r);
+        match op {
+            Add => format!("add({}, {})?", a, b),
+            Sub => format!("sub({}, {})?", a, b),
+            Mul => format!("mul({}, {})?", a, b),
+            Div if matches!(lt, Type::Float) || matches!(rt, Type::Float) => format!("fdiv({}, {})?", a, b),
+            Div => format!("div({}, {})?", a, b),
+            Mod => format!("rem({}, {})?", a, b),
+            Eq => format!("eqv({}, {})", a, b),
+            Ne => format!("nev({}, {})", a, b),
+            Lt => format!("lt({}, {})?", a, b),
+            Gt => format!("gt({}, {})?", a, b),
+            Le => format!("le({}, {})?", a, b),
+            Ge => format!("ge({}, {})?", a, b),
+            And => format!("b(truthy(&{}) && truthy(&{}))", a, b),
+            Or => format!("b(truthy(&{}) || truthy(&{}))", a, b),
+            Coalesce => format!("{{ let __c: V = {}; if __c.is_nil() {{ {} }} else {{ __c }} }}", a, b),
+        }
+    }
+
+    fn method_call(&mut self, whole: &Expr, object: &Expr, method: &str, args: &[Node<Expr>]) -> String {
+        if let Expr::Identifier(m) = object {
+            if self.is_module(m) {
+                let a = self.vec_of(args);
+                let code = format!("call_mod({}, {}, {})?", rust_str(m), rust_str(method), a);
+                return self.float_result(whole, code);
+            }
+            if self.classes.contains_key(m) && !self.is_local(m) && !self.globals.contains(m) {
+                if method == "new" {
+                    return self.construct(m, args);
+                }
+                if let Some(n) = self.methods.get(m).and_then(|ms| ms.get(method)).copied() {
+                    let f = format!("m_{}_{}", ident(m), ident(method));
+                    return self.call_fixed(&f, Some("V::Nil".into()), args, n, None);
+                }
+            }
+        }
+        if let Some(c) = self.class_of(object) {
+            if let Some(n) = self.methods.get(&c).and_then(|ms| ms.get(method)).copied() {
+                let o = self.expr(object);
+                let f = format!("m_{}_{}", ident(&c), ident(method));
+                return self.call_fixed(&f, Some(o), args, n, None);
+            }
+        }
+        let o = self.expr(object);
+        let a = self.vec_of(args);
+        format!("call_method({}, {}, {})?", o, rust_str(method), a)
+    }
+
+    fn construct(&mut self, class: &str, args: &[Node<Expr>]) -> String {
+        let n = match self.methods.get(class).and_then(|ms| ms.get("init")) {
+            Some(n) => *n,
+            None => self.classes[class].len(),
+        };
+        let f = format!("new_{}", ident(class));
+        self.call_fixed(&f, None, args, n, None)
+    }
+
+    fn call(&mut self, callee: &Expr, args: &[Node<Expr>]) -> String {
+        if let Expr::Identifier(name) = callee {
+            if !self.is_local(name) && !self.globals.contains(name) {
+                match name.as_str() {
+                    "print" => return format!("print({})?", self.vec_of(args)),
+                    "not" if args.len() == 1 => return format!("not({})", self.expr(&args[0].value)),
+                    "ok" | "Ok" => {
+                        let v = if args.is_empty() { "V::Nil".into() } else { self.expr(&args[0].value) };
+                        return format!("ok({})", v);
+                    }
+                    "err" | "Err" => {
+                        let v = if args.is_empty() { "V::Nil".into() } else { self.expr(&args[0].value) };
+                        return format!("err({})", v);
+                    }
+                    "some" | "Some" => return self.expr(&args[0].value),
+                    "__array_length" => return format!("V::Int(length(&{})?)", self.expr(&args[0].value)),
+                    "__array_get" => {
+                        let t = self.expr(&args[0].value);
+                        let i = self.expr(&args[1].value);
+                        return format!("at({}, {})?", t, i);
+                    }
+                    "unique" | "Unique" => return format!("call_mod(\"unique\", \"create\", {})?", self.vec_of(args)),
+                    _ => {}
+                }
+                if self.classes.contains_key(name) {
+                    return self.construct(name, args);
+                }
+                if let Some((_, fields)) = self.variants.get(name).cloned() {
+                    let (_, a) = self.fixed_args(args, fields.len(), None);
+                    return format!("e_{}({})", ident(name), a);
+                }
+                if let Some((n, rest_at)) = self.fns.get(name).copied() {
+                    let f = format!("f_{}", ident(name));
+                    return self.call_fixed(&f, None, args, n, rest_at);
+                }
+                if let Some(rest) = name.strip_prefix("__") {
+                    if let Some((m, f)) = rest.split_once('_') {
+                        if MODULES.contains(&m) {
+                            return format!("call_mod({}, {}, {})?", rust_str(m), rust_str(f), self.vec_of(args));
+                        }
+                    }
+                    if name == "__is_instanceof" {
+                        let v = self.expr(&args[0].value);
+                        let t = self.expr(&args[1].value);
+                        return format!("b(is_type(&{}, &show(&{})))", v, t);
+                    }
+                }
+                if is_builtin_function(name) {
+                    return format!("builtin({}, {})?", rust_str(name), self.vec_of(args));
+                }
+            }
+        }
+        let c = self.expr(callee);
+        let a = self.vec_of(args);
+        format!("call(&{}, {})?", c, a)
+    }
+}
+
+/// Whether a block assigns to `name` (so a closure-shared param needs a cell).
+fn assigns(block: &Block, name: &str) -> bool {
+    let d = format!("{:?}", block);
+    d.contains(&format!("target: Node {{ value: Identifier({:?})", name))
+}
