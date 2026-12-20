@@ -278,3 +278,38 @@ fn ui_apps_build_for_this_desktop() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains(&format!("a {} app is built on {}", other, other)), "{}", err);
 }
+
+#[test]
+fn windows_programs_are_cross_built_and_need_only_windows() {
+    // Needs MinGW (`brew install mingw-w64`) and the Rust target; skipped without them.
+    let has = |p: &str| std::process::Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success());
+    if !has("x86_64-w64-mingw32-gcc") || !has("x86_64-w64-mingw32-objdump") {
+        return;
+    }
+    let installed = std::process::Command::new("rustup").args(["target", "list", "--installed"]).output();
+    if !installed.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("x86_64-pc-windows-gnu")) {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-windows-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let exe = work.join("starminer.exe");
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "windows"])
+        .arg(root.join("examples/starminer/starminer.ely"))
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(work.join("assets/intro.mp4").is_file(), "the assets go beside the program");
+    let dump = Command::new("x86_64-w64-mingw32-objdump").arg("-p").arg(&exe).output().unwrap();
+    let dlls: Vec<String> = String::from_utf8_lossy(&dump.stdout)
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("DLL Name: ").map(|d| d.to_lowercase()))
+        .collect();
+    assert!(dlls.iter().any(|d| d == "user32.dll"), "{:?}", dlls);
+    // MinGW's own libraries aren't on a Windows PC: they're inside the program.
+    assert!(!dlls.iter().any(|d| d.starts_with("libstdc++") || d.starts_with("libgcc") || d.starts_with("libwinpthread")), "{:?}", dlls);
+    let _ = std::fs::remove_dir_all(&work);
+}

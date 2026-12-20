@@ -301,13 +301,20 @@ fn write_if_changed(path: &std::path::Path, text: &str) -> error::Result<()> {
 /// Build a native program: Elysium → Rust → `cargo build` (offline).
 /// Returns the path of the built program.
 pub fn build_native(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool) -> error::Result<PathBuf> {
-    build_native_with(file, output, env, test, !test)
+    build_native_with(file, output, env, test, !test, None)
+}
+
+/// Build a native program for another computer: `x86_64-pc-windows-gnu`
+/// (a `.exe`, linked with MinGW) or a Linux triple. The program's assets
+/// go beside it, as for a build for this computer.
+pub fn build_native_for(file: &PathBuf, output: Option<PathBuf>, env: &str, triple: &str) -> error::Result<PathBuf> {
+    build_native_with(file, output, env, false, true, Some(triple))
 }
 
 /// `assets`: copy the program's `assets` folder beside the build. A
 /// throwaway build that's run at once (`elysium run`) reads them where
 /// they are instead.
-fn build_native_with(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool, assets: bool) -> error::Result<PathBuf> {
+fn build_native_with(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool, assets: bool, triple: Option<&str>) -> error::Result<PathBuf> {
     use crate::backend::rust;
     let (program, type_checker) = load_checked(file, env, "native")?;
     let mode = if test { rust::RustMode::Test } else { rust::RustMode::Run };
@@ -316,11 +323,37 @@ fn build_native_with(file: &PathBuf, output: Option<PathBuf>, env: &str, test: b
     let name = format!("ely_{}{}", flutter_name(file), if test { "_test" } else { "" });
     let app = native_cache().join("apps").join(&name);
     write_crate(&app, &name, &code, CrateKind::Bin)?;
-    cargo_build(&app, None, false, &[])?;
-    let built = native_cache().join("target").join("debug").join(&name);
+    let exe = if triple.is_some_and(|t| t.contains("windows")) { ".exe" } else { "" };
+    if triple.is_some_and(|t| t.ends_with("windows-gnu")) && which("x86_64-w64-mingw32-gcc").is_none() {
+        return Err(error::CompileError::new(
+            "a Windows program is linked with MinGW, which isn't installed (on a Mac: `brew install mingw-w64`)".to_string(),
+        ));
+    }
+    // MinGW's C++ library (the video decoder is C++) goes inside the
+    // program: Windows doesn't have it, so a `.exe` must run without it.
+    let mut envs = Vec::new();
+    if triple.is_some_and(|t| t.ends_with("windows-gnu")) {
+        envs.push(("CXXSTDLIB_x86_64_pc_windows_gnu".to_string(), String::new()));
+        envs.push((
+            "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS".to_string(),
+            // The C++ library and what it uses, then the C runtime again
+            // for their calls into it (the linker reads left to right).
+            [
+                "-static", "-Wl,-Bstatic", "-lstdc++", "-lwinpthread", "-lgcc_eh", "-lgcc", "-Wl,-Bdynamic", "-lmingwex", "-lucrt", "-lkernel32",
+            ]
+            .map(|a| format!("-C link-arg={a}"))
+            .join(" "),
+        ));
+    }
+    cargo_build(&app, triple, false, &envs)?;
+    let mut built = native_cache().join("target");
+    if let Some(t) = triple {
+        built = built.join(t);
+    }
+    let built = built.join("debug").join(format!("{}{}", name, exe));
     let dest = output.unwrap_or_else(|| {
         let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "a".into());
-        file.with_file_name(stem)
+        file.with_file_name(format!("{}{}", stem, exe))
     });
     fs::copy(&built, &dest).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", dest.display(), e)))?;
     // A game finds its pictures in `assets` beside the program.
@@ -567,7 +600,7 @@ pub fn build_wasm(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::
 /// Build natively and run, returning the program's exit code.
 pub fn run_native_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32> {
     let dest = std::env::temp_dir().join(format!("elysium-native-{}", std::process::id()));
-    let exe = build_native_with(file, Some(dest.clone()), env, test, false)?;
+    let exe = build_native_with(file, Some(dest.clone()), env, test, false, None)?;
     let mut cmd = Command::new(&exe);
     if let Some(assets) = assets_of(file) {
         cmd.env("ELYSIUM_ASSETS", assets);
@@ -1074,4 +1107,9 @@ pub fn run_js_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32
         .map_err(|e| error::CompileError::new(format!("couldn't start node (is Node.js installed?): {}", e)))?;
     let _ = fs::remove_file(&out);
     Ok(status.code().unwrap_or(1))
+}
+
+/// The path of a program on the PATH, if it's there.
+fn which(program: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|d| d.join(program)).find(|p| p.is_file()))
 }

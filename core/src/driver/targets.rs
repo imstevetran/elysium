@@ -9,6 +9,8 @@ use crate::error::{CompileError, Result};
 /// Every target, with what it makes.
 pub const TARGETS: &[(&str, &str)] = &[
     ("native", "a native program for this computer, through Rust and LLVM (also: macos); a UI app becomes a Flutter desktop app"),
+    ("windows", "a Windows program (.exe), cross-built from any computer with MinGW; a UI app is built on Windows"),
+    ("linux", "a Linux program, built on Linux"),
     ("lib", "a core module as a library for this computer, with Dart bindings"),
     ("llvm", "the older native backend that writes LLVM directly (being replaced by native)"),
     ("js", "one JavaScript file for Node and browsers"),
@@ -63,6 +65,19 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
             println!("Wrote {}", p.display());
             true
         }),
+        // A Windows program from any computer: cross-built with MinGW (a
+        // game too: its window, GPU drawing, sound and video are all Rust).
+        "windows" | "linux" => {
+            let p = if desktop(target).is_ok() {
+                super::build_native(file, output, env, false)?
+            } else if target == "windows" {
+                super::compile::build_native_for(file, output, env, "x86_64-pc-windows-gnu")?
+            } else {
+                return Err(CompileError::new("a Linux program is built on Linux (`elysium build` there)".to_string()));
+            };
+            println!("Wrote {}", p.display());
+            Ok(true)
+        }
         "lib" => super::compile::build_lib(file, output, env).map(|p| {
             println!("Wrote {} and its Dart bindings", p.display());
             true
@@ -138,6 +153,17 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
             Ok(true)
         }
         "native" | "macos" => super::run_native(file, env, false).map(|_| true),
+        "windows" | "linux" => match desktop(target) {
+            Ok(_) => super::run_native(file, env, false).map(|_| true),
+            Err(_) => {
+                let (name, how) = if target == "windows" {
+                    ("Windows", "build it here with `elysium build --target windows`, then copy it (and its assets folder) there")
+                } else {
+                    ("Linux", "build it there with `elysium build`")
+                };
+                Err(CompileError::new(format!("a {name} program runs on {name}: {how}")))
+            }
+        },
         "js" => super::run_js(file, env, false).map(|_| true),
         "dart" => super::run_dart(file, env, false).map(|_| true),
         "flutter" | "ios" | "android" => {

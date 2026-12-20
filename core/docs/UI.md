@@ -199,6 +199,8 @@ The UI layer is part of the language, not a framework bolted on: `component`, `s
 | Mobile (iOS, Android) | Dart | **Flutter** widgets (`StatefulWidget` / `setState`) | First UI target |
 | Web | JavaScript (an ES module) | The DOM, through a small runtime that patches the page after each change | Done (`--target web`) |
 | Games (desktop, web, mobile) | The target's own backend | The `game` module: wgpu + winit natively, a `<canvas>` on the web, a Flutter `CustomPaint` on phones | Done (2D) |
+
+A game (or any program without components) for Windows is cross-built from any computer: `elysium build --target windows game.ely` writes `game.exe` with its `assets` folder beside it. It's linked with MinGW (`brew install mingw-w64` on a Mac, plus `rustup target add x86_64-pc-windows-gnu`), and MinGW's own libraries go inside the program, so the `.exe` needs only what Windows has. Copy the `.exe` and `assets` to a Windows PC to run it. A Linux program is built on Linux, and a UI app is built on the desktop it's for (Flutter's rule).
 | Native widgets (optional, later) | Swift / Kotlin | SwiftUI, Jetpack Compose | Later |
 
 Non‑UI code (business logic, heavy computation) can go through either path:
