@@ -197,7 +197,7 @@ The UI layer is part of the language, not a framework bolted on: `component`, `s
 | Target | Backend emits | UI technology | Status |
 | ------ | ------------- | ------------- | ------ |
 | Mobile (iOS, Android) | Dart | **Flutter** widgets (`StatefulWidget` / `setState`) | First UI target |
-| Web | JavaScript / TSX | DOM or React (reuses the `port_js` work) | Planned |
+| Web | JavaScript (an ES module) | The DOM, through a small runtime that patches the page after each change | Done (`--target web`) |
 | Games (desktop, web, mobile) | LLVM → native code or WebAssembly | Self‑drawn: `elysium-rt` on wgpu (GPU), winit (window and input), Taffy (layout) | Planned |
 | Native widgets (optional, later) | Swift / Kotlin | SwiftUI, Jetpack Compose | Later |
 
@@ -205,6 +205,17 @@ Non‑UI code (business logic, heavy computation) can go through either path:
 
 - **Transpiled** with the UI (to Dart or JavaScript): simplest, and fine for light logic.
 - **Compiled through LLVM** to a native library (or a `.wasm` module on the web), called from the UI through generated bindings (`dart:ffi` on Flutter, wasm imports on the web). Use this when speed or memory matters.
+
+#### The web
+
+`elysium build --target web app.ely` writes a page: `index.html`, `app.js` (the program, its components, and a small runtime of about 400 lines), and a `.wasm` file with a `.js` loader for each core module. `elysium run --target web` builds a development page (with time travel) and serves it on this computer. The page has to be served, because browsers don't load modules or `.wasm` from a file.
+
+- **No framework.** Each component is a JavaScript class that holds its `state`. Its `render()` returns plain objects describing the views. After a change, the runtime renders again and changes only the parts of the page that differ. A text field keeps its focus and caret while you type.
+- **Built-in views** become plain HTML: `Text` → `<p>`, `Button` → `<button>`, `TextField` → `<input>`, `Checkbox` and `Switch` → a `<label>` around a checkbox, `Column`/`Row` → flex `<div>`s, `Screen` → a title and a column. A short stylesheet makes them look like the Flutter versions.
+- **Core modules** (`"core"` in `elysium.json`) are built for `wasm32` and loaded before the page shows. Calls go to the same Rust code that phones run through `dart:ffi`, so the numbers match exactly.
+- **Time travel** works as on Flutter: each change is recorded with its state before and after, and a bar at the bottom steps back and forward. You can also use it from the browser's console: `elysium.history.back()`.
+
+Why not React? A component already says what it shows from its state, so the page needs only the patching step. React would add 40+ KB and a second idea of state for the same work. The runtime is small enough to read, and the `port_js` work is still how JavaScript libraries are brought into Elysium.
 
 #### Rules every backend follows
 

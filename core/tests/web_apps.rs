@@ -1,0 +1,99 @@
+//! Phase 9: example apps built with `--target web` work in a real browser.
+//! Each app is served from this test and driven by `tests/web/<app>.test.js`
+//! in headless Chrome (clicks, typing, time travel, and the shop's core
+//! module as `.wasm`). Skipped (with a note) where Chrome isn't installed.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn chrome() -> Option<PathBuf> {
+    let mac = PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+    if mac.exists() {
+        return Some(mac);
+    }
+    ["google-chrome", "chromium", "chromium-browser", "/opt/pw-browsers/chromium"]
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| Command::new(p).arg("--version").output().map_or(false, |o| o.status.success()))
+}
+
+/// Serve `dir` on a free local port, on a thread, for the rest of the test.
+fn serve(dir: PathBuf) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            if BufReader::new(&stream).read_line(&mut line).is_err() {
+                continue;
+            }
+            let path = line.split_whitespace().nth(1).unwrap_or("/").trim_start_matches('/').to_string();
+            let (status, body) = match std::fs::read(dir.join(&path)) {
+                Ok(b) => ("200 OK", b),
+                Err(_) => ("404 Not Found", Vec::new()),
+            };
+            let kind = match Path::new(&path).extension().and_then(|e| e.to_str()) {
+                Some("html") => "text/html",
+                Some("js") => "text/javascript",
+                Some("wasm") => "application/wasm",
+                _ => "application/octet-stream",
+            };
+            let head = format!("HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", status, kind, body.len());
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+        }
+    });
+    port
+}
+
+#[test]
+fn example_apps_work_in_the_browser() {
+    let Some(chrome) = chrome() else {
+        eprintln!("Chrome isn't installed; skipping the web app test");
+        return;
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-web-test-{}", std::process::id()));
+    let mut failures = Vec::new();
+    let mut apps = vec![("counter", "counter.elyx"), ("todo_app", "todo_app.ely")];
+    // The shop's core module is built for wasm32 (decision 24).
+    let targets = Command::new("rustup").args(["target", "list", "--installed"]).output();
+    if targets.map(|o| String::from_utf8_lossy(&o.stdout).contains("wasm32-unknown-unknown")).unwrap_or(false) {
+        apps.push(("shop", "shop/app.ely"));
+    } else {
+        eprintln!("wasm32-unknown-unknown isn't installed; skipping the shop page");
+    }
+    for (app, source) in apps {
+        let dir = work.join(app);
+        let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+            .args(["build", "--target", "web"])
+            .arg(root.join("examples").join(source))
+            .arg("-o")
+            .arg(&dir)
+            .output()
+            .unwrap();
+        if !build.status.success() {
+            failures.push(format!("{}: build failed\n{}", app, String::from_utf8_lossy(&build.stderr)));
+            continue;
+        }
+        std::fs::copy(root.join("tests/web/harness.html"), dir.join("test.html")).unwrap();
+        std::fs::copy(root.join(format!("tests/web/{}.test.js", app)), dir.join("app.test.js")).unwrap();
+        let port = serve(dir.clone());
+        let profile = work.join(format!("{}-profile", app));
+        let out = Command::new(&chrome)
+            .args(["--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox", "--virtual-time-budget=10000", "--dump-dom"])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(format!("http://127.0.0.1:{}/test.html", port))
+            .output()
+            .unwrap();
+        let dom = String::from_utf8_lossy(&out.stdout);
+        let title = dom.split("<title>").nth(1).and_then(|t| t.split("</title>").next()).unwrap_or("(no page)").to_string();
+        if title != "PASS" {
+            failures.push(format!("{}: {}", app, title));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}

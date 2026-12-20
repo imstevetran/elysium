@@ -16,18 +16,13 @@ pub const TARGETS: &[(&str, &str)] = &[
     ("flutter", "a Flutter app project (iOS and Android) from your components"),
     ("ios", "a Flutter app, built for the iOS Simulator"),
     ("android", "a Flutter app, built as an Android debug APK (arm64)"),
-    ("web", "planned (Phase 9): use js for now"),
+    ("web", "a web page (index.html + app.js) from your components; run serves it"),
     ("wasm32", "a core module as WebAssembly, with a .js module to call it from a page"),
 ];
 
 fn unknown(target: &str) -> CompileError {
     let list: Vec<String> = TARGETS.iter().map(|(t, what)| format!("  {:<8} {}", t, what)).collect();
     CompileError::new(format!("unknown target `{}`. The targets are:\n{}", target, list.join("\n")))
-}
-
-fn planned(target: &str) -> CompileError {
-    let what = TARGETS.iter().find(|(t, _)| *t == target).map(|t| t.1).unwrap_or("");
-    CompileError::new(format!("--target {} isn't built yet: {}", target, what))
 }
 
 fn flutter_dir(file: &PathBuf, output: Option<PathBuf>) -> PathBuf {
@@ -87,9 +82,21 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
             }
             Ok(true)
         }
-        "web" => Err(planned(target)),
+        "web" => {
+            let dir = web_dir(file, output);
+            let index = super::compile::build_web(file, &dir, env, false)?;
+            println!("Wrote {} (serve the folder to open it: `elysium run --target web`)", index.display());
+            Ok(true)
+        }
         other => Err(unknown(other)),
     }
+}
+
+fn web_dir(file: &PathBuf, output: Option<PathBuf>) -> PathBuf {
+    output.unwrap_or_else(|| {
+        let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
+        file.with_file_name(format!("{}_web", stem))
+    })
 }
 
 /// `elysium run --target <target>`. Returns false for llvm, which the caller runs.
@@ -111,7 +118,17 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
             flutter(&dir, &device)?;
             Ok(true)
         }
-        "web" | "wasm32" => Err(planned(target)),
+        "web" => {
+            // A development build: time travel is on.
+            let dir = web_dir(file, None);
+            super::compile::build_web(file, &dir, env, true)?;
+            super::compile::serve_dir(&dir)?;
+            Ok(true)
+        }
+        "wasm32" | "wasm" | "lib" => Err(CompileError::new(format!(
+            "--target {} builds a core module for other code to call; use `elysium build --target {}`",
+            target, target
+        ))),
         other => Err(unknown(other)),
     }
 }

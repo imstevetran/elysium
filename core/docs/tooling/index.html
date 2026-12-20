@@ -91,11 +91,12 @@
         <tr><td><code>lib</code></td><td>A core module as a library for this computer, with a <code>dart:ffi</code> binding (<code>core_&lt;m&gt;.dart</code>)</td></tr>
         <tr><td><code>wasm32</code></td><td>A core module as WebAssembly, with an ES module (<code>&lt;m&gt;.js</code>) that loads and calls it</td></tr>
         <tr><td><code>llvm</code></td><td>The older native backend (writes LLVM directly); being replaced by <code>native</code></td></tr>
-        <tr><td><code>web</code></td><td>Planned</td></tr>
+        <tr><td><code>web</code></td><td>A web page (<code>index.html</code> + <code>app.js</code>) from a program with a <code>component</code>; core modules come along as <code>.wasm</code>. <code>run</code> serves it on this computer, with time travel</td></tr>
       </table>
 <pre><code>elysium run todo_app.ely --target ios
 elysium test --target dart examples/
-elysium build --target wasm32 pricing.ely</code></pre>
+elysium build --target wasm32 pricing.ely
+elysium run --target web shop/app.ely</code></pre>
       <p>The native and <code>wasm32</code> targets need Rust (<code>rustup</code>). Each other platform is added once with <code>rustup target add</code>: <code>aarch64-apple-ios-sim</code> and <code>x86_64-apple-ios</code> for the iOS Simulator, <code>aarch64-apple-ios</code> for iPhones, <code>aarch64-linux-android</code> for Android, <code>wasm32-unknown-unknown</code> for the browser. A build that needs a missing one says which.</p>
 
       <h3>Environment Flag</h3>

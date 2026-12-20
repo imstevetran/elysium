@@ -646,15 +646,8 @@ fn flutter_core(
         let m = core_name(&wanted);
         write_crate(&dir.join("elysium_core").join(&m), &format!("ely_core_{}", m), &code, CrateKind::Lib)?;
         write_file(&dir.join(format!("lib/core_{}.dart", m)), &bindings::dart(&m, bindings::DartLoad::Asset { package }))?;
-        for item in &entry.items {
-            if let ast::Item::Import(path, alias) = &item.value {
-                if here.join(path).canonicalize().ok().as_ref() == Some(&wanted) {
-                    for (n, _) in &names {
-                        let local = alias.as_ref().map(|a| format!("{}_{}", a, n)).unwrap_or_else(|| n.clone());
-                        map.insert(local, (m.clone(), n.clone()));
-                    }
-                }
-            }
+        for (local, there) in core_names(&entry, &here, &wanted, &names) {
+            map.insert(local, (m.clone(), there));
         }
         modules.push(m);
     }
@@ -763,6 +756,114 @@ void main(List<String> args) async {{
 }}
 "#
     )
+}
+
+/// The app's names for a core module's functions: `pricing_total` when the
+/// app says `import "./pricing.ely" as pricing`.
+fn core_names(entry: &ast::Program, here: &Path, wanted: &Path, names: &[(String, Vec<String>)]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for item in &entry.items {
+        if let ast::Item::Import(path, alias) = &item.value {
+            if here.join(path).canonicalize().ok().as_deref() == Some(wanted) {
+                for (n, _) in names {
+                    let local = alias.as_ref().map(|a| format!("{}_{}", a, n)).unwrap_or_else(|| n.clone());
+                    out.push((local, n.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `elysium build --target web`: a page (`index.html` + `app.js`) that shows
+/// the program's root component; core modules come along as `.wasm`.
+pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> error::Result<PathBuf> {
+    use crate::backend::js;
+    let (program, type_checker) = load_checked(file, env, "web")?;
+    if !program.items.iter().any(|i| matches!(i.value, ast::Item::Component(_))) {
+        return Err(error::CompileError::new(
+            "a web page needs a `component` to show. Add `component App { ... }`, or use --target js for a program without a page",
+        ));
+    }
+    let project = file
+        .canonicalize()
+        .ok()
+        .and_then(|f| f.parent().map(|d| d.to_path_buf()))
+        .and_then(|d| crate::epm::manifest::find_project_root(&d))
+        .and_then(|root| crate::epm::manifest::load_manifest(&root).ok().map(|m| (root, m)));
+    let mut core = std::collections::HashMap::new();
+    if let Some((root, m)) = project.as_ref().filter(|(_, m)| !m.core.is_empty()) {
+        let source = read_source(file)?;
+        let entry = parser::Parser::new(&source).parse_program()?;
+        let here = file.canonicalize().ok().and_then(|f| f.parent().map(|d| d.to_path_buf())).unwrap_or_default();
+        for rel in &m.core {
+            let wanted = root.join(rel).canonicalize().map_err(|_| {
+                error::CompileError::new(format!("elysium.json: the core module {} doesn't exist", root.join(rel).display()))
+            })?;
+            let (_, names) = core_library(&wanted, env)?;
+            build_wasm(&wanted, Some(dir.to_path_buf()), env)?;
+            let module = core_name(&wanted);
+            for (local, there) in core_names(&entry, &here, &wanted, &names) {
+                core.insert(local, (module.clone(), there));
+            }
+        }
+    }
+    let code = js::emit_web(&program, Some(&type_checker), js::WebOptions { core, time_travel });
+    write_file(&dir.join("app.js"), &code)?;
+    let title = project
+        .as_ref()
+        .map(|(_, m)| m.name.clone())
+        .unwrap_or_else(|| file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+    let html = format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n</head>\n<body>\n<div id=\"app\"></div>\n<script type=\"module\" src=\"./app.js\"></script>\n</body>\n</html>\n",
+        title.replace('&', "&amp;").replace('<', "&lt;")
+    );
+    let index = dir.join("index.html");
+    write_file(&index, &html)?;
+    Ok(index)
+}
+
+/// Serve a built page on this computer until stopped (`elysium run --target web`).
+/// Pages that load modules or `.wasm` can't be opened as files.
+pub fn serve_dir(dir: &Path) -> error::Result<()> {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = (8090..8190)
+        .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).ok())
+        .ok_or_else(|| error::CompileError::new("no free port between 8090 and 8189 to serve the page on"))?;
+    let addr = listener.local_addr().map_err(|e| error::CompileError::new(e.to_string()))?;
+    println!("Serving {} at http://{}/ (stop with Ctrl-C)", dir.display(), addr);
+    let root = dir.canonicalize().map_err(|e| error::CompileError::new(e.to_string()))?;
+    for stream in listener.incoming().flatten() {
+        let mut stream = stream;
+        let mut line = String::new();
+        if BufReader::new(&stream).read_line(&mut line).is_err() {
+            continue;
+        }
+        let path = line.split_whitespace().nth(1).unwrap_or("/").split('?').next().unwrap_or("/").to_string();
+        let rel = if path.ends_with('/') { format!("{}index.html", path) } else { path };
+        let file = root.join(rel.trim_start_matches('/'));
+        let inside = file.canonicalize().map_or(false, |f| f.starts_with(&root));
+        let (status, body, kind) = match (inside, fs::read(&file)) {
+            (true, Ok(body)) => {
+                let kind = match file.extension().and_then(|e| e.to_str()) {
+                    Some("html") => "text/html; charset=utf-8",
+                    Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+                    Some("wasm") => "application/wasm",
+                    Some("css") => "text/css; charset=utf-8",
+                    Some("json") => "application/json",
+                    Some("png") => "image/png",
+                    Some("svg") => "image/svg+xml",
+                    _ => "application/octet-stream",
+                };
+                ("200 OK", body, kind)
+            }
+            _ => ("404 Not Found", b"not found".to_vec(), "text/plain"),
+        };
+        let head = format!("HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", status, kind, body.len());
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&body);
+    }
+    Ok(())
 }
 
 /// Build for JavaScript and run it with Node, passing on its exit code.

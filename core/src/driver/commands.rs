@@ -15,8 +15,14 @@ use crate::test_runner;
 use super::source::read_source;
 
 pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) -> error::Result<()> {
+    // A web page's specs run its JavaScript (on Node); Flutter's run its Dart.
+    let target = match target {
+        "web" => "js",
+        "flutter" | "ios" | "android" => "dart",
+        t => t,
+    };
     if target != "js" && target != "native" && target != "dart" {
-        return Err(error::CompileError::new(format!("unknown target `{}`: use js, dart or native", target)));
+        return Err(error::CompileError::new(format!("unknown target `{}`: use js, dart, native, web or flutter", target)));
     }
     let test_path = path.as_ref().cloned().unwrap_or_else(|| PathBuf::from("core/examples/"));
 

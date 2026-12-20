@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>running</title></head>
+<body>
+<div id="app"></div>
+<script type="module">
+// Loads the app, then runs ./app.test.js: it exports `default async (t) => {...}`.
+// The page's title becomes "PASS" or "FAIL: what went wrong".
+const t = {
+  texts: () => [...document.querySelectorAll(".ely-text")].map((e) => e.textContent),
+  button: (label) => {
+    const b = [...document.querySelectorAll("button")].find((e) => e.textContent === label);
+    if (!b) throw new Error(`no button "${label}" (buttons: ${[...document.querySelectorAll("button")].map((e) => e.textContent).join(", ")})`);
+    return b;
+  },
+  click: (label) => t.button(label).click(),
+  type: (input, text) => {
+    input.focus();
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
+  },
+  eq: (got, want, what) => {
+    const g = JSON.stringify(got), w = JSON.stringify(want);
+    if (g !== w) throw new Error(`${what}: got ${g}, want ${w}`);
+  },
+};
+try {
+  await import("./app.js");
+  const test = await import("./app.test.js");
+  await test.default(t);
+  document.title = "PASS";
+} catch (e) {
+  document.title = "FAIL: " + e.message;
+}
+</script>
+</body>
+</html>

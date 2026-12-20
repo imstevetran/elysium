@@ -1,0 +1,364 @@
+// ==== Elysium UI runtime for the browser (Phase 9) ====
+// Components draw into the real DOM. Each change re-renders from the root
+// and patches what differs, keeping a component's state, and an input's
+// focus and caret, across renders. Time travel works as in the Flutter
+// runtime: every change is recorded with the state before and after it.
+const __ui = (() => {
+  class Component {
+    constructor(props) { this.props = props; }
+    $state() { return {}; }
+    $restore(_) {}
+  }
+
+  const view = (name, a, values, children, on) => ({ t: "el", name, a, values, children, on });
+  const comp = (cls, props) => ({ t: "comp", cls, props });
+
+  // ---------- drawing ----------
+  const named = {
+    red: "#e53935", green: "#43a047", blue: "#1e88e5", black: "#000", white: "#fff", grey: "#9e9e9e",
+    gray: "#9e9e9e", orange: "#fb8c00", yellow: "#fdd835", purple: "#8e24aa", pink: "#d81b60",
+    teal: "#00897b", transparent: "transparent",
+  };
+  const color = (v) => (typeof v === "string" ? named[v.toLowerCase()] || v : null);
+  const px = (v) => (typeof v === "number" ? v + "px" : null);
+  const text = (v) => (typeof v === "string" ? v : __ely.show(v));
+  const first = (v) => (v.values.length ? v.values[0] : null);
+  const CONTAINERS = new Set(["Column", "Row", "Stack", "ScrollView", "ListView", "Card", "Screen"]);
+  const WIDE = new Set(["TextField", "Checkbox", "Switch", "Slider"]);
+  const TAG = {
+    Text: "p", Button: "button", TextField: "input", Checkbox: "label", Switch: "label", Slider: "input",
+    Image: "img", Spacer: "div", Column: "div", Row: "div", Stack: "div", ScrollView: "div", ListView: "div",
+    Card: "div", Screen: "div",
+  };
+
+  // A record of what is on screen: its vnode, DOM node, children, and the
+  // component instance for a component.
+  function create(v) {
+    if (v.t === "comp") {
+      const inst = new v.cls(v.props);
+      const rec = { v, inst, kid: null, dom: null };
+      rec.kid = create(inst.render());
+      rec.dom = rec.kid.dom;
+      return rec;
+    }
+    const tag = TAG[v.name] || "div";
+    const dom = document.createElement(tag);
+    dom.className = "ely-" + v.name.toLowerCase();
+    const rec = { v, dom, kids: [] };
+    listen(rec);
+    if (v.name === "Checkbox" || v.name === "Switch") {
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      if (v.name === "Switch") box.setAttribute("role", "switch");
+      box.addEventListener("change", () => fire(rec, "onChange", box.checked));
+      dom.append(box, document.createElement("span"));
+    } else if (v.name === "Screen") {
+      const h = document.createElement("h1");
+      const main = document.createElement("div");
+      main.className = "ely-screen-body";
+      dom.append(h, main);
+    }
+    update(rec, v);
+    return rec;
+  }
+
+  function fire(rec, event, value) {
+    const on = rec.v.on;
+    if (on["$bind"]) on["$bind"](value);
+    if (on[event]) on[event](value);
+  }
+
+  // DOM listeners are added once and call the newest handlers.
+  function listen(rec) {
+    const d = rec.dom;
+    switch (rec.v.name) {
+      case "Button":
+      case "Card":
+        d.addEventListener("click", () => rec.v.on.onClick && rec.v.on.onClick());
+        break;
+      case "TextField":
+        d.type = "text";
+        d.addEventListener("input", () => fire(rec, "onChange", d.value));
+        d.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && rec.v.on.onSubmit) rec.v.on.onSubmit(d.value);
+        });
+        break;
+      case "Slider":
+        d.type = "range";
+        d.step = "any";
+        d.addEventListener("input", () => fire(rec, "onChange", Number(d.value)));
+        break;
+    }
+  }
+
+  function update(rec, v) {
+    rec.v = v;
+    const d = rec.dom, a = v.a;
+    const s = d.style;
+    s.color = color(a.color) || "";
+    s.background = color(a.background) || "";
+    s.padding = px(a.padding) || "";
+    s.width = px(a.width) || "";
+    s.height = px(a.height) || "";
+    const gap = px(a.spacing) || "";
+    switch (v.name) {
+      case "Text":
+        set(d, "textContent", v.values.map(text).join(""));
+        s.fontSize = px(a.size) || "";
+        s.fontWeight = a.bold === true ? "bold" : "";
+        break;
+      case "Button":
+        set(d, "textContent", text(a.label ?? first(v) ?? ""));
+        d.disabled = a.enabled === false || !v.on.onClick;
+        break;
+      case "TextField":
+        set(d, "value", String(a.value ?? ""));
+        d.placeholder = a.placeholder ?? "";
+        break;
+      case "Checkbox":
+        d.firstChild.checked = a.checked === true;
+        set(d.lastChild, "textContent", a.label == null ? "" : text(a.label));
+        break;
+      case "Switch":
+        d.firstChild.checked = a.on === true;
+        set(d.lastChild, "textContent", a.label == null ? "" : text(a.label));
+        break;
+      case "Slider":
+        d.min = String(a.min ?? 0);
+        d.max = String(a.max ?? 1);
+        set(d, "value", String(a.value ?? 0));
+        break;
+      case "Image":
+        set(d, "src", String(a.src ?? first(v) ?? ""));
+        break;
+      case "Spacer":
+        s.flex = a.size == null ? "1" : "";
+        s.width = s.height = px(a.size) || "";
+        break;
+      case "Column":
+      case "ListView":
+      case "ScrollView":
+      case "Row":
+        s.gap = gap;
+        break;
+      case "Screen":
+        set(d.firstChild, "textContent", a.title == null ? "" : text(a.title));
+        d.firstChild.hidden = a.title == null;
+        break;
+    }
+    // Only containers hold views; the rest keep the text set above.
+    if (CONTAINERS.has(v.name) || v.children.length) children(rec, v.name === "Screen" ? d.lastChild : d, v.children.flat());
+  }
+
+  function set(d, key, value) {
+    if (d[key] !== value) d[key] = value;
+  }
+
+  function same(a, b) {
+    return a.t === b.t && (a.t === "comp" ? a.cls === b.cls : a.name === b.name);
+  }
+
+  // Patch a record to show `v`: the same kind of thing is updated in place.
+  function patch(rec, v) {
+    if (!same(rec.v, v)) return create(v);
+    if (v.t === "comp") {
+      rec.v = v;
+      rec.inst.props = v.props;
+      const kid = patch(rec.kid, rec.inst.render());
+      if (kid !== rec.kid) rec.kid.dom.replaceWith(kid.dom);
+      rec.kid = kid;
+      rec.dom = kid.dom;
+      return rec;
+    }
+    update(rec, v);
+    return rec;
+  }
+
+  function children(rec, parent, vs) {
+    const old = rec.kids;
+    const next = vs.map((v, i) => (i < old.length ? patch(old[i], v) : create(v)));
+    next.forEach((k, i) => {
+      if (parent.childNodes[i] !== k.dom) {
+        if (parent.childNodes[i]) parent.insertBefore(k.dom, parent.childNodes[i]);
+        else parent.appendChild(k.dom);
+      }
+      if (k.v.t === "el") k.dom.classList.toggle("ely-wide", WIDE.has(k.v.name));
+    });
+    while (parent.childNodes.length > next.length) parent.lastChild.remove();
+    rec.kids = next;
+  }
+
+  // ---------- the app ----------
+  let root = null;
+  let host = null;
+
+  function render() {
+    if (!root) return;
+    const r = patch(root, root.v);
+    if (r !== root) {
+      root.dom.replaceWith(r.dom);
+      root = r;
+    }
+    bar.update();
+  }
+
+  // ---------- time travel ----------
+  const history = {
+    enabled: false,
+    changes: [],
+    cursor: 0,
+    restoring: false,
+    record(c) {
+      if (this.cursor < this.changes.length) this.changes.splice(this.cursor);
+      const last = this.changes[this.changes.length - 1];
+      if (c.typing && last && last.typing && last.label === c.label && last.owner === c.owner) last.after = c.after;
+      else this.changes.push(c);
+      this.cursor = this.changes.length;
+    },
+    put(owner, s) {
+      this.restoring = true;
+      try {
+        owner.$restore(copy(s));
+      } finally {
+        this.restoring = false;
+      }
+    },
+    back() {
+      if (this.cursor === 0) return;
+      this.cursor--;
+      this.put(this.changes[this.cursor].owner, this.changes[this.cursor].before);
+      render();
+    },
+    forward() {
+      if (this.cursor >= this.changes.length) return;
+      this.put(this.changes[this.cursor].owner, this.changes[this.cursor].after);
+      this.cursor++;
+      render();
+    },
+    goTo(n) {
+      while (this.cursor > n && this.cursor > 0) this.back();
+      while (this.cursor < n && this.cursor < this.changes.length) this.forward();
+    },
+    clear() {
+      this.changes = [];
+      this.cursor = 0;
+      render();
+    },
+  };
+
+  // A deep copy that keeps shared values shared (like the Dart runtime's).
+  function copy(v, seen = new Map()) {
+    if (v === null || typeof v !== "object" || Object.isFrozen(v)) return v;
+    if (seen.has(v)) return seen.get(v);
+    if (Array.isArray(v)) {
+      const out = [];
+      seen.set(v, out);
+      for (const x of v) out.push(copy(x, seen));
+      return out;
+    }
+    if (v instanceof Set) {
+      const out = new Set();
+      seen.set(v, out);
+      for (const x of v) out.add(copy(x, seen));
+      return out;
+    }
+    if (v instanceof Map) {
+      const out = new Map();
+      seen.set(v, out);
+      for (const [k, x] of v) out.set(k, copy(x, seen));
+      return out;
+    }
+    const out = Object.create(Object.getPrototypeOf(v));
+    seen.set(v, out);
+    for (const k of Object.keys(v)) out[k] = copy(v[k], seen);
+    return out;
+  }
+
+  // A change to a component's state, from an event: re-render after it.
+  function change(owner, label, fn, typing = false) {
+    if (!history.enabled || history.restoring) {
+      fn();
+      render();
+      return;
+    }
+    const before = copy(owner.$state());
+    fn();
+    const after = copy(owner.$state());
+    render();
+    if (__ely.show(before) === __ely.show(after)) return;
+    history.record({ label, owner, before, after, typing });
+    bar.update();
+  }
+
+  // The bar that steps through the changes: "2/5  App: Button onClick".
+  const bar = {
+    el: null,
+    update() {
+      if (!history.enabled || !host) return;
+      if (!this.el) {
+        this.el = document.createElement("div");
+        this.el.className = "ely-timebar";
+        const back = document.createElement("button");
+        back.title = "Step back";
+        back.setAttribute("aria-label", "Step back");
+        back.textContent = "↶";
+        back.onclick = () => history.back();
+        const label = document.createElement("span");
+        const fwd = document.createElement("button");
+        fwd.title = "Step forward";
+        fwd.setAttribute("aria-label", "Step forward");
+        fwd.textContent = "↷";
+        fwd.onclick = () => history.forward();
+        this.el.append(back, label, fwd);
+        document.body.appendChild(this.el);
+      }
+      const [back, label, fwd] = this.el.children;
+      this.el.hidden = history.changes.length === 0;
+      back.disabled = history.cursor === 0;
+      fwd.disabled = history.cursor >= history.changes.length;
+      const c = history.changes[Math.max(history.cursor - 1, 0)];
+      label.textContent = history.cursor + "/" + history.changes.length + "  " + (history.cursor ? c.label : "start");
+    },
+  };
+
+  const STYLE = `
+    .ely-app { font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1c1b1f; }
+    .ely-screen > h1 { font-size: 22px; font-weight: 400; margin: 0; padding: 16px; }
+    .ely-screen-body, .ely-column, .ely-listview, .ely-scrollview { display: flex; flex-direction: column; align-items: flex-start; }
+    .ely-screen-body { padding: 0 16px 16px; gap: 4px; }
+    .ely-scrollview { overflow: auto; }
+    .ely-row { display: flex; align-items: center; width: 100%; }
+    .ely-row > .ely-wide { flex: 1; }
+    .ely-screen-body > .ely-row, .ely-screen-body > .ely-wide { align-self: stretch; }
+    .ely-text { margin: 0; }
+    .ely-button { font: inherit; border: 0; border-radius: 20px; padding: 10px 24px; background: #4f5b92; color: #fff; cursor: pointer; }
+    .ely-button:disabled { opacity: .38; cursor: default; }
+    .ely-textfield { font: inherit; padding: 14px 16px; border: 1px solid #77767a; border-radius: 4px; min-width: 0; }
+    .ely-checkbox, .ely-switch { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+    .ely-card { border-radius: 12px; padding: 12px; background: #f3f0f7; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+    .ely-stack { display: grid; }
+    .ely-stack > * { grid-area: 1 / 1; }
+    .ely-timebar { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); display: flex; align-items: center;
+      gap: 12px; padding: 6px 12px; border-radius: 24px; background: #2b2930; color: #fff; font: 14px system-ui, sans-serif;
+      box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+    .ely-timebar button { background: none; border: 0; color: #fff; font-size: 20px; cursor: pointer; }
+    .ely-timebar button:disabled { opacity: .35; cursor: default; }
+  `;
+
+  // Show a component as the page.
+  function mount(cls, where = document.getElementById("app") || document.body) {
+    const style = document.createElement("style");
+    style.textContent = STYLE;
+    document.head.appendChild(style);
+    host = where;
+    host.classList.add("ely-app");
+    root = create(comp(cls, {}));
+    host.appendChild(root.dom);
+    bar.update();
+    // For the browser's console and for tests: `elysium.history.back()`.
+    globalThis.elysium = { history };
+  }
+
+  return { Component, view, comp, change, mount, history, copy };
+})();
+// ==== end of Elysium UI runtime ====
