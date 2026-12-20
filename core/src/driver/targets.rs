@@ -8,7 +8,7 @@ use crate::error::{CompileError, Result};
 
 /// Every target, with what it makes.
 pub const TARGETS: &[(&str, &str)] = &[
-    ("native", "a native program for this computer, through Rust and LLVM (also: macos)"),
+    ("native", "a native program for this computer, through Rust and LLVM (also: macos); a UI app becomes a Flutter desktop app"),
     ("lib", "a core module as a library for this computer, with Dart bindings"),
     ("llvm", "the older native backend that writes LLVM directly (being replaced by native)"),
     ("js", "one JavaScript file for Node and browsers"),
@@ -49,7 +49,16 @@ fn flutter(dir: &PathBuf, args: &[&str]) -> Result<()> {
 pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &str) -> Result<bool> {
     match target {
         "llvm" => Ok(false),
-        "native" | "macos" if file.extension().map_or(false, |e| e == "elyx") => Ok(false),
+        // A UI app on the desktop is a Flutter desktop app (decision 27).
+        "native" | "macos" | "windows" | "linux" if super::compile::has_components(file) => {
+            let dir = flutter_dir(file, output);
+            let platform = desktop(target)?;
+            super::build_flutter(file, &dir, env)?;
+            super::compile::flutter_platform(&dir, platform)?;
+            flutter(&dir, &["build", platform, "--debug"])?;
+            println!("Wrote the {} app in {}", platform, dir.join("build").join(platform).display());
+            Ok(true)
+        }
         "native" | "macos" => super::build_native(file, output, env, false).map(|p| {
             println!("Wrote {}", p.display());
             true
@@ -92,6 +101,23 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
     }
 }
 
+/// The desktop a UI app is built for: this computer's, or the one named
+/// (Flutter builds a desktop app only on that desktop).
+fn desktop(target: &str) -> Result<&'static str> {
+    let here = if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "linux"
+    };
+    match target {
+        "native" => Ok(here),
+        t if t == here => Ok(here),
+        t => Err(CompileError::new(format!("a {} app is built on {}: this computer builds {} apps", t, t, here))),
+    }
+}
+
 fn web_dir(file: &PathBuf, output: Option<PathBuf>) -> PathBuf {
     output.unwrap_or_else(|| {
         let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
@@ -103,7 +129,14 @@ fn web_dir(file: &PathBuf, output: Option<PathBuf>) -> PathBuf {
 pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
     match target {
         "llvm" => Ok(false),
-        "native" | "macos" if file.extension().map_or(false, |e| e == "elyx") => Ok(false),
+        "native" | "macos" | "windows" | "linux" if super::compile::has_components(file) => {
+            let dir = flutter_dir(file, None);
+            let platform = desktop(target)?;
+            super::build_flutter(file, &dir, env)?;
+            super::compile::flutter_platform(&dir, platform)?;
+            flutter(&dir, &["run", "-d", platform])?;
+            Ok(true)
+        }
         "native" | "macos" => super::run_native(file, env, false).map(|_| true),
         "js" => super::run_js(file, env, false).map(|_| true),
         "dart" => super::run_dart(file, env, false).map(|_| true),

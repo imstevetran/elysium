@@ -590,6 +590,36 @@ fn flutter_name(file: &PathBuf) -> String {
     n
 }
 
+/// Does the program show components (a UI app)? `.elyx` files always do.
+/// A desktop build of a UI app is a Flutter desktop app (decision 27).
+pub fn has_components(file: &PathBuf) -> bool {
+    if file.extension().map_or(false, |e| e == "elyx") {
+        return true;
+    }
+    let Ok(source) = read_source(file) else { return false };
+    parser::Parser::new(&source)
+        .parse_program()
+        .map_or(false, |p| p.items.iter().any(|i| matches!(i.value, ast::Item::Component(_))))
+}
+
+/// Add a platform's folder (`macos`, `windows`, `linux`) to a Flutter project once.
+pub fn flutter_platform(dir: &Path, platform: &str) -> error::Result<()> {
+    if dir.join(platform).exists() {
+        return Ok(());
+    }
+    let status = Command::new("flutter")
+        .args(["create", "--no-pub", "--platforms", platform, "."])
+        .current_dir(dir)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .map_err(|e| error::CompileError::new(format!("couldn't start flutter (is the Flutter SDK installed?): {}", e)))?;
+    if !status.success() {
+        return Err(error::CompileError::new(format!("`flutter create --platforms {}` failed", platform)));
+    }
+    let _ = fs::remove_dir_all(dir.join("test"));
+    Ok(())
+}
+
 /// Build a Flutter project in `dir`: the program in `lib/`, and (the first
 /// time) the iOS and Android folders from `flutter create`.
 pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error::Result<PathBuf> {

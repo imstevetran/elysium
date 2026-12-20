@@ -33,6 +33,12 @@ fn examples_run_natively_with_the_same_output() {
     for out_file in files {
         let name = out_file.file_stem().unwrap().to_string_lossy().to_string();
         let example = root.join("examples").join(format!("{}.ely", name));
+        // A UI app on the desktop opens a window (decision 27); the Flutter
+        // tests check those.
+        let source = std::fs::read_to_string(&example).unwrap_or_default();
+        if source.lines().any(|l| l.starts_with("component ")) {
+            continue;
+        }
         let own = root.join("tests/native_expected").join(format!("{}.out", name));
         let expected = std::fs::read_to_string(if own.exists() { &own } else { &out_file }).unwrap();
         let expected_code: i32 = std::fs::read_to_string(expected_dir.join(format!("{}.exit", name)))
@@ -202,4 +208,20 @@ fn game_draws_on_the_gpu() {
     assert_eq!(px(375, 380), (0xf5, 0xb0, 0x41), "the ball");
     assert_eq!(px(240, 597), (0xe8, 0xe6, 0xf0), "the paddle");
     assert_eq!(px(20, 300), (0x14, 0x16, 0x1f), "the background");
+}
+
+/// Decision 27: a UI app on the desktop is a Flutter desktop app, built on
+/// that desktop. Asking this computer for another desktop's app says so.
+#[test]
+fn ui_apps_build_for_this_desktop() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let other = if cfg!(target_os = "windows") { "linux" } else { "windows" };
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", other])
+        .arg(root.join("examples/todo_app.ely"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(&format!("a {} app is built on {}", other, other)), "{}", err);
 }
