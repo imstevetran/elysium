@@ -8,7 +8,7 @@ func fibonacci(n: Int) -> Int {
 }
 
 func main() {
-    let x = 0
+    var x = 0
     bm {
         x = fibonacci(30)
     }

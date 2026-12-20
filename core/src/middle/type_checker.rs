@@ -1311,10 +1311,21 @@ impl TypeChecker {
                 }
             }
 
+            // Option: `nil` and a plain `T` both fit where `T?` is expected
+            // (never the other way round: a `T?` must be unwrapped first).
+            (Type::Option(a_inner), Type::Option(b_inner)) => self.check_type_equality(a_inner, b_inner),
+            (Type::Nil, Type::Option(_)) => Ok(()),
+            (_, Type::Option(b_inner)) => {
+                let inner = b_inner.clone();
+                self.check_type_equality(&a, &inner)
+            }
+            (Type::Option(_), _) => Err(format!(
+                "this may be nil ({}), but {} is expected. Check it for nil first, or give a default",
+                self.type_display(&a),
+                self.type_display(&b)
+            )),
             // Array
             (Type::Array(a_inner), Type::Array(b_inner)) => self.check_type_equality(a_inner, b_inner),
-            // Option
-            (Type::Option(a_inner), Type::Option(b_inner)) => self.check_type_equality(a_inner, b_inner),
             // Result
             (Type::Result(a_ok, a_err), Type::Result(b_ok, b_err)) => {
                 self.check_type_equality(a_ok, b_ok)?;
@@ -1541,7 +1552,16 @@ impl TypeChecker {
                         // The annotation is the variable's type (e.g. a union).
                         ann
                     }
-                    (Some(val), None) => self.check_expr(val),
+                    (Some(val), None) => {
+                        let t = self.check_expr(val);
+                        if matches!(self.shallow(&t), Type::Nil) {
+                            // `var x = nil`: x is a `T?`, with T learned from later values.
+                            let inner = self.fresh();
+                            Type::Option(Box::new(inner))
+                        } else {
+                            t
+                        }
+                    }
                     (None, Some(ann)) => ann,
                     (None, None) => {
                         let v = self.fresh();
@@ -2322,6 +2342,17 @@ mod tests {
         assert_ok("func f() { let k = () -> 42  let n: Int = k() }");
         // Still a parenthesized expression or a tuple when there's no arrow.
         assert_ok("func f(x: Int) { let y: Int = (x) + 1  let t = (x, 2) }");
+    }
+
+    #[test]
+    fn test_optional_values() {
+        // nil and plain values fit an optional; an optional doesn't fit a plain type.
+        assert_ok("func f() { let a: Int? = nil  let b: Int? = 3 }");
+        assert_err("func f(a: Int?) { let b: Int = a }", "this may be nil");
+        // `var x = nil` learns its type from later assignments.
+        assert_ok("func f() { var g = nil  g = 3  g = 4 }");
+        assert_err("func f() { var g = nil  g = 3  g = \"a\" }", "can't assign String to `g`");
+        assert_err("func f() { var g = nil  g = 3  let n: Int = g }", "this may be nil");
     }
 
     #[test]

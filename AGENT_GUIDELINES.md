@@ -65,3 +65,4 @@
 The stricter type checker rejects some ported code. Fix these in `port_js.rs`, not by loosening the checker.
 
 1. **Multi-line Flow union types lose the initializer.** `let x: | "off" | "all" = "off"` spread over several lines is ported as `let x` followed by commented-out type lines, so the `= "off"` value is lost. The checker now reports `can't work out the type of x`. Seen in `packages/react/shared/ReactFeatureFlags*.ely` (`eprh_enableExhaustiveEffectDependenciesCompilerLint`).
+2. **JavaScript `let` becomes Elysium `let`, but JavaScript `let` can change.** Port JavaScript `let` as `var` when it's reassigned, and JavaScript `const` as `let`. Seen in `packages/react/shared/formatProdErrorMessage.ely` (`url`).
