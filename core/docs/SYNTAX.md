@@ -291,25 +291,39 @@ throw <expr>
 
 **Semantics**:
 - `throw` raises the given expression as an exception.
+- A function that can throw says so with `throws`, and the compiler checks it:
+  `throw`, and every call to a `throws` function, must be inside a `throws`
+  function or a `try` block. `main` may be `throws`: an uncaught throw ends
+  the program.
 - In the C backend, it prints `"Uncaught: <value>"` and calls `abort()`.
 - In the JS runtime, it propagates to the nearest `catch` block with full stack unwinding.
-- There is no `throw`-type syntax for catching — use `try { } catch { }`.
 
 **Examples**:
 ```elysium
-throw exception.create("something went wrong")
-throw "direct string value"
+func load(path: String) throws -> String {
+    if path == "" {
+        throw exception.create("no path given")
+    }
+    fs.readFile(path)
+}
+
+func main() {
+    try {
+        print(load("notes.txt"))
+    } catch e {
+        print("couldn't load: " + exception.message(e))
+    }
+}
 ```
 
 ### 7.4 Result Type & `?` Propagation
 
 ```elysium
 func parseNumber(s: String) -> Result<Int, String> {
-    if let num = Int(s) {
-        Result.ok(num)
-    } else {
-        Result.err("invalid number: " + s)
+    if s == "" {
+        return err("invalid number: " + s)
     }
+    return ok(42)
 }
 
 let result = parseNumber("42")
@@ -321,6 +335,10 @@ match result {
 // Propagating error with ?
 let value = doRisky()?   // returns early if Result is err
 ```
+
+A `Result` can't be ignored: `parseNumber("x")` on its own line is a compile
+error. Handle it with `match`, pass it on with `?`, or write `let _ = ...` to
+discard it on purpose.
 
 ### 7.4 `unique` — Unique Identifiers (like JS Symbol)
 
@@ -896,3 +914,73 @@ func discount(age: Int, purchases: [Float]) -> Float bc "Discount policy v3.2" {
 | Option type          | `T?`                                           |
 | Result type          | `Result<T, E>`                                 |
 | Union type           | `A | B`                                        |
+
+---
+
+## 15. Safety Rules (Checked by the Compiler)
+
+Elysium catches these mistakes when the code compiles, on every target. Tests
+are for what the program should do, not for these.
+
+| Rule | Example of what's rejected | What to write instead |
+|------|----------------------------|-----------------------|
+| Every value has a type the compiler can work out | `let x` that never gets a value | `let x: Int`, or give it a value |
+| `let`, parameters and loop variables don't change | `let total = 0` then `total = 1` | `var total = 0` |
+| `match` / `switch` handles every case | a `match` on `Shape` with no `Rectangle` case | add the case, or `case _ =>` (`else` in a switch) |
+| Conditions are `Bool` | `if count { ... }` | `if count != 0 { ... }` |
+| Optional values are checked before use | `let n: String = maybeName` | `if maybeName != nil { ... }` |
+| Errors are handled | calling a `throws` function outside `try` | `try { ... } catch e { ... }`, or mark the caller `throws` |
+| A `Result` isn't ignored | `parse("x")` on its own line | `match`, `?`, or `let _ = parse("x")` |
+| An `only` value has one owner | using `data` after `let copy = data` | make a copy first |
+| `parallel` tasks don't share a `var` | two tasks both changing `total` | a `let`, or one `var` per task |
+| Contracts hold | `setAge(-1)` when `age: Int only >= 0` | a value that meets the rule |
+
+### Optional values
+
+`T?` is a value that may be `nil`. A plain `T` and `nil` both fit where a `T?`
+is expected; a `T?` doesn't fit where a plain `T` is expected until it's been
+checked. `var x = nil` makes `x` optional, with its type learned from what's
+assigned to it later.
+
+### `only let` — one owner
+
+```elysium
+only let data = readFile("data.txt")
+let mine = data        // data moves to mine
+print(data)            // error: data was moved into `mine`
+```
+
+Passing an `only` value to a function lends it for the call; it can still be
+used afterwards. A move inside an `if` counts after the `if` ("may have
+moved"). Moving inside a loop is an error.
+
+### `parallel` — no shared changes
+
+Each task in a `parallel` block runs at the same time as the others. A task
+may read outer `let`s and take an `only` value (one task each). It may not use
+an outer `var`, because two tasks could change it at the same moment.
+
+### Contracts with `only`
+
+```elysium
+func setAge(age: Int only >= 0) { ... }
+func pick(n: Int only 1..10) { ... }      // 1 to 9 (end not included)
+typealias Score = Int only 0...100        // 0 to 100
+
+setAge(-1)        // compile error: `age` must be >= 0, but here it's -1
+setAge(input)     // checked when the program runs
+if input >= 0 {
+    setAge(input) // proven: no run-time check needed
+}
+```
+
+Every contract is also checked when the function runs. `elysium check` lists
+the calls the compiler couldn't prove. A `bc` check that is always false is a
+compile error.
+
+### Keywords and arrows
+
+- `and` / `or` mean `&&` / `||`; `not(x)` means `!x`.
+- Lambdas: `(a, b) -> a + b`, `(x: Int) -> x * 2`, `x -> x + 1`; `=>` works
+  as well as `->`.
+- A `match` arm can be a block or a single expression: `case Circle(r) => 3.14 * r * r`.
