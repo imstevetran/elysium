@@ -111,15 +111,55 @@ pub struct EnumField {
 #[derive(Debug, Clone)]
 pub struct Component {
     pub name: String,
+    /// Props: `component Greeting(name: String)`.
     pub params: Vec<Param>,
     pub state_vars: Vec<StateVar>,
+    /// Statements that run while the view is built (`let` helpers).
     pub body: Block,
+    /// What the component shows: the view at the end of its body.
+    pub view: Option<ViewNode>,
 }
 
 #[derive(Debug, Clone)]
 pub struct StateVar {
     pub name: String,
+    pub type_ann: Option<TypeExpr>,
     pub initial_value: Option<Expr>,
+}
+
+/// A view: `Button(label: "Save") onClick { save() }`, `Column { ... }`.
+#[derive(Debug, Clone)]
+pub struct ViewNode {
+    /// A built-in view (`Text`, `Column`) or a component.
+    pub name: String,
+    pub args: Vec<ViewArg>,
+    pub children: Vec<ViewChild>,
+    pub handlers: Vec<ViewHandler>,
+}
+
+/// `label: "Save"`, a positional value, or a two-way binding `value <- name`.
+#[derive(Debug, Clone)]
+pub struct ViewArg {
+    pub name: Option<String>,
+    pub value: Expr,
+    pub binding: bool,
+}
+
+/// `onClick { ... }`, or `onChange { text -> ... }` with the event's value.
+#[derive(Debug, Clone)]
+pub struct ViewHandler {
+    pub event: String,
+    pub param: Option<String>,
+    pub body: Block,
+}
+
+#[derive(Debug, Clone)]
+pub enum ViewChild {
+    View(ViewNode),
+    /// `if c { ... } else { ... }` (or `if c then V else V`) inside a view.
+    If { cond: Expr, then: Vec<ViewChild>, els: Vec<ViewChild> },
+    /// `for item in items { ... }` inside a view.
+    For { var: String, iter: Expr, body: Vec<ViewChild> },
 }
 
 #[derive(Debug, Clone)]

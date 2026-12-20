@@ -108,9 +108,18 @@ enum BindKind {
     Deferred { loop_depth: u32 },
     /// `only let x`: a value with one owner; using it as a value moves it.
     Only { loop_depth: u32 },
+    /// A component's `state`: changed only inside event handlers.
+    State,
 }
 
+#[path = "views.rs"]
+pub mod views;
+
 pub struct TypeChecker {
+    /// Components, for using them inside views.
+    components: HashMap<String, views::ComponentSig>,
+    /// Inside an event handler, where `state` may change.
+    in_handler: bool,
     types: HashMap<String, Type>,
     scopes: Vec<HashMap<String, Type>>,
     /// Parallel to `scopes`: how each name was declared.
@@ -219,6 +228,8 @@ pub struct FunctionSignature {
 impl TypeChecker {
     pub fn new() -> Self {
         let mut tc = Self {
+            components: HashMap::new(),
+            in_handler: false,
             types: HashMap::new(),
             scopes: vec![HashMap::new()],
             kinds: vec![HashMap::new()],
@@ -1181,6 +1192,7 @@ impl TypeChecker {
                     self.types.insert(ta.name.clone(), resolved);
                 }
                 Item::Enum(e) => self.register_enum(e),
+                Item::Component(c) => self.register_component(c),
                 _ => {}
             }
         }
@@ -1212,6 +1224,7 @@ impl TypeChecker {
                         self.current_class = None;
                         self.class_fields.clear();
                     }
+                    Item::Component(c) => self.check_component(c),
                     // Each test is checked like a function; a throw in a test
                     // fails that test, so tests may throw.
                     Item::Spec(spec) => {
@@ -1944,6 +1957,11 @@ impl TypeChecker {
             .or_else(|| self.globals.get(name).map(|(_, k)| *k));
         let msg = match kind {
             None | Some(BindKind::Var) => return,
+            Some(BindKind::State) if self.in_handler => return,
+            Some(BindKind::State) => format!(
+                "`{}` is state, so change it only in an event handler such as `onClick {{ ... }}`, not while the view is built",
+                name
+            ),
             Some(BindKind::Let) | Some(BindKind::Only { .. }) => format!(
                 "`{}` is a `let`, so it can't be changed. Declare it with `var {}` if it needs to change",
                 name, name

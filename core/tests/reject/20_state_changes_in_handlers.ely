@@ -1,0 +1,6 @@
+// expect-error: `count` is state, so change it only in an event handler
+component C {
+    state count = 0
+    count = 5
+    Text("n", count)
+}

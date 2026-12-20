@@ -1,0 +1,5 @@
+// expect-error: `value` of `TextField` holds a String, but state `count` is Int
+component C {
+    state count = 0
+    TextField(value <- count)
+}

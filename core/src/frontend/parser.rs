@@ -851,10 +851,48 @@ impl Parser {
     fn parse_component_def(&mut self) -> Result<Node<Item>> {
         let start = self.advance_span_start(); // "component"
         let name = self.expect_identifier()?;
+        let params = if self.peek_is(&Token::LParen) {
+            self.advance();
+            let ps = self.parse_params()?;
+            self.expect(&Token::RParen)?;
+            ps
+        } else {
+            vec![]
+        };
         self.expect(&Token::LBrace)?;
         let mut state_vars = Vec::new();
         while self.peek_is(&Token::State) {
             state_vars.push(self.parse_state_var()?);
+        }
+        // Statements, then the view the component shows.
+        let mut stmts = Vec::new();
+        let mut view = None;
+        while !self.peek_is(&Token::RBrace) && self.pos < self.tokens.len() {
+            if self.at_view_start() {
+                view = Some(self.parse_view_node()?);
+                if !self.peek_is(&Token::RBrace) {
+                    return Err(self.error("a component shows one view, at the end of its body; put the others inside it, for example in a `Column { ... }`"));
+                }
+                break;
+            }
+            if self.peek_is(&Token::State) {
+                return Err(self.error("declare `state` at the top of the component"));
+            }
+            stmts.push(self.parse_stmt()?);
+        }
+        if view.is_some() || !stmts.is_empty() {
+            self.expect(&Token::RBrace)?;
+            let (_, end) = self.last_span();
+            return Ok(Node::new(
+                Item::Component(Component {
+                    name,
+                    params,
+                    state_vars,
+                    body: Block { statements: stmts },
+                    view,
+                }),
+                crate::error::SourceSpan::new(start, end - start),
+            ));
         }
         let body = if self.peek_is(&Token::Let)
             || self.peek_is(&Token::Var)
@@ -892,9 +930,10 @@ impl Parser {
         Ok(Node::new(
             Item::Component(Component {
                 name,
-                params: vec![],
+                params,
                 state_vars,
                 body,
+                view: None,
             }),
             crate::error::SourceSpan::new(start, end - start),
         ))
@@ -924,12 +963,157 @@ impl Parser {
     fn parse_state_var(&mut self) -> Result<StateVar> {
         self.expect(&Token::State)?;
         let name = self.expect_identifier()?;
+        let type_ann = if self.peek_is(&Token::Colon) {
+            self.advance();
+            Some(self.parse_type_expr()?)
+        } else {
+            None
+        };
         self.expect(&Token::Assign)?;
         let initial_value = self.parse_expr()?;
         Ok(StateVar {
             name,
+            type_ann,
             initial_value: Some(initial_value),
         })
+    }
+
+    // ----- views -----
+
+    fn tok_at(&self, i: usize) -> Option<&Token> {
+        self.tokens.get(self.pos + i).map(|t| &t.1)
+    }
+
+    /// A view starts with a capitalized name followed by `(` or `{`.
+    fn at_view_start(&self) -> bool {
+        match (self.tok_at(0), self.tok_at(1)) {
+            (Some(Token::Identifier(n)), Some(Token::LParen | Token::LBrace)) => {
+                n.chars().next().map_or(false, |c| c.is_ascii_uppercase())
+            }
+            _ => false,
+        }
+    }
+
+    fn parse_view_node(&mut self) -> Result<ViewNode> {
+        let name = self.expect_identifier()?;
+        let mut args = Vec::new();
+        if self.peek_is(&Token::LParen) {
+            self.advance();
+            while !self.peek_is(&Token::RParen) {
+                args.push(self.parse_view_arg()?);
+                if self.peek_is(&Token::Comma) {
+                    self.advance();
+                } else if !self.peek_is(&Token::RParen) {
+                    return Err(self.error("expected `,` or `)` between a view's values"));
+                }
+            }
+            self.advance(); // ")"
+        }
+        let mut children = Vec::new();
+        if self.peek_is(&Token::LBrace) {
+            self.advance();
+            children = self.parse_view_children()?;
+            self.expect(&Token::RBrace)?;
+        }
+        // Event handlers: `onClick { ... }`.
+        let mut handlers = Vec::new();
+        loop {
+            let event = match (self.tok_at(0), self.tok_at(1)) {
+                (Some(Token::Identifier(n)), Some(Token::LBrace)) if n.starts_with("on") && n.len() > 2 => n.clone(),
+                _ => break,
+            };
+            self.advance(); // event name
+            self.advance(); // "{"
+            let param = match (self.tok_at(0), self.tok_at(1)) {
+                (Some(Token::Identifier(p)), Some(Token::Arrow)) => {
+                    let p = p.clone();
+                    self.advance();
+                    self.advance();
+                    Some(p)
+                }
+                _ => None,
+            };
+            let stmts = self.parse_statements_until_rbrace()?;
+            self.expect(&Token::RBrace)?;
+            handlers.push(ViewHandler { event, param, body: Block { statements: stmts } });
+        }
+        Ok(ViewNode { name, args, children, handlers })
+    }
+
+    fn parse_view_arg(&mut self) -> Result<ViewArg> {
+        if let Some(Token::Identifier(n)) = self.tok_at(0) {
+            let n = n.clone();
+            match self.tok_at(1) {
+                Some(Token::Colon) => {
+                    self.advance();
+                    self.advance();
+                    let value = self.parse_expr()?;
+                    return Ok(ViewArg { name: Some(n), value, binding: false });
+                }
+                // `value <- name` (or `value = name`): a two-way binding.
+                Some(Token::LeftArrow) | Some(Token::Assign) => {
+                    self.advance();
+                    self.advance();
+                    let target = self.expect_identifier()?;
+                    return Ok(ViewArg { name: Some(n), value: Expr::Identifier(target), binding: true });
+                }
+                _ => {}
+            }
+        }
+        let value = self.parse_expr()?;
+        Ok(ViewArg { name: None, value, binding: false })
+    }
+
+    fn parse_view_children(&mut self) -> Result<Vec<ViewChild>> {
+        let mut out = Vec::new();
+        while !self.peek_is(&Token::RBrace) && self.pos < self.tokens.len() {
+            out.push(self.parse_view_child()?);
+        }
+        Ok(out)
+    }
+
+    /// A child list in braces, or (after `then` / `else`) a single child.
+    fn parse_view_branch(&mut self) -> Result<Vec<ViewChild>> {
+        if self.peek_is(&Token::LBrace) {
+            self.advance();
+            let c = self.parse_view_children()?;
+            self.expect(&Token::RBrace)?;
+            Ok(c)
+        } else {
+            Ok(vec![self.parse_view_child()?])
+        }
+    }
+
+    fn parse_view_child(&mut self) -> Result<ViewChild> {
+        if self.peek_is(&Token::If) {
+            self.advance();
+            let cond = self.parse_or_expr()?;
+            if self.peek_is(&Token::Then) {
+                self.advance();
+            }
+            let then = self.parse_view_branch()?;
+            let els = if self.peek_is(&Token::Else) {
+                self.advance();
+                self.parse_view_branch()?
+            } else {
+                vec![]
+            };
+            return Ok(ViewChild::If { cond, then, els });
+        }
+        if self.peek_is(&Token::For) {
+            self.advance();
+            let var = self.expect_identifier()?;
+            self.expect(&Token::In)?;
+            let iter = self.parse_or_expr()?;
+            self.expect(&Token::LBrace)?;
+            let body = self.parse_view_children()?;
+            self.expect(&Token::RBrace)?;
+            return Ok(ViewChild::For { var, iter, body });
+        }
+        if self.at_view_start() || matches!(self.tok_at(0), Some(Token::Identifier(n)) if n.chars().next().map_or(false, |c| c.is_ascii_uppercase())) {
+            return Ok(ViewChild::View(self.parse_view_node()?));
+        }
+        Err(self.error("expected a view here, such as `Text(\"Hi\")`, an `if`, or a `for`"))
     }
 
     /// Parse: `extension "name" { keywords: [...], runtime: { ... } }`
@@ -1084,6 +1268,15 @@ impl Parser {
         }
         let stmt = self.parse_stmt()?;
         Ok(Block { statements: vec![stmt] })
+    }
+
+    /// Statements up to the end of the input (an `.elyx` event handler).
+    pub fn parse_all_statements(&mut self) -> Result<Vec<Node<Stmt>>> {
+        let stmts = self.parse_statements_until_rbrace()?;
+        if self.pos < self.tokens.len() {
+            return Err(self.error("unexpected `}`"));
+        }
+        Ok(stmts)
     }
 
     fn parse_statements_until_rbrace(&mut self) -> Result<Vec<Node<Stmt>>> {

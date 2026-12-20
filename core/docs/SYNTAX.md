@@ -716,126 +716,117 @@ Recommended schema:
 
 ## 12. UI Layer (Declarative, Reactive, Component‑Based)
 
-### 12.1 Component Syntax
+A component is typed like a function: its props have types, its `state` has
+the type of its starting value, and every view is checked against what it
+takes. UI mistakes are compile errors on every target.
 
-```
-component Name {
-    state varName = initialValue
-
-    // View tree
-    ViewType { ... }
-}
-```
-
-### 12.2 State
+### 12.1 Components
 
 ```elysium
-component Counter {
-    state count = 0
+component Greeting(name: String) {      // props, each with a type
+    state isLoggedIn = false            // state: Bool, from its value
+    let title = "Hello, " + name        // helpers, run while the view is built
 
-    Column {
-        Text("Count: ", count)
-        Button(label: "Increment") onClick {
-            count = count + 1
-        }
-    }
-}
-```
-
-- `state` declares a mutable, observable variable.
-- Any view that reads a state variable automatically re‑renders when it changes.
-
-### 12.3 Conditional Rendering
-
-```elysium
-component Greeting {
-    state isLoggedIn = true
-
-    Column {
+    Column {                            // the view it shows, last in its body
+        Text(title)
         if isLoggedIn then
-            Text("Welcome back!")
+            Text("Welcome back")
         else
-            Button(label: "Login") {
+            Button(label: "Log in") onClick {
                 isLoggedIn = true
             }
     }
 }
+
+component App {
+    Greeting(name: "Ana")               // a component is used like a view
+}
 ```
 
-### 12.4 Guards with `only`
+- `state count = 0` is an `Int`; `state user: String? = nil` needs its type.
+- **State changes only in event handlers** (`onClick { ... }`), never while the
+  view is built. Building a view only reads state, so it can run any number of
+  times.
+- A component shows one view. Put several inside a `Column`, `Row` or `Stack`.
+
+### 12.2 Views inside views
 
 ```elysium
-component SecureContent {
-    state userRole = "admin"
-
-    only userRole == "admin" do {
-        Text("Top secret data")
+Column(spacing: 8) {
+    for item in items {                 // one view per item; `items` is a list
+        Row {
+            Checkbox(checked: false)
+            Text(item)
+        }
+    }
+    if items.length == 0 {              // the condition is a Bool
+        Text("Nothing yet")
     }
 }
 ```
 
-### 12.5 Lists & Spread
-
-```elysium
-component ItemList(items: [String]) {
-    Column {
-        …items.map(item =>
-            Row {
-                Checkbox(checked: false)
-                Text(item)
-            }
-        )
-    }
-}
-```
-
-### 12.6 Two‑Way Binding
+### 12.3 Events and two-way binding
 
 ```elysium
 component NameEditor {
     state name = "Alice"
 
     Column {
-        Text("Your name:")
-        TextField(value = name)
-        Text("Hello, ", name)
+        TextField(value <- name)        // typing changes `name`
+        TextField(placeholder: "Search") onChange { text -> print(text) }
+        Text("Hello, " + name)
     }
 }
 ```
 
-### 12.7 Event Handlers with `bc`
+- `value <- name` binds an input to `state` of the same type: `TextField` to a
+  `String`, `Checkbox` and `Switch` to a `Bool`, `Slider` to a `Float`.
+- `onChange { text -> ... }` gets the new value; `onClick { ... }` gets none.
+
+### 12.4 `.elyx` files
+
+The same component can be written with tags:
 
 ```elysium
-component SubmitButton {
-    Button(label: "Submit") onClick {
-        bc isValidForm(), "Form must be valid before submitting"
-        submitData()
+component Counter {
+    state count = 0
+
+    render {
+        <Column>
+            <Text>"Count: " + count</Text>
+            <Button label="Increment" onClick={count = count + 1} />
+        </Column>
     }
 }
 ```
 
-### 12.8 Styling
+`.elyx` tags become the same view tree, with the same checks.
 
-```elysium
-Text("Important") style {
-    color: "red",
-    fontSize: 24,
-    bold: true
-}
-```
+### 12.5 Built‑in Views
 
-### 12.9 Built‑in Views
+Every view also takes `padding`, `width`, `height` (numbers), `color` and
+`background` (strings such as `"#3366ff"` or `"red"`).
 
-| View         | Description                 | Common Attributes             |
-| ------------ | --------------------------- | ----------------------------- |
-| `Text`       | Simple text label           | `content`, `style`            |
-| `Button`     | Clickable button            | `label`, `onClick`            |
-| `TextField`  | Text input                  | `value` (two‑way), `onChange` |
-| `Image`      | Image display               | `src`, `width`, `height`      |
-| `Column`     | Vertical stack layout       | children views                |
-| `Row`        | Horizontal stack layout     | children views                |
-| `ScrollView` | Scrollable container        | `axis` (vertical/horizontal)  |
-| `ListView`   | Virtualised scrollable list | `items`, `renderItem`         |
+| View         | Takes                                         | Events                  | Holds views |
+| ------------ | --------------------------------------------- | ----------------------- | ----------- |
+| `Text`       | values to show; `size`, `bold`                |                         | no          |
+| `Button`     | `label` (or one value); `enabled`             | `onClick`               | no          |
+| `TextField`  | `value` (bindable String), `placeholder`      | `onChange`, `onSubmit`  | no          |
+| `Checkbox`   | `checked` (bindable Bool), `label`            | `onChange`              | no          |
+| `Switch`     | `on` (bindable Bool), `label`                 | `onChange`              | no          |
+| `Slider`     | `value` (bindable Float), `min`, `max`        | `onChange`              | no          |
+| `Image`      | `src` (or one value)                          |                         | no          |
+| `Spacer`     | `size`                                        |                         | no          |
+| `Column`     | `spacing`                                     |                         | yes         |
+| `Row`        | `spacing`                                     |                         | yes         |
+| `Stack`      |                                               |                         | yes         |
+| `ScrollView` |                                               |                         | yes         |
+| `ListView`   | `spacing`                                     |                         | yes         |
+| `Card`       |                                               | `onClick`               | yes         |
+| `Screen`     | `title`                                       |                         | yes         |
+
+A misspelled view, value or event is an error with a suggestion
+("`Button` has no `lable`. Did you mean `label`?").
 
 ---
 

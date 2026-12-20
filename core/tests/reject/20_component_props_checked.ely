@@ -1,0 +1,7 @@
+// expect-error: prop `name` of `Hi` is String, but this is Int
+component Hi(name: String) {
+    Text("Hi " + name)
+}
+component App {
+    Hi(name: 3)
+}

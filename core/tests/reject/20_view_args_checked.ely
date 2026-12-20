@@ -1,0 +1,4 @@
+// expect-error: `Button` has no `lable`. Did you mean `label`?
+component C {
+    Button(lable: "Go")
+}

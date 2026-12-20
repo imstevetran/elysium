@@ -1,0 +1,443 @@
+//! Components and views (decision 20): props are typed, views are checked
+//! against what each view takes, `state` changes only in event handlers,
+//! and a two-way binding needs `state` of the matching type.
+
+use super::{BindKind, Type, TypeChecker};
+use crate::ast::{Component, ViewChild, ViewNode};
+use crate::error::CompileError;
+
+/// A value a view takes.
+#[derive(Clone, Copy, PartialEq)]
+pub enum ArgType {
+    String,
+    Bool,
+    Num,
+    Float,
+    /// Something shown as text: a string, number or `Bool`.
+    Shown,
+}
+
+impl ArgType {
+    fn describe(self) -> &'static str {
+        match self {
+            ArgType::String => "a String",
+            ArgType::Bool => "a Bool",
+            ArgType::Num => "a number",
+            ArgType::Float => "a Float",
+            ArgType::Shown => "a String, number or Bool",
+        }
+    }
+    fn state_type(self) -> Type {
+        match self {
+            ArgType::String => Type::String,
+            ArgType::Bool => Type::Bool,
+            ArgType::Float | ArgType::Num => Type::Float,
+            ArgType::Shown => Type::String,
+        }
+    }
+}
+
+/// What a built-in view takes.
+pub struct ViewSpec {
+    pub name: &'static str,
+    /// Values given without a name: their type, and whether there can be several.
+    pub positional: Option<(ArgType, bool)>,
+    /// Named values: name, type, can it be a two-way binding?
+    pub named: &'static [(&'static str, ArgType, bool)],
+    /// Events: name and the type of the value the handler gets, if any.
+    pub events: &'static [(&'static str, Option<ArgType>)],
+    pub children: bool,
+}
+
+/// Every view takes these.
+pub const COMMON: &[(&str, ArgType, bool)] = &[
+    ("padding", ArgType::Num, false),
+    ("width", ArgType::Num, false),
+    ("height", ArgType::Num, false),
+    ("color", ArgType::String, false),
+    ("background", ArgType::String, false),
+];
+
+pub const VIEWS: &[ViewSpec] = &[
+    ViewSpec { name: "Text", positional: Some((ArgType::Shown, true)), named: &[("size", ArgType::Num, false), ("bold", ArgType::Bool, false)], events: &[], children: false },
+    ViewSpec { name: "Button", positional: Some((ArgType::String, false)), named: &[("label", ArgType::String, false), ("enabled", ArgType::Bool, false)], events: &[("onClick", None)], children: false },
+    ViewSpec { name: "TextField", positional: None, named: &[("value", ArgType::String, true), ("placeholder", ArgType::String, false)], events: &[("onChange", Some(ArgType::String)), ("onSubmit", Some(ArgType::String))], children: false },
+    ViewSpec { name: "Checkbox", positional: None, named: &[("checked", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
+    ViewSpec { name: "Switch", positional: None, named: &[("on", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
+    ViewSpec { name: "Slider", positional: None, named: &[("value", ArgType::Float, true), ("min", ArgType::Num, false), ("max", ArgType::Num, false)], events: &[("onChange", Some(ArgType::Float))], children: false },
+    ViewSpec { name: "Image", positional: Some((ArgType::String, false)), named: &[("src", ArgType::String, false)], events: &[], children: false },
+    ViewSpec { name: "Spacer", positional: None, named: &[("size", ArgType::Num, false)], events: &[], children: false },
+    ViewSpec { name: "Column", positional: None, named: &[("spacing", ArgType::Num, false)], events: &[], children: true },
+    ViewSpec { name: "Row", positional: None, named: &[("spacing", ArgType::Num, false)], events: &[], children: true },
+    ViewSpec { name: "Stack", positional: None, named: &[], events: &[], children: true },
+    ViewSpec { name: "ScrollView", positional: None, named: &[], events: &[], children: true },
+    ViewSpec { name: "ListView", positional: None, named: &[("spacing", ArgType::Num, false)], events: &[], children: true },
+    ViewSpec { name: "Card", positional: None, named: &[], events: &[("onClick", None)], children: true },
+    ViewSpec { name: "Screen", positional: None, named: &[("title", ArgType::String, false)], events: &[], children: true },
+];
+
+pub fn view_spec(name: &str) -> Option<&'static ViewSpec> {
+    VIEWS.iter().find(|v| v.name == name)
+}
+
+/// What a component takes, for using it inside other views.
+#[derive(Clone, Debug)]
+pub struct ComponentSig {
+    pub props: Vec<(String, Type, bool /* has default */)>,
+}
+
+impl TypeChecker {
+    pub(super) fn register_component(&mut self, c: &Component) {
+        let props = c
+            .params
+            .iter()
+            .map(|p| {
+                let t = p.type_ann.as_ref().map(|t| self.resolve_type_expr(t)).unwrap_or(Type::Unknown);
+                (p.name.clone(), t, false)
+            })
+            .collect();
+        self.components.insert(c.name.clone(), ComponentSig { props });
+    }
+
+    pub(super) fn check_component(&mut self, c: &Component) {
+        let prev_fn = std::mem::replace(&mut self.current_fn, format!("component {}", c.name));
+        self.push_scope();
+        for p in &c.params {
+            if p.type_ann.is_none() {
+                self.errors.push(CompileError::new(format!(
+                    "prop `{}` of `{}` needs a type, for example `{}: String`",
+                    p.name, c.name, p.name
+                )));
+            }
+            let t = p.type_ann.as_ref().map(|t| self.resolve_type_expr(t)).unwrap_or(Type::Unknown);
+            self.declare(&p.name, t, BindKind::Param);
+        }
+        for s in &c.state_vars {
+            let init = s.initial_value.as_ref().map(|e| self.check_expr(e)).unwrap_or(Type::Unknown);
+            let t = match &s.type_ann {
+                Some(te) => {
+                    let declared = self.resolve_type_expr(te);
+                    if let Err(msg) = self.check_type_equality(&init, &declared) {
+                        self.errors.push(CompileError::new(format!(
+                            "state `{}` is {} but starts as {}: {}",
+                            s.name,
+                            self.type_display(&declared),
+                            self.type_display(&init),
+                            msg
+                        )));
+                    }
+                    declared
+                }
+                None => {
+                    if matches!(self.shallow(&init), Type::Nil) {
+                        self.errors.push(CompileError::new(format!(
+                            "state `{}` starts as nil, so give it a type: `state {}: String? = nil`",
+                            s.name, s.name
+                        )));
+                    }
+                    init
+                }
+            };
+            self.declare(&s.name, t, BindKind::State);
+        }
+        // Statements before the view run while it is built.
+        for stmt in &c.body.statements {
+            self.check_stmt(&stmt.value);
+        }
+        if let Some(v) = &c.view {
+            self.check_view(v);
+        }
+        self.pop_scope();
+        self.current_fn = prev_fn;
+    }
+
+    fn known_views(&self) -> Vec<String> {
+        let mut names: Vec<String> = VIEWS.iter().map(|v| v.name.to_string()).collect();
+        names.extend(self.components.keys().cloned());
+        names
+    }
+
+    fn arg_fits(&mut self, t: &Type, want: ArgType) -> bool {
+        match (self.shallow(t), want) {
+            (Type::Unknown | Type::Error | Type::Never | Type::Var(_), _) => true,
+            (Type::String, ArgType::String) => true,
+            (Type::Bool, ArgType::Bool) => true,
+            (Type::Int | Type::Float, ArgType::Num) => true,
+            (Type::Float | Type::Int, ArgType::Float) => true,
+            (Type::String | Type::Int | Type::Float | Type::Bool, ArgType::Shown) => true,
+            _ => false,
+        }
+    }
+
+    fn check_view(&mut self, v: &ViewNode) {
+        if let Some(sig) = self.components.get(&v.name).cloned() {
+            self.check_component_use(v, &sig);
+            return;
+        }
+        let Some(spec) = view_spec(&v.name) else {
+            let hint = {
+                let names = self.known_views();
+                closest(&v.name, &names).map(|n| format!(" Did you mean `{}`?", n)).unwrap_or_default()
+            };
+            self.errors.push(CompileError::new(format!("`{}` isn't a view or a component.{}", v.name, hint)));
+            for a in &v.args {
+                self.check_expr(&a.value);
+            }
+            self.check_view_children(&v.children);
+            return;
+        };
+        let mut positional = 0;
+        for a in &v.args {
+            let t = self.check_expr(&a.value);
+            match &a.name {
+                None => {
+                    positional += 1;
+                    match spec.positional {
+                        Some((want, many)) => {
+                            if positional > 1 && !many {
+                                self.errors.push(CompileError::new(format!("`{}` takes one value without a name", v.name)));
+                            } else if !self.arg_fits(&t, want) {
+                                self.errors.push(CompileError::new(format!(
+                                    "`{}` shows {}, but this is {}",
+                                    v.name,
+                                    want.describe(),
+                                    self.type_display(&t)
+                                )));
+                            }
+                        }
+                        None => self.errors.push(CompileError::new(format!(
+                            "`{}` takes only named values, for example `{}({}: ...)`",
+                            v.name,
+                            v.name,
+                            spec.named.first().map(|n| n.0).unwrap_or("padding")
+                        ))),
+                    }
+                }
+                Some(n) => {
+                    let found = spec.named.iter().chain(COMMON.iter()).find(|x| x.0 == n.as_str());
+                    let Some(&(_, want, can_bind)) = found else {
+                        let names: Vec<String> = spec.named.iter().chain(COMMON.iter()).map(|x| x.0.to_string()).collect();
+                        let hint = closest(n, &names).map(|c| format!(" Did you mean `{}`?", c)).unwrap_or_default();
+                        self.errors.push(CompileError::new(format!(
+                            "`{}` has no `{}`.{} It takes: {}",
+                            v.name,
+                            n,
+                            hint,
+                            names.join(", ")
+                        )));
+                        continue;
+                    };
+                    if a.binding {
+                        self.check_binding(v, n, &a.value, want, can_bind, &t);
+                    } else if !self.arg_fits(&t, want) {
+                        self.errors.push(CompileError::new(format!(
+                            "`{}` of `{}` is {}, but this is {}",
+                            n,
+                            v.name,
+                            want.describe(),
+                            self.type_display(&t)
+                        )));
+                    }
+                }
+            }
+        }
+        if !spec.children && !v.children.is_empty() {
+            self.errors.push(CompileError::new(format!(
+                "`{}` can't hold other views. Put them next to it in a `Column` or `Row`",
+                v.name
+            )));
+        }
+        self.check_view_children(&v.children);
+        for h in &v.handlers {
+            let Some(&(_, value)) = spec.events.iter().find(|e| e.0 == h.event) else {
+                let list = if spec.events.is_empty() {
+                    "none".to_string()
+                } else {
+                    spec.events.iter().map(|e| e.0).collect::<Vec<_>>().join(", ")
+                };
+                self.errors.push(CompileError::new(format!("`{}` has no event `{}`. Its events: {}", v.name, h.event, list)));
+                continue;
+            };
+            let param = h.param.as_ref().map(|p| (p.clone(), value.map(|t| t.state_type()).unwrap_or(Type::Nil)));
+            if h.param.is_some() && value.is_none() {
+                self.errors.push(CompileError::new(format!(
+                    "`{}` of `{}` gives no value, so write `{} {{ ... }}` without `{} ->`",
+                    h.event,
+                    v.name,
+                    h.event,
+                    h.param.as_deref().unwrap_or("x")
+                )));
+            }
+            self.check_handler(&h.body, param);
+        }
+    }
+
+    fn check_binding(&mut self, v: &ViewNode, arg: &str, value: &crate::ast::Expr, want: ArgType, can_bind: bool, t: &Type) {
+        let target = match value {
+            crate::ast::Expr::Identifier(n) => n.clone(),
+            _ => String::new(),
+        };
+        if !can_bind {
+            self.errors.push(CompileError::new(format!(
+                "`{}` of `{}` can't be bound with `<-`; give it a value with `{}: ...`",
+                arg, v.name, arg
+            )));
+            return;
+        }
+        if self.kind_of(&target) != Some(BindKind::State) {
+            self.errors.push(CompileError::new(format!(
+                "`{} <- {}` binds `{}` to the view, so `{}` must be the component's `state`",
+                arg, target, target, target
+            )));
+            return;
+        }
+        let fits = match (self.shallow(t), want) {
+            (Type::Float, ArgType::Float) => true,
+            (Type::Unknown | Type::Error, _) => true,
+            (other, w) => w != ArgType::Float && w != ArgType::Num && self.arg_fits(&other, w) && w != ArgType::Shown,
+        };
+        if !fits {
+            self.errors.push(CompileError::new(format!(
+                "`{}` of `{}` holds {}, but state `{}` is {}",
+                arg,
+                v.name,
+                want.describe(),
+                target,
+                self.type_display(t)
+            )));
+        }
+    }
+
+    fn check_component_use(&mut self, v: &ViewNode, sig: &ComponentSig) {
+        let mut given: Vec<String> = Vec::new();
+        for (i, a) in v.args.iter().enumerate() {
+            let t = self.check_expr(&a.value);
+            let prop = match &a.name {
+                Some(n) => sig.props.iter().find(|p| &p.0 == n),
+                None => sig.props.get(i),
+            };
+            let Some((pname, pt, _)) = prop.cloned() else {
+                let names: Vec<String> = sig.props.iter().map(|p| p.0.clone()).collect();
+                self.errors.push(CompileError::new(match &a.name {
+                    Some(n) => format!(
+                        "`{}` has no prop `{}`. Its props: {}",
+                        v.name,
+                        n,
+                        if names.is_empty() { "none".into() } else { names.join(", ") }
+                    ),
+                    None => format!("`{}` takes {} prop{}", v.name, names.len(), if names.len() == 1 { "" } else { "s" }),
+                }));
+                continue;
+            };
+            if a.binding {
+                self.errors.push(CompileError::new(format!(
+                    "props are passed with `{}: ...`; `<-` binds only built-in inputs",
+                    pname
+                )));
+            }
+            if let Err(msg) = self.check_type_equality(&t, &pt) {
+                self.errors.push(CompileError::new(format!(
+                    "prop `{}` of `{}` is {}, but this is {}: {}",
+                    pname,
+                    v.name,
+                    self.type_display(&pt),
+                    self.type_display(&t),
+                    msg
+                )));
+            }
+            given.push(pname);
+        }
+        for (p, _, has_default) in &sig.props {
+            if !has_default && !given.contains(p) {
+                self.errors.push(CompileError::new(format!("`{}` needs its prop `{}`", v.name, p)));
+            }
+        }
+        if !v.children.is_empty() {
+            self.errors.push(CompileError::new(format!("`{}` is a component and can't hold other views", v.name)));
+        }
+        if let Some(h) = v.handlers.first() {
+            self.errors.push(CompileError::new(format!(
+                "`{}` is a component and has no event `{}`. Pass a function as a prop instead",
+                v.name, h.event
+            )));
+        }
+    }
+
+    fn check_view_children(&mut self, children: &[ViewChild]) {
+        for c in children {
+            match c {
+                ViewChild::View(v) => self.check_view(v),
+                ViewChild::If { cond, then, els } => {
+                    let t = self.check_expr(cond);
+                    if !matches!(self.shallow(&t), Type::Bool | Type::Unknown | Type::Error | Type::Var(_)) {
+                        self.errors.push(CompileError::new(format!(
+                            "a view's `if` needs a Bool, but this is {}",
+                            self.type_display(&t)
+                        )));
+                    }
+                    self.check_view_children(then);
+                    self.check_view_children(els);
+                }
+                ViewChild::For { var, iter, body } => {
+                    let t = self.check_expr(iter);
+                    let elem = match self.shallow(&t) {
+                        Type::Array(e) => *e,
+                        Type::Unknown | Type::Error | Type::Var(_) => Type::Unknown,
+                        other => {
+                            self.errors.push(CompileError::new(format!(
+                                "a view's `for` goes through a list, but this is {}",
+                                self.type_display(&other)
+                            )));
+                            Type::Unknown
+                        }
+                    };
+                    self.push_scope();
+                    self.declare(var, elem, BindKind::LoopVar);
+                    self.check_view_children(body);
+                    self.pop_scope();
+                }
+            }
+        }
+    }
+
+    fn check_handler(&mut self, body: &crate::ast::Block, param: Option<(String, Type)>) {
+        let prev = std::mem::replace(&mut self.in_handler, true);
+        self.push_scope();
+        if let Some((n, t)) = param {
+            self.declare(&n, t, BindKind::Param);
+        }
+        for s in &body.statements {
+            self.check_stmt(&s.value);
+        }
+        self.pop_scope();
+        self.in_handler = prev;
+    }
+
+    fn kind_of(&self, name: &str) -> Option<BindKind> {
+        self.kinds.iter().rev().find_map(|k| k.get(name).copied())
+    }
+}
+
+fn closest(name: &str, names: &[String]) -> Option<String> {
+    fn distance(a: &str, b: &str) -> usize {
+        let a: Vec<char> = a.to_lowercase().chars().collect();
+        let b: Vec<char> = b.to_lowercase().chars().collect();
+        let mut prev: Vec<usize> = (0..=b.len()).collect();
+        for i in 1..=a.len() {
+            let mut cur = vec![i; b.len() + 1];
+            for j in 1..=b.len() {
+                let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+                cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+            }
+            prev = cur;
+        }
+        prev[b.len()]
+    }
+    let limit = if name.len() <= 4 { 1 } else { 2 };
+    names
+        .iter()
+        .map(|n| (distance(name, n), n))
+        .filter(|(d, _)| *d <= limit)
+        .min()
+        .map(|(_, n)| n.clone())
+}

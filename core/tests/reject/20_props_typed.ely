@@ -1,0 +1,4 @@
+// expect-error: prop `title` of `C` needs a type
+component C(title) {
+    Text(title)
+}
