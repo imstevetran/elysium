@@ -349,10 +349,26 @@ pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error:
             "a Flutter app needs a `component` to show. Add `component App { ... }`, or use --target dart for a program without a screen",
         ));
     }
-    let name = flutter_name(file);
+    // `ui.mobile` in elysium.json: the app's name and id.
+    let mobile = file
+        .canonicalize()
+        .ok()
+        .and_then(|f| f.parent().map(|d| d.to_path_buf()))
+        .and_then(|d| crate::epm::manifest::find_project_root(&d))
+        .and_then(|root| crate::epm::manifest::load_manifest(&root).ok())
+        .map(|m| m.ui.mobile)
+        .unwrap_or_default();
+    if !mobile.target.is_empty() && mobile.target != "flutter" {
+        return Err(error::CompileError::new(format!(
+            "elysium.json: `ui.mobile.target` is \"{}\", but phone apps are built with \"flutter\" (native widgets are planned for Phase 11)",
+            mobile.target
+        )));
+    }
+    let name = mobile.name.as_deref().map(|n| flutter_name(&PathBuf::from(n))).unwrap_or_else(|| flutter_name(file));
+    let org = mobile.org.clone().unwrap_or_else(|| "com.example".into());
     if !dir.join("pubspec.yaml").exists() {
         let status = Command::new("flutter")
-            .args(["create", "--no-pub", "--platforms", "ios,android", "--project-name", &name])
+            .args(["create", "--no-pub", "--platforms", "ios,android", "--org", &org, "--project-name", &name])
             .arg(dir)
             .stdout(std::process::Stdio::null())
             .status()

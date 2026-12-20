@@ -828,6 +828,43 @@ Every view also takes `padding`, `width`, `height` (numbers), `color` and
 A misspelled view, value or event is an error with a suggestion
 ("`Button` has no `lable`. Did you mean `label`?").
 
+Inside a `Row`, a `TextField`, `Checkbox`, `Switch` or `Slider` takes the
+row's free width.
+
+### 12.6 Callbacks between components
+
+A component can take a function as a prop, typed like any function:
+`onRemove: (Todo) -> Nil`. A function passed for it runs on an event, so it
+may change state, the same as an event handler:
+
+```elysium
+component TodoRow(item: Todo, onRemove: (Todo) -> Nil) {
+    Button(label: "Remove") onClick { onRemove(item) }
+}
+
+component App {
+    state todos: [Todo] = []
+    Column {
+        for item in todos {
+            TodoRow(item: item, onRemove: (t) -> { todos = todos.filter((x) -> x != t) })
+        }
+    }
+}
+```
+
+### 12.7 Building apps
+
+`elysium run app.ely --target ios` (or `android`) builds the components into a
+Flutter app and starts it; `--target flutter` only writes the Flutter project.
+The root view is the component named `App`, or else the last component in the
+file. `ui.mobile` in `elysium.json` names the app:
+
+```json
+{ "ui": { "mobile": { "name": "todo_app", "org": "com.example" } } }
+```
+
+`examples/todo_app.ely` is a whole app: a text field, a list and checkboxes.
+
 ---
 
 ## 13. Full Example

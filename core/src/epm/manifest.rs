@@ -37,16 +37,55 @@ pub struct UiConfig {
     /// Browser target configuration.
     #[serde(default)]
     pub browser: BrowserTarget,
-    // Future: pub android: AndroidTarget,
-    // Future: pub ios: IosTarget,
+    /// Phone apps (iOS and Android).
+    #[serde(default)]
+    pub mobile: MobileTarget,
+    /// Games, which draw every pixel (decision 12).
+    #[serde(default)]
+    pub game: GameTarget,
 }
 
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
             browser: BrowserTarget::default(),
+            mobile: MobileTarget::default(),
+            game: GameTarget::default(),
         }
     }
+}
+
+/// `ui.mobile`: how phone apps are built.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct MobileTarget {
+    /// "flutter" (the default, and today the only one).
+    #[serde(default = "default_mobile_target")]
+    pub target: String,
+    /// The app's name on the phone, and its Flutter project name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The reverse domain for the app id: "com.example" gives com.example.<name>.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub org: Option<String>,
+}
+
+fn default_mobile_target() -> String {
+    "flutter".to_string()
+}
+
+/// `ui.game`: how games are built.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct GameTarget {
+    /// "native": the Elysium game runtime through LLVM (Phase 10).
+    #[serde(default = "default_game_target")]
+    pub target: String,
+    /// The window title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+fn default_game_target() -> String {
+    "native".to_string()
 }
 
 /// Browser compilation target.
