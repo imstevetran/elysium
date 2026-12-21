@@ -70,9 +70,64 @@ fn watched(root: &Path) -> HashMap<PathBuf, SystemTime> {
 pub fn dev(file: &PathBuf, env: &str, target: &str) -> error::Result<()> {
     match target {
         "web" => dev_web(file, env),
+        "flutter" | "ios" | "android" => dev_flutter(file, env, target),
+        "native" | "macos" | "windows" | "linux" if super::compile::has_components(file) => dev_flutter(file, env, target),
         other => Err(CompileError::new(format!(
-            "`elysium dev` works for the web so far (--target web). For {other}, use `elysium run --target {other}`"
+            "`elysium dev` works for the web and for apps on Flutter (--target web, flutter, ios, android, or a desktop app). For {other}, use `elysium run --target {other}`"
         ))),
+    }
+}
+
+/// An app on Flutter: `flutter run` with its keyboard ours. Each save
+/// writes the Dart again and presses `r` (hot reload): the app keeps its
+/// state (what's typed, counts, the screen it's on) and gets the new code.
+/// A change that doesn't build sends nothing; the app stays as it was.
+fn dev_flutter(file: &PathBuf, env: &str, target: &str) -> error::Result<()> {
+    use std::process::{Command, Stdio};
+    let dir = super::targets::flutter_dir(file, None);
+    super::build_flutter(file, &dir, env)?;
+    let device: Vec<&str> = match target {
+        "ios" => vec!["-d", "iPhone"],
+        "android" => vec!["-d", "android"],
+        "flutter" => vec![],
+        desktop => {
+            let platform = super::targets::desktop(desktop)?;
+            super::compile::flutter_platform(&dir, platform)?;
+            vec!["-d", platform]
+        }
+    };
+    let mut child = Command::new("flutter")
+        .arg("run")
+        .args(&device)
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| CompileError::new(format!("couldn't start flutter (is the Flutter SDK installed?): {}", e)))?;
+    let mut keys = child.stdin.take().expect("flutter's input");
+    println!("Running on Flutter; each save hot-reloads the app (stop with Ctrl-C or `q`).");
+    let root = file.canonicalize().ok().and_then(|f| f.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
+    // The Flutter project is in the program's folder: its files don't count.
+    let ours = |p: &Path| !p.starts_with(&dir) && dir.canonicalize().map_or(true, |d| !p.starts_with(d));
+    let mut seen: HashMap<PathBuf, SystemTime> = watched(&root).into_iter().filter(|(p, _)| ours(p)).collect();
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        if let Ok(Some(status)) = child.try_wait() {
+            return if status.success() { Ok(()) } else { Err(CompileError::new("flutter run stopped")) };
+        }
+        let now: HashMap<PathBuf, SystemTime> = watched(&root).into_iter().filter(|(p, _)| ours(p)).collect();
+        if now == seen {
+            continue;
+        }
+        seen = now;
+        match super::build_flutter(file, &dir, env) {
+            Ok(_) => {
+                println!("Saved: hot reload.");
+                if keys.write_all(b"r").and_then(|_| keys.flush()).is_err() {
+                    return Err(CompileError::new("flutter run stopped"));
+                }
+            }
+            Err(e) => eprintln!("Error: {}\n{}The app keeps the last change that built.", e.message, e.place()),
+        }
     }
 }
 

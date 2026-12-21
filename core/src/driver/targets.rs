@@ -32,7 +32,7 @@ fn unknown(target: &str) -> CompileError {
     CompileError::new(format!("unknown target `{}`. The targets are:\n{}", target, list.join("\n")))
 }
 
-fn flutter_dir(file: &PathBuf, output: Option<PathBuf>) -> PathBuf {
+pub(super) fn flutter_dir(file: &PathBuf, output: Option<PathBuf>) -> PathBuf {
     output.unwrap_or_else(|| {
         let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
         file.with_file_name(format!("{}_flutter", stem))
@@ -146,7 +146,7 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
 
 /// The desktop a UI app is built for: this computer's, or the one named
 /// (Flutter builds a desktop app only on that desktop).
-fn desktop(target: &str) -> Result<&'static str> {
+pub(super) fn desktop(target: &str) -> Result<&'static str> {
     let here = if cfg!(target_os = "macos") {
         "macos"
     } else if cfg!(target_os = "windows") {
