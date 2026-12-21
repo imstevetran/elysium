@@ -1118,7 +1118,7 @@ are for what the program should do, not for these.
 | `let`, parameters and loop variables don't change | `let total = 0` then `total = 1` | `var total = 0` |
 | `match` / `switch` handles every case | a `match` on `Shape` with no `Rectangle` case | add the case, or `case _ =>` (`else` in a switch) |
 | Conditions are `Bool` | `if count { ... }` | `if count != 0 { ... }` |
-| Optional values are checked before use | `let n: String = maybeName` | `if maybeName != nil { ... }` |
+| Optional values are checked before use | `let n: String = maybeName`, `maybeName.trim()`, `user.name` with `user: User?` | `if maybeName != nil { ... }`, or `(maybeName ?? "").trim()` |
 | Errors are handled | calling a `throws` function outside `try` | `try { ... } catch e { ... }`, or mark the caller `throws` |
 | A `Result` isn't ignored | `parse("x")` on its own line | `match`, `?`, or `let _ = parse("x")` |
 | An `only` value has one owner | using `data` after `let copy = data` | make a copy first |

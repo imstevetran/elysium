@@ -2839,6 +2839,72 @@ impl TypeChecker {
         }
     }
 
+    /// A member of an optional value: it may be nil, and then the program
+    /// would stop. It has to be checked first (decision 13).
+    fn maybe_nil(&self, e: &Expr, ty: &Type, what: &str) -> Option<String> {
+        if !matches!(self.shallow(ty), Type::Option(_) | Type::Nil) {
+            return None;
+        }
+        Some(match e {
+            Expr::Identifier(n) => format!(
+                "`{n}` may be nil, so `{n}{what}` could stop the program. Check it first (`if {n} != nil {{ ... }}`), or give a default (`({n} ?? ...){what}`)"
+            ),
+            _ => format!("this value may be nil, so `{what}` on it could stop the program. Keep it in a `let` and check it first, or give a default with `??`"),
+        })
+    }
+
+    /// Methods on booleans, tuples and records: `toString()`, and a record's
+    /// field that holds a function.
+    fn check_plain_method(&mut self, obj_ty: &Type, method: &str, args: &[Node<Expr>]) -> Option<Type> {
+        let t = self.shallow(obj_ty);
+        let what = match &t {
+            Type::Bool => "a Bool",
+            Type::Tuple(_) => "a tuple",
+            Type::Record(_) => "a record",
+            _ => return None,
+        };
+        let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
+        if let Type::Record(fields) = &t {
+            if let Some(f) = fields.get(method) {
+                return Some(match self.shallow(f) {
+                    Type::Function(ps, r, _) => {
+                        if ps.len() != arg_tys.len() {
+                            self.errors.push(CompileError::new(format!(
+                                "`{}` takes {} argument{}, not {}",
+                                method,
+                                ps.len(),
+                                if ps.len() == 1 { "" } else { "s" },
+                                arg_tys.len()
+                            )));
+                        } else {
+                            for (p, a) in ps.iter().zip(&arg_tys) {
+                                if let Err(e) = self.try_unify(p, a) {
+                                    self.errors.push(CompileError::new(format!("argument of `{}`: {}", method, e)));
+                                }
+                            }
+                        }
+                        *r
+                    }
+                    Type::Var(_) | Type::Unknown | Type::Error => Type::Unknown,
+                    other => {
+                        self.errors.push(CompileError::new(format!(
+                            "the field `{}` is {}, not a function, so it can't be called",
+                            method,
+                            self.type_display(&other)
+                        )));
+                        Type::Error
+                    }
+                });
+            }
+        }
+        if method == "toString" && arg_tys.is_empty() {
+            return Some(Type::String);
+        }
+        let has = if matches!(t, Type::Record(_)) { "`toString()` and the fields that hold functions" } else { "only `toString()`" };
+        self.errors.push(CompileError::new(format!("{} has no method `{}`: it has {}", what, method, has)));
+        Some(Type::Error)
+    }
+
     fn check_value_method(&mut self, obj_ty: &Type, method: &str, args: &[Node<Expr>]) -> Option<Type> {
         match self.shallow(obj_ty) {
             Type::Named(n, ps) if n == "Task" && ps.len() == 1 => {
@@ -3647,7 +3713,17 @@ impl TypeChecker {
                     }
                 }
                 let obj_ty = self.check_expr(&object.value);
+                if let Some(msg) = self.maybe_nil(&object.value, &obj_ty, &format!(".{}()", method)) {
+                    for arg in args {
+                        self.check_expr(&arg.value);
+                    }
+                    self.errors.push(CompileError::new(msg));
+                    return Type::Error;
+                }
                 if let Some(t) = self.check_value_method(&obj_ty, method, args) {
+                    return t;
+                }
+                if let Some(t) = self.check_plain_method(&obj_ty, method, args) {
                     return t;
                 }
                 if let Type::Named(c, _) = self.shallow(&obj_ty) {
@@ -3759,6 +3835,10 @@ impl TypeChecker {
                     }
                 }
                 let target_ty = self.check_expr(&target.value);
+                if let Some(msg) = self.maybe_nil(&target.value, &target_ty, &format!(".{}", field)) {
+                    self.errors.push(CompileError::new(msg));
+                    return Type::Error;
+                }
                 match self.shallow(&target_ty) {
                     Type::String | Type::Array(_) if field == "length" => Type::Int,
                     Type::Record(fields) => match fields.get(field) {
@@ -4301,6 +4381,30 @@ mod tests {
         // A new binding with the same name is fine.
         assert_ok("func f() { only let a = [1]  let b = a  only let a = [2]  print(a) }");
         assert_err("func f() -> [Int] { only let a = [1]  let xs = [a]  return a }", "put into an array");
+    }
+
+    #[test]
+    fn optional_members_are_checked_first() {
+        let nil = "may be nil";
+        assert_err("func f(o: {a: Int}?) -> Int { o.a }", nil);
+        assert_err("func f(o: String?) -> Int { o.length }", nil);
+        assert_err("func f(o: String?) -> String { o.trim() }", nil);
+        assert_err("func f(xs: [String]) -> String { xs.first().trim() }", nil);
+        // Checked, it's a plain value.
+        assert_ok("func f(o: {a: Int}?) -> Int { if o != nil { return o.a } 0 }");
+        assert_ok("func f(o: String?) -> String { if o == nil { return \"\" } o.trim() }");
+        assert_ok("func f(o: String?) -> String { (o ?? \"x\").trim() }");
+    }
+
+    #[test]
+    fn bools_tuples_and_records_have_their_methods() {
+        assert_ok("func f(b: Bool) -> String { b.toString() }");
+        assert_err("func f(b: Bool) { b.nope() }", "a Bool has no method `nope`");
+        assert_err("func f() { let t = (1, 2)  t.nope() }", "a tuple has no method `nope`");
+        assert_ok("func f() -> Int { let r = {\"add\": (a: Int, b: Int) -> a + b}  r.add(1, 2) }");
+        assert_err("func f() { let r = {\"add\": (a: Int, b: Int) -> a + b}  let s: String = r.add(1, 2) }", "type mismatch");
+        assert_err("func f() { let r = {\"n\": 1}  r.n() }", "the field `n` is Int, not a function");
+        assert_err("func f() { let r = {\"n\": 1}  r.go() }", "a record has no method `go`");
     }
 
     #[test]
