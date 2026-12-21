@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -26,16 +27,30 @@ jobs:
               sudo apt-get update && sudo apt-get install -y llvm-18-dev libclang-18-dev libpolly-18-dev
           - os: macos-latest
             llvm-install: brew install llvm@18
-          - os: windows-latest
-            llvm-install: |
-              choco uninstall llvm -y
-              choco install llvm --version=18.1.0 -y
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install LLVM 18
+        if: runner.os != 'Windows'
         run: ${{ matrix.llvm-install }}
+
+      # LLVM's Windows installer has no llvm-config, which llvm-sys needs;
+      # conda-forge's llvmdev has it.
+      - name: Install LLVM 18 (Windows)
+        if: runner.os == 'Windows'
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          activate-environment: llvm
+      - name: Install llvmdev 18 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          conda install -y -n llvm -c conda-forge "llvmdev=18.1" zlib zstd libxml2
+          $prefix = (conda run -n llvm python -c "import sys; print(sys.prefix)").Trim()
+          "LLVM_SYS_181_PREFIX=$prefix\Library" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$prefix\Library\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - uses: dtolnay/rust-toolchain@stable
 

@@ -512,7 +512,17 @@ fn cargo_build_once(dir: &std::path::Path, triple: Option<&str>, release: bool, 
             )));
         }
     }
+    // Offline, Cargo picks only from crates it has: one that isn't there yet
+    // shows as a version it can't choose ("failed to select a version for
+    // `log`"), with the reminder about offline mode on a line of its own.
+    if offline && (text.contains("offline mode") || text.contains("failed to select a version")) {
+        return Err(error::CompileError::new(format!("you're using offline mode:\n{}", text.trim_end())));
+    }
     let first: Vec<&str> = text.lines().filter(|l| l.contains("error")).take(8).collect();
+    // A version Cargo can't choose: its whole explanation, not a compiler bug.
+    if text.contains("failed to select a version") {
+        return Err(error::CompileError::new(format!("cargo couldn't choose versions for what the runtime needs:\n{}", text.trim_end())));
+    }
     if text.contains("failed to download") || text.contains("attempting to make an HTTP request") || text.contains("failed to get `") {
         return Err(error::CompileError::new(format!("cargo couldn't download what the runtime needs (are you online?):\n{}", first.join("\n"))));
     }
