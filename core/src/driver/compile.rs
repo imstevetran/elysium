@@ -320,7 +320,7 @@ fn build_native_with(file: &PathBuf, output: Option<PathBuf>, env: &str, test: b
     let mode = if test { rust::RustMode::Test } else { rust::RustMode::Run };
     let code = rust::emit_program(&program, Some(&type_checker), mode);
 
-    let name = format!("ely_{}{}", flutter_name(file), if test { "_test" } else { "" });
+    let name = format!("ely_{}{}", cache_name(file), if test { "_test" } else { "" });
     let app = native_cache().join("apps").join(&name);
     write_crate(&app, &name, &code, CrateKind::Bin)?;
     let exe = if triple.is_some_and(|t| t.contains("windows")) { ".exe" } else { "" };
@@ -535,7 +535,7 @@ fn main() {{
     __drive();
 }}
 ", screen_code(file, env, true)?);
-    let name = format!("ely_{}_screen", flutter_name(file));
+    let name = format!("ely_{}_screen", cache_name(file));
     let app = native_cache().join("apps").join(&name);
     write_crate(&app, &name, &code, CrateKind::Bin)?;
     cargo_build(&app, None, false, &[])?;
@@ -709,6 +709,15 @@ pub fn run_dart(file: &PathBuf, env: &str, test: bool) -> error::Result<()> {
 }
 
 /// The Flutter project name for a source file: `todo_app.elyx` → `todo_app`.
+/// A program's crate in the build cache: its name and a hash of where it
+/// is, so two programs with the same file name (built at once) don't share one.
+fn cache_name(file: &PathBuf) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    file.canonicalize().unwrap_or_else(|_| file.clone()).hash(&mut h);
+    format!("{}_{:08x}", flutter_name(file), h.finish() as u32)
+}
+
 pub(crate) fn flutter_name(file: &PathBuf) -> String {
     let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
     let mut n: String = stem
