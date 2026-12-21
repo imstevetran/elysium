@@ -99,6 +99,35 @@ impl CompileError {
         }
     }
 
+    /// Where it is, under the message: the file, line and column, and the
+    /// line itself with the spot marked. Empty when it isn't known.
+    pub fn place(&self) -> String {
+        let Some(span) = &self.span else { return String::new() };
+        let Some((path, line, col)) = sources::locate(span) else { return String::new() };
+        let Some((_, text)) = sources::file(span.file) else { return String::new() };
+        let shown = std::env::current_dir()
+            .ok()
+            .and_then(|d| path.canonicalize().ok().and_then(|p| p.strip_prefix(d.canonicalize().ok()?).ok().map(|p| p.to_path_buf())))
+            .unwrap_or(path);
+        let code = text.lines().nth(line - 1).unwrap_or("");
+        let rest: String = code.chars().skip(col - 1).collect();
+        // Up to the end of the line (a statement may go on to more lines).
+        let len = self.span.as_ref().map_or(1, |s| s.length).min(rest.chars().count()).max(1);
+        let margin = " ".repeat(line.to_string().len());
+        let lead: String = code.chars().take(col - 1).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
+        format!(
+            "{m} --> {}:{}:{}\n{m} |\n{} | {}\n{m} | {}{}\n",
+            shown.display(),
+            line,
+            col,
+            line,
+            code,
+            lead,
+            "^".repeat(len),
+            m = margin
+        )
+    }
+
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
         self

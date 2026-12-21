@@ -1,5 +1,5 @@
 use crate::ast::*;
-use crate::error::{CompileError, Result};
+use crate::error::{CompileError, Result, SourceSpan};
 use std::collections::HashMap;
 
 /// A value known when compiling, for proving contracts (decision 19).
@@ -1216,9 +1216,11 @@ impl TypeChecker {
         // file still see its real types); only the second run's errors count.
         for round in 0..2 {
             for item in &program.items {
+                let found = self.errors.len();
+                let placed = |e: CompileError| placed(e, &item.span);
                 match &item.value {
                     Item::Function(f) => {
-                        self.check_func_body(f)?;
+                        self.check_func_body(f).map_err(placed)?;
                     }
                     Item::Class(c) => {
                         let fields: HashMap<String, Type> = c
@@ -1232,7 +1234,7 @@ impl TypeChecker {
                         self.class_fields = fields;
                         self.current_class = Some(c.name.clone());
                         for method in &c.methods {
-                            self.check_func_body(method)?;
+                            self.check_func_body(method).map_err(placed)?;
                         }
                         self.current_class = None;
                         self.class_fields.clear();
@@ -1260,11 +1262,12 @@ impl TypeChecker {
                                 is_throws: true,
                                 platform: Platform::Common,
                             };
-                            self.check_func_body(&f)?;
+                            self.check_func_body(&f).map_err(placed)?;
                         }
                     }
                     _ => {}
                 }
+                self.place(found, &item.span);
             }
             if round == 0 {
                 self.errors.clear();
@@ -1860,11 +1863,24 @@ impl TypeChecker {
         let n = block.statements.len();
         for (i, stmt) in block.statements.iter().enumerate() {
             self.stmt_want = want && i + 1 == n;
+            let found = self.errors.len();
             last_type = Some(self.check_stmt(&stmt.value));
+            self.place(found, &stmt.span);
         }
         self.facts.truncate(facts_mark);
         self.block_assigned.pop();
         last_type
+    }
+
+    /// Errors found since `from` that don't say where they are happened in
+    /// `span` (the innermost statement, or item, they were found in).
+    fn place(&mut self, from: usize, span: &SourceSpan) {
+        let from = from.min(self.errors.len());
+        for e in &mut self.errors[from..] {
+            if e.span.is_none() {
+                e.span = Some(span.clone());
+            }
+        }
     }
 
     fn push_scope(&mut self) {
@@ -3659,6 +3675,14 @@ impl TypeChecker {
     pub fn into_errors(self) -> Vec<CompileError> {
         self.errors
     }
+}
+
+/// `e`, said to be in `span` unless it already says where it is.
+fn placed(mut e: CompileError, span: &SourceSpan) -> CompileError {
+    if e.span.is_none() {
+        e.span = Some(span.clone());
+    }
+    e
 }
 
 #[cfg(test)]

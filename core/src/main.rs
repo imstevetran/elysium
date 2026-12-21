@@ -89,6 +89,7 @@ fn main() {
 
     if let Err(e) = result {
         eprintln!("Error: {}", e.message);
+        eprint!("{}", e.place());
         std::process::exit(1);
     }
 }

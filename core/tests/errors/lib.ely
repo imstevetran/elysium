@@ -1,0 +1,4 @@
+func half(n: Int) -> Int {
+    let x: String = n
+    n / 2
+}
