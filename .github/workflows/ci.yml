@@ -52,6 +52,16 @@ jobs:
           if (-not (Test-Path "$prefix\Library\bin\llvm-config.exe")) { throw "llvm-config.exe isn't in $prefix\Library\bin" }
           "LLVM_SYS_181_PREFIX=$prefix\Library" | Out-File -FilePath $env:GITHUB_ENV -Append
           "$prefix\Library\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          # llvm-config names the import libraries by their DLLs
+          # (zstd.dll.lib); conda-forge ships them as zstd.lib.
+          $lib = "$prefix\Library\lib"
+          Get-ChildItem $lib -Filter *.lib | Out-Null
+          & "$prefix\Library\bin\llvm-config.exe" --system-libs --link-static | Write-Host
+          foreach ($name in (& "$prefix\Library\bin\llvm-config.exe" --system-libs --link-static) -split '\s+' | Where-Object { $_ -like '*.dll.lib' }) {
+            $plain = $name -replace '\.dll\.lib$', '.lib'
+            if (-not (Test-Path "$lib\$name") -and (Test-Path "$lib\$plain")) { Copy-Item "$lib\$plain" "$lib\$name"; Write-Host "made $name from $plain" }
+          }
+          "LIB=$lib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - uses: dtolnay/rust-toolchain@stable
 
