@@ -378,6 +378,7 @@ const __ui = (() => {
     .ely-screen > h1 { font-size: 22px; font-weight: 400; margin: 0; padding: 16px; }
     .ely-screen-body, .ely-column, .ely-listview, .ely-scrollview { display: flex; flex-direction: column; align-items: flex-start; }
     .ely-screen-body { padding: 0 16px 16px; gap: 4px; }
+    .ely-listview > * { content-visibility: auto; contain-intrinsic-size: auto 48px; }
     .ely-scrollview { overflow: auto; }
     .ely-row { display: flex; align-items: center; width: 100%; }
     .ely-row > .ely-wide { flex: 1; }

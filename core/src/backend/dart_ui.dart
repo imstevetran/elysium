@@ -900,13 +900,22 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
     case 'ScrollView':
       w = SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children));
     case 'ListView':
-      w = ListView(shrinkWrap: true, children: _spaced(children, spacing, true));
+      final rows = _Rows(_spaced(children, spacing, true));
+      // A plain list right in a screen gives the screen its rows (below).
+      if (a.keys.every((k) => k == 'spacing')) return rows;
+      w = rows;
     case 'Card':
       final click = on['onClick'];
       final body = Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children));
       w = Card(child: click == null ? body : InkWell(onTap: () => click(), child: body));
     case 'Screen':
-      return _Screen(title: a['title'] as String?, child: _common(ListView(padding: const EdgeInsets.all(16), children: children), a));
+      // The screen's rows, with a list's rows among them, are built as they
+      // scroll into view.
+      final rows = [for (final c in children) ...(c is _Rows ? c.rows : [c])];
+      return _Screen(
+        title: a['title'] as String?,
+        child: _common(ListView.builder(padding: const EdgeInsets.all(16), itemCount: rows.length, itemBuilder: (_, i) => rows[i]), a),
+      );
     default:
       w = Text('<$name>');
   }
@@ -931,6 +940,21 @@ List<Widget> _spaced(List<Widget> children, double spacing, bool vertical) {
     out.add(children[i]);
   }
   return out;
+}
+
+/// A list's rows. Given a height (or filling a screen) only the rows on
+/// screen are laid out; with no limit (inside a column) every row is.
+class _Rows extends StatelessWidget {
+  final List<Widget> rows;
+  const _Rows(this.rows);
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, size) {
+      final bounded = size.hasBoundedHeight;
+      return ListView.builder(shrinkWrap: !bounded, itemCount: rows.length, itemBuilder: (_, i) => rows[i]);
+    });
+  }
 }
 
 class _Screen extends StatelessWidget with _ScreenMarker {

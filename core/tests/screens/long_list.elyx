@@ -1,0 +1,25 @@
+/// A long list: the screen draws only the rows that show, on every target.
+
+func numbers(count: Int) -> [String] {
+    let out = []
+    for n in 0..count {
+        out.push("Row " + n)
+    }
+    return out
+}
+
+component App {
+    state rows = numbers(5000)
+    state picked = "none"
+
+    render {
+        <Screen title="Long list">
+            <Text>{"Picked: " + picked}</Text>
+            <ListView spacing={4}>
+                for r in rows {
+                    <Button label={r} onClick={picked = r} />
+                }
+            </ListView>
+        </Screen>
+    }
+}

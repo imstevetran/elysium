@@ -134,9 +134,19 @@ func bundled(_ path: String) -> Image? {
 }
 
 /// Draws one view and what it holds.
+/// Whether a view is already inside something that scrolls.
+private struct ScrollingKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var scrolling: Bool {
+        get { self[ScrollingKey.self] }
+        set { self[ScrollingKey.self] = newValue }
+    }
+}
+
 struct NodeView: View {
     let node: Node
     @ObservedObject var screen: Screen
+    @Environment(\.scrolling) private var scrolling
 
     var body: some View {
         styled(content)
@@ -204,8 +214,16 @@ struct NodeView: View {
             HStack(spacing: spacing) { kids }
         case "Stack":
             ZStack { kids }
-        case "ScrollView", "ListView":
-            ScrollView { VStack(alignment: .leading, spacing: spacing) { kids } }
+        case "ScrollView":
+            ScrollView { VStack(alignment: .leading, spacing: spacing) { kids }.environment(\.scrolling, true) }
+        case "ListView":
+            // Only the rows on screen are drawn; inside the screen (which
+            // scrolls) the list scrolls with it.
+            if scrolling {
+                LazyVStack(alignment: .leading, spacing: spacing) { kids }
+            } else {
+                ScrollView { LazyVStack(alignment: .leading, spacing: spacing) { kids }.environment(\.scrolling, true) }
+            }
         case "Card":
             VStack(alignment: .leading, spacing: spacing) { kids }
                 .padding(12)
@@ -215,9 +233,10 @@ struct NodeView: View {
         case "Screen":
             NavigationStack {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) { kids }
+                    LazyVStack(alignment: .leading, spacing: 12) { kids }
                         .padding()
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .environment(\.scrolling, true)
                 }
                 .navigationTitle(node.text("title") ?? "")
             }

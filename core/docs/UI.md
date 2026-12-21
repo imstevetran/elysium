@@ -137,7 +137,7 @@ Text("Important") style {
 | `Column`     | Vertical stack layout       | children views                |
 | `Row`        | Horizontal stack layout     | children views                |
 | `ScrollView` | Scrollable container        | `axis` (vertical/horizontal)  |
-| `ListView`   | Virtualised scrollable list | `items`, `renderItem`         |
+| `ListView`   | Scrollable list that draws only the rows on screen | rows as children (`for r in rows { ... }`), `spacing` |
 
 Any view or component also takes `key`. In a list that changes, give each item's view a key that names the item, so a component's `state` stays with its item when others are added, removed or moved:
 
@@ -326,7 +326,7 @@ Not yet: recorded sounds and sprite sheets (parts of a picture).
 #### Rules every backend follows
 
 1. **Same meaning everywhere.** A component, its `state`, `if … then`, `only`, `…` and `bc` behave the same on every target. If a target can't support a construct, the compiler says so with an error. It never quietly does something different.
-2. **Built‑in views map one to one.** `Text`, `Button`, `TextField`, `Image`, `Column`, `Row`, `ScrollView` and `ListView` each have a fixed counterpart per target. For example, `Column` → Flutter `Column`, a flex‑column `<div>` on the web, and a Taffy column node in the game renderer. `ListView` always maps to the platform's virtualised list (`ListView.builder` on Flutter).
+2. **Built‑in views map one to one.** `Text`, `Button`, `TextField`, `Image`, `Column`, `Row`, `ScrollView` and `ListView` each have a fixed counterpart per target. For example, `Column` → Flutter `Column`, a flex‑column `<div>` on the web, and a Taffy column node in the game renderer. `ListView` maps to the platform's lazy list, which lays out and draws only the rows on screen: `ListView.builder` on Flutter, `LazyVStack` on SwiftUI, `LazyColumn` on Jetpack Compose, and rows with `content-visibility: auto` on the web (the browser skips their layout and paint until they come near the screen). A list right inside a `Screen` scrolls with the screen and stays lazy; one inside a `ScrollView`, or a column with no height, has nothing to be lazy against, so on the phones it lays out every row there (the web stays lazy anywhere). A component still describes every row on each change: that's quick (5,000 rows are fine), and what's slow, laying out and drawing them, happens only for the few that show.
 3. **Platform code behind one API.** Bluetooth, files, camera and similar are declared once and implemented per target (see `expect` / `actual` in the design plan). Shared code never checks “which platform am I on” by hand.
 4. **Errors point to Elysium source.** Generated Dart and JavaScript carry source maps or line comments, so a crash or a stack trace points back to the `.ely` / `.elyx` line.
 5. **Memory and concurrency are adapted per target.** Reference counting and ownership checks apply in full on LLVM targets. On Dart and JavaScript the garbage collector manages memory, and ownership is checked at compile time only. `async` / `await` maps to Dart and JavaScript futures and promises. Channels and `parallel` map to isolates (Dart) and Web Workers (web).

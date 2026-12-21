@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -231,9 +233,18 @@ fun NodeView(node: Node, screen: Screen) {
                 }
             }
             "Stack" -> Box(m) { Kids(node, screen) }
-            "ScrollView", "ListView" -> {
+            "ScrollView" -> {
                 val scroll = if (Scrolling.current) m else m.verticalScroll(rememberScrollState())
                 CompositionLocalProvider(Scrolling provides true) { Column(scroll, verticalArrangement = spacing) { Kids(node, screen) } }
+            }
+            // A list draws only the rows on screen; inside another scroller
+            // (a ScrollView) it can't, and is a plain column.
+            "ListView" -> if (Scrolling.current) {
+                Column(m, verticalArrangement = spacing) { Kids(node, screen) }
+            } else {
+                CompositionLocalProvider(Scrolling provides true) {
+                    LazyColumn(m, verticalArrangement = spacing) { items(node.children, key = { it.key }) { NodeView(it, screen) } }
+                }
             }
             "Card" -> Card(m.fillMaxWidth().clickable(enabled = "onClick" in node.events) { screen.send(node, "onClick") }) {
                 Column(Modifier.padding(12.dp), verticalArrangement = spacing) { Kids(node, screen) }
@@ -243,10 +254,21 @@ fun NodeView(node: Node, screen: Screen) {
                 topBar = { TopAppBar(title = { Text(node.text("title") ?: "") }) },
             ) { inner ->
                 CompositionLocalProvider(Scrolling provides true) {
-                    Column(
-                        Modifier.padding(inner).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                    // Lazy: a list's rows (a plain ListView right in the
+                    // screen) become the screen's own rows, drawn as they show.
+                    LazyColumn(
+                        Modifier.padding(inner).fillMaxSize(),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) { Kids(node, screen) }
+                    ) {
+                        for (child in node.children) {
+                            if (child.type == "ListView" && child.args.keys().asSequence().all { it == "spacing" }) {
+                                items(child.children, key = { child.key + "/" + it.key }) { NodeView(it, screen) }
+                            } else {
+                                item(key = child.key) { NodeView(child, screen) }
+                            }
+                        }
+                    }
                 }
             }
             // Column, and any view this host doesn't know: its children in a column.
