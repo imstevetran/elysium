@@ -1037,6 +1037,74 @@ final Map<String, Map<String, Fn>> modules = {
     'typeof': (a) => _jsTypeof(_arg(a, 0)),
     'truthy': (a) => _jsTruthy(_arg(a, 0)),
     'nullValue': (a) => <String, dynamic>{'__js': 'null'},
+    'get': (a) => _jsGet(_arg(a, 0), _arg(a, 1)),
+    'set': (a) => _jsSet(_arg(a, 0), _arg(a, 1), _arg(a, 2)),
+    'setLength': (a) {
+      final xs = _arg(a, 0) as List;
+      final n = _jsNum(_arg(a, 1)).toInt();
+      if (n < xs.length) {
+        xs.removeRange(n, xs.length);
+      } else {
+        while (xs.length < n) {
+          xs.add(null);
+        }
+      }
+      return _arg(a, 1);
+    },
+    'keys': (a) {
+      final o = _arg(a, 0);
+      if (o is Map) return <dynamic>[for (final k in o.keys) if (k != '__class') k.toString()];
+      if (o is List) return <dynamic>[for (var i = 0; i < o.length; i++) '$i'];
+      if (o is String) return <dynamic>[for (var i = 0; i < o.length; i++) '$i'];
+      throw Exception('Object.keys needs an object');
+    },
+    'filter': (a) => _jsEach('filter', _arg(a, 0) as List, _arg(a, 1) as Function),
+    'every': (a) => _jsEach('every', _arg(a, 0) as List, _arg(a, 1) as Function),
+    'some': (a) => _jsEach('some', _arg(a, 0) as List, _arg(a, 1) as Function),
+    'forEach': (a) => _jsEach('forEach', _arg(a, 0) as List, _arg(a, 1) as Function),
+    'sort': (a) => _jsSort(_arg(a, 0) as List, _arg(a, 1)),
+    'push': (a) {
+      final xs = _arg(a, 0) as List;
+      xs.addAll(a.skip(1));
+      return xs.length.toDouble();
+    },
+    'indexOf': (a) => _jsIndexOf(_arg(a, 0), _arg(a, 1), _arg(a, 2)),
+    'substr': (a) {
+      final t = _jsStr(_arg(a, 0));
+      final n = t.length;
+      var s = _jsInt(_arg(a, 1));
+      s = s < 0 ? (n + s).clamp(0, n) : s.clamp(0, n);
+      final len = _arg(a, 2) == null ? n : _jsInt(_arg(a, 2)).clamp(0, n);
+      final e = (s + len).clamp(0, n);
+      return e <= s ? '' : t.substring(s, e);
+    },
+    'slice': (a) {
+      final t = _arg(a, 0);
+      final n = t is List ? t.length : _jsStr(t).length;
+      int at(dynamic x, int d) {
+        if (x == null) return d;
+        final i = _jsInt(x);
+        return i < 0 ? (n + i).clamp(0, n) : i.clamp(0, n);
+      }
+      final s = at(_arg(a, 1), 0);
+      final e = at(_arg(a, 2), n);
+      if (t is List) return <dynamic>[...t.sublist(s, e < s ? s : e)];
+      return _jsStr(t).substring(s, e < s ? s : e);
+    },
+    'instanceOf': (a) => _arg(a, 0) is Map && (_arg(a, 0) as Map)['__class'] == _jsStr(_arg(a, 1)),
+    'bit': (a) {
+      final x = _jsInt32(_arg(a, 0));
+      final y = _jsInt32(_arg(a, 2));
+      switch (_jsStr(_arg(a, 1))) {
+        case '|': return (x | y).toSigned(32).toDouble();
+        case '&': return (x & y).toSigned(32).toDouble();
+        case '^': return (x ^ y).toSigned(32).toDouble();
+        case '<<': return (x << (y & 31)).toSigned(32).toDouble();
+        case '>>': return (x.toSigned(32) >> (y & 31)).toDouble();
+        case '>>>': return ((x & 0xFFFFFFFF) >> (y & 31)).toDouble();
+      }
+      throw Exception('no bit operator');
+    },
     'nullish': (a) => _jsEmpty(_arg(a, 0)),
     'str': (a) => _jsStr(_arg(a, 0)),
     'number': (a) => _jsNum(_arg(a, 0)),
@@ -1048,6 +1116,26 @@ final Map<String, Map<String, Fn>> modules = {
       return _jsNum(x) + _jsNum(y);
     },
     'div': (a) => _jsNum(_arg(a, 0)) / _jsNum(_arg(a, 1)),
+    'sub': (a) => _jsNum(_arg(a, 0)) - _jsNum(_arg(a, 1)),
+    'mul': (a) => _jsNum(_arg(a, 0)) * _jsNum(_arg(a, 1)),
+    'compare': (a) {
+      final (x, op, y) = (_arg(a, 0), _jsStr(_arg(a, 1)), _arg(a, 2));
+      int? order;
+      if (x is String && y is String) {
+        order = _compareUnits(x, y);
+      } else {
+        final (p, q) = (_jsNum(x), _jsNum(y));
+        order = (p.isNaN || q.isNaN) ? null : (p < q ? -1 : (p > q ? 1 : 0));
+      }
+      if (order == null) return false;
+      switch (op) {
+        case '<': return order < 0;
+        case '>': return order > 0;
+        case '<=': return order <= 0;
+        case '>=': return order >= 0;
+      }
+      throw Exception('no comparison');
+    },
     'mod': (a) => _jsNum(_arg(a, 0)).remainder(_jsNum(_arg(a, 1))),
     'parseFloat': (a) => _jsParseFloat(_jsStr(_arg(a, 0))),
     'isFinite': (a) => _jsNum(_arg(a, 0)).isFinite,
@@ -1792,4 +1880,124 @@ double _jsParseInt(String text, dynamic radix) {
   }
   if (!any) return double.nan;
   return neg ? -value : value;
+}
+
+int _jsInt(dynamic v) {
+  final n = _jsNum(v);
+  return n.isNaN ? 0 : (n.isInfinite ? (n > 0 ? 1 << 53 : -(1 << 53)) : n.truncate());
+}
+
+int _jsInt32(dynamic v) {
+  final n = _jsNum(v);
+  if (!n.isFinite) return 0;
+  final m = n.truncate() % 4294967296;
+  return m.toInt().toSigned(32);
+}
+
+int? _jsIndex(dynamic k) {
+  final n = k is num ? k.toDouble() : (k is String && k.isNotEmpty ? double.tryParse(k) : null);
+  if (n == null || n < 0 || n != n.truncateToDouble()) return null;
+  return n.toInt();
+}
+
+dynamic _jsGet(dynamic o, dynamic k) {
+  if (o == null) throw Exception("Cannot read properties of undefined (reading '${_jsStr(k)}')");
+  if (_isJsNull(o)) throw Exception("Cannot read properties of null (reading '${_jsStr(k)}')");
+  if (o is List) {
+    final i = _jsIndex(k);
+    if (i != null) return i < o.length ? o[i] : null;
+    return _jsStr(k) == 'length' ? o.length.toDouble() : null;
+  }
+  if (o is String) {
+    final i = _jsIndex(k);
+    if (i != null) return i < o.length ? o[i] : null;
+    return _jsStr(k) == 'length' ? o.length.toDouble() : null;
+  }
+  if (o is Map) return o[_jsStr(k)];
+  return null;
+}
+
+dynamic _jsSet(dynamic o, dynamic k, dynamic v) {
+  if (o is List) {
+    final i = _jsIndex(k);
+    if (i == null) throw Exception("can't set '${_jsStr(k)}' on a list");
+    while (o.length <= i) {
+      o.add(null);
+    }
+    o[i] = v;
+  } else if (o is Map && !_isJsNull(o)) {
+    o[_jsStr(k)] = v;
+  } else {
+    throw Exception("Cannot set properties of ${_isJsNull(o) ? 'null' : 'undefined'} (setting '${_jsStr(k)}')");
+  }
+  return v;
+}
+
+dynamic _jsEach(String name, List xs, Function f) {
+  final items = List<dynamic>.of(xs);
+  final kept = <dynamic>[];
+  for (var i = 0; i < items.length; i++) {
+    final r = _jsTruthy(f(items[i], i.toDouble(), xs));
+    if (name == 'filter' && r) kept.add(items[i]);
+    if (name == 'every' && !r) return false;
+    if (name == 'some' && r) return true;
+  }
+  if (name == 'filter') return kept;
+  if (name == 'every') return true;
+  if (name == 'some') return false;
+  return null;
+}
+
+/// In place and stable, as JavaScript's sort is (Dart's isn't).
+List _jsSort(List xs, dynamic f) {
+  bool less(dynamic a, dynamic b) {
+    if (b == null) return a != null;
+    if (a == null) return false;
+    if (f == null) return _jsStr(a).compareTo(_jsStr(b)) < 0;
+    return _jsNum((f as Function)(a, b)) < 0;
+  }
+  List merge(List v) {
+    if (v.length < 2) return v;
+    final l = merge(v.sublist(0, v.length ~/ 2));
+    final r = merge(v.sublist(v.length ~/ 2));
+    final out = <dynamic>[];
+    var i = 0, j = 0;
+    while (i < l.length && j < r.length) {
+      if (less(r[j], l[i])) {
+        out.add(r[j++]);
+      } else {
+        out.add(l[i++]);
+      }
+    }
+    out..addAll(l.sublist(i))..addAll(r.sublist(j));
+    return out;
+  }
+  final sorted = merge(List<dynamic>.of(xs));
+  for (var i = 0; i < xs.length; i++) {
+    xs[i] = sorted[i];
+  }
+  return xs;
+}
+
+double _jsIndexOf(dynamic t, dynamic x, dynamic from) {
+  final f = from == null ? 0 : _jsInt(from);
+  if (t is List) {
+    final start = f < 0 ? (t.length + f).clamp(0, t.length) : f;
+    for (var i = start; i < t.length; i++) {
+      final a = t[i];
+      if ((a is num && x is num) ? a == x : eq(a, x)) return i.toDouble();
+    }
+    return -1;
+  }
+  final s = _jsStr(t);
+  return s.indexOf(_jsStr(x), f.clamp(0, s.length)).toDouble();
+}
+
+int _compareUnits(String a, String b) {
+  final n = a.length < b.length ? a.length : b.length;
+  for (var i = 0; i < n; i++) {
+    final d = a.codeUnitAt(i) - b.codeUnitAt(i);
+    if (d != 0) return d;
+  }
+  return a.length - b.length;
 }

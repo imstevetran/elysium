@@ -17,21 +17,73 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
     let root_program = elyx::parse_file(file, &source)?;
 
     // Resolve imports by loading referenced files
-    let mut all_items: Vec<ast::Node<ast::Item>> = Vec::new();
-    let mut module_aliases = std::collections::HashSet::new();
-    let mut init_count = 0usize;
+    let mut state = Loading { items: Vec::new(), aliases: std::collections::HashSet::new(), init_count: 0, loaded: std::collections::HashMap::new(), stack: Vec::new() };
 
     for item in &root_program.items {
         match &item.value {
-            ast::Item::Import(import_path, alias) => {
+            ast::Item::Import(import_path, alias) => import_into(file, import_path, alias, &mut state)?,
+            _ => state.items.push(item.clone()),
+        }
+    }
+
+    Ok((source, ast::Program { items: state.items }, state.aliases))
+}
+
+/// What loading a program's imports has gathered so far.
+struct Loading {
+    items: Vec<ast::Node<ast::Item>>,
+    aliases: std::collections::HashSet<String>,
+    init_count: usize,
+    /// Each file loaded, by its alias: loaded once, however many import it.
+    loaded: std::collections::HashMap<Option<String>, PathBuf>,
+    stack: Vec<PathBuf>,
+}
+
+/// Load `import_path` (imported by `file`) and, first, what it imports.
+fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &mut Loading) -> error::Result<()> {
+    {
+        {
+            {
                 // Resolve relative to the importing file's directory
                 let from_dir = file.parent().unwrap_or(Path::new("."));
                 let resolved = find_import_file(from_dir, import_path)
                     .map_err(|e| error::CompileError::new(e))?;
+                let resolved = resolved.canonicalize().unwrap_or(resolved);
+                if alias.is_some() {
+                    match state.loaded.get(alias) {
+                        Some(earlier) if *earlier == resolved => return Ok(()),
+                        Some(earlier) => {
+                            return Err(error::CompileError::new(format!(
+                                "two different files are imported as `{}`: {} and {}",
+                                alias.as_deref().unwrap_or(""),
+                                earlier.display(),
+                                resolved.display()
+                            )))
+                        }
+                        None => {}
+                    }
+                }
+                if state.stack.contains(&resolved) {
+                    return Err(error::CompileError::new(format!("{} imports itself through other files", resolved.display())));
+                }
 
                 // Read and parse the imported file
                 let imported_source = read_source(&resolved)?;
                 let imported_program = elyx::parse_file(&resolved, &imported_source)?;
+
+                // What it imports comes first.
+                state.stack.push(resolved.clone());
+                for it in &imported_program.items {
+                    if let ast::Item::Import(inner, inner_alias) = &it.value {
+                        import_into(&resolved, inner, inner_alias, state)?;
+                    }
+                }
+                state.stack.pop();
+                if alias.is_some() {
+                    state.loaded.insert(alias.clone(), resolved.clone());
+                }
+                let module_aliases = &mut state.aliases;
+                let all_items = &mut state.items;
 
                 // The module's own top-level names, which get the alias prefix.
                 let own_names: std::collections::HashSet<String> = imported_program
@@ -62,8 +114,8 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
                     .unwrap_or_default()
                     .into_iter()
                     .collect();
-                let init_name = format!("__init_{}", init_count);
-                init_count += 1;
+                let init_name = format!("__init_{}", state.init_count);
+                state.init_count += 1;
                 // Add all items from the imported file (skip its own imports for now)
                 for imported_item in &imported_program.items {
                     let skipped_main = has_setup
@@ -155,13 +207,9 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
                     }
                 }
             }
-            _ => {
-                all_items.push(item.clone());
-            }
         }
     }
-
-    Ok((source, ast::Program { items: all_items }, module_aliases))
+    Ok(())
 }
 
 /// Walk up from `dir` to find the project root (directory containing elysium.json).

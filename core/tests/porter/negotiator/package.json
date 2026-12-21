@@ -1,0 +1,9 @@
+{
+  "name": "negotiator",
+  "description": "HTTP content negotiation",
+  "version": "0.6.3",
+  "license": "MIT",
+  "scripts": {
+    "test": "mocha --reporter spec --check-leaks --bail test/"
+  }
+}

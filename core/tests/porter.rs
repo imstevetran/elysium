@@ -53,3 +53,16 @@ fn bytes_passes_its_own_tests() {
 fn escape_html_passes_its_own_tests() {
     port_and_test("escape-html", &[("escapeHtml_test.ely", 30)]);
 }
+
+#[test]
+fn negotiator_passes_its_own_tests() {
+    port_and_test(
+        "negotiator",
+        &[
+            ("negotiator_charset_test.ely", 48),
+            ("negotiator_encoding_test.ely", 65),
+            ("negotiator_language_test.ely", 61),
+            ("negotiator_mediaType_test.ely", 71),
+        ],
+    );
+}

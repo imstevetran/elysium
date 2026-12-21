@@ -13,6 +13,9 @@ elysium test --target dart ms_ely/ms_test.ely
 
 It writes `<name>.ely`, the library, and `<name>_test.ely`, its tests.
 The library's export is a function with the package's name (`ms.ms("2h")`).
+Each file the library requires (`require('./lib/charset')`) becomes a
+module of its own, `<name>_libCharset.ely`, imported where it's used; a
+file required in a circle stops the port.
 
 ## Exact, not approximate
 
@@ -32,7 +35,22 @@ JavaScript's meaning:
 - A parameter the function changes becomes a copy (`options_` and
   `var options`), because Elysium's parameters can't be changed.
 - Cases of a `switch` that share a body each get a copy of it.
-- Property reads are record reads: `options.long` is `options["long"]`.
+- Property reads are record reads: `options.long` is `options["long"]`;
+  a computed key (`list[i]`, `o[key]`) is `js.get` / `js.set`, which read
+  lists by index and records by key as JavaScript does.
+- A constructor function and its `F.prototype.m = function` methods
+  become functions that take the object first (`F(this_, …)`,
+  `F_m(this_, …)`); `new F(a)` is `F_new(a)`, which makes the object
+  (`{"__class": "F"}`, so `instanceof` works through `js.instanceOf`) and
+  keeps what the constructor returns if it returns an object. A method
+  call `x.m(…)` is `F_m(x, …)` when `m` belongs to one class only.
+- `var`s are hoisted to the top of their function, as JavaScript does.
+- Changes inside expressions (`a[j++] = x`, `while ((m = re.exec(s)))`,
+  `x = y = 0`) are written out as statements in the order JavaScript
+  runs them; `a || b` with a long left side works it out once first.
+- `-`, `*` and comparisons on values that may not be numbers go through
+  `js.sub`, `js.mul` and `js.compare` (`undefined - 1` is NaN, `"a" < "b"`
+  compares text).
 
 Something it can't carry over exactly stops the port with the file and
 line (`index.js:12: a for ... in loop isn't supported yet`), rather than
@@ -55,7 +73,17 @@ node's `assert` works the same way: `assert.equal`, `strictEqual` and
 `deepEqual` become `expect a == b`, the `not` forms `!=`, `assert(x)` and
 `assert.ok(x)` `expect js.truthy(x)`, and `assert.throws(fn)` the `try`
 form. Values a `describe` shares with its tests move to the top of the
-file. With several test files (mocha with no files named runs `test/*.js`)
+file. `it.skip` is left out (mocha counts it pending, not passed).
+
+Test files that build their suites with helpers port too: a function
+that calls `describe` (`whenAcceptCharset('UTF-8', function () {…})`) is
+expanded where it's called, with its arguments in place of its
+parameters, so each suite's title is worked out at port time; a helper
+that returns a test body (`it('…', mediaTypesNegotiated(a, b))`) is
+expanded into the `feat`. `before(function () { this.x = … })` and the
+test's `this.x` become `this_["x"]` in each `feat`, with the `before`
+running first: mocha runs a `before` once per suite, here once per test,
+which is the same for tests that only read what it sets. With several test files (mocha with no files named runs `test/*.js`)
 each becomes `<name>_<file>_test.ely`.
 
 ## What ports today
@@ -77,6 +105,7 @@ Ported and passing their own tests on every target:
 | `ms` 2.1.3 | 49 / 49 |
 | `bytes` 3.1.2 | 30 / 30 (3 test files, 143 assertions) |
 | `escape-html` 1.0.3 | 30 / 30 (tests from its repository; the package ships none) |
+| `negotiator` 0.6.3 | 245 / 245 (5 modules, a class; 4 test files, 3 pending left out) |
 
 `for` loops port to `while` (a `continue` runs the update first), and
 `match.index` after `re.exec(text)` to `js.search`.
@@ -87,5 +116,6 @@ two. `undefined` (and a missing key) ports as `nil`; `null` as
 `null`, `js.number` reads as 0 and `js.truthy` finds false. `x == null`
 becomes `js.nullish(x)`, true for both.
 
-Not yet: classes and `this`, `try` in
-the library, template strings, more than one file, ES modules.
+Not yet: `try` in the library, template strings, ES modules, `class`
+syntax, requiring other npm packages (negotiator 1.x needs
+`content-type`), and changes inside an `else if` or `for` test.

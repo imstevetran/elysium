@@ -665,6 +665,7 @@ const __ely = (() => {
   // JavaScript's `null` is the record {"__js": "null"}; nil is `undefined`.
   const isJsNull = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 && v.__js === "null";
   const jsEmpty = (v) => v === null || v === undefined || isJsNull(v);
+  const jsTruthy = (v) => !!v && !isJsNull(v);
   const jsNum = (v) => (isJsNull(v) ? 0 : v === null || v === undefined ? NaN : Number(v));
   const jsStr = (v) => {
     if (isJsNull(v)) return "null";
@@ -675,8 +676,80 @@ const __ely = (() => {
   };
   const jsm = {
     typeof: (v) => (v === null || v === undefined ? "undefined" : typeof v === "object" ? "object" : typeof v),
-    truthy: (v) => !!v && !isJsNull(v),
+    truthy: (v) => jsTruthy(v),
     nullValue: () => ({ __js: "null" }),
+    get: (o, k) => {
+      if (o === null || o === undefined) throw new Error("Cannot read properties of undefined (reading '" + jsStr(k) + "')");
+      if (isJsNull(o)) throw new Error("Cannot read properties of null (reading '" + jsStr(k) + "')");
+      if (typeof o === "string" || Array.isArray(o)) {
+        const v = o[typeof k === "number" ? k : jsStr(k)];
+        return v === undefined ? null : v;
+      }
+      if (typeof o === "object") {
+        const key = jsStr(k);
+        return Object.prototype.hasOwnProperty.call(o, key) ? o[key] : null;
+      }
+      return null;
+    },
+    set: (o, k, v) => {
+      if (Array.isArray(o)) {
+        const i = typeof k === "number" ? k : Number(jsStr(k));
+        if (!(Number.isInteger(i) && i >= 0)) throw new Error("can't set '" + jsStr(k) + "' on a list");
+        while (o.length < i) o.push(null);
+        o[i] = v;
+      } else if (o !== null && typeof o === "object" && !isJsNull(o)) {
+        o[jsStr(k)] = v;
+      } else {
+        throw new Error("Cannot set properties of " + (isJsNull(o) ? "null" : "undefined") + " (setting '" + jsStr(k) + "')");
+      }
+      return v;
+    },
+    setLength: (xs, n) => {
+      const len = Math.max(0, jsNum(n));
+      while (xs.length < len) xs.push(null);
+      xs.length = len;
+      return n;
+    },
+    keys: (o) => Object.keys(o).filter((k) => k !== "__class"),
+    filter: (xs, f) => xs.filter((x, i) => jsTruthy(f(x, i, xs))),
+    every: (xs, f) => xs.every((x, i) => jsTruthy(f(x, i, xs))),
+    some: (xs, f) => xs.some((x, i) => jsTruthy(f(x, i, xs))),
+    forEach: (xs, f) => (xs.forEach((x, i) => f(x, i, xs)), null),
+    sort: (xs, f) => {
+      // Elysium's nil is JavaScript's null here: undefined goes last, uncompared.
+      const set = xs.filter((x) => x !== null && x !== undefined);
+      const empty = xs.length - set.length;
+      set.sort(f === null || f === undefined ? undefined : (a, b) => jsNum(f(a, b)) || 0);
+      xs.length = 0;
+      xs.push(...set);
+      for (let i = 0; i < empty; i++) xs.push(null);
+      return xs;
+    },
+    push: (xs, ...items) => xs.push(...items),
+    indexOf: (t, x, from) => {
+      const f = from === null || from === undefined ? 0 : jsNum(from);
+      if (Array.isArray(t)) {
+        const start = f < 0 ? Math.max(0, t.length + f) : f;
+        for (let i = start; i < t.length; i++) if (eq(t[i], x)) return i;
+        return -1;
+      }
+      return jsStr(t).indexOf(jsStr(x), f);
+    },
+    substr: (t, a, n) => jsStr(t).substr(jsNum(a), n === null || n === undefined ? undefined : jsNum(n)),
+    slice: (t, a, b) => (Array.isArray(t) ? t : jsStr(t)).slice(a === null || a === undefined ? undefined : jsNum(a), b === null || b === undefined ? undefined : jsNum(b)),
+    instanceOf: (v, name) => v !== null && typeof v === "object" && !Array.isArray(v) && v.__class === jsStr(name),
+    bit: (a, op, b) => {
+      const [x, y] = [jsNum(a), jsNum(b)];
+      switch (op) {
+        case "|": return x | y;
+        case "&": return x & y;
+        case "^": return x ^ y;
+        case "<<": return x << y;
+        case ">>": return x >> y;
+        case ">>>": return x >>> y;
+      }
+      throw new Error("no bit operator `" + op + "`");
+    },
     nullish: (v) => jsEmpty(v),
     str: jsStr,
     number: jsNum,
@@ -685,6 +758,18 @@ const __ely = (() => {
       return texty(a) || texty(b) ? jsStr(a) + jsStr(b) : jsNum(a) + jsNum(b);
     },
     div: (a, b) => jsNum(a) / jsNum(b),
+    sub: (a, b) => jsNum(a) - jsNum(b),
+    mul: (a, b) => jsNum(a) * jsNum(b),
+    compare: (a, op, b) => {
+      const [x, y] = typeof a === "string" && typeof b === "string" ? [a, b] : [jsNum(a), jsNum(b)];
+      switch (op) {
+        case "<": return x < y;
+        case ">": return x > y;
+        case "<=": return x <= y;
+        case ">=": return x >= y;
+      }
+      throw new Error("no comparison `" + op + "`");
+    },
     mod: (a, b) => jsNum(a) % jsNum(b),
     parseFloat: (v) => parseFloat(jsStr(v)),
     isFinite: (v) => Number.isFinite(jsNum(v)),

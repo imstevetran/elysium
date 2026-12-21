@@ -16,6 +16,24 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "number" => V::Float(number(&v(0))),
         "add" => add(&v(0), &v(1)),
         "div" => V::Float(number(&v(0)) / number(&v(1))),
+        "sub" => V::Float(number(&v(0)) - number(&v(1))),
+        "mul" => V::Float(number(&v(0)) * number(&v(1))),
+        // `<` and friends: text by UTF-16 units, anything else as numbers (NaN: false).
+        "compare" => V::Bool({
+            let (x, op, y) = (v(0), to_str(&v(1)), v(2));
+            let order = match (&x, &y) {
+                (V::Str(p), V::Str(q)) => Some(p.encode_utf16().cmp(q.encode_utf16())),
+                _ => number(&x).partial_cmp(&number(&y)),
+            };
+            match (order, op.as_str()) {
+                (None, _) => false,
+                (Some(o), "<") => o.is_lt(),
+                (Some(o), ">") => o.is_gt(),
+                (Some(o), "<=") => o.is_le(),
+                (Some(o), ">=") => o.is_ge(),
+                _ => return Some(panic(format!("no comparison `{}`", op))),
+            }
+        }),
         "mod" => V::Float(number(&v(0)) % number(&v(1))),
         "parseFloat" => V::Float(parse_float(&to_str(&v(0)))),
         "isFinite" => V::Bool(number(&v(0)).is_finite()),
@@ -24,6 +42,83 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "exec" => return Some(exec(&to_str(&v(0)), &to_str(&v(1)), &to_str(&v(2)))),
         "replace" => return Some(replace(&to_str(&v(0)), &to_str(&v(1)), &to_str(&v(2)), &to_str(&v(3)))),
         "nullValue" => null(),
+        "get" => return Some(get(&v(0), &v(1))),
+        "set" => return Some(set(&v(0), &v(1), v(2))),
+        "setLength" => match v(0) {
+            V::List(items) => {
+                let n = number(&v(1)).max(0.0) as usize;
+                items.borrow_mut().resize(n, V::Nil);
+                v(1)
+            }
+            other => return Some(panic(format!("can't set the length of {}", type_of(&other)))),
+        },
+        "keys" => match v(0) {
+            V::Rec(r) => list(r.borrow().iter().filter(|(k, _)| &**k != "__class").map(|(k, _)| s(k)).collect()),
+            V::List(items) => list((0..items.borrow().len()).map(|i| string(i.to_string())).collect()),
+            V::Str(t) => list((0..t.encode_utf16().count()).map(|i| string(i.to_string())).collect()),
+            other => return Some(panic(format!("Object.keys needs an object, got {}", type_of(&other)))),
+        },
+        "filter" | "every" | "some" | "forEach" => return Some(each(name, &v(0), &v(1))),
+        "sort" => return Some(sort(&v(0), &v(1))),
+        "push" => match v(0) {
+            V::List(items) => {
+                items.borrow_mut().extend(a.iter().skip(1).cloned());
+                V::Float(items.borrow().len() as f64)
+            }
+            other => return Some(panic(format!("push needs a list, got {}", type_of(&other)))),
+        },
+        "indexOf" => V::Float(index_of(&v(0), &v(1), &v(2))),
+        "substr" => {
+            let units: Vec<u16> = to_str(&v(0)).encode_utf16().collect();
+            let n = units.len() as f64;
+            let start = integer(&v(1));
+            let start = if start < 0.0 { (n + start).max(0.0) } else { start.min(n) };
+            let len = if matches!(v(2), V::Nil) { n } else { integer(&v(2)).max(0.0) };
+            let end = (start + len).min(n);
+            string(if end <= start { String::new() } else { String::from_utf16_lossy(&units[start as usize..end as usize]) })
+        }
+        "slice" => {
+            let bounds = |n: usize| -> (usize, usize) {
+                let n = n as f64;
+                let at = |x: &V, d: f64| -> f64 {
+                    if matches!(x, V::Nil) {
+                        return d;
+                    }
+                    let i = integer(x);
+                    if i < 0.0 { (n + i).max(0.0) } else { i.min(n) }
+                };
+                let (a, b) = (at(&v(1), 0.0), at(&v(2), n));
+                (a as usize, b.max(a) as usize)
+            };
+            match v(0) {
+                V::List(items) => {
+                    let items = items.borrow();
+                    let (a, b) = bounds(items.len());
+                    list(items[a..b].to_vec())
+                }
+                other => {
+                    let units: Vec<u16> = to_str(&other).encode_utf16().collect();
+                    let (a, b) = bounds(units.len());
+                    string(String::from_utf16_lossy(&units[a..b]))
+                }
+            }
+        }
+        "instanceOf" => V::Bool(match v(0) {
+            V::Rec(r) => r.borrow().iter().any(|(k, x)| &**k == "__class" && matches!(x, V::Str(t) if **t == *to_str(&v(1)))),
+            _ => false,
+        }),
+        "bit" => {
+            let (x, y) = (int32(&v(0)), int32(&v(2)));
+            V::Float(match &*to_str(&v(1)) {
+                "|" => (x | y) as f64,
+                "&" => (x & y) as f64,
+                "^" => (x ^ y) as f64,
+                "<<" => x.wrapping_shl(y as u32 & 31) as f64,
+                ">>" => x.wrapping_shr(y as u32 & 31) as f64,
+                ">>>" => ((x as u32) >> (y as u32 & 31)) as f64,
+                other => return Some(panic(format!("no bit operator `{}`", other))),
+            })
+        }
         "nullish" => V::Bool(empty(&v(0))),
         "toFixed" => string(to_fixed(number(&v(0)), number(&v(1)))),
         // Text is UTF-16 code units in JavaScript.
@@ -290,6 +385,175 @@ fn regex(pattern: &str, flags: &str) -> Result<std::rc::Rc<fancy_regex::Regex>, 
             Ok(r)
         }
         Err(e) => panic(format!("this regular expression isn't supported: /{}/{} ({})", pattern, flags, e)),
+    }
+}
+
+/// A number as an integer, JavaScript's way (NaN is 0).
+fn integer(v: &V) -> f64 {
+    let n = number(v);
+    if n.is_nan() { 0.0 } else { n.trunc() }
+}
+
+/// JavaScript's ToInt32, for bit operators.
+fn int32(v: &V) -> i32 {
+    let n = number(v);
+    if !n.is_finite() {
+        return 0;
+    }
+    (n.trunc().rem_euclid(4294967296.0) as u64 as u32) as i32
+}
+
+/// A list index from a key (`"2"` too), if it is one.
+fn index(key: &V) -> Option<usize> {
+    let n = match key {
+        V::Int(i) => *i as f64,
+        V::Float(x) => *x,
+        V::Str(t) => t.parse::<f64>().ok().filter(|_| !t.is_empty())?,
+        _ => return None,
+    };
+    (n >= 0.0 && n.fract() == 0.0 && n < 4294967295.0).then_some(n as usize)
+}
+
+/// `obj[key]`: nil where JavaScript has `undefined`.
+pub fn get(obj: &V, key: &V) -> R {
+    Ok(match obj {
+        V::List(items) => match index(key) {
+            Some(i) => items.borrow().get(i).cloned().unwrap_or(V::Nil),
+            None if to_str(key) == "length" => V::Float(items.borrow().len() as f64),
+            None => V::Nil,
+        },
+        V::Str(t) => match index(key) {
+            Some(i) => t.encode_utf16().nth(i).map(|u| string(String::from_utf16_lossy(&[u]))).unwrap_or(V::Nil),
+            None if to_str(key) == "length" => V::Float(t.encode_utf16().count() as f64),
+            None => V::Nil,
+        },
+        V::Rec(r) => {
+            let k = to_str(key);
+            r.borrow().iter().find(|(n, _)| **n == *k).map(|(_, x)| x.clone()).unwrap_or(V::Nil)
+        }
+        V::Nil => return panic(format!("Cannot read properties of undefined (reading '{}')", to_str(key))),
+        other if is_null(other) => return panic(format!("Cannot read properties of null (reading '{}')", to_str(key))),
+        _ => V::Nil,
+    })
+}
+
+/// `obj[key] = value`: a list grows to take it.
+pub fn set(obj: &V, key: &V, value: V) -> R {
+    match obj {
+        V::List(items) => match index(key) {
+            Some(i) => {
+                let mut items = items.borrow_mut();
+                if i >= items.len() {
+                    items.resize(i + 1, V::Nil);
+                }
+                items[i] = value.clone();
+            }
+            None => return panic(format!("can't set '{}' on a list", to_str(key))),
+        },
+        V::Rec(r) => {
+            let k = to_str(key);
+            let mut r = r.borrow_mut();
+            match r.iter_mut().find(|(n, _)| **n == *k) {
+                Some((_, x)) => *x = value.clone(),
+                None => r.push((std::rc::Rc::from(k.as_str()), value.clone())),
+            }
+        }
+        other => return panic(format!("Cannot set properties of {} (setting '{}')", type_of(other), to_str(key))),
+    }
+    Ok(value)
+}
+
+/// `list.filter(f)`, `every`, `some`, `forEach`: f gets (item, index, list).
+fn each(name: &str, xs: &V, f: &V) -> R {
+    let V::List(items) = xs else { return panic(format!("{} needs a list, got {}", name, type_of(xs))) };
+    let items: Vec<V> = items.borrow().clone();
+    let mut kept = Vec::new();
+    for (i, x) in items.iter().enumerate() {
+        let r = truthy(&crate::value::call(f, vec![x.clone(), V::Float(i as f64), xs.clone()])?);
+        match name {
+            "filter" if r => kept.push(x.clone()),
+            "every" if !r => return Ok(V::Bool(false)),
+            "some" if r => return Ok(V::Bool(true)),
+            _ => {}
+        }
+    }
+    Ok(match name {
+        "filter" => list(kept),
+        "every" => V::Bool(true),
+        "some" => V::Bool(false),
+        _ => V::Nil,
+    })
+}
+
+/// `list.sort(compare)`: in place and stable, as JavaScript's is; without
+/// `compare`, by the items as text.
+fn sort(xs: &V, f: &V) -> R {
+    let V::List(items) = xs else { return panic(format!("sort needs a list, got {}", type_of(xs))) };
+    let mut v: Vec<V> = items.borrow().clone();
+    // A merge sort, so a comparison that fails can stop it.
+    fn merge(v: &mut Vec<V>, less: &mut dyn FnMut(&V, &V) -> Result<bool, Ctl>) -> Result<(), Ctl> {
+        if v.len() < 2 {
+            return Ok(());
+        }
+        let right = v.split_off(v.len() / 2);
+        let mut left = std::mem::take(v);
+        let mut right = right;
+        merge(&mut left, less)?;
+        merge(&mut right, less)?;
+        let (mut i, mut j) = (0, 0);
+        while i < left.len() && j < right.len() {
+            // Take from the right only if it's strictly before: stable.
+            if less(&right[j], &left[i])? {
+                v.push(right[j].clone());
+                j += 1;
+            } else {
+                v.push(left[i].clone());
+                i += 1;
+            }
+        }
+        v.extend_from_slice(&left[i..]);
+        v.extend_from_slice(&right[j..]);
+        Ok(())
+    }
+    let mut less = |a: &V, b: &V| -> Result<bool, Ctl> {
+        // undefined goes last, uncompared.
+        match (a, b) {
+            (_, V::Nil) => return Ok(!matches!(a, V::Nil)),
+            (V::Nil, _) => return Ok(false),
+            _ => {}
+        }
+        if matches!(f, V::Nil) {
+            return Ok(to_str(a).encode_utf16().lt(to_str(b).encode_utf16()));
+        }
+        Ok(number(&crate::value::call(f, vec![a.clone(), b.clone()])?) < 0.0)
+    };
+    merge(&mut v, &mut less)?;
+    *items.borrow_mut() = v;
+    Ok(xs.clone())
+}
+
+/// `text.indexOf(part, from)` or `list.indexOf(item, from)`.
+fn index_of(target: &V, x: &V, from: &V) -> f64 {
+    let from = if matches!(from, V::Nil) { 0.0 } else { integer(from) };
+    match target {
+        V::List(items) => {
+            let items = items.borrow();
+            let start = if from < 0.0 { (items.len() as f64 + from).max(0.0) } else { from } as usize;
+            let same = |a: &V| match (a, x) {
+                (V::Int(_) | V::Float(_), V::Int(_) | V::Float(_)) => number(a) == number(x),
+                _ => crate::value::eq(a, x),
+            };
+            items.iter().enumerate().skip(start).find(|(_, a)| same(a)).map_or(-1.0, |(i, _)| i as f64)
+        }
+        other => {
+            let hay: Vec<u16> = to_str(other).encode_utf16().collect();
+            let needle: Vec<u16> = to_str(x).encode_utf16().collect();
+            let start = (from.max(0.0) as usize).min(hay.len());
+            if needle.is_empty() {
+                return start as f64;
+            }
+            (start..hay.len().saturating_sub(needle.len() - 1)).find(|&i| hay[i..i + needle.len()] == needle[..]).map_or(-1.0, |i| i as f64)
+        }
     }
 }
 
