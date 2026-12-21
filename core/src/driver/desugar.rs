@@ -784,6 +784,10 @@ fn desugar_module_calls_in_expr(expr: &mut ast::Expr, aliases: &std::collections
                     let new_callee = ast::Expr::Identifier(aliased_name);
                     let mut new_args = Vec::new();
                     std::mem::swap(args, &mut new_args);
+                    // `o.g(1, m.value)`: the arguments can name modules too.
+                    for arg in &mut new_args {
+                        desugar_module_calls_in_expr(&mut arg.value, aliases);
+                    }
                     *expr = ast::Expr::Call {
                         callee: Box::new(ast::Node::new(new_callee, object.span.clone())),
                         args: new_args,
@@ -1317,6 +1321,20 @@ mod tests {
         desugar_module_calls(&mut prog, &aliases);
         // This is a call to math.abs with no method — it won't match ModuleCall pattern.
         // Let's instead test with a method call syntax to verify the desugar works.
+    }
+
+    #[test]
+    fn module_values_in_the_arguments_of_a_module_call() {
+        // `o.g(1, m.value)` is `o_g(1, m_value)`: the arguments are rewritten too.
+        let src = r#"func f() { let x = o.g(1, m.value) }"#;
+        let mut prog = parse_program(src);
+        let aliases: std::collections::HashSet<String> = ["o".to_string(), "m".to_string()].into_iter().collect();
+        desugar_module_calls(&mut prog, &aliases);
+        let ast::Item::Function(f) = &prog.items[0].value else { panic!("expected function") };
+        let ast::Stmt::Let(l) = &f.body.statements[0].value else { panic!("expected let") };
+        let Some(ast::Expr::Call { callee, args }) = &l.value.value else { panic!("expected call") };
+        assert!(matches!(&callee.value, ast::Expr::Identifier(n) if n == "o_g"));
+        assert!(matches!(&args[1].value, ast::Expr::Identifier(n) if n == "m_value"), "{:?}", args[1].value);
     }
 
     #[test]

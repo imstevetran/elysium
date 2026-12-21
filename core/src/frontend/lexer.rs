@@ -1,5 +1,25 @@
 use logos::Logos;
 
+/// The rest of a `"..."` after its opening quote: up to the closing one,
+/// with backslash escapes. None if it never ends.
+fn string_literal(lex: &mut logos::Lexer<Token>) -> Option<String> {
+    let rest = lex.remainder().as_bytes();
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i] {
+            b'"' => {
+                let body = &lex.remainder()[..i];
+                let text = unescape(body);
+                lex.bump(i + 1);
+                return Some(text);
+            }
+            b'\\' => i += 2,
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 /// Turn the escapes in a double-quoted string into the characters they stand for:
 /// `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\u{1F600}`. Unknown escapes stay as written.
 pub fn unescape(raw: &str) -> String {
@@ -174,10 +194,9 @@ pub enum Token {
     #[regex("[0-9]+\\.[0-9]+([eE][+-]?[0-9]+)?", |lex| lex.slice().parse().ok())]
     #[regex("[0-9]+[eE][+-]?[0-9]+", |lex| lex.slice().parse().ok())]
     FloatLiteral(f64),
-    #[regex(r#""([^"\\]|\\.)*""#, |lex| {
-        let s = lex.slice();
-        Some(unescape(&s[1..s.len()-1]))
-    })]
+    // Scanned by hand: the generated matcher goes one call deeper per
+    // character, and a long string (a JSON file's) ran out of stack.
+    #[token("\"", string_literal)]
     StringLiteral(String),
     /// Backtick strings: multi-line, can contain " but not backticks.
     /// E.g. `{"key": "value", "nested": [1, 2]}`
@@ -433,6 +452,19 @@ mod tests {
         assert_eq!(toks.len(), 2); // todo keyword + string literal
         assert_eq!(toks[0], Token::Todo);
         assert_token!(toks[1], Token::StringLiteral(_));
+    }
+
+    #[test]
+    fn long_strings_and_escapes() {
+        // A JSON file's worth of text in one literal (it ran out of stack).
+        let long = format!("\"{}\\\"{}\" x", "a".repeat(300_000), "b");
+        let toks = tokenize(&long);
+        assert_eq!(toks.len(), 2);
+        match &toks[0] {
+            Token::StringLiteral(s) => assert!(s.len() == 300_002 && s.ends_with("\"b")),
+            other => panic!("expected a string, got {:?}", other),
+        }
+        assert_eq!(tokenize(r#""a\\" "b""#), vec![Token::StringLiteral("a\\".into()), Token::StringLiteral("b".into())]);
     }
 
     #[test]
