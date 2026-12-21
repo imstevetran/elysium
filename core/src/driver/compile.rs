@@ -682,6 +682,17 @@ pub fn build_wasm(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::
 }
 
 /// Build natively and run, returning the program's exit code.
+/// A native program built for running now, and how to start it (its
+/// assets are read where they are). For `elysium dev`, which restarts it.
+pub(crate) fn native_for_dev(file: &PathBuf, env: &str, dest: &Path) -> error::Result<Command> {
+    let exe = build_native_with(file, Some(dest.to_path_buf()), env, false, false, None)?;
+    let mut cmd = Command::new(&exe);
+    if let Some(assets) = assets_of(file) {
+        cmd.env("ELYSIUM_ASSETS", assets);
+    }
+    Ok(cmd)
+}
+
 pub fn run_native_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32> {
     let dest = std::env::temp_dir().join(format!("elysium-native-{}", std::process::id()));
     let exe = build_native_with(file, Some(dest.clone()), env, test, false, None)?;

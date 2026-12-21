@@ -72,9 +72,67 @@ pub fn dev(file: &PathBuf, env: &str, target: &str) -> error::Result<()> {
         "web" => dev_web(file, env),
         "flutter" | "ios" | "android" => dev_flutter(file, env, target),
         "native" | "macos" | "windows" | "linux" if super::compile::has_components(file) => dev_flutter(file, env, target),
+        "native" | "macos" | "windows" | "linux" => {
+            super::targets::desktop(target)?;
+            dev_native(file, env)
+        }
         other => Err(CompileError::new(format!(
             "`elysium dev` works for the web and for apps on Flutter (--target web, flutter, ios, android, or a desktop app). For {other}, use `elysium run --target {other}`"
         ))),
+    }
+}
+
+/// A native program (a game, a tool): each save builds it again and, when
+/// it builds, stops the running one and starts the new one. Cargo builds
+/// only what changed, so that's a few seconds. A change that doesn't build
+/// leaves the running program alone.
+fn dev_native(file: &PathBuf, env: &str) -> error::Result<()> {
+    // Each build is its own file: the running one isn't written over.
+    let mut builds = 0u32;
+    let mut running: Option<PathBuf> = None;
+    let mut start = |child: &mut Option<std::process::Child>| -> bool {
+        let started = std::time::Instant::now();
+        builds += 1;
+        let dest = std::env::temp_dir().join(format!("elysium-dev-{}-{}", std::process::id(), builds));
+        match super::compile::native_for_dev(file, env, &dest) {
+            Ok(mut cmd) => {
+                if let Some(mut old) = child.take() {
+                    let _ = old.kill();
+                    let _ = old.wait();
+                }
+                if let Some(old) = running.replace(dest) {
+                    let _ = std::fs::remove_file(old);
+                }
+                match cmd.spawn() {
+                    Ok(c) => {
+                        *child = Some(c);
+                        println!("Started the new build ({} ms to build).", started.elapsed().as_millis());
+                        true
+                    }
+                    Err(e) => {
+                        eprintln!("Error: couldn't start the program: {}", e);
+                        false
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("Error: {}\n{}{}", e.message, e.place(), if child.is_some() { "The running program keeps the last change that built." } else { "" });
+                false
+            }
+        }
+    };
+    let mut child: Option<std::process::Child> = None;
+    start(&mut child);
+    println!("Watching for saves; each one restarts the program (stop with Ctrl-C).");
+    let root = file.canonicalize().ok().and_then(|f| f.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
+    let mut seen = watched(&root);
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let now = watched(&root);
+        if now != seen {
+            seen = now;
+            start(&mut child);
+        }
     }
 }
 
