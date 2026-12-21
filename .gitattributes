@@ -1,0 +1,3 @@
+# Expected program output is compared byte for byte: keep LF on every OS.
+*.out text eol=lf
+*.exit text eol=lf

@@ -41,7 +41,9 @@ fn examples_run_on_node_with_expected_output() {
             .expect("run elysium");
         let stdout = String::from_utf8_lossy(&run.stdout);
         let code = run.status.code().unwrap_or(-1);
-        if stdout.trim_end() != expected.trim_end() || code != expected_code {
+        // Git on Windows may check the expected files out with CRLF.
+        let same = stdout.replace("\r\n", "\n").trim_end() == expected.replace("\r\n", "\n").trim_end();
+        if !same || code != expected_code {
             failures.push(format!(
                 "{}: exit {} (expected {})\n--- got\n{}\n--- expected\n{}\n--- stderr\n{}",
                 name,
