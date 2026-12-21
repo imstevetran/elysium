@@ -20,6 +20,7 @@ pub const TARGETS: &[(&str, &str)] = &[
     ("android", "a Flutter app, built as an Android debug APK (arm64)"),
     ("web", "a web page (index.html + app.js) from your components; run serves it"),
     ("wasm32", "a core module as WebAssembly, with a .js module to call it from a page"),
+    ("screen", "a UI app's native core without a host: answers the host's calls on standard input (for tests)"),
 ];
 
 fn unknown(target: &str) -> CompileError {
@@ -80,6 +81,10 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
         }
         "lib" => super::compile::build_lib(file, output, env).map(|p| {
             println!("Wrote {} and its Dart bindings", p.display());
+            true
+        }),
+        "screen" => super::compile::build_screen_driver(file, output, env).map(|p| {
+            println!("Wrote {} (send it `start` on standard input)", p.display());
             true
         }),
         "wasm32" | "wasm" => super::compile::build_wasm(file, output, env).map(|p| {

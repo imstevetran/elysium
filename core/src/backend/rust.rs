@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js", "math", "env", "http",
-    "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game",
+    "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "screen",
 ];
 
 /// The runtime crate, written next to each generated program.
@@ -32,6 +32,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("src/task.rs", include_str!("../../elysium-rt/src/task.rs")),
     ("src/channel.rs", include_str!("../../elysium-rt/src/channel.rs")),
     ("src/ui.rs", include_str!("../../elysium-rt/src/ui.rs")),
+    ("src/screen.rs", include_str!("../../elysium-rt/src/screen.rs")),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -115,6 +116,39 @@ pub fn type_text(t: &TypeExpr) -> String {
 }
 
 /// A core module as a library: the program, plus its C entry points
+/// A screen (decision 33): the program, its components lowered to classes,
+/// and the C functions a SwiftUI or Compose host calls. `__drive` answers
+/// the same calls on standard input, for a run without a host.
+pub fn emit_screen(program: &Program, tc: Option<&TypeChecker>, root: &str) -> String {
+    let mut code = emit_program(program, tc, RustMode::Lib);
+    let root = rust_str(root);
+    code.push_str(&format!(
+        r#"
+#[no_mangle]
+pub extern "C" fn ely_ui_start() -> *mut std::os::raw::c_char {{
+    elysium_rt::screen::to_c(elysium_rt::screen::start(__init, {root}))
+}}
+
+#[no_mangle]
+pub unsafe extern "C" fn ely_ui_event(id: u32, event: *const std::os::raw::c_char, value: *const std::os::raw::c_char) -> *mut std::os::raw::c_char {{
+    let (event, value) = (elysium_rt::screen::from_c(event), elysium_rt::screen::from_c(value));
+    elysium_rt::screen::to_c(elysium_rt::screen::event(id as usize, &event, &value))
+}}
+
+#[no_mangle]
+pub unsafe extern "C" fn ely_ui_free(text: *mut std::os::raw::c_char) {{
+    elysium_rt::screen::free_c(text)
+}}
+
+#[allow(dead_code)]
+pub fn __drive() {{
+    elysium_rt::screen::drive(__init, {root})
+}}
+"#
+    ));
+    code
+}
+
 /// `ely_<name>_call`, `ely_<name>_alloc` and `ely_<name>_free`.
 pub fn emit_library(program: &Program, tc: Option<&TypeChecker>, name: &str) -> String {
     let mut code = emit_program(program, tc, RustMode::Lib);
@@ -373,7 +407,16 @@ impl<'a> RustEmitter<'a> {
                     self.emit_function(f, None);
                 }
                 Item::Enum(en) => self.emit_enum(en),
-                Item::Class(c) => registrations.extend(self.emit_class(c)),
+                Item::Class(c) => {
+                    registrations.extend(self.emit_class(c));
+                    if c.doc_comment.as_deref() == Some(crate::backend::native_ui::MARK) {
+                        registrations.push(format!(
+                            "elysium_rt::screen::register_component({}, |p| new_{}(p));",
+                            rust_str(&c.name),
+                            ident(&c.name)
+                        ));
+                    }
+                }
                 Item::Worker(w) => {
                     let f = Function {
                         name: w.name.clone(),

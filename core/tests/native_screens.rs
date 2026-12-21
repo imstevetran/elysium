@@ -1,0 +1,133 @@
+//! Phase 11 (decision 33): a UI app's components run in its native build,
+//! and a host draws the tree they give. Here the app runs without a host
+//! (`--target screen`), and the test does what a host does: read the tree,
+//! send events, read the new tree.
+
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+struct Screen {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+    tree: Value,
+    exe: std::path::PathBuf,
+}
+
+impl Screen {
+    fn start(example: &str) -> Screen {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let exe = std::env::temp_dir().join(format!("ely-screen-{}-{}", example.replace('/', "_"), std::process::id()));
+        let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+            .args(["build", "--target", "screen"])
+            .arg(root.join("examples").join(example))
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(build.status.success(), "{}: build failed\n{}", example, String::from_utf8_lossy(&build.stderr));
+        let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let mut s = Screen { child, input, output, tree: Value::Null, exe };
+        s.send("start");
+        s
+    }
+
+    fn send(&mut self, line: &str) {
+        writeln!(self.input, "{}", line).unwrap();
+        let mut reply = String::new();
+        self.output.read_line(&mut reply).unwrap();
+        let v: Value = serde_json::from_str(&reply).unwrap_or_else(|e| panic!("not JSON ({}): {}", e, reply));
+        assert!(v.get("error").is_none(), "`{}` failed: {}", line, v["error"]);
+        self.tree = v["tree"].clone();
+    }
+
+    /// Every view, depth first.
+    fn views(&self) -> Vec<Value> {
+        fn walk(v: &Value, out: &mut Vec<Value>) {
+            out.push(v.clone());
+            for c in v["children"].as_array().unwrap() {
+                walk(c, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.tree, &mut out);
+        out
+    }
+
+    /// The first view of this type that shows `text` (a value or an argument).
+    fn find(&self, ty: &str, text: &str) -> Value {
+        self.views()
+            .into_iter()
+            .find(|v| {
+                v["type"] == ty
+                    && (text.is_empty()
+                        || v["values"].as_array().unwrap().iter().any(|x| x == text)
+                        || v["args"].as_object().unwrap().values().any(|x| x == text))
+            })
+            .unwrap_or_else(|| panic!("no {} showing {:?} in {}", ty, text, self.tree))
+    }
+
+    fn event(&mut self, ty: &str, text: &str, event: &str, value: &str) {
+        let id = self.find(ty, text)["id"].clone();
+        self.send(&format!("event {} {} {}", id, event, value));
+    }
+
+    /// What the texts and checkboxes say, in order.
+    fn words(&self) -> Vec<String> {
+        self.views()
+            .iter()
+            .filter_map(|v| match v["type"].as_str() {
+                Some("Text") => Some(v["values"][0].as_str().unwrap().to_string()),
+                Some("Checkbox") => Some(format!("[{}] {}", if v["args"]["checked"] == true { "x" } else { " " }, v["args"]["label"].as_str().unwrap())),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_file(&self.exe);
+    }
+}
+
+#[test]
+fn counter_counts() {
+    let mut s = Screen::start("counter.elyx");
+    assert_eq!(s.words(), ["Count: 0"]);
+    s.event("Button", "Increment", "onClick", "null");
+    s.event("Button", "Increment", "onClick", "null");
+    assert_eq!(s.words(), ["Count: 2"]);
+}
+
+#[test]
+fn todo_app_adds_ticks_and_removes() {
+    let mut s = Screen::start("todo_app.elyx");
+    assert_eq!(s.words(), ["1 left", "[x] Try Elysium", "[ ] Build an app"]);
+    // Typing sets the draft (`value <- draft`); Add adds it and clears it.
+    s.event("TextField", "", "onChange", "\"Ship it\"");
+    assert_eq!(s.find("TextField", "")["args"]["value"], "Ship it");
+    s.event("Button", "Add", "onClick", "null");
+    assert_eq!(s.words(), ["2 left", "[x] Try Elysium", "[ ] Build an app", "[ ] Ship it"]);
+    assert_eq!(s.find("TextField", "")["args"]["value"], "");
+    // A row's checkbox calls back into the app, which changes the todo.
+    s.event("Checkbox", "Build an app", "onChange", "true");
+    assert_eq!(s.words(), ["1 left", "[x] Try Elysium", "[x] Build an app", "[ ] Ship it"]);
+    // The first row's Remove.
+    s.event("Button", "Remove", "onClick", "null");
+    assert_eq!(s.words(), ["1 left", "[x] Build an app", "[ ] Ship it"]);
+}
+
+#[test]
+fn shop_uses_its_core_module() {
+    let mut s = Screen::start("shop/app.elyx");
+    assert_eq!(s.words()[0], "2 items, 16.47");
+    s.event("Button", "Add 2.50", "onClick", "null");
+    assert_eq!(s.words()[0], "3 items, 19.22");
+}

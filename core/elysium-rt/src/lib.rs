@@ -17,6 +17,7 @@ pub mod game;
 mod game_window;
 pub mod host;
 pub mod modules;
+pub mod screen;
 pub mod spawn;
 pub mod jscompat;
 pub mod task;

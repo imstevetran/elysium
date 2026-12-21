@@ -173,6 +173,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("js", "charCodeAt", "(Any, Any) -> Float"),
     ("js", "nullValue", "() -> Any"),
     ("js", "sub", "(Any, Any) -> Float"),
+    ("screen", "flat", "(Any) -> Any"),
+    ("screen", "each", "(Any, Any) -> Any"),
     ("js", "mul", "(Any, Any) -> Float"),
     ("js", "compare", "(Any, Any, Any) -> Bool"),
     ("js", "get", "(Any, Any) -> Any"),

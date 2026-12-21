@@ -492,6 +492,49 @@ fn cargo_build_once(dir: &std::path::Path, triple: Option<&str>, release: bool, 
     )))
 }
 
+/// The component an app shows: `App`, else the last one (as on the web).
+pub fn root_component(program: &ast::Program) -> Option<String> {
+    program
+        .items
+        .iter()
+        .filter_map(|i| match &i.value {
+            ast::Item::Component(c) => Some(c.name.clone()),
+            _ => None,
+        })
+        .fold(None, |found: Option<String>, n| if found.as_deref() == Some("App") { found } else { Some(n) })
+}
+
+/// The Rust code of a native screen (decision 33): the program with its
+/// components as classes, and the C functions its host calls.
+pub fn screen_code(file: &PathBuf, env: &str) -> error::Result<String> {
+    use crate::backend::{native_ui, rust};
+    let (mut program, type_checker) = load_checked(file, env, "native")?;
+    let root = root_component(&program).ok_or_else(|| {
+        error::CompileError::new("a native screen needs a `component` to show: add `component App { ... }`")
+    })?;
+    native_ui::lower_components(&mut program);
+    Ok(rust::emit_screen(&program, Some(&type_checker), &root))
+}
+
+/// `elysium build --target screen`: the app without a host, a program that
+/// answers the host's calls on standard input (`start`, `event <id> <name>
+/// <value>`), one line of JSON each. Tests drive apps with it.
+pub fn build_screen_driver(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::Result<PathBuf> {
+    let code = format!("{}
+fn main() {{
+    __drive();
+}}
+", screen_code(file, env)?);
+    let name = format!("ely_{}_screen", flutter_name(file));
+    let app = native_cache().join("apps").join(&name);
+    write_crate(&app, &name, &code, CrateKind::Bin)?;
+    cargo_build(&app, None, false, &[])?;
+    let built = native_cache().join("target").join("debug").join(&name);
+    let dest = output.unwrap_or_else(|| file.with_extension("screen"));
+    fs::copy(&built, &dest).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", dest.display(), e)))?;
+    Ok(dest)
+}
+
 /// The module name of a core file: `pricing.ely` → `pricing`.
 pub fn core_name(file: &std::path::Path) -> String {
     flutter_name(&file.to_path_buf())
