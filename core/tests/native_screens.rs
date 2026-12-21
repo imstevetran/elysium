@@ -187,8 +187,8 @@ fn compose_host_builds_an_apk() {
 
 #[test]
 fn gallery_inputs_change_state() {
-    let mut s = Screen::start("gallery.elyx");
-    assert_eq!(s.words(), ["Hello!", "Wi-Fi is on", "Volume 3", "[ ] I agree", "A card", "Tapped 0 times", "On top of each other", "Sent 0 times"]);
+    let mut s = Screen::start("gallery/gallery.elyx");
+    assert_eq!(s.words(), ["Hello!", "Wi-Fi is on", "Volume 3", "[ ] I agree", "A card", "Tapped 0 times", "A picture from the app's assets folder", "On top of each other", "Sent 0 times"]);
     assert_eq!(s.find("Button", "Send")["args"]["enabled"], false);
     s.event("TextField", "", "onChange", "\"Ana\"");
     s.event("Switch", "Wi-Fi", "onChange", "false");
@@ -197,8 +197,8 @@ fn gallery_inputs_change_state() {
     assert_eq!(s.find("Button", "Send")["args"]["enabled"], true);
     s.event("Button", "Send", "onClick", "null");
     s.event("Card", "", "onClick", "null");
-    assert_eq!(s.words(), ["Hello, Ana!", "Wi-Fi is off", "Volume 8", "[x] I agree", "A card", "Tapped 2 times", "On top of each other", "Sent 2 times"]);
+    assert_eq!(s.words(), ["Hello, Ana!", "Wi-Fi is off", "Volume 8", "[x] I agree", "A card", "Tapped 2 times", "A picture from the app's assets folder", "On top of each other", "Sent 2 times"]);
     s.event("Button", "Reset", "onClick", "null");
     assert_eq!(s.words()[0], "Hello!");
-    assert_eq!(s.words()[7], "Sent 0 times");
+    assert_eq!(s.words()[8], "Sent 0 times");
 }

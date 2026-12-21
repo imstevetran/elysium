@@ -162,6 +162,12 @@ pub fn build_swiftui(file: &PathBuf, dir: &Path, env: &str, apple: Apple) -> Res
         }
     }
     fs::write(&plist_path, plist(&entries)).map_err(fail("write Info.plist"))?;
+    // Pictures for `Image(src: "assets/...")` go inside the app.
+    let resources = match apple {
+        Apple::Simulator => app.clone(),
+        Apple::Macos => app.join("Contents").join("Resources"),
+    };
+    super::compile::copy_assets(file, &resources)?;
     let sign = Command::new("codesign").args(["--force", "--sign", "-"]).arg(&app).output().map_err(fail("start codesign"))?;
     if !sign.status.success() {
         return Err(CompileError::new(format!("codesign failed:\n{}", String::from_utf8_lossy(&sign.stderr))));
@@ -317,6 +323,9 @@ pub fn build_compose(file: &PathBuf, dir: &Path, env: &str, apk: bool) -> Result
     let libs = dir.join("app/src/main/jniLibs/arm64-v8a");
     fs::create_dir_all(&libs).map_err(fail("create jniLibs"))?;
     fs::copy(&core, libs.join("libelysium_app.so")).map_err(fail("copy the core into the project"))?;
+    // Pictures for `Image(src: "assets/...")`: Android's assets folder.
+    let _ = fs::remove_dir_all(dir.join("app/src/main/assets"));
+    super::compile::copy_assets(file, &dir.join("app/src/main"))?;
     gradle_wrapper(dir)?;
     if !apk {
         return Ok((dir.to_path_buf(), id));

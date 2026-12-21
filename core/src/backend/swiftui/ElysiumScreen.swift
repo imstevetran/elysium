@@ -108,6 +108,16 @@ func color(_ v: String?) -> Color? {
     return Color(red: Double((n >> 16) & 255) / 255, green: Double((n >> 8) & 255) / 255, blue: Double(n & 255) / 255)
 }
 
+/// A picture from the app's `assets` folder, which the build puts in the app.
+func bundled(_ path: String) -> Image? {
+    guard let file = Bundle.main.resourceURL?.appendingPathComponent(path).path else { return nil }
+    #if os(iOS)
+    return UIImage(contentsOfFile: file).map { Image(uiImage: $0) }
+    #else
+    return NSImage(contentsOfFile: file).map { Image(nsImage: $0) }
+    #endif
+}
+
 /// Draws one view and what it holds.
 struct NodeView: View {
     let node: Node
@@ -163,10 +173,15 @@ struct NodeView: View {
                 in: (node.args["min"]?.number ?? 0)...(max(node.args["max"]?.number ?? 1, (node.args["min"]?.number ?? 0) + 0.0001))
             )
         case "Image":
-            AsyncImage(url: URL(string: node.text("src") ?? node.values.first ?? "")) { image in
-                image.resizable().scaledToFit()
-            } placeholder: {
-                ProgressView()
+            let src = node.text("src") ?? node.values.first ?? ""
+            if src.hasPrefix("http://") || src.hasPrefix("https://") {
+                AsyncImage(url: URL(string: src)) { image in
+                    image.resizable().scaledToFit()
+                } placeholder: {
+                    ProgressView()
+                }
+            } else if let picture = bundled(src) {
+                picture.resizable().scaledToFit()
             }
         case "Spacer":
             if let size = node.number("size") { Spacer().frame(width: size, height: size) } else { Spacer() }

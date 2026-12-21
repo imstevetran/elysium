@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -194,9 +195,15 @@ fun NodeView(node: Node, screen: Screen) {
             }
             "Image" -> {
                 val src = node.text("src") ?: node.values.firstOrNull() ?: ""
+                val assets = LocalContext.current.assets
                 val picture by produceState<ImageBitmap?>(null, src) {
                     value = withContext(Dispatchers.IO) {
-                        runCatching { java.net.URL(src).openStream().use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
+                        runCatching {
+                            // A web address, or a file in the app's assets folder.
+                            val stream = if (src.startsWith("http://") || src.startsWith("https://")) java.net.URL(src).openStream()
+                            else assets.open(src.removePrefix("assets/"))
+                            stream.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+                        }.getOrNull()
                     }
                 }
                 picture?.let { Image(it, contentDescription = null, modifier = m) }

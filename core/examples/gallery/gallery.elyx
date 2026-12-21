@@ -35,6 +35,10 @@ component App {
                 } />
             </Row>
             <Tile title="A card" taps={taps} onTap={() -> { taps = taps + 1 }} />
+            <Row spacing={12}>
+                <Image src="assets/rocket.png" width={48} height={48} />
+                <Text>A picture from the app's assets folder</Text>
+            </Row>
             <Stack>
                 <Text color="teal" bold={true}>On top of each other</Text>
             </Stack>
