@@ -84,6 +84,14 @@ pub struct DartEmitter<'a> {
     core: HashMap<String, (String, String)>,
     /// Whether the program uses `spawn` (decision 29).
     spawns: bool,
+    /// Put components that may not show at first in deferred libraries.
+    split: bool,
+    /// What a lazy library starts with: main.dart's imports, and main.dart.
+    lazy_header: String,
+    /// The components that are (Elysium names).
+    lazy: HashSet<String>,
+    /// Their libraries: (the component's Dart name, its code with marks).
+    libraries: Vec<(String, String)>,
     /// Where each statement's code starts, for the line table.
     marks: crate::backend::sourcemap::Marks,
 }
@@ -114,9 +122,75 @@ pub fn emit_program_with_core(program: &Program, tc: Option<&TypeChecker>, mode:
         core,
         spawns: false,
         marks: Default::default(),
+        split: false,
+        lazy_header: String::new(),
+        lazy: HashSet::new(),
+        libraries: Vec::new(),
     };
     e.emit(program, mode);
     with_places(&e.out, &e.marks)
+}
+
+/// A Flutter app: `lib/main.dart`, and a library per component that may
+/// not show at first, loaded the first time it shows (Flutter web makes
+/// each one a file of its own).
+pub struct FlutterCode {
+    pub main: String,
+    /// `(file name in lib/, code)`.
+    pub libraries: Vec<(String, String)>,
+}
+
+/// The library a lazy component is in, and the prefix it's imported as.
+fn lazy_library(name: &str) -> String {
+    // Dart's style: lower case with underscores (`SettingsPanel` → `lazy_settings_panel`).
+    let mut out = String::from("lazy");
+    for (i, ch) in name.chars().enumerate() {
+        if ch.is_uppercase() || i == 0 {
+            out.push('_');
+        }
+        if ch != '$' {
+            out.extend(ch.to_lowercase());
+        }
+    }
+    out
+}
+
+pub fn emit_flutter(program: &Program, tc: Option<&TypeChecker>, core: HashMap<String, (String, String)>, split: bool) -> FlutterCode {
+    let mut e = DartEmitter {
+        tc,
+        out: String::new(),
+        indent: 0,
+        variants: HashMap::new(),
+        classes: HashMap::new(),
+        components: HashMap::new(),
+        class_fields: None,
+        locals: vec![HashMap::new()],
+        top_names: HashSet::new(),
+        rest_fns: HashMap::new(),
+        in_async: false,
+        tmp: 0,
+        module_lets: HashSet::new(),
+        state_names: HashSet::new(),
+        component: String::new(),
+        core,
+        spawns: false,
+        marks: Default::default(),
+        split,
+        lazy_header: String::new(),
+        lazy: HashSet::new(),
+        libraries: Vec::new(),
+    };
+    e.emit(program, DartMode::Flutter);
+    let main = with_places(&e.out, &e.marks);
+    let here = std::env::current_dir().unwrap_or_default();
+    let libraries = std::mem::take(&mut e.libraries)
+        .into_iter()
+        .map(|(name, code)| {
+            let l = crate::backend::sourcemap::lines(&code, &e.marks, crate::backend::sourcemap::Names::RelativeTo(&here));
+            (format!("{}.dart", lazy_library(&name)), l.code)
+        })
+        .collect();
+    FlutterCode { main, libraries }
 }
 
 /// Takes the marks out and adds the table of which `.ely` line each Dart
@@ -308,6 +382,8 @@ impl<'a> DartEmitter<'a> {
             self.out.push_str("import 'package:flutter/widgets.dart';\n");
             self.out.push_str("import 'elysium_ui.dart' as $ui;\n");
         }
+        let header = self.out.clone();
+        let header_end = self.out.len();
         self.out.push('\n');
 
         for item in &program.items {
@@ -378,6 +454,20 @@ impl<'a> DartEmitter<'a> {
             self.line(&format!("dynamic {};", names.join(", ")));
         }
 
+        if self.split && mode == DartMode::Flutter {
+            self.choose_lazy(program);
+            if !self.lazy.is_empty() {
+                let mut names: Vec<&String> = self.lazy.iter().collect();
+                names.sort();
+                let imports: String = names
+                    .iter()
+                    .map(|n| format!("import '{0}.dart' deferred as {0};\n", lazy_library(&mangle(n))))
+                    .collect();
+                self.out.insert_str(header_end, &imports);
+                self.lazy_header = format!("{}{}import 'main.dart';\n\n", header, imports);
+            }
+        }
+
         let mut has_main = false;
         let mut specs = Vec::new();
         let mut schedules = Vec::new();
@@ -420,7 +510,19 @@ impl<'a> DartEmitter<'a> {
                 }
                 Item::Spec(s) => specs.push(s),
                 Item::Component(c) => {
-                    if mode == DartMode::Flutter {
+                    if mode == DartMode::Flutter && self.lazy.contains(&c.name) {
+                        // In its own library: `lib/lazy_<Name>.dart`.
+                        let saved = std::mem::take(&mut self.out);
+                        let saved_indent = self.indent;
+                        self.indent = 0;
+                        let own = format!("import '{0}.dart' deferred as {0};\n", lazy_library(&mangle(&c.name)));
+                        self.out.push_str(&self.lazy_header.replace(&own, ""));
+                        self.emit_component(c);
+                        let code = std::mem::replace(&mut self.out, saved);
+                        self.indent = saved_indent;
+                        self.libraries.push((mangle(&c.name), code));
+                        components.push(c.name.clone());
+                    } else if mode == DartMode::Flutter {
                         self.emit_component(c);
                         components.push(c.name.clone());
                     } else {
@@ -526,6 +628,11 @@ impl<'a> DartEmitter<'a> {
                 match root {
                     Some(r) => self.line(&format!("  $ui.start({}, () => {}());", start, mangle(&r))),
                     None => self.line(&format!("  $ui.start({}, null);", start)),
+                }
+                if !self.lazy.is_empty() {
+                    let mut names: Vec<String> = self.lazy.iter().map(|n| format!("{}.loadLibrary", lazy_library(&mangle(n)))).collect();
+                    names.sort();
+                    self.line(&format!("  $ui.loadSoon([{}]);", names.join(", ")));
                 }
                 self.line("}");
             }
@@ -1417,6 +1524,46 @@ impl<'a> DartEmitter<'a> {
 
     // ----- components (Flutter) -----
 
+    /// The components to put in deferred libraries: those that only show
+    /// inside an `if`, and whose code is big enough to be worth it. A name
+    /// starting with `_` is private to main.dart in Dart, so a component
+    /// that uses one stays there.
+    fn choose_lazy(&mut self, program: &Program) {
+        let comps: Vec<&Component> = program
+            .items
+            .iter()
+            .filter_map(|i| match &i.value {
+                Item::Component(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        let root = if comps.iter().any(|c| c.name == "App") { Some("App".to_string()) } else { comps.last().map(|c| c.name.clone()) };
+        let private: Vec<String> = program
+            .items
+            .iter()
+            .filter_map(|i| match &i.value {
+                Item::Function(f) if f.name.starts_with('_') => Some(f.name.clone()),
+                Item::Class(c) if c.name.starts_with('_') => Some(c.name.clone()),
+                _ => None,
+            })
+            .collect();
+        for name in super::lazy::conditional_components(program, root.as_deref()) {
+            let Some(c) = comps.iter().find(|c| c.name == name) else { continue };
+            let saved = std::mem::take(&mut self.out);
+            let (indent, tmp) = (self.indent, self.tmp);
+            self.indent = 0;
+            self.emit_component(c);
+            let code = std::mem::replace(&mut self.out, saved);
+            self.indent = indent;
+            self.tmp = tmp;
+            let size = code.chars().filter(|ch| *ch != '\u{1}' && *ch != '\u{2}').count();
+            let uses_private = private.iter().any(|p| code.contains(p.as_str()));
+            if size >= super::lazy::LAZY_MIN && !uses_private {
+                self.lazy.insert(name);
+            }
+        }
+    }
+
     fn emit_component(&mut self, c: &Component) {
         let name = mangle(&c.name);
         let props: Vec<String> = c.params.iter().map(|p| member_name(&p.name)).collect();
@@ -1549,6 +1696,13 @@ impl<'a> DartEmitter<'a> {
                     format!("{}: {}", member_name(&n), value)
                 })
                 .collect();
+            if self.lazy.contains(&v.name) {
+                // Drawn once its library is in (`$ui.Lazy`); a key goes on the outside.
+                let lib = lazy_library(&mangle(&v.name));
+                let (keys, rest): (Vec<String>, Vec<String>) = args.into_iter().partition(|a| a.starts_with("key: "));
+                let key = keys.first().map(|k| format!(", {}", k)).unwrap_or_default();
+                return format!("$ui.Lazy({lib}.loadLibrary, () => {lib}.{}({}){key})", mangle(&v.name), rest.join(", "));
+            }
             return format!("{}({})", mangle(&v.name), args.join(", "));
         }
         let mut named = Vec::new();

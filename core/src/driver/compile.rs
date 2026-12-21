@@ -849,7 +849,21 @@ pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error:
         Some((root, m)) if !m.core.is_empty() => flutter_core(file, root, &m.core, dir, &name, env)?,
         _ => std::collections::HashMap::new(),
     };
-    let mut code = dart::emit_program_with_core(&program, Some(&type_checker), dart::DartMode::Flutter, core);
+    // Components that may not show at first go in deferred libraries,
+    // lib/lazy_<Name>.dart (Flutter web loads each as a file of its own).
+    let flutter = dart::emit_flutter(&program, Some(&type_checker), core, true);
+    if let Ok(entries) = fs::read_dir(dir.join("lib")) {
+        for e in entries.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with("lazy_") && n.ends_with(".dart") && !flutter.libraries.iter().any(|(f, _)| *f == n) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+    for (file, code) in &flutter.libraries {
+        write_file(&dir.join("lib").join(file), code)?;
+    }
+    let mut code = flutter.main;
     // Videos (decision 30) play in the platform's player: the app gets the
     // video_player plugin and the file that hands it to the game.
     let videos = code.contains("$ely.call(\"game\", \"video\"");

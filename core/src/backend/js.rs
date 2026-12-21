@@ -145,51 +145,11 @@ pub fn emit_web_split(
     (main, chunks)
 }
 
-/// The smallest lazy file worth a request of its own (its code before
-/// minifying, in bytes).
-pub const LAZY_MIN: usize = 6000;
+pub use super::lazy::LAZY_MIN;
 
-/// The components that only show inside an `if` in markup (never the
-/// page's own component): they may never be needed.
+/// The components to load lazily, by their JavaScript names.
 fn lazy_components(program: &Program, root: Option<&str>) -> Vec<String> {
-    let comps: HashSet<&str> = program
-        .items
-        .iter()
-        .filter_map(|i| match &i.value {
-            Item::Component(c) => Some(c.name.as_str()),
-            _ => None,
-        })
-        .collect();
-    let mut direct: HashSet<String> = HashSet::new();
-    let mut maybe: HashSet<String> = HashSet::new();
-    fn walk(v: &ViewNode, cond: bool, comps: &HashSet<&str>, direct: &mut HashSet<String>, maybe: &mut HashSet<String>) {
-        if comps.contains(v.name.as_str()) {
-            if cond { maybe.insert(v.name.clone()) } else { direct.insert(v.name.clone()) };
-        }
-        walk_children(&v.children, cond, comps, direct, maybe);
-    }
-    fn walk_children(cs: &[ViewChild], cond: bool, comps: &HashSet<&str>, direct: &mut HashSet<String>, maybe: &mut HashSet<String>) {
-        for c in cs {
-            match c {
-                ViewChild::View(v) => walk(v, cond, comps, direct, maybe),
-                ViewChild::If { then, els, .. } => {
-                    walk_children(then, true, comps, direct, maybe);
-                    walk_children(els, true, comps, direct, maybe);
-                }
-                ViewChild::For { body, .. } => walk_children(body, cond, comps, direct, maybe),
-            }
-        }
-    }
-    for i in &program.items {
-        if let Item::Component(c) = &i.value {
-            if let Some(v) = &c.view {
-                walk(v, false, &comps, &mut direct, &mut maybe);
-            }
-        }
-    }
-    let mut out: Vec<String> = maybe.into_iter().filter(|n| !direct.contains(n) && Some(n.as_str()) != root).map(|n| mangle(&n)).collect();
-    out.sort();
-    out
+    super::lazy::conditional_components(program, root).iter().map(|n| mangle(n)).collect()
 }
 
 fn new_emitter(tc: Option<&TypeChecker>) -> JsEmitter<'_> {

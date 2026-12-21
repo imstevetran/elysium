@@ -981,3 +981,48 @@ class _TextFieldViewState extends State<_TextFieldView> {
     );
   }
 }
+
+// ---------- lazy components ----------
+// A component the app may not show at first is in a deferred library (the
+// compiler puts it there): Flutter web loads it as a file of its own. It's
+// drawn once the library is in: the first time it shows, or before, since
+// the app loads them all soon after it starts.
+
+final Map<Future<void> Function(), Future<void>> _loading = {};
+final Set<Future<void> Function()> _loaded = {};
+
+Future<void> _loadLazy(Future<void> Function() load) =>
+    _loading.putIfAbsent(load, () => load().then((_) => _loaded.add(load)));
+
+/// Loads the lazy libraries after the first frame.
+void loadSoon(List<Future<void> Function()> loads) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    for (final l in loads) {
+      _loadLazy(l);
+    }
+  });
+}
+
+class Lazy extends StatefulWidget {
+  final Future<void> Function() load;
+  final Widget Function() build;
+  const Lazy(this.load, this.build, {super.key});
+  @override
+  State<Lazy> createState() => _LazyState();
+}
+
+class _LazyState extends State<Lazy> {
+  @override
+  void initState() {
+    super.initState();
+    if (!_loaded.contains(widget.load)) {
+      _loadLazy(widget.load).then((_) {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _loaded.contains(widget.load) ? widget.build() : const SizedBox.shrink();
+}

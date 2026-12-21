@@ -1,6 +1,7 @@
 pub mod codegen;
 pub mod js;
 pub mod sourcemap;
+pub mod lazy;
 pub mod shake;
 pub mod minify;
 pub mod dart;
