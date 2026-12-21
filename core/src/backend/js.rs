@@ -77,6 +77,10 @@ pub struct JsEmitter<'a> {
     time_travel: bool,
     /// Functions run with `spawn` (decision 29): a task finds them by name.
     spawned: std::collections::BTreeSet<String>,
+    /// Split components that may not show at first into their own files.
+    split: bool,
+    /// Those files: (the component's JavaScript name, its code).
+    chunks: Vec<(String, String)>,
     /// Top-level functions only ever run by `spawn`: made `async`, so their
     /// `wait` lets a browser worker hear its messages (`parent.tryReceive()`).
     task_only: std::collections::HashSet<String>,
@@ -109,11 +113,83 @@ pub fn emit_web_mapped(program: &Program, tc: Option<&TypeChecker>, options: Web
 /// A page's script and which source line each of its lines is (to minify
 /// it and still make its source map).
 pub fn emit_web_lines(program: &Program, tc: Option<&TypeChecker>, options: WebOptions, names: super::sourcemap::Names) -> super::sourcemap::Lines {
+    emit_web_split(program, tc, options, names, false).0
+}
+
+/// A lazy component's file: its name, and its code with line places.
+pub struct Chunk {
+    pub file: String,
+    pub lines: super::sourcemap::Lines,
+}
+
+/// A page for production: with `split`, components that may not show at
+/// first (they're only ever inside an `if` in markup) and are big enough
+/// come in their own files, loaded when first shown.
+pub fn emit_web_split(
+    program: &Program,
+    tc: Option<&TypeChecker>,
+    options: WebOptions,
+    names: super::sourcemap::Names,
+    split: bool,
+) -> (super::sourcemap::Lines, Vec<Chunk>) {
     let mut e = new_emitter(tc);
     e.core = options.core;
     e.time_travel = options.time_travel;
+    e.split = split && !options.time_travel;
     e.emit(program, JsMode::Web);
-    super::sourcemap::lines(&e.out, &e.marks, names)
+    let main = super::sourcemap::lines(&e.out, &e.marks, names.again());
+    let chunks = std::mem::take(&mut e.chunks)
+        .into_iter()
+        .map(|(name, code)| Chunk { file: super::shake::chunk_file(&name), lines: super::sourcemap::lines(&code, &e.marks, names.again()) })
+        .collect();
+    (main, chunks)
+}
+
+/// The smallest lazy file worth a request of its own (its code before
+/// minifying, in bytes).
+pub const LAZY_MIN: usize = 6000;
+
+/// The components that only show inside an `if` in markup (never the
+/// page's own component): they may never be needed.
+fn lazy_components(program: &Program, root: Option<&str>) -> Vec<String> {
+    let comps: HashSet<&str> = program
+        .items
+        .iter()
+        .filter_map(|i| match &i.value {
+            Item::Component(c) => Some(c.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut direct: HashSet<String> = HashSet::new();
+    let mut maybe: HashSet<String> = HashSet::new();
+    fn walk(v: &ViewNode, cond: bool, comps: &HashSet<&str>, direct: &mut HashSet<String>, maybe: &mut HashSet<String>) {
+        if comps.contains(v.name.as_str()) {
+            if cond { maybe.insert(v.name.clone()) } else { direct.insert(v.name.clone()) };
+        }
+        walk_children(&v.children, cond, comps, direct, maybe);
+    }
+    fn walk_children(cs: &[ViewChild], cond: bool, comps: &HashSet<&str>, direct: &mut HashSet<String>, maybe: &mut HashSet<String>) {
+        for c in cs {
+            match c {
+                ViewChild::View(v) => walk(v, cond, comps, direct, maybe),
+                ViewChild::If { then, els, .. } => {
+                    walk_children(then, true, comps, direct, maybe);
+                    walk_children(els, true, comps, direct, maybe);
+                }
+                ViewChild::For { body, .. } => walk_children(body, cond, comps, direct, maybe),
+            }
+        }
+    }
+    for i in &program.items {
+        if let Item::Component(c) = &i.value {
+            if let Some(v) = &c.view {
+                walk(v, false, &comps, &mut direct, &mut maybe);
+            }
+        }
+    }
+    let mut out: Vec<String> = maybe.into_iter().filter(|n| !direct.contains(n) && Some(n.as_str()) != root).map(|n| mangle(&n)).collect();
+    out.sort();
+    out
 }
 
 fn new_emitter(tc: Option<&TypeChecker>) -> JsEmitter<'_> {
@@ -134,6 +210,8 @@ fn new_emitter(tc: Option<&TypeChecker>) -> JsEmitter<'_> {
         core: HashMap::new(),
         time_travel: false,
         spawned: Default::default(),
+        split: false,
+        chunks: Vec::new(),
         task_only: Default::default(),
     }
 }
@@ -151,6 +229,18 @@ pub fn emit_program_mapped(program: &Program, tc: Option<&TypeChecker>, mode: Js
 
 /// The functions that `spawn` runs and nothing else names: those that are
 /// only ever a task's body.
+/// The component a page shows: `App`, else the last one.
+fn root_component(program: &Program) -> Option<String> {
+    program
+        .items
+        .iter()
+        .filter_map(|i| match &i.value {
+            Item::Component(c) => Some(c.name.clone()),
+            _ => None,
+        })
+        .fold(None, |found: Option<String>, n| if found.as_deref() == Some("App") { found } else { Some(n) })
+}
+
 fn task_only(program: &Program) -> std::collections::HashSet<String> {
     let mut spawned: std::collections::HashMap<String, usize> = Default::default();
     let mut named: std::collections::HashMap<String, usize> = Default::default();
@@ -376,7 +466,15 @@ impl<'a> JsEmitter<'a> {
         let program_code = super::shake::program(&program_code);
         let uses = format!("{}\n{}", ui, program_code);
         self.out.push_str(&super::shake::runtime(RUNTIME, &uses));
-        self.out.push_str(&program_code);
+        if self.split {
+            let root = root_component(program);
+            let lazy = lazy_components(program, root.as_deref());
+            let split = super::shake::split(&program_code, &lazy, LAZY_MIN);
+            self.out.push_str(&split.main);
+            self.chunks = split.chunks;
+        } else {
+            self.out.push_str(&program_code);
+        }
     }
 
     fn emit_all(&mut self, program: &Program, mode: JsMode) {
@@ -544,14 +642,7 @@ impl<'a> JsEmitter<'a> {
                 for m in modules {
                     self.line(&format!("await $core_{}.load();", m));
                 }
-                let root = program
-                    .items
-                    .iter()
-                    .filter_map(|i| match &i.value {
-                        Item::Component(c) => Some(c.name.clone()),
-                        _ => None,
-                    })
-                    .fold(None, |found: Option<String>, n| if found.as_deref() == Some("App") { found } else { Some(n) });
+                let root = root_component(program);
                 if self.time_travel {
                     self.line("__ui.history.enabled = true;");
                 }

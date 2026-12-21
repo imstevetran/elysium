@@ -1,0 +1,155 @@
+/// A page with a big panel that only shows on request: the panel comes in
+/// its own file (lazy-Settings.js), loaded the first time it shows.
+
+/// What a setting is called.
+func describe(n: Int) -> String {
+    if n % 3 == 0 {
+        return "Every " + n + " minutes"
+    }
+    "Option number " + n
+}
+
+component Settings(onClose: () -> Nil) {
+    state changes = 0
+    render {
+        <Card>
+            <Text>{"Changes: " + changes}</Text>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 1"}</Text>
+                <Switch on={changes % 3 == 0} label={describe(1)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 2"}</Text>
+                <Switch on={changes % 4 == 0} label={describe(2)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 3"}</Text>
+                <Switch on={changes % 5 == 0} label={describe(3)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 4"}</Text>
+                <Switch on={changes % 2 == 0} label={describe(4)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 5"}</Text>
+                <Switch on={changes % 3 == 0} label={describe(5)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 6"}</Text>
+                <Switch on={changes % 4 == 0} label={describe(6)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 7"}</Text>
+                <Switch on={changes % 5 == 0} label={describe(7)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 8"}</Text>
+                <Switch on={changes % 2 == 0} label={describe(8)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 9"}</Text>
+                <Switch on={changes % 3 == 0} label={describe(9)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 10"}</Text>
+                <Switch on={changes % 4 == 0} label={describe(10)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 11"}</Text>
+                <Switch on={changes % 5 == 0} label={describe(11)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 12"}</Text>
+                <Switch on={changes % 2 == 0} label={describe(12)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 13"}</Text>
+                <Switch on={changes % 3 == 0} label={describe(13)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 14"}</Text>
+                <Switch on={changes % 4 == 0} label={describe(14)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 15"}</Text>
+                <Switch on={changes % 5 == 0} label={describe(15)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 16"}</Text>
+                <Switch on={changes % 2 == 0} label={describe(16)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 17"}</Text>
+                <Switch on={changes % 3 == 0} label={describe(17)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 18"}</Text>
+                <Switch on={changes % 4 == 0} label={describe(18)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 19"}</Text>
+                <Switch on={changes % 5 == 0} label={describe(19)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 20"}</Text>
+                <Switch on={changes % 2 == 0} label={describe(20)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 21"}</Text>
+                <Switch on={changes % 3 == 0} label={describe(21)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 22"}</Text>
+                <Switch on={changes % 4 == 0} label={describe(22)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 23"}</Text>
+                <Switch on={changes % 5 == 0} label={describe(23)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 24"}</Text>
+                <Switch on={changes % 2 == 0} label={describe(24)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 25"}</Text>
+                <Switch on={changes % 3 == 0} label={describe(25)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 26"}</Text>
+                <Switch on={changes % 4 == 0} label={describe(26)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 27"}</Text>
+                <Switch on={changes % 5 == 0} label={describe(27)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 28"}</Text>
+                <Switch on={changes % 2 == 0} label={describe(28)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 29"}</Text>
+                <Switch on={changes % 3 == 0} label={describe(29)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Row spacing={8}>
+                <Text bold={true}>{"Setting 30"}</Text>
+                <Switch on={changes % 4 == 0} label={describe(30)} onChange={(v) -> { changes = changes + 1 }} />
+            </Row>
+            <Button label="Close" onClick={onClose()} />
+        </Card>
+    }
+}
+
+component App {
+    state open = false
+    state taps = 0
+    render {
+        <Screen title="Lazy">
+            <Text>{"Taps: " + taps}</Text>
+            <Button label="Tap" onClick={taps = taps + 1} />
+            <Button label="Settings" onClick={open = true} />
+            if open {
+                <Settings onClose={() -> { open = false }} />
+            }
+        </Screen>
+    }
+}

@@ -285,10 +285,196 @@ mod tests {
     }
 
     #[test]
+    fn a_lazy_component_takes_what_only_it_uses() {
+        let big = "  // padding\n".repeat(20);
+        let code = format!(
+            "const __ui = (() => {{}})();\nfunction shared() {{\n  return 1;\n}}\nfunction mine() {{\n  return shared();\n}}\nclass Panel extends __ui.Component {{\n{big}  render() {{ return mine() + __ely.show(1); }}\n}}\nclass App extends __ui.Component {{\n  render() {{ return __ui.comp(Panel, {{}}) && shared(); }}\n}}\n__ui.mount(App);\n"
+        );
+        let s = split(&code, &["Panel".to_string()], 100);
+        assert_eq!(s.chunks.len(), 1);
+        let (name, chunk) = &s.chunks[0];
+        assert_eq!(name, "Panel");
+        assert!(chunk.starts_with("export default ($) => {\nconst { __ely, __ui, shared } = $;\n"), "{chunk}");
+        assert!(chunk.contains("function mine()") && chunk.contains("class Panel") && chunk.ends_with("return Panel;\n};\n"), "{chunk}");
+        assert!(!s.main.contains("class Panel") && !s.main.contains("function mine()"), "{}", s.main);
+        assert!(s.main.contains("const Panel = __ui.lazy(() => import(\"./lazy-Panel.js\"), () => ({ __ely, __ui, shared }));"), "{}", s.main);
+        assert!(s.main.contains("function shared()") && s.main.contains("__ui.mount(App);"), "{}", s.main);
+        // Too small for a file of its own: it stays.
+        assert!(split(&code, &["Panel".to_string()], 100_000).chunks.is_empty());
+        // A component that uses a top-level `let` stays too (its value is shared).
+        let with_let = code.replace("return mine()", "return count + mine()").replacen("function shared", "let count = 0;\nfunction shared", 1);
+        assert!(split(&with_let, &["Panel".to_string()], 100).chunks.is_empty());
+    }
+
+    #[test]
     fn the_program_drops_what_nothing_names() {
         let code = "\"use strict\";\nfunction used() {\n  return 1;\n}\nfunction unused() {\n  return used();\n}\nclass Point {\n}\nlet p = 1;\n__ely.runMain(() => used());\n";
         let out = program(code);
         assert!(out.contains("function used()") && !out.contains("function unused()") && !out.contains("class Point"), "{out}");
         assert!(out.contains("let p = 1;") && out.contains("__ely.runMain"), "{out}");
     }
+}
+
+/// A program split for lazy loading: the main file, and a file per
+/// component that loads the first time the component is shown.
+pub struct Split {
+    pub main: String,
+    /// `(the component's JavaScript name, its file's code)`.
+    pub chunks: Vec<(String, String)>,
+}
+
+/// The name of a lazy component's file, next to the page.
+pub fn chunk_file(name: &str) -> String {
+    format!("lazy-{}.js", name)
+}
+
+/// What `start` reaches, following names, without going into `blocked`.
+fn closure(stmts: &[Stmt], by_name: &HashMap<&str, usize>, start: &[usize], blocked: &HashSet<usize>) -> HashSet<usize> {
+    let mut got: HashSet<usize> = start.iter().copied().collect();
+    let mut todo: Vec<usize> = start.to_vec();
+    while let Some(i) = todo.pop() {
+        for id in idents(stmts[i].text) {
+            if let Some(&j) = by_name.get(id) {
+                if !blocked.contains(&j) && got.insert(j) {
+                    todo.push(j);
+                }
+            }
+        }
+    }
+    got
+}
+
+/// Splits `lazy` components (by their JavaScript names) out of the
+/// program, each with the functions and classes only it uses. A component
+/// stays in the main file when its file would be under `min` bytes (one
+/// request is quicker than two for a little code), or when it uses a
+/// top-level `let` (its value has to stay shared).
+///
+/// In the main file the component's name becomes a stub,
+/// `__ui.lazy(() => import("./lazy-X.js"), () => ({ what it uses }))`;
+/// its file is `export default ($) => { const { what it uses } = $; ...; return X; }`.
+pub fn split(code: &str, lazy: &[String], min: usize) -> Split {
+    let stmts = statements(code, 0);
+    let mut by_name: HashMap<&str, usize> = HashMap::new();
+    for (i, s) in stmts.iter().enumerate() {
+        for n in s.names.iter().flatten() {
+            by_name.insert(n, i);
+        }
+    }
+    let first_line = |s: &Stmt| s.text.lines().map(|l| unmarked(l).trim().to_string()).find(|l| !l.is_empty() && !l.starts_with("//")).unwrap_or_default();
+    let movable = |s: &Stmt| {
+        let f = first_line(s);
+        s.names.is_some() && (f.starts_with("function ") || f.starts_with("async function") || f.starts_with("class "))
+    };
+    let shared_value = |s: &Stmt| {
+        let f = first_line(s);
+        f.starts_with("let ") || f.starts_with("var ")
+    };
+    let mut lazy_at: Vec<(String, usize)> = lazy
+        .iter()
+        .filter_map(|n| by_name.get(n.as_str()).map(|&i| (n.clone(), i)))
+        .filter(|(_, i)| first_line(&stmts[*i]).starts_with("class "))
+        .collect();
+    let mut chunks: Vec<(String, HashSet<usize>)>;
+    let mut main: HashSet<usize>;
+    // Code two lazy components use goes in the main file.
+    let mut forced: HashSet<usize> = HashSet::new();
+    loop {
+        let classes: HashSet<usize> = lazy_at.iter().map(|(_, i)| *i).collect();
+        let roots: Vec<usize> = (0..stmts.len())
+            .filter(|i| (!movable(&stmts[*i]) || forced.contains(i)) && !classes.contains(i))
+            .collect();
+        main = closure(&stmts, &by_name, &roots, &classes);
+        let mut owner: HashMap<usize, usize> = HashMap::new();
+        let mut twice: HashSet<usize> = HashSet::new();
+        chunks = Vec::new();
+        for (k, (name, at)) in lazy_at.iter().enumerate() {
+            let mut blocked: HashSet<usize> = main.clone();
+            blocked.extend(classes.iter().filter(|c| *c != at));
+            let own = closure(&stmts, &by_name, &[*at], &blocked);
+            for &i in &own {
+                if owner.insert(i, k).is_some_and(|o| o != k) {
+                    twice.insert(i);
+                }
+            }
+            chunks.push((name.clone(), own));
+        }
+        if !twice.is_empty() {
+            forced.extend(twice);
+            continue;
+        }
+        let small: HashSet<usize> = chunks
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, own))| {
+                let size: usize = own.iter().map(|&i| stmts[i].text.lines().map(|l| unmarked(l).len() + 1).sum::<usize>()).sum();
+                let lets = own
+                    .iter()
+                    .flat_map(|&i| idents(stmts[i].text))
+                    .filter_map(|id| by_name.get(id))
+                    .any(|&j| main.contains(&j) && shared_value(&stmts[j]));
+                size < min || lets
+            })
+            .map(|(k, _)| k)
+            .collect();
+        if small.is_empty() {
+            break;
+        }
+        lazy_at = lazy_at.into_iter().enumerate().filter(|(k, _)| !small.contains(k)).map(|(_, x)| x).collect();
+    }
+    if lazy_at.is_empty() {
+        return Split { main: code.to_string(), chunks: Vec::new() };
+    }
+    let mut out_main = String::with_capacity(code.len());
+    let mut out_chunks = Vec::new();
+    let in_chunk: HashMap<usize, usize> = chunks.iter().enumerate().flat_map(|(k, (_, own))| own.iter().map(move |&i| (i, k))).collect();
+    let main_names: HashSet<&str> = stmts
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !in_chunk.contains_key(i))
+        .flat_map(|(_, s)| s.names.iter().flatten().map(String::as_str))
+        .collect();
+    let mut deps_of: Vec<Vec<String>> = Vec::new();
+    for (name, own) in &chunks {
+        let mut order: Vec<usize> = own.iter().copied().collect();
+        order.sort();
+        let mut deps: Vec<String> = order
+            .iter()
+            .flat_map(|&i| idents(stmts[i].text))
+            .filter(|id| main_names.contains(id) || *id == "__ely" || id.starts_with("$core_"))
+            .map(String::from)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        deps.sort();
+        let mut body = String::new();
+        body.push_str("export default ($) => {\n");
+        if !deps.is_empty() {
+            body.push_str(&format!("const {{ {} }} = $;\n", deps.join(", ")));
+        }
+        for &i in &order {
+            body.push_str(stmts[i].text);
+            if !stmts[i].text.ends_with('\n') {
+                body.push('\n');
+            }
+        }
+        body.push_str(&format!("return {};\n}};\n", name));
+        out_chunks.push((name.clone(), body));
+        deps_of.push(deps);
+    }
+    for (i, s) in stmts.iter().enumerate() {
+        match in_chunk.get(&i) {
+            None => out_main.push_str(s.text),
+            Some(&k) if chunks[k].0.as_str() == s.names.as_ref().and_then(|n| n.first()).map(String::as_str).unwrap_or("") => {
+                out_main.push_str(&format!(
+                    "const {} = __ui.lazy(() => import(\"./{}\"), () => ({{ {} }}));\n",
+                    chunks[k].0,
+                    chunk_file(&chunks[k].0),
+                    deps_of[k].join(", ")
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    Split { main: out_main, chunks: out_chunks }
 }

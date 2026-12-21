@@ -28,11 +28,19 @@ impl Marks {
 }
 
 /// How to name the sources in the map.
+#[derive(Clone, Copy)]
 pub enum Names<'a> {
     /// Absolute paths (a program Node runs here: its errors name the files).
     Absolute,
     /// Relative to this folder (a page you serve: no paths of this computer).
     RelativeTo(&'a Path),
+}
+
+impl Names<'_> {
+    /// A copy, for another file of the same build.
+    pub fn again(&self) -> Self {
+        *self
+    }
 }
 
 pub struct Mapped {

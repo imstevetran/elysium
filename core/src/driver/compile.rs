@@ -1135,11 +1135,32 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
     // The page's browser tools show the .ely files through app.js.map.
     let home = file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let names = crate::backend::sourcemap::Names::RelativeTo(&home);
+    // Lazy files from an earlier build go: this build writes its own.
+    if let Ok(entries) = fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with("lazy-") && (n.ends_with(".js") || n.ends_with(".js.map")) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
     let (mut code, map) = if time_travel {
         let mapped = js::emit_web_mapped(&program, Some(&type_checker), js::WebOptions { core, time_travel }, names);
         (mapped.code, mapped.map)
     } else {
-        let lines = js::emit_web_lines(&program, Some(&type_checker), js::WebOptions { core, time_travel }, names);
+        let (lines, chunks) = js::emit_web_split(&program, Some(&type_checker), js::WebOptions { core, time_travel }, names, true);
+        for chunk in chunks {
+            let small = crate::backend::minify::minify(&chunk.lines.code).map_err(error::CompileError::new)?;
+            let mut code = small.code;
+            if !code.ends_with('\n') {
+                code.push('\n');
+            }
+            if !chunk.lines.files.is_empty() {
+                write_file(&dir.join(format!("{}.map", chunk.file)), &chunk.lines.map_for(&small.points))?;
+                code.push_str(&format!("//# sourceMappingURL={}.map\n", chunk.file));
+            }
+            write_file(&dir.join(&chunk.file), &code)?;
+        }
         let small = crate::backend::minify::minify(&lines.code).map_err(error::CompileError::new)?;
         let map = (!lines.files.is_empty()).then(|| lines.map_for(&small.points));
         (small.code, map)

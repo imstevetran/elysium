@@ -35,7 +35,14 @@ const __ui = (() => {
   // component instance for a component.
   function create(v) {
     if (v.t === "comp") {
-      const inst = new v.cls(v.props);
+      // A component in its own file: an empty place until the file is in.
+      if (v.cls.lazy && !v.cls.cls) {
+        v.cls.load();
+        const dom = document.createElement("div");
+        dom.className = "ely-loading";
+        return { v, inst: null, kid: null, dom };
+      }
+      const inst = new (v.cls.lazy ? v.cls.cls : v.cls)(v.props);
       const rec = { v, inst, kid: null, dom: null };
       rec.kid = create(inst.render());
       rec.dom = rec.kid.dom;
@@ -162,6 +169,10 @@ const __ui = (() => {
   function patch(rec, v) {
     if (!same(rec.v, v)) return create(v);
     if (v.t === "comp") {
+      if (!rec.inst) {
+        rec.v = v;
+        return v.cls.cls ? create(v) : rec;
+      }
       rec.v = v;
       rec.inst.props = v.props;
       const kid = patch(rec.kid, rec.inst.render());
@@ -208,6 +219,30 @@ const __ui = (() => {
   // ---------- the app ----------
   let root = null;
   let host = null;
+
+  // ---------- lazy components ----------
+  // A component the page may not show at first comes in its own file (the
+  // compiler splits it out). The file loads the first time it's shown, or
+  // before, once the page has nothing else to do; then the page draws again.
+  const lazies = [];
+  function lazy(load, shared) {
+    const stub = {
+      lazy: true,
+      cls: null,
+      loading: null,
+      load() {
+        if (!this.loading) {
+          this.loading = load().then(
+            (m) => { this.cls = m.default(shared()); render(); },
+            (e) => { this.loading = null; console.error("Elysium: couldn't load a part of the page", e); },
+          );
+        }
+        return this.loading;
+      },
+    };
+    lazies.push(stub);
+    return stub;
+  }
 
   function render() {
     if (!root) return;
@@ -373,10 +408,14 @@ const __ui = (() => {
     root = create(comp(cls, {}));
     host.appendChild(root.dom);
     bar.update();
+    if (lazies.length) {
+      const idle = globalThis.requestIdleCallback || ((f) => setTimeout(f, 300));
+      idle(() => lazies.forEach((s) => s.load()));
+    }
     // For the browser's console and for tests: `elysium.history.back()`.
     globalThis.elysium = { history };
   }
 
-  return { Component, view, comp, change, mount, history, copy };
+  return { Component, view, comp, change, mount, history, copy, lazy };
 })();
 // ==== end of Elysium UI runtime ====
