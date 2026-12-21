@@ -107,6 +107,7 @@ Ported and passing their own tests on every target:
 | `escape-html` 1.0.3 | 30 / 30 (tests from its repository; the package ships none) |
 | `negotiator` 0.6.3 | 245 / 245 (5 modules, a class; 4 test files, 3 pending left out) |
 | `negotiator` 1.0.0 | 249 / 249 (a function chosen at run time passed as a callback) |
+| `media-typer` 1.1.0 | 39 / 39 (named exports only, a constructor without methods; tests from its repository) |
 
 `for` loops port to `while` (a `continue` runs the update first), and
 `match.index` after `re.exec(text)` to `js.search`.
@@ -116,6 +117,16 @@ two. `undefined` (and a missing key) ports as `nil`; `null` as
 `js.nullValue()`, the record `{"__js": "null"}`, which `js.str` writes
 `null`, `js.number` reads as 0 and `js.truthy` finds false. `x == null`
 becomes `js.nullish(x)`, true for both.
+
+A module of named exports only (`exports.parse = parse`) ports as a module
+of those functions (`mediaTyper.parse(x)`). A function used with `new`
+is a constructor even with no prototype methods.
+
+In the tests, `assert.throws(f, /re/)` also checks the error's message
+against `/re/` (the message only: the error's type isn't kept), `f.bind(null, x)`
+there is the call `f(x)`, and `items.forEach(function (x) { it(...) })`
+over an array written out in the tests writes the `it`s once per item
+(`JSON.stringify(x)` in a title is worked out while porting).
 
 A function of the package used as a value (`cond ? function ... : compareSpecs`)
 becomes a lambda that calls it; any other callback is passed as it is.

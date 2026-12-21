@@ -735,6 +735,15 @@ const __ely = (() => {
       }
       return jsStr(t).indexOf(jsStr(x), f);
     },
+    lastIndexOf: (t, x, from) => {
+      if (Array.isArray(t)) {
+        let i = from === null || from === undefined ? t.length - 1 : Math.trunc(jsNum(from)) || 0;
+        if (i < 0) i += t.length;
+        for (i = Math.min(i, t.length - 1); i >= 0; i--) if (eq(t[i], x)) return i;
+        return -1;
+      }
+      return jsStr(t).lastIndexOf(jsStr(x), from === null || from === undefined ? undefined : jsNum(from));
+    },
     substr: (t, a, n) => jsStr(t).substr(jsNum(a), n === null || n === undefined ? undefined : jsNum(n)),
     slice: (t, a, b) => (Array.isArray(t) ? t : jsStr(t)).slice(a === null || a === undefined ? undefined : jsNum(a), b === null || b === undefined ? undefined : jsNum(b)),
     instanceOf: (v, name) => v !== null && typeof v === "object" && !Array.isArray(v) && v.__class === jsStr(name),

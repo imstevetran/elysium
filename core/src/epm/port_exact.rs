@@ -292,6 +292,17 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
     if !funcs.iter().any(|(n, _)| *n == export) && named {
         export = String::new();
     }
+    // `new F(...)` of a package function with no prototype methods: a class too.
+    let mut scan = Scan::default();
+    for (_, f) in &funcs {
+        f.body.iter().flat_map(|b| &b.stmts).for_each(|s| scan.stmt(s));
+    }
+    rest.iter().for_each(|s| scan.stmt(s));
+    for (n, _) in &funcs {
+        if scan.constructed.contains(n) {
+            classes.entry(n.clone()).or_default();
+        }
+    }
     let name = export.as_str();
     if !name.is_empty() && !funcs.iter().any(|(n, _)| n == name) {
         return Err(CompileError::new(format!("{}: the module doesn't export a function (`module.exports = function ...`)", label)));
@@ -409,6 +420,8 @@ struct Scan {
     assigned: HashSet<String>,
     /// `var`s declared anywhere in the body (not in functions inside it).
     declared: Vec<String>,
+    /// Functions used with `new F(...)`.
+    constructed: HashSet<String>,
 }
 
 impl Scan {
@@ -512,6 +525,7 @@ impl Scan {
             Expr::New(n) => {
                 if let Expr::Ident(i) = &*n.callee {
                     self.calls.insert(escape_name(&i.sym));
+                    self.constructed.insert(escape_name(&i.sym));
                 }
                 n.args.iter().flatten().for_each(|a| self.expr(&a.expr));
             }
@@ -587,6 +601,8 @@ struct Porter {
     regexes: HashMap<String, (String, String)>,
     /// In the tests: values a `describe` shares, moved to the top.
     hoisted: HashSet<String>,
+    /// In the tests: names bound to an array written out (`var types = [...]`).
+    arrays: HashMap<String, Vec<Expr>>,
     /// Counter for names the port makes up (`threw1`, ...).
     fresh: usize,
     /// The loops we're in: what a `continue` runs first (a `for`'s update).
@@ -619,6 +635,7 @@ impl Porter {
             helpers: HashMap::new(),
             regexes: HashMap::new(),
             hoisted: HashSet::new(),
+            arrays: HashMap::new(),
             fresh: 0,
             loops: Vec::new(),
             matches: HashMap::new(),
@@ -1644,6 +1661,8 @@ impl Porter {
             ("substring", 2) => (format!("js.substring({}, {}, {})", target, a[0], a[1]), Kind::Str),
             ("indexOf", 1) => (format!("js.indexOf({}, {}, nil)", target, a[0]), Kind::Num),
             ("indexOf", 2) => (format!("js.indexOf({}, {}, {})", target, a[0], a[1]), Kind::Num),
+            ("lastIndexOf", 1) => (format!("js.lastIndexOf({}, {}, nil)", target, a[0]), Kind::Num),
+            ("lastIndexOf", 2) => (format!("js.lastIndexOf({}, {}, {})", target, a[0], a[1]), Kind::Num),
             ("substr", 1) => (format!("js.substr({}, {}, nil)", target, a[0]), Kind::Str),
             ("substr", 2) => (format!("js.substr({}, {}, {})", target, a[0], a[1]), Kind::Str),
             ("slice", 0) => (format!("js.slice({}, nil, nil)", target), Kind::Any),
@@ -1793,6 +1812,26 @@ fn returned_test(f: &Function) -> Option<&Function> {
     }
 }
 
+/// `JSON.stringify` of a text: quoted, with `"`, `\\` and control characters escaped.
+fn json_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// A JavaScript value worked out while porting (a test's title).
 #[derive(Clone)]
 enum Known {
@@ -1928,6 +1967,18 @@ impl Porter {
                 v?
             }
             Expr::Paren(p) => self.known(&p.expr)?,
+            // `JSON.stringify(x)` of a string, number, boolean or null.
+            Expr::Call(CallExpr { callee: Callee::Expr(f), args, .. })
+                if args.len() == 1
+                    && matches!(&**f, Expr::Member(m) if matches!((&*m.obj, &m.prop), (Expr::Ident(o), MemberProp::Ident(p)) if &*o.sym == "JSON" && &*p.sym == "stringify")) =>
+            {
+                match self.known(&args[0].expr)? {
+                    Known::Str(s) => Known::Str(json_string(&s)),
+                    Known::Num(n) if !n.is_finite() => Known::Str("null".into()),
+                    Known::Undefined => Known::Undefined,
+                    other => Known::Str(other.text()),
+                }
+            }
             Expr::Unary(u) if u.op == UnaryOp::Bang => Known::Bool(!self.known(&u.arg)?.truthy()),
             Expr::Cond(c) => {
                 if self.known(&c.test)?.truthy() {
@@ -1988,6 +2039,12 @@ impl Porter {
                     // Values it shares with its tests go to the top of the file.
                     Stmt::Decl(Decl::Var(v)) => {
                         for d in &v.decls {
+                            if let (Pat::Ident(i), Some(Expr::Array(a))) = (&d.name, d.init.as_deref()) {
+                                if a.elems.iter().all(|x| x.as_ref().is_some_and(|x| x.spread.is_none())) {
+                                    let items = a.elems.iter().flatten().map(|x| (*x.expr).clone()).collect();
+                                    self.arrays.insert(i.id.sym.to_string(), items);
+                                }
+                            }
                             if let Pat::Ident(i) = &d.name {
                                 if !self.hoisted.insert(i.id.sym.to_string()) {
                                     self.unsupported(d.span, &format!("two `describe`s sharing a value named `{}`", i.id.sym));
@@ -1996,7 +2053,9 @@ impl Porter {
                         }
                         self.var_decl(v, true);
                     }
-                    Stmt::Expr(ExprStmt { expr, .. }) if self.helper_call(expr).is_some() => inner.push((s.clone(), vis)),
+                    Stmt::Expr(ExprStmt { expr, .. }) if self.helper_call(expr).is_some() || self.each_call(expr).is_some() => {
+                        inner.push((s.clone(), vis))
+                    }
                     other => self.unsupported(other.span(), "a statement in the tests outside `describe` and `it`"),
                 },
             }
@@ -2035,6 +2094,17 @@ impl Porter {
             // `whenAccept('x', function () { ... })`: the helper's body, its
             // parameters standing for the arguments.
             let Stmt::Expr(ExprStmt { expr, .. }) = &s else { continue };
+            // `types.forEach(function (type) { it(...) })`: the function's
+            // body once for each item, `type` standing for it.
+            if let Some((f, items)) = self.each_call(expr) {
+                for (k, item) in items.into_iter().enumerate() {
+                    let index = Expr::Lit(Lit::Num(Number { span: f.span, value: k as f64, raw: None }));
+                    let at = self.frame(&f, &[item, index], vis);
+                    let body: Vec<(Stmt, Scope)> = f.body.iter().flat_map(|b| b.stmts.iter()).map(|b| (b.clone(), Some(at))).collect();
+                    self.suite(&body, names, &setups);
+                }
+                continue;
+            }
             let Some((f, args)) = self.helper_call(expr) else { continue };
             let at = self.frame(&f, &args, vis);
             let mut items = Vec::new();
@@ -2052,6 +2122,27 @@ impl Porter {
             }
             self.suite(&items, names, &setups);
         }
+    }
+
+    /// `xs.forEach(function (x) { ... })` over an array written out in the
+    /// tests: the function and the items.
+    fn each_call(&self, e: &Expr) -> Option<(Function, Vec<Expr>)> {
+        let Expr::Call(c) = e else { return None };
+        let Callee::Expr(callee) = &c.callee else { return None };
+        let Expr::Member(m) = &**callee else { return None };
+        let MemberProp::Ident(p) = &m.prop else { return None };
+        if &*p.sym != "forEach" || c.args.len() != 1 {
+            return None;
+        }
+        let Expr::Fn(f) = &*c.args[0].expr else { return None };
+        let items = match &*m.obj {
+            Expr::Array(a) if a.elems.iter().all(|x| x.as_ref().is_some_and(|x| x.spread.is_none())) => {
+                a.elems.iter().flatten().map(|x| (*x.expr).clone()).collect()
+            }
+            Expr::Ident(i) => self.arrays.get(&*i.sym)?.clone(),
+            _ => return None,
+        };
+        Some(((*f.function).clone(), items))
     }
 
     /// `helper(args)`, where helper is one of the test file's own.
@@ -2169,11 +2260,32 @@ impl Porter {
                         BlockStmtOrExpr::BlockStmt(b) => self.stmts(&b.stmts),
                         BlockStmtOrExpr::Expr(e) => self.expr_stmt(e),
                     },
+                    // `f.bind(null, a, b)`: the call `f(a, b)`.
+                    Expr::Call(CallExpr { callee: Callee::Expr(b), args, .. })
+                        if matches!(&**b, Expr::Member(m) if matches!(&m.prop, MemberProp::Ident(p) if &*p.sym == "bind"))
+                            && matches!(args.first().map(|a| &*a.expr), Some(Expr::Lit(Lit::Null(_))) | Some(Expr::This(_)) | None) =>
+                    {
+                        let Expr::Member(m) = &**b else { unreachable!() };
+                        let call = Expr::Call(CallExpr {
+                            span: m.span,
+                            callee: Callee::Expr(m.obj.clone()),
+                            args: args.iter().skip(1).cloned().collect(),
+                            ..Default::default()
+                        });
+                        self.expr_stmt(&call);
+                    }
                     other => self.unsupported(other.span(), "expecting a throw from something other than a function written there"),
                 }
                 self.depth -= 1;
                 self.line("} catch e {");
                 self.line(&format!("    {} = true", flag));
+                if let Some(Expr::Lit(Lit::Regex(r))) = x.matching {
+                    self.line(&format!(
+                        "    expect js.exec({}, {}, exception.message(e)) != nil",
+                        quote(&r.exp.to_string()),
+                        quote(&r.flags.to_string())
+                    ));
+                }
                 self.line("}");
                 self.line(&format!("expect {}{}", not, flag));
             }
@@ -2187,6 +2299,8 @@ struct Expectation<'a> {
     negated: bool,
     assertion: &'a str,
     args: &'a [ExprOrSpread],
+    /// `assert.throws(f, /re/)`: what the error's message must match.
+    matching: Option<&'a Expr>,
 }
 
 /// `expect(x).to.not.be(y)`: subject x, negated, `be`, [y].
@@ -2213,7 +2327,7 @@ fn expectation(e: &Expr) -> Option<Expectation<'_>> {
                 if &*i.sym != "expect" || c.args.len() != 1 {
                     return None;
                 }
-                return Some(Expectation { subject: &c.args[0].expr, negated, assertion: &last.sym, args: &call.args });
+                return Some(Expectation { subject: &c.args[0].expr, negated, assertion: &last.sym, args: &call.args, matching: None });
             }
             _ => return None,
         }
@@ -2245,7 +2359,12 @@ fn assertion(e: &Expr) -> Option<Expectation<'_>> {
     if args.len() < values || args.len() > values + 1 {
         return None;
     }
-    Some(Expectation { subject: &args[0].expr, negated, assertion, args: &args[1..values] })
+    // `assert.throws(f, /re/)`: the error's message matches.
+    let matching = match (method, args.get(1).map(|a| &*a.expr)) {
+        ("throws", Some(e @ Expr::Lit(Lit::Regex(_)))) => Some(e),
+        _ => None,
+    };
+    Some(Expectation { subject: &args[0].expr, negated, assertion, args: &args[1..values], matching })
 }
 
 /// `require('x')`: x.

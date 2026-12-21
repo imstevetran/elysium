@@ -1069,6 +1069,7 @@ final Map<String, Map<String, Fn>> modules = {
       return xs.length.toDouble();
     },
     'indexOf': (a) => _jsIndexOf(_arg(a, 0), _arg(a, 1), _arg(a, 2)),
+    'lastIndexOf': (a) => _jsLastIndexOf(_arg(a, 0), _arg(a, 1), _arg(a, 2)),
     'substr': (a) {
       final t = _jsStr(_arg(a, 0));
       final n = t.length;
@@ -1991,6 +1992,24 @@ double _jsIndexOf(dynamic t, dynamic x, dynamic from) {
   }
   final s = _jsStr(t);
   return s.indexOf(_jsStr(x), f.clamp(0, s.length)).toDouble();
+}
+
+double _jsLastIndexOf(dynamic t, dynamic x, dynamic from) {
+  if (t is List) {
+    var i = from == null ? t.length - 1 : _jsInt(from);
+    if (i < 0) i += t.length;
+    for (i = i < t.length - 1 ? i : t.length - 1; i >= 0; i--) {
+      final a = t[i];
+      if ((a is num && x is num) ? a == x : eq(a, x)) return i.toDouble();
+    }
+    return -1;
+  }
+  final s = _jsStr(t);
+  final n = _jsStr(x);
+  if (n.length > s.length) return -1;
+  final f = from == null ? double.infinity : _jsNum(from);
+  final at = f.isNaN ? s.length : (f < 0 ? 0 : (f > s.length ? s.length : f.truncate()));
+  return s.lastIndexOf(n, at > s.length - n.length ? s.length - n.length : at).toDouble();
 }
 
 int _compareUnits(String a, String b) {

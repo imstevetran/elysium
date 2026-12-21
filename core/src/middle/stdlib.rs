@@ -188,6 +188,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("js", "sort", "(Any, Any) -> Any"),
     ("js", "push", "(Any, Any) -> Float"),
     ("js", "indexOf", "(Any, Any, Any) -> Float"),
+    ("js", "lastIndexOf", "(Any, Any, Any) -> Float"),
     ("js", "substr", "(Any, Any, Any) -> String"),
     ("js", "slice", "(Any, Any, Any) -> Any"),
     ("js", "instanceOf", "(Any, Any) -> Bool"),

@@ -81,3 +81,10 @@ fn negotiator_1_passes_its_own_tests() {
         ],
     );
 }
+
+#[test]
+fn media_typer_passes_its_own_tests() {
+    // Named exports only, a constructor without methods, `lastIndexOf`,
+    // `assert.throws(f.bind(null, x), /re/)` and `it`s made in a `forEach`.
+    port_and_test("media-typer", &[("mediaTyper_test.ely", 39)]);
+}

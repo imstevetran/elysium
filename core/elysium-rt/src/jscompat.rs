@@ -68,6 +68,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             other => return Some(panic(format!("push needs a list, got {}", type_of(&other)))),
         },
         "indexOf" => V::Float(index_of(&v(0), &v(1), &v(2))),
+        "lastIndexOf" => V::Float(last_index_of(&v(0), &v(1), &v(2))),
         "substr" => {
             let units: Vec<u16> = to_str(&v(0)).encode_utf16().collect();
             let n = units.len() as f64;
@@ -533,6 +534,37 @@ fn sort(xs: &V, f: &V) -> R {
 }
 
 /// `text.indexOf(part, from)` or `list.indexOf(item, from)`.
+/// `t.lastIndexOf(x, from)`: the last match at or before `from`.
+fn last_index_of(target: &V, x: &V, from: &V) -> f64 {
+    match target {
+        V::List(items) => {
+            let items = items.borrow();
+            let n = items.len() as f64;
+            let from = if matches!(from, V::Nil) { n - 1.0 } else { integer(from) };
+            let start = if from < 0.0 { n + from } else { from.min(n - 1.0) };
+            if start < 0.0 {
+                return -1.0;
+            }
+            let same = |a: &V| match (a, x) {
+                (V::Int(_) | V::Float(_), V::Int(_) | V::Float(_)) => number(a) == number(x),
+                _ => crate::value::eq(a, x),
+            };
+            (0..=start as usize).rev().find(|&i| same(&items[i])).map_or(-1.0, |i| i as f64)
+        }
+        other => {
+            let hay: Vec<u16> = to_str(other).encode_utf16().collect();
+            let needle: Vec<u16> = to_str(x).encode_utf16().collect();
+            // A missing or NaN position is the end.
+            let at = if matches!(from, V::Nil) || number(from).is_nan() { f64::INFINITY } else { number(from).trunc() };
+            if needle.len() > hay.len() {
+                return -1.0;
+            }
+            let start = at.max(0.0).min((hay.len() - needle.len()) as f64) as usize;
+            (0..=start).rev().find(|&i| hay[i..i + needle.len()] == needle[..]).map_or(-1.0, |i| i as f64)
+        }
+    }
+}
+
 fn index_of(target: &V, x: &V, from: &V) -> f64 {
     let from = if matches!(from, V::Nil) { 0.0 } else { integer(from) };
     match target {
