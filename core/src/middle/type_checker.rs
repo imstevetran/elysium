@@ -2935,7 +2935,8 @@ impl TypeChecker {
                     }
                 }
             }
-            Type::String => {
+            // A Char is a one-letter string on every target: it has the same methods.
+            Type::String | Type::Char => {
                 // The string module's functions, with the string first.
                 let sig = super::stdlib::signature("string", method);
                 if sig.is_none() {
@@ -2943,7 +2944,8 @@ impl TypeChecker {
                         self.check_expr(&a.value);
                     }
                     self.errors.push(CompileError::new(format!(
-                        "a String has no method `{}`. It has: {}",
+                        "a {} has no method `{}`. It has: {}",
+                        if matches!(self.shallow(obj_ty), Type::Char) { "Char" } else { "String" },
                         method,
                         super::stdlib::functions_of("string").join(", ")
                     )));
@@ -4399,6 +4401,8 @@ mod tests {
     #[test]
     fn bools_tuples_and_records_have_their_methods() {
         assert_ok("func f(b: Bool) -> String { b.toString() }");
+        assert_ok("func f() -> String { 'a'.toUpper() }");
+        assert_err("func f() { 'a'.nope() }", "a Char has no method `nope`");
         assert_err("func f(b: Bool) { b.nope() }", "a Bool has no method `nope`");
         assert_err("func f() { let t = (1, 2)  t.nope() }", "a tuple has no method `nope`");
         assert_ok("func f() -> Int { let r = {\"add\": (a: Int, b: Int) -> a + b}  r.add(1, 2) }");
