@@ -769,6 +769,7 @@ impl Scan {
                 }
             }
             Expr::Seq(q) => q.exprs.iter().for_each(|e| self.expr(e)),
+            Expr::Tpl(t) => t.exprs.iter().for_each(|e| self.expr(e)),
             Expr::Bin(b) => {
                 self.expr(&b.left);
                 self.expr(&b.right);
@@ -1578,6 +1579,25 @@ impl Porter {
                 (format!("if {} {{ {} }} else {{ {} }}", test, a, b), if ka == kb { ka } else { Kind::Any })
             }
             Expr::Call(c) => self.call(c),
+            // `${a} and ${b}`: each value as JavaScript writes it (String(x)), joined.
+            Expr::Tpl(t) => {
+                let mut parts = Vec::new();
+                for (i, q) in t.quasis.iter().enumerate() {
+                    let Some(text) = &q.cooked else {
+                        self.unsupported(q.span, "a template string with a bad escape");
+                        continue;
+                    };
+                    let text = text.to_atom_lossy().to_string();
+                    if !text.is_empty() || (parts.is_empty() && t.exprs.is_empty()) {
+                        parts.push(quote(&text));
+                    }
+                    if let Some(e) = t.exprs.get(i) {
+                        let (v, _) = self.expr(e);
+                        parts.push(format!("js.str({})", v));
+                    }
+                }
+                (if parts.len() == 1 { parts.remove(0) } else { format!("({})", parts.join(" + ")) }, Kind::Str)
+            }
             // `a?.b`, `a?.m(x)`: nothing (undefined) when `a` is null or undefined.
             Expr::OptChain(o) => {
                 let mut tests = Vec::new();
@@ -2968,6 +2988,7 @@ fn pure(e: &Expr) -> bool {
         Expr::Unary(u) => u.op != UnaryOp::Delete && pure(&u.arg),
         Expr::Bin(b) => pure(&b.left) && pure(&b.right),
         Expr::Cond(c) => pure(&c.test) && pure(&c.cons) && pure(&c.alt),
+        Expr::Tpl(t) => t.exprs.iter().all(|e| pure(e)),
         _ => false,
     }
 }
@@ -3189,6 +3210,14 @@ mod tests {
         assert!(!lib.throwing.contains("safe") && lib.throwing.contains("strict") && lib.throwing.contains("parse"), "{:?}", lib.throwing);
         assert!(code.contains("    try {\n        return parse(t)\n    } catch err {\n        return js.nullValue()\n    } finally {\n"), "{}", code);
         assert!(code.contains("exception.message(e)"), "{}", code);
+    }
+
+    #[test]
+    fn template_strings() {
+        let (_, code) = port_source("module.exports = f\nfunction f (n) { return `${n} item${n === 1 ? '' : 's'}\\n` }\n", "f").unwrap();
+        assert!(code.contains("return (js.str(n) + \" item\" + js.str(if n == 1 { \"\" } else { \"s\" }) + \"\\n\")"), "{}", code);
+        let (_, code) = port_source("module.exports = f\nfunction f () { return `` }\n", "f").unwrap();
+        assert!(code.contains("return \"\""), "{}", code);
     }
 
     #[test]

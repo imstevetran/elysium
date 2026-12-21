@@ -103,3 +103,10 @@ fn type_is_and_its_dependencies_pass_its_tests() {
     // of it is ported, each file its own module.
     port_and_test("type-is", &[("typeIs_test.ely", 52)]);
 }
+
+#[test]
+fn template_strings() {
+    // A small package of our own: `${...}` in a library, nested, in an
+    // error message, and how values read in text (null, undefined, lists).
+    port_and_test("template-strings", &[("describeSize_test.ely", 5)]);
+}

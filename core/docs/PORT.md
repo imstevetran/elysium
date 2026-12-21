@@ -163,5 +163,9 @@ it. Default parameters (`source = 'default'`), `const [a, b] = list`,
 `new Array(n)` and `Array.prototype.slice.call(xs, i)` port too. A
 `switch` with no `default` gets an empty `else`.
 
-Not yet: template strings, ES modules, `class`
+Template strings (`` `${n} items` ``) join their text and each value as
+JavaScript writes it in text (`String(x)`, so `null`, `undefined`, `1,2`).
+Tagged templates don't port yet.
+
+Not yet: ES modules, `class`
 syntax, and changes inside an `else if` or `for` test.
