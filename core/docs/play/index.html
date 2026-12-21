@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Play — Elysium examples in your browser</title>
+  <meta name="description" content="Games and apps written in Elysium, compiled for the web, running right here next to their source." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/css/style.css" />
+  <link rel="stylesheet" href="highlight.css" />
+  <link rel="icon" href="../assets/brand/favicon.png" type="image/png" />
+  <style>
+    .play-intro { max-width: 760px; margin: 0 0 28px; color: var(--text-dim); }
+    .play-intro h1 { color: var(--text); font-size: 2.2rem; margin-bottom: 8px; }
+    .play-picker { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+    .play-picker button {
+      font: inherit; font-size: 0.9rem; cursor: pointer; color: var(--text-dim);
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 999px; padding: 6px 14px;
+    }
+    .play-picker button:hover { color: var(--text); background: var(--bg-card-hover); }
+    .play-picker button[aria-selected="true"] { color: #fff; background: var(--accent); border-color: var(--accent); }
+    .play-picker .kind { font-size: 0.72rem; opacity: 0.7; margin-left: 6px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .play-stage { display: grid; grid-template-columns: minmax(300px, auto) minmax(0, 1fr); gap: 20px; align-items: start; }
+    @media (max-width: 900px) { .play-stage { grid-template-columns: 1fr; } }
+    .play-frame { background: #000; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+    .play-frame iframe { display: block; border: 0; background: #fff; }
+    .play-frame.game iframe { background: #000; }
+    .play-about { margin: 12px 2px 0; color: var(--text-dim); font-size: 0.92rem; }
+    .play-about kbd { font-family: var(--font-mono); font-size: 0.8rem; background: var(--bg-code); border: 1px solid var(--border); border-radius: var(--radius-xs); padding: 0 5px; }
+    .play-links { margin-top: 8px; font-size: 0.88rem; }
+    .play-source { background: var(--bg-code); border: 1px solid var(--border); border-radius: var(--radius); overflow: auto; max-height: 720px; }
+    .play-source .file { position: sticky; top: 0; font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-dim); background: var(--bg-card); border-bottom: 1px solid var(--border); padding: 8px 14px; }
+    .play-source pre { margin: 0; padding: 14px; font-size: 0.82rem; line-height: 1.55; background: transparent; border: 0; }
+  </style>
+</head>
+<body>
+  <header class="navbar">
+    <a href="../" class="logo">
+      <img src="../assets/brand/elysium-logo.png" alt="Elysium" class="elysium-logo" width="120" height="40" />
+    </a>
+    <button class="menu-toggle" aria-label="Toggle menu">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+    </button>
+    <nav>
+      <a href="../guide/">Guide</a>
+      <a href="../ui/">UI</a>
+      <a href="./" class="active">Play</a>
+      <a href="../std/">Std Lib</a>
+      <a href="../spec/">Spec</a>
+      <a href="../packages/">Packages</a>
+      <a href="../tooling/">Tooling</a>
+      <a href="../recipes/">Recipes</a>
+    </nav>
+  </header>
+
+  <main class="main">
+    <section class="play-intro">
+      <h1>Play</h1>
+      <p>Games and apps written in Elysium, compiled with <code>elysium build --target web</code> and running right here, next to their source. The same files also build to native windows, iOS and Android.</p>
+    </section>
+
+    <div class="play-picker" role="tablist" id="picker"></div>
+
+    <div class="play-stage">
+      <div>
+        <div class="play-frame" id="frame"></div>
+        <p class="play-about" id="about"></p>
+        <p class="play-links" id="links"></p>
+      </div>
+      <div class="play-source">
+        <div class="file" id="file"></div>
+        <div id="source"></div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <p>Built with ❤️ by <a href="https://github.com/imstevetran">Steve Tran</a> &middot; Elysium 2.0 &middot; Open Source on <a href="https://github.com/imstevetran/elysium">GitHub</a></p>
+  </footer>
+
+  <script>
+    // Each example: built by scripts/build-play.sh into <name>/app/, its
+    // source highlighted in <name>/source.html.
+    const EXAMPLES = [
+      { name: "paddle", title: "Paddle", kind: "game", file: "game/paddle.ely", w: 480, h: 640,
+        about: "Keep the ball up. Move with <kbd>←</kbd> <kbd>→</kbd> or the mouse; <kbd>Space</kbd> starts again after a miss." },
+      { name: "rocket", title: "Rocket", kind: "game", file: "game/rocket.ely", w: 360, h: 540,
+        about: "Dodge the falling rocks with <kbd>←</kbd> <kbd>→</kbd> (or a finger). The rocket is a picture; a hit plays a sound." },
+      { name: "starminer", title: "Star Miner", kind: "game", file: "starminer/starminer.ely", w: 360, h: 510,
+        about: "Mine every crystal before the fuel runs out. An intro video, sound files and a background task, all from one source. Press a key or tap to skip the intro." },
+      { name: "sprites", title: "Sprites", kind: "game", file: "sprites/sprites.ely", w: 320, h: 240,
+        about: "A sprite sheet: four frames of one picture, animated with <code>game.sprite</code>." },
+      { name: "fingers", title: "Fingers", kind: "game", file: "game/fingers.ely", w: 360, h: 640,
+        about: "A circle under each finger on a touch screen; with a mouse, one follows it while the button is down." },
+      { name: "todos", title: "Todos", kind: "app", file: "todo_app.elyx", w: 420, h: 520,
+        about: "Components with state, written as tags in a <code>.elyx</code> file." },
+      { name: "counter", title: "Counter", kind: "app", file: "counter.elyx", w: 420, h: 260,
+        about: "The smallest app: one piece of state and a button." },
+      { name: "gallery", title: "Gallery", kind: "app", file: "gallery/gallery.elyx", w: 420, h: 640,
+        about: "Every built-in view once: the same file draws with SwiftUI, Jetpack Compose, Flutter and the web." },
+    ];
+    const repo = "https://github.com/imstevetran/elysium/blob/main/core/examples/";
+    const $ = (id) => document.getElementById(id);
+
+    for (const ex of EXAMPLES) {
+      const b = document.createElement("button");
+      b.role = "tab";
+      b.dataset.name = ex.name;
+      b.innerHTML = `${ex.title}<span class="kind">${ex.kind}</span>`;
+      b.onclick = () => { location.hash = ex.name; };
+      $("picker").appendChild(b);
+    }
+
+    async function show() {
+      const ex = EXAMPLES.find((e) => e.name === location.hash.slice(1)) || EXAMPLES[0];
+      for (const b of $("picker").children) b.setAttribute("aria-selected", String(b.dataset.name === ex.name));
+      const frame = $("frame");
+      frame.className = "play-frame " + ex.kind;
+      frame.innerHTML = "";
+      const iframe = document.createElement("iframe");
+      iframe.src = `${ex.name}/app/`;
+      iframe.title = ex.title;
+      iframe.allow = "autoplay; fullscreen";
+      iframe.width = ex.w;
+      iframe.height = ex.h;
+      iframe.style.maxWidth = "100%";
+      frame.appendChild(iframe);
+      // A game takes the keyboard once it's clicked; give it focus now too.
+      iframe.onload = () => { if (ex.kind === "game") iframe.contentWindow.focus(); };
+      $("about").innerHTML = ex.about;
+      $("links").innerHTML = `<a href="${ex.name}/app/" target="_blank">Open on its own page</a> &middot; <a href="${repo}${ex.file}" target="_blank">Source on GitHub</a>`;
+      $("file").textContent = ex.file;
+      $("source").innerHTML = "";
+      try {
+        const res = await fetch(`${ex.name}/source.html`);
+        if (res.ok) $("source").innerHTML = await res.text();
+      } catch (_) { /* the source just isn't shown */ }
+    }
+    addEventListener("hashchange", show);
+    show();
+  </script>
+  <script src="../assets/js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,81 @@
+<pre class="elysium-code"><code><span class="elys-doc">/// Summary: A todo app — the first Elysium app on Flutter (iOS and Android).</span>
+<span class="elys-doc">/// Run it with `elysium run --target ios todo_app.elyx` (or `--target android`).</span>
+
+<span class="elys-doc">/// One thing to do.</span>
+<span class="elys-kw">class</span> <span class="elys-id">Todo</span> <span class="elys-punct">{</span>
+    <span class="elys-kw">let</span> <span class="elys-id">title</span><span class="elys-punct">:</span> <span class="elys-ty">String</span>
+    <span class="elys-kw">var</span> <span class="elys-id">done</span><span class="elys-punct">:</span> <span class="elys-ty">Bool</span>
+<span class="elys-punct">}</span>
+
+<span class="elys-doc">/// How many todos are still open.</span>
+<span class="elys-kw">func</span> <span class="elys-id">openCount</span><span class="elys-punct">(</span><span class="elys-id">todos</span><span class="elys-punct">:</span> <span class="elys-punct">[</span><span class="elys-id">Todo</span><span class="elys-punct">]</span><span class="elys-punct">)</span> <span class="elys-op">-&gt;</span> <span class="elys-ty">Int</span> <span class="elys-punct">{</span>
+    <span class="elys-kw">var</span> <span class="elys-id">n</span> <span class="elys-op">=</span> <span class="elys-num">0</span>
+    <span class="elys-kw">for</span> <span class="elys-id">t</span> <span class="elys-kw">in</span> <span class="elys-id">todos</span> <span class="elys-punct">{</span>
+        <span class="elys-kw">if</span> <span class="elys-op">!</span><span class="elys-id">t</span><span class="elys-punct">.</span><span class="elys-id">done</span> <span class="elys-punct">{</span>
+            <span class="elys-id">n</span> <span class="elys-op">=</span> <span class="elys-id">n</span> <span class="elys-op">+</span> <span class="elys-num">1</span>
+        <span class="elys-punct">}</span>
+    <span class="elys-punct">}</span>
+    <span class="elys-id">n</span>
+<span class="elys-punct">}</span>
+
+<span class="elys-doc">/// The words under the title: "2 left", "All done!".</span>
+<span class="elys-kw">func</span> <span class="elys-id">summary</span><span class="elys-punct">(</span><span class="elys-id">todos</span><span class="elys-punct">:</span> <span class="elys-punct">[</span><span class="elys-id">Todo</span><span class="elys-punct">]</span><span class="elys-punct">)</span> <span class="elys-op">-&gt;</span> <span class="elys-ty">String</span> <span class="elys-punct">{</span>
+    <span class="elys-kw">let</span> <span class="elys-id">open</span> <span class="elys-op">=</span> <span class="elys-id">openCount</span><span class="elys-punct">(</span><span class="elys-id">todos</span><span class="elys-punct">)</span>
+    <span class="elys-kw">if</span> <span class="elys-id">todos</span><span class="elys-punct">.</span><span class="elys-id">length</span> <span class="elys-op">==</span> <span class="elys-num">0</span> <span class="elys-punct">{</span>
+        <span class="elys-kw">return</span> <span class="elys-str">"Nothing to do yet"</span>
+    <span class="elys-punct">}</span>
+    <span class="elys-kw">if</span> <span class="elys-id">open</span> <span class="elys-op">==</span> <span class="elys-num">0</span> <span class="elys-punct">{</span>
+        <span class="elys-kw">return</span> <span class="elys-str">"All done!"</span>
+    <span class="elys-punct">}</span>
+    <span class="elys-str">""</span> <span class="elys-op">+</span> <span class="elys-id">open</span> <span class="elys-op">+</span> <span class="elys-str">" left"</span>
+<span class="elys-punct">}</span>
+
+<span class="elys-doc">/// One row: tick it off, or remove it.</span>
+<span class="elys-kw">component</span> <span class="elys-id">TodoRow</span><span class="elys-punct">(</span><span class="elys-id">item</span><span class="elys-punct">:</span> <span class="elys-id">Todo</span><span class="elys-punct">,</span> <span class="elys-id">onToggle</span><span class="elys-punct">:</span> <span class="elys-punct">(</span><span class="elys-id">Todo</span><span class="elys-punct">)</span> <span class="elys-op">-&gt;</span> <span class="elys-ty">Nil</span><span class="elys-punct">,</span> <span class="elys-id">onRemove</span><span class="elys-punct">:</span> <span class="elys-punct">(</span><span class="elys-id">Todo</span><span class="elys-punct">)</span> <span class="elys-op">-&gt;</span> <span class="elys-ty">Nil</span><span class="elys-punct">)</span> <span class="elys-punct">{</span>
+    <span class="elys-kw">render</span> <span class="elys-punct">{</span>
+        <span class="elys-op">&lt;</span><span class="elys-id">Row</span> <span class="elys-id">spacing</span><span class="elys-op">=</span><span class="elys-punct">{</span><span class="elys-num">8</span><span class="elys-punct">}</span><span class="elys-op">&gt;</span>
+            <span class="elys-op">&lt;</span><span class="elys-id">Checkbox</span> <span class="elys-id">checked</span><span class="elys-op">=</span><span class="elys-punct">{</span><span class="elys-id">item</span><span class="elys-punct">.</span><span class="elys-id">done</span><span class="elys-punct">}</span> <span class="elys-id">label</span><span class="elys-op">=</span><span class="elys-punct">{</span><span class="elys-id">item</span><span class="elys-punct">.</span><span class="elys-id">title</span><span class="elys-punct">}</span> <span class="elys-id">onChange</span><span class="elys-op">=</span><span class="elys-punct">{</span><span class="elys-id">v</span> <span class="elys-op">-&gt;</span> <span class="elys-id">onToggle</span><span class="elys-punct">(</span><span class="elys-id">item</span><span class="elys-punct">)</span><span class="elys-punct">}</span> <span class="elys-op">/</span><span class="elys-op">&gt;</span>
+            <span class="elys-op">&lt;</span><span class="elys-id">Button</span> <span class="elys-id">label</span><span class="elys-op">=</span><span class="elys-str">"Remove"</span> <span class="elys-id">onClick</span><span class="elys-op">=</span><span class="elys-punct">{</span><span class="elys-id">onRemove</span><span class="elys-punct">(</span><span class="elys-id">item</span><span class="elys-punct">)</span><span class="elys-punct">}</span> <span class="elys-op">/</span><span class="elys-op">&gt;</span>
+        <span class="elys-op">&lt;</span><span class="elys-op">/</span><span class="elys-id">Row</span><span class="elys-op">&gt;</span>
+    <span class="elys-punct">}</span>
+<span class="elys-punct">}</span>
+
+<span class="elys-kw">component</span> <span class="elys-id">App</span> <span class="elys-punct">{</span>
+    <span class="elys-kw">state</span> <span class="elys-id">todos</span><span class="elys-punct">:</span> <span class="elys-punct">[</span><span class="elys-id">Todo</span><span class="elys-punct">]</span> <span class="elys-op">=</span> <span class="elys-punct">[</span><span class="elys-id">Todo</span><span class="elys-punct">(</span><span class="elys-str">"Try Elysium"</span><span class="elys-punct">,</span> <span class="elys-kw">true</span><span class="elys-punct">)</span><span class="elys-punct">,</span> <span class="elys-id">Todo</span><span class="elys-punct">(</span><span class="elys-str">"Build an app"</span><span class="elys-punct">,</span> <span class="elys-kw">false</span><span class="elys-punct">)</span><span class="elys-punct">]</span>
+    <span class="elys-kw">state</span> <span class="elys-id">draft</span> <span class="elys-op">=</span> <span class="elys-str">""</span>
+
+    <span class="elys-kw">render</span> <span class="elys-punct">{</span>
+        <span class="elys-op">&lt;</span><span class="elys-id">Screen</span> <span class="elys-id">title</span><span class="elys-op">=</span><span class="elys-str">"Todos"</span><span class="elys-op">&gt;</span>
+            <span class="elys-op">&lt;</span><span class="elys-id">Text</span> <span class="elys-id">size</span><span class="elys-op">=</span><span class="elys-punct">{</span><span class="elys-num">18</span><span class="elys-punct">}</span> <span class="elys-id">bold</span><span class="elys-op">=</span><span class="elys-punct">{</span><span class="elys-kw">true</span><span class="elys-punct">}</span><span class="elys-op">&gt;</span><span class="elys-punct">{</span><span class="elys-id">summary</span><span class="elys-punct">(</span><span class="elys-id">todos</span><span class="elys-punct">)</span><span class="elys-punct">}</span><span class="elys-op">&lt;</span><span class="elys-op">/</span><span class="elys-id">Text</span><span class="elys-op">&gt;</span>
+            <span class="elys-op">&lt;</span><span class="elys-id">Row</span> <span class="elys-id">spacing</span><span class="elys-op">=</span><span class="elys-punct">{</span><span class="elys-num">8</span><span class="elys-punct">}</span><span class="elys-op">&gt;</span>
+                <span class="elys-op">&lt;</span><span class="elys-id">TextField</span> <span class="elys-id">value</span><span class="elys-op">=</span><span class="elys-id">draft</span> <span class="elys-id">placeholder</span><span class="elys-op">=</span><span class="elys-str">"What needs doing?"</span> <span class="elys-op">/</span><span class="elys-op">&gt;</span>
+                <span class="elys-op">&lt;</span><span class="elys-id">Button</span> <span class="elys-id">label</span><span class="elys-op">=</span><span class="elys-str">"Add"</span> <span class="elys-id">onClick</span><span class="elys-op">=</span><span class="elys-punct">{</span>
+                    <span class="elys-kw">if</span> <span class="elys-id">draft</span> <span class="elys-op">!=</span> <span class="elys-str">""</span> <span class="elys-punct">{</span>
+                        <span class="elys-id">todos</span> <span class="elys-op">=</span> <span class="elys-id">todos</span> <span class="elys-op">+</span> <span class="elys-punct">[</span><span class="elys-id">Todo</span><span class="elys-punct">(</span><span class="elys-id">draft</span><span class="elys-punct">,</span> <span class="elys-kw">false</span><span class="elys-punct">)</span><span class="elys-punct">]</span>
+                        <span class="elys-id">draft</span> <span class="elys-op">=</span> <span class="elys-str">""</span>
+                    <span class="elys-punct">}</span>
+                <span class="elys-punct">}</span> <span class="elys-op">/</span><span class="elys-op">&gt;</span>
+            <span class="elys-op">&lt;</span><span class="elys-op">/</span><span class="elys-id">Row</span><span class="elys-op">&gt;</span>
+            <span class="elys-kw">for</span> <span class="elys-id">item</span> <span class="elys-kw">in</span> <span class="elys-id">todos</span> <span class="elys-punct">{</span>
+                <span class="elys-op">&lt;</span><span class="elys-id">TodoRow</span>
+                    <span class="elys-id">item</span><span class="elys-op">=</span><span class="elys-punct">{</span><span class="elys-id">item</span><span class="elys-punct">}</span>
+                    <span class="elys-id">onToggle</span><span class="elys-op">=</span><span class="elys-punct">{</span><span class="elys-punct">(</span><span class="elys-id">t</span><span class="elys-punct">)</span> <span class="elys-op">-&gt;</span> <span class="elys-punct">{</span> <span class="elys-id">t</span><span class="elys-punct">.</span><span class="elys-id">done</span> <span class="elys-op">=</span> <span class="elys-op">!</span><span class="elys-id">t</span><span class="elys-punct">.</span><span class="elys-id">done</span> <span class="elys-punct">}</span><span class="elys-punct">}</span>
+                    <span class="elys-id">onRemove</span><span class="elys-op">=</span><span class="elys-punct">{</span><span class="elys-punct">(</span><span class="elys-id">t</span><span class="elys-punct">)</span> <span class="elys-op">-&gt;</span> <span class="elys-punct">{</span> <span class="elys-id">todos</span> <span class="elys-op">=</span> <span class="elys-id">todos</span><span class="elys-punct">.</span><span class="elys-builtin">filter</span><span class="elys-punct">(</span><span class="elys-punct">(</span><span class="elys-id">x</span><span class="elys-punct">)</span> <span class="elys-op">-&gt;</span> <span class="elys-id">x</span> <span class="elys-op">!=</span> <span class="elys-id">t</span><span class="elys-punct">)</span> <span class="elys-punct">}</span><span class="elys-punct">}</span>
+                <span class="elys-op">/</span><span class="elys-op">&gt;</span>
+            <span class="elys-punct">}</span>
+        <span class="elys-op">&lt;</span><span class="elys-op">/</span><span class="elys-id">Screen</span><span class="elys-op">&gt;</span>
+    <span class="elys-punct">}</span>
+<span class="elys-punct">}</span>
+
+<span class="elys-kw">spec</span> <span class="elys-str">"todos"</span> <span class="elys-punct">{</span>
+    <span class="elys-kw">feat</span> <span class="elys-str">"counts the open ones"</span> <span class="elys-punct">{</span>
+        <span class="elys-kw">let</span> <span class="elys-id">todos</span> <span class="elys-op">=</span> <span class="elys-punct">[</span><span class="elys-id">Todo</span><span class="elys-punct">(</span><span class="elys-str">"a"</span><span class="elys-punct">,</span> <span class="elys-kw">true</span><span class="elys-punct">)</span><span class="elys-punct">,</span> <span class="elys-id">Todo</span><span class="elys-punct">(</span><span class="elys-str">"b"</span><span class="elys-punct">,</span> <span class="elys-kw">false</span><span class="elys-punct">)</span><span class="elys-punct">,</span> <span class="elys-id">Todo</span><span class="elys-punct">(</span><span class="elys-str">"c"</span><span class="elys-punct">,</span> <span class="elys-kw">false</span><span class="elys-punct">)</span><span class="elys-punct">]</span>
+        <span class="elys-kw">expect</span> <span class="elys-id">openCount</span><span class="elys-punct">(</span><span class="elys-id">todos</span><span class="elys-punct">)</span> <span class="elys-op">==</span> <span class="elys-num">2</span>
+        <span class="elys-kw">expect</span> <span class="elys-id">summary</span><span class="elys-punct">(</span><span class="elys-id">todos</span><span class="elys-punct">)</span> <span class="elys-op">==</span> <span class="elys-str">"2 left"</span>
+    <span class="elys-punct">}</span>
+    <span class="elys-kw">feat</span> <span class="elys-str">"says when everything is done"</span> <span class="elys-punct">{</span>
+        <span class="elys-kw">expect</span> <span class="elys-id">summary</span><span class="elys-punct">(</span><span class="elys-punct">[</span><span class="elys-id">Todo</span><span class="elys-punct">(</span><span class="elys-str">"a"</span><span class="elys-punct">,</span> <span class="elys-kw">true</span><span class="elys-punct">)</span><span class="elys-punct">]</span><span class="elys-punct">)</span> <span class="elys-op">==</span> <span class="elys-str">"All done!"</span>
+        <span class="elys-kw">expect</span> <span class="elys-id">summary</span><span class="elys-punct">(</span><span class="elys-punct">[</span><span class="elys-punct">]</span><span class="elys-punct">)</span> <span class="elys-op">==</span> <span class="elys-str">"Nothing to do yet"</span>
+    <span class="elys-punct">}</span>
+<span class="elys-punct">}</span>
+</code></pre>

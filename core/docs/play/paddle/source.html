@@ -1,0 +1,105 @@
+<pre class="elysium-code"><code><span class="elys-doc">/// Summary: Paddle — keep the ball up. The first Elysium game (decision 26).</span>
+<span class="elys-doc">/// Move with the arrow keys or the mouse; Space starts again after a miss.</span>
+<span class="elys-doc">/// Run it with `elysium run game/paddle.ely` (a window) or `--target web`.</span>
+
+<span class="elys-kw">let</span> <span class="elys-id">W</span> <span class="elys-op">=</span> <span class="elys-num">480.0</span>
+<span class="elys-kw">let</span> <span class="elys-id">H</span> <span class="elys-op">=</span> <span class="elys-num">640.0</span>
+
+<span class="elys-kw">var</span> <span class="elys-id">ballX</span> <span class="elys-op">=</span> <span class="elys-num">240.0</span>
+<span class="elys-kw">var</span> <span class="elys-id">ballY</span> <span class="elys-op">=</span> <span class="elys-num">200.0</span>
+<span class="elys-kw">var</span> <span class="elys-id">speedX</span> <span class="elys-op">=</span> <span class="elys-num">180.0</span>
+<span class="elys-kw">var</span> <span class="elys-id">speedY</span> <span class="elys-op">=</span> <span class="elys-num">240.0</span>
+<span class="elys-kw">var</span> <span class="elys-id">paddleX</span> <span class="elys-op">=</span> <span class="elys-num">190.0</span>
+<span class="elys-kw">var</span> <span class="elys-id">score</span> <span class="elys-op">=</span> <span class="elys-num">0</span>
+<span class="elys-kw">var</span> <span class="elys-id">best</span> <span class="elys-op">=</span> <span class="elys-num">0</span>
+<span class="elys-kw">var</span> <span class="elys-id">over</span> <span class="elys-op">=</span> <span class="elys-kw">false</span>
+
+<span class="elys-kw">let</span> <span class="elys-id">PADDLE_W</span> <span class="elys-op">=</span> <span class="elys-num">100.0</span>
+<span class="elys-kw">let</span> <span class="elys-id">PADDLE_Y</span> <span class="elys-op">=</span> <span class="elys-num">590.0</span>
+<span class="elys-kw">let</span> <span class="elys-id">BALL_R</span> <span class="elys-op">=</span> <span class="elys-num">10.0</span>
+
+<span class="elys-kw">func</span> <span class="elys-id">restart</span><span class="elys-punct">(</span><span class="elys-punct">)</span> <span class="elys-punct">{</span>
+    <span class="elys-id">ballX</span> <span class="elys-op">=</span> <span class="elys-num">240.0</span>
+    <span class="elys-id">ballY</span> <span class="elys-op">=</span> <span class="elys-num">200.0</span>
+    <span class="elys-id">speedX</span> <span class="elys-op">=</span> <span class="elys-num">180.0</span>
+    <span class="elys-id">speedY</span> <span class="elys-op">=</span> <span class="elys-num">240.0</span>
+    <span class="elys-id">score</span> <span class="elys-op">=</span> <span class="elys-num">0</span>
+    <span class="elys-id">over</span> <span class="elys-op">=</span> <span class="elys-kw">false</span>
+<span class="elys-punct">}</span>
+
+<span class="elys-doc">/// Move everything on by `dt` seconds.</span>
+<span class="elys-kw">func</span> <span class="elys-id">update</span><span class="elys-punct">(</span><span class="elys-id">dt</span><span class="elys-punct">:</span> <span class="elys-ty">Float</span><span class="elys-punct">)</span> <span class="elys-punct">{</span>
+    <span class="elys-kw">if</span> <span class="elys-id">over</span> <span class="elys-punct">{</span>
+        <span class="elys-kw">if</span> <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">keyPressed</span><span class="elys-punct">(</span><span class="elys-str">"Space"</span><span class="elys-punct">)</span> <span class="elys-op">||</span> <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">mousePressed</span><span class="elys-punct">(</span><span class="elys-punct">)</span> <span class="elys-punct">{</span>
+            <span class="elys-id">restart</span><span class="elys-punct">(</span><span class="elys-punct">)</span>
+        <span class="elys-punct">}</span>
+        <span class="elys-kw">return</span>
+    <span class="elys-punct">}</span>
+    <span class="elys-cm">// The paddle follows the keys, or the mouse when it moves.</span>
+    <span class="elys-kw">if</span> <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">keyDown</span><span class="elys-punct">(</span><span class="elys-str">"ArrowLeft"</span><span class="elys-punct">)</span> <span class="elys-punct">{</span>
+        <span class="elys-id">paddleX</span> <span class="elys-op">=</span> <span class="elys-id">paddleX</span> <span class="elys-op">-</span> <span class="elys-num">420.0</span> <span class="elys-op">*</span> <span class="elys-id">dt</span>
+    <span class="elys-punct">}</span>
+    <span class="elys-kw">if</span> <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">keyDown</span><span class="elys-punct">(</span><span class="elys-str">"ArrowRight"</span><span class="elys-punct">)</span> <span class="elys-punct">{</span>
+        <span class="elys-id">paddleX</span> <span class="elys-op">=</span> <span class="elys-id">paddleX</span> <span class="elys-op">+</span> <span class="elys-num">420.0</span> <span class="elys-op">*</span> <span class="elys-id">dt</span>
+    <span class="elys-punct">}</span>
+    <span class="elys-kw">if</span> <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">mouseDown</span><span class="elys-punct">(</span><span class="elys-punct">)</span> <span class="elys-punct">{</span>
+        <span class="elys-id">paddleX</span> <span class="elys-op">=</span> <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">mouseX</span><span class="elys-punct">(</span><span class="elys-punct">)</span> <span class="elys-op">-</span> <span class="elys-id">PADDLE_W</span> <span class="elys-op">/</span> <span class="elys-num">2.0</span>
+    <span class="elys-punct">}</span>
+    <span class="elys-id">paddleX</span> <span class="elys-op">=</span> <span class="elys-id">math</span><span class="elys-punct">.</span><span class="elys-builtin">max</span><span class="elys-punct">(</span><span class="elys-num">0.0</span><span class="elys-punct">,</span> <span class="elys-id">math</span><span class="elys-punct">.</span><span class="elys-builtin">min</span><span class="elys-punct">(</span><span class="elys-id">W</span> <span class="elys-op">-</span> <span class="elys-id">PADDLE_W</span><span class="elys-punct">,</span> <span class="elys-id">paddleX</span><span class="elys-punct">)</span><span class="elys-punct">)</span>
+
+    <span class="elys-id">ballX</span> <span class="elys-op">=</span> <span class="elys-id">ballX</span> <span class="elys-op">+</span> <span class="elys-id">speedX</span> <span class="elys-op">*</span> <span class="elys-id">dt</span>
+    <span class="elys-id">ballY</span> <span class="elys-op">=</span> <span class="elys-id">ballY</span> <span class="elys-op">+</span> <span class="elys-id">speedY</span> <span class="elys-op">*</span> <span class="elys-id">dt</span>
+    <span class="elys-kw">if</span> <span class="elys-id">ballX</span> <span class="elys-op">&lt;</span> <span class="elys-id">BALL_R</span> <span class="elys-op">||</span> <span class="elys-id">ballX</span> <span class="elys-op">&gt;</span> <span class="elys-id">W</span> <span class="elys-op">-</span> <span class="elys-id">BALL_R</span> <span class="elys-punct">{</span>
+        <span class="elys-id">speedX</span> <span class="elys-op">=</span> <span class="elys-op">-</span><span class="elys-id">speedX</span>
+        <span class="elys-id">ballX</span> <span class="elys-op">=</span> <span class="elys-id">math</span><span class="elys-punct">.</span><span class="elys-builtin">max</span><span class="elys-punct">(</span><span class="elys-id">BALL_R</span><span class="elys-punct">,</span> <span class="elys-id">math</span><span class="elys-punct">.</span><span class="elys-builtin">min</span><span class="elys-punct">(</span><span class="elys-id">W</span> <span class="elys-op">-</span> <span class="elys-id">BALL_R</span><span class="elys-punct">,</span> <span class="elys-id">ballX</span><span class="elys-punct">)</span><span class="elys-punct">)</span>
+    <span class="elys-punct">}</span>
+    <span class="elys-kw">if</span> <span class="elys-id">ballY</span> <span class="elys-op">&lt;</span> <span class="elys-id">BALL_R</span> <span class="elys-punct">{</span>
+        <span class="elys-id">speedY</span> <span class="elys-op">=</span> <span class="elys-op">-</span><span class="elys-id">speedY</span>
+        <span class="elys-id">ballY</span> <span class="elys-op">=</span> <span class="elys-id">BALL_R</span>
+    <span class="elys-punct">}</span>
+    <span class="elys-cm">// A hit sends the ball back up, a little faster each time.</span>
+    <span class="elys-kw">let</span> <span class="elys-id">onPaddle</span> <span class="elys-op">=</span> <span class="elys-id">ballX</span> <span class="elys-op">&gt;</span> <span class="elys-id">paddleX</span> <span class="elys-op">&amp;&amp;</span> <span class="elys-id">ballX</span> <span class="elys-op">&lt;</span> <span class="elys-id">paddleX</span> <span class="elys-op">+</span> <span class="elys-id">PADDLE_W</span>
+    <span class="elys-kw">if</span> <span class="elys-id">speedY</span> <span class="elys-op">&gt;</span> <span class="elys-num">0.0</span> <span class="elys-op">&amp;&amp;</span> <span class="elys-id">onPaddle</span> <span class="elys-op">&amp;&amp;</span> <span class="elys-id">ballY</span> <span class="elys-op">+</span> <span class="elys-id">BALL_R</span> <span class="elys-op">&gt;=</span> <span class="elys-id">PADDLE_Y</span> <span class="elys-op">&amp;&amp;</span> <span class="elys-id">ballY</span> <span class="elys-op">&lt;</span> <span class="elys-id">PADDLE_Y</span> <span class="elys-punct">{</span>
+        <span class="elys-id">speedY</span> <span class="elys-op">=</span> <span class="elys-op">-</span><span class="elys-id">speedY</span> <span class="elys-op">*</span> <span class="elys-num">1.05</span>
+        <span class="elys-id">speedX</span> <span class="elys-op">=</span> <span class="elys-id">speedX</span> <span class="elys-op">*</span> <span class="elys-num">1.05</span>
+        <span class="elys-id">ballY</span> <span class="elys-op">=</span> <span class="elys-id">PADDLE_Y</span> <span class="elys-op">-</span> <span class="elys-id">BALL_R</span>
+        <span class="elys-id">score</span> <span class="elys-op">=</span> <span class="elys-id">score</span> <span class="elys-op">+</span> <span class="elys-num">1</span>
+        <span class="elys-id">best</span> <span class="elys-op">=</span> <span class="elys-id">math</span><span class="elys-punct">.</span><span class="elys-builtin">max</span><span class="elys-punct">(</span><span class="elys-id">best</span><span class="elys-punct">,</span> <span class="elys-id">score</span><span class="elys-punct">)</span>
+        <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">tone</span><span class="elys-punct">(</span><span class="elys-num">660.0</span><span class="elys-punct">,</span> <span class="elys-num">0.06</span><span class="elys-punct">)</span>
+    <span class="elys-punct">}</span>
+    <span class="elys-kw">if</span> <span class="elys-id">ballY</span> <span class="elys-op">&gt;</span> <span class="elys-id">H</span> <span class="elys-op">+</span> <span class="elys-id">BALL_R</span> <span class="elys-punct">{</span>
+        <span class="elys-id">over</span> <span class="elys-op">=</span> <span class="elys-kw">true</span>
+        <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">tone</span><span class="elys-punct">(</span><span class="elys-num">150.0</span><span class="elys-punct">,</span> <span class="elys-num">0.3</span><span class="elys-punct">)</span>
+    <span class="elys-punct">}</span>
+<span class="elys-punct">}</span>
+
+<span class="elys-kw">func</span> <span class="elys-id">draw</span><span class="elys-punct">(</span><span class="elys-punct">)</span> <span class="elys-punct">{</span>
+    <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">clear</span><span class="elys-punct">(</span><span class="elys-str">"#14161f"</span><span class="elys-punct">)</span>
+    <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">rect</span><span class="elys-punct">(</span><span class="elys-id">paddleX</span><span class="elys-punct">,</span> <span class="elys-id">PADDLE_Y</span><span class="elys-punct">,</span> <span class="elys-id">PADDLE_W</span><span class="elys-punct">,</span> <span class="elys-num">14.0</span><span class="elys-punct">,</span> <span class="elys-str">"#e8e6f0"</span><span class="elys-punct">)</span>
+    <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">circle</span><span class="elys-punct">(</span><span class="elys-id">ballX</span><span class="elys-punct">,</span> <span class="elys-id">ballY</span><span class="elys-punct">,</span> <span class="elys-id">BALL_R</span><span class="elys-punct">,</span> <span class="elys-str">"#f5b041"</span><span class="elys-punct">)</span>
+    <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">text</span><span class="elys-punct">(</span><span class="elys-str">"SCORE "</span> <span class="elys-op">+</span> <span class="elys-id">score</span><span class="elys-punct">,</span> <span class="elys-num">16.0</span><span class="elys-punct">,</span> <span class="elys-num">16.0</span><span class="elys-punct">,</span> <span class="elys-num">24.0</span><span class="elys-punct">,</span> <span class="elys-str">"#e8e6f0"</span><span class="elys-punct">)</span>
+    <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">text</span><span class="elys-punct">(</span><span class="elys-str">"BEST "</span> <span class="elys-op">+</span> <span class="elys-id">best</span><span class="elys-punct">,</span> <span class="elys-id">W</span> <span class="elys-op">-</span> <span class="elys-num">140.0</span><span class="elys-punct">,</span> <span class="elys-num">16.0</span><span class="elys-punct">,</span> <span class="elys-num">24.0</span><span class="elys-punct">,</span> <span class="elys-str">"#8a8799"</span><span class="elys-punct">)</span>
+    <span class="elys-kw">if</span> <span class="elys-id">over</span> <span class="elys-punct">{</span>
+        <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">text</span><span class="elys-punct">(</span><span class="elys-str">"MISSED!"</span><span class="elys-punct">,</span> <span class="elys-num">170.0</span><span class="elys-punct">,</span> <span class="elys-num">280.0</span><span class="elys-punct">,</span> <span class="elys-num">40.0</span><span class="elys-punct">,</span> <span class="elys-str">"#f5b041"</span><span class="elys-punct">)</span>
+        <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">text</span><span class="elys-punct">(</span><span class="elys-str">"PRESS SPACE OR TAP"</span><span class="elys-punct">,</span> <span class="elys-num">115.0</span><span class="elys-punct">,</span> <span class="elys-num">340.0</span><span class="elys-punct">,</span> <span class="elys-num">20.0</span><span class="elys-punct">,</span> <span class="elys-str">"#e8e6f0"</span><span class="elys-punct">)</span>
+    <span class="elys-punct">}</span>
+<span class="elys-punct">}</span>
+
+<span class="elys-kw">func</span> <span class="elys-id">main</span><span class="elys-punct">(</span><span class="elys-punct">)</span> <span class="elys-punct">{</span>
+    <span class="elys-id">game</span><span class="elys-punct">.</span><span class="elys-id">run</span><span class="elys-punct">(</span><span class="elys-str">"Paddle"</span><span class="elys-punct">,</span> <span class="elys-num">480</span><span class="elys-punct">,</span> <span class="elys-num">640</span><span class="elys-punct">,</span> <span class="elys-punct">(</span><span class="elys-id">dt</span><span class="elys-punct">)</span> <span class="elys-op">-&gt;</span> <span class="elys-punct">{</span>
+        <span class="elys-id">update</span><span class="elys-punct">(</span><span class="elys-id">dt</span><span class="elys-punct">)</span>
+        <span class="elys-id">draw</span><span class="elys-punct">(</span><span class="elys-punct">)</span>
+    <span class="elys-punct">}</span><span class="elys-punct">)</span>
+<span class="elys-punct">}</span>
+
+<span class="elys-kw">spec</span> <span class="elys-str">"paddle"</span> <span class="elys-punct">{</span>
+    <span class="elys-kw">feat</span> <span class="elys-str">"a miss ends the round and Space starts again"</span> <span class="elys-punct">{</span>
+        <span class="elys-id">ballY</span> <span class="elys-op">=</span> <span class="elys-id">H</span> <span class="elys-op">+</span> <span class="elys-num">20.0</span>
+        <span class="elys-id">update</span><span class="elys-punct">(</span><span class="elys-num">0.0</span><span class="elys-punct">)</span>
+        <span class="elys-kw">expect</span> <span class="elys-id">over</span> <span class="elys-op">==</span> <span class="elys-kw">true</span>
+        <span class="elys-id">restart</span><span class="elys-punct">(</span><span class="elys-punct">)</span>
+        <span class="elys-kw">expect</span> <span class="elys-id">over</span> <span class="elys-op">==</span> <span class="elys-kw">false</span>
+        <span class="elys-kw">expect</span> <span class="elys-id">score</span> <span class="elys-op">==</span> <span class="elys-num">0</span>
+    <span class="elys-punct">}</span>
+<span class="elys-punct">}</span>
+</code></pre>

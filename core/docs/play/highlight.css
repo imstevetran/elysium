@@ -1,0 +1,21 @@
+.elysium-code {
+    background: #1e1e2e;
+    color: #d4d4d4;
+    padding: 16px;
+    border-radius: 8px;
+    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+    font-size: 14px;
+    line-height: 1.6;
+    overflow-x: auto;
+}
+.elys-kw { color: #899cdf; font-weight: bold; }
+.elys-ty { color: #5ead87; font-weight: bold; }
+.elys-str { color: #ce9178; }
+.elys-num { color: #d3bf78; }
+.elys-cm { color: #9b9b9b; font-style: italic; }
+.elys-doc { color: #6cae6c; font-style: italic; }
+.elys-op { color: #acacde; }
+.elys-punct { color: #82aaff; }
+.elys-builtin { color: #7cbfd4; font-weight: bold; }
+.elys-id { color: #d4d4d4; }
+

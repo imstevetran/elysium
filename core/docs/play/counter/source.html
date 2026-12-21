@@ -1,0 +1,12 @@
+<pre class="elysium-code"><code><span class="elys-doc">/// Summary: Counter component with increment button.</span>
+<span class="elys-kw">component</span> <span class="elys-id">Counter</span> <span class="elys-punct">{</span>
+    <span class="elys-kw">state</span> <span class="elys-builtin">count</span> <span class="elys-op">=</span> <span class="elys-num">0</span>
+
+    <span class="elys-kw">render</span> <span class="elys-punct">{</span>
+        <span class="elys-op">&lt;</span><span class="elys-id">Column</span><span class="elys-op">&gt;</span>
+            <span class="elys-op">&lt;</span><span class="elys-id">Text</span><span class="elys-op">&gt;</span><span class="elys-str">"Count: "</span> <span class="elys-op">+</span> <span class="elys-builtin">count</span><span class="elys-op">&lt;</span><span class="elys-op">/</span><span class="elys-id">Text</span><span class="elys-op">&gt;</span>
+            <span class="elys-op">&lt;</span><span class="elys-id">Button</span> <span class="elys-id">label</span><span class="elys-op">=</span><span class="elys-str">"Increment"</span> <span class="elys-id">onClick</span><span class="elys-op">=</span><span class="elys-punct">{</span><span class="elys-builtin">count</span> <span class="elys-op">=</span> <span class="elys-builtin">count</span> <span class="elys-op">+</span> <span class="elys-num">1</span><span class="elys-punct">}</span> <span class="elys-op">/</span><span class="elys-op">&gt;</span>
+        <span class="elys-op">&lt;</span><span class="elys-op">/</span><span class="elys-id">Column</span><span class="elys-op">&gt;</span>
+    <span class="elys-punct">}</span>
+<span class="elys-punct">}</span>
+</code></pre>
