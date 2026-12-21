@@ -516,14 +516,14 @@ pub fn root_component(program: &ast::Program) -> Option<String> {
 
 /// The Rust code of a native screen (decision 33): the program with its
 /// components as classes, and the C functions its host calls.
-pub fn screen_code(file: &PathBuf, env: &str) -> error::Result<String> {
+pub fn screen_code(file: &PathBuf, env: &str, time_travel: bool) -> error::Result<String> {
     use crate::backend::{native_ui, rust};
     let (mut program, type_checker) = load_checked(file, env, "native")?;
     let root = root_component(&program).ok_or_else(|| {
         error::CompileError::new("a native screen needs a `component` to show: add `component App { ... }`")
     })?;
     native_ui::lower_components(&mut program);
-    Ok(rust::emit_screen(&program, Some(&type_checker), &root))
+    Ok(rust::emit_screen(&program, Some(&type_checker), &root, time_travel))
 }
 
 /// `elysium build --target screen`: the app without a host, a program that
@@ -534,7 +534,7 @@ pub fn build_screen_driver(file: &PathBuf, output: Option<PathBuf>, env: &str) -
 fn main() {{
     __drive();
 }}
-", screen_code(file, env)?);
+", screen_code(file, env, true)?);
     let name = format!("ely_{}_screen", flutter_name(file));
     let app = native_cache().join("apps").join(&name);
     write_crate(&app, &name, &code, CrateKind::Bin)?;

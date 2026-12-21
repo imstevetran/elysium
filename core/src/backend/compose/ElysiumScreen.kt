@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -40,6 +41,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -60,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,8 +104,13 @@ class Node(json: JSONObject) {
 class Screen {
     var tree by mutableStateOf<Node?>(null)
     var error by mutableStateOf<String?>(null)
+    /** Time travel (a development build): (at, of, label) of the change showing. */
+    var history by mutableStateOf<Triple<Int, Int, String>?>(null)
 
     fun start() = take(Core.start())
+
+    /** `$back`, `$forward`: step through the recorded changes. */
+    fun travel(step: String) = take(Core.event(0, step, "null"))
 
     /** `value` is JSON: `null`, `true`, `"text"`, `0.5`. */
     fun send(node: Node, event: String, value: String = "null") {
@@ -119,6 +127,7 @@ class Screen {
             error = null
         }
         if (answer.has("error")) error = answer.getString("error")
+        history = answer.optJSONObject("history")?.let { Triple(it.getInt("at"), it.getInt("of"), it.getString("label")) }
     }
 }
 
@@ -252,11 +261,34 @@ fun ScreenRoot() {
     val screen = remember { Screen() }
     LaunchedEffect(Unit) { screen.start() }
     Column(Modifier.fillMaxSize()) {
-        screen.tree?.let { tree ->
-            val m = if (tree.type == "Screen") Modifier else Modifier.safeDrawingPadding().padding(16.dp)
-            Box(m) { NodeView(tree, screen) }
+        Column(Modifier.weight(1f)) {
+            screen.tree?.let { tree ->
+                val m = if (tree.type == "Screen") Modifier else Modifier.safeDrawingPadding().padding(16.dp)
+                Box(m) { NodeView(tree, screen) }
+            }
+            screen.error?.let { Text(it, color = Color.Red, modifier = Modifier.safeDrawingPadding().padding(16.dp)) }
         }
-        screen.error?.let { Text(it, color = Color.Red, modifier = Modifier.safeDrawingPadding().padding(16.dp)) }
+        screen.history?.takeIf { it.second > 0 }?.let { (at, of, label) -> TimeBar(at, of, label, screen) }
+    }
+}
+
+/** The bar that steps back and forward through the changes: "2/5  App: Button onClick". */
+@Composable
+fun TimeBar(at: Int, of: Int, label: String, screen: Screen) {
+    Surface(tonalElevation = 3.dp) {
+        Row(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = { screen.travel("\$back") }, enabled = at > 0) { Text("Back") }
+            Text(
+                "$at/$of  $label",
+                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { screen.travel("\$forward") }, enabled = at < of) { Text("Forward") }
+        }
     }
 }
 

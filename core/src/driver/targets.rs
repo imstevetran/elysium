@@ -96,13 +96,13 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
         "swiftui" | "swiftui-macos" => {
             let apple = if target == "swiftui" { Apple::Simulator } else { Apple::Macos };
             let dir = native_dir(file, output, target);
-            let (app, _) = super::native_ui::build_swiftui(file, &dir, env, apple)?;
+            let (app, _) = super::native_ui::build_swiftui(file, &dir, env, apple, false)?;
             println!("Wrote {}", app.display());
             Ok(true)
         }
         "compose" => {
             let dir = native_dir(file, output, target);
-            let (apk, _) = super::native_ui::build_compose(file, &dir, env, true)?;
+            let (apk, _) = super::native_ui::build_compose(file, &dir, env, true, false)?;
             println!("Wrote the Android project in {} and {}", dir.display(), apk.display());
             Ok(true)
         }
@@ -229,7 +229,7 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
         "swiftui" | "swiftui-macos" => {
             let apple = if target == "swiftui" { Apple::Simulator } else { Apple::Macos };
             let dir = native_dir(file, None, target);
-            let (app, id) = super::native_ui::build_swiftui(file, &dir, env, apple)?;
+            let (app, id) = super::native_ui::build_swiftui(file, &dir, env, apple, true)?;
             if apple == Apple::Simulator {
                 super::native_ui::run_on_simulator(&app, &id)?;
             } else {
@@ -242,7 +242,7 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
         }
         "compose" => {
             let dir = native_dir(file, None, target);
-            let (apk, id) = super::native_ui::build_compose(file, &dir, env, true)?;
+            let (apk, id) = super::native_ui::build_compose(file, &dir, env, true, true)?;
             super::native_ui::run_on_android(&apk, &id)?;
             Ok(true)
         }

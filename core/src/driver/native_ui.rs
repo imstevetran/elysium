@@ -99,9 +99,10 @@ fn s(v: &str) -> String {
 
 /// `elysium build --target swiftui` (the iOS Simulator) or `swiftui-macos`:
 /// `<dir>/<Name>.app`. Returns the app and its bundle id.
-pub fn build_swiftui(file: &PathBuf, dir: &Path, env: &str, apple: Apple) -> Result<(PathBuf, String)> {
+/// `time_travel`: a development build (`elysium run`), with the bar that steps back.
+pub fn build_swiftui(file: &PathBuf, dir: &Path, env: &str, apple: Apple, time_travel: bool) -> Result<(PathBuf, String)> {
     // The core: the app's components and logic, as a static library.
-    let code = screen_code(file, env)?;
+    let code = screen_code(file, env, time_travel)?;
     let (name, id) = identity(file);
     let crate_name = format!("ely_{}_ui", name);
     let krate = native_cache().join("apps").join(&crate_name);
@@ -220,8 +221,8 @@ fn android_ndk(sdk: &Path) -> Result<PathBuf> {
 }
 
 /// The app's core as `libelysium_app.so` for 64-bit ARM phones.
-fn android_core(file: &PathBuf, env: &str, name: &str, sdk: &Path) -> Result<PathBuf> {
-    let code = screen_code(file, env)?;
+fn android_core(file: &PathBuf, env: &str, name: &str, sdk: &Path, time_travel: bool) -> Result<PathBuf> {
+    let code = screen_code(file, env, time_travel)?;
     let crate_name = format!("ely_{}_ui", name);
     let krate = native_cache().join("apps").join(&crate_name);
     write_crate(&krate, &crate_name, &code, CrateKind::Lib)?;
@@ -306,7 +307,7 @@ fn compose_project(dir: &Path, id: &str, title: &str, sdk: &Path) -> Result<()> 
 /// `elysium build --target compose`: an Android project in `dir` with the
 /// app's core, and (`apk`) its debug APK built. Returns the APK (or the
 /// project) and the application id.
-pub fn build_compose(file: &PathBuf, dir: &Path, env: &str, apk: bool) -> Result<(PathBuf, String)> {
+pub fn build_compose(file: &PathBuf, dir: &Path, env: &str, apk: bool, time_travel: bool) -> Result<(PathBuf, String)> {
     let sdk = android_sdk()?;
     let (name, _) = identity(file);
     let org = file
@@ -318,7 +319,7 @@ pub fn build_compose(file: &PathBuf, dir: &Path, env: &str, apk: bool) -> Result
         .and_then(|m| m.ui.mobile.org)
         .unwrap_or_else(|| "dev.elysium".into());
     let id = format!("{}.{}", org, name);
-    let core = android_core(file, env, &name, &sdk)?;
+    let core = android_core(file, env, &name, &sdk, time_travel)?;
     compose_project(dir, &id, &display(&name), &sdk)?;
     let libs = dir.join("app/src/main/jniLibs/arm64-v8a");
     fs::create_dir_all(&libs).map_err(fail("create jniLibs"))?;

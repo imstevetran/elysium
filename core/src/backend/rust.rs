@@ -119,14 +119,15 @@ pub fn type_text(t: &TypeExpr) -> String {
 /// A screen (decision 33): the program, its components lowered to classes,
 /// and the C functions a SwiftUI or Compose host calls. `__drive` answers
 /// the same calls on standard input, for a run without a host.
-pub fn emit_screen(program: &Program, tc: Option<&TypeChecker>, root: &str) -> String {
+/// `time_travel`: record changes so the host can step back (a development build).
+pub fn emit_screen(program: &Program, tc: Option<&TypeChecker>, root: &str, time_travel: bool) -> String {
     let mut code = emit_program(program, tc, RustMode::Lib);
     let root = rust_str(root);
     code.push_str(&format!(
         r#"
 #[no_mangle]
 pub extern "C" fn ely_ui_start() -> *mut std::os::raw::c_char {{
-    elysium_rt::screen::to_c(elysium_rt::screen::start(__init, {root}))
+    elysium_rt::screen::to_c(elysium_rt::screen::start(__init, {root}, {time_travel}))
 }}
 
 #[no_mangle]
@@ -158,7 +159,7 @@ mod __android {{
 
     #[no_mangle]
     pub extern "system" fn Java_dev_elysium_screen_Core_start(mut env: JNIEnv, _: JClass) -> jstring {{
-        let tree = elysium_rt::screen::start(super::__init, {root});
+        let tree = elysium_rt::screen::start(super::__init, {root}, {time_travel});
         give(&mut env, tree)
     }}
 

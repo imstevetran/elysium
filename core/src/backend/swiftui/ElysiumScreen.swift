@@ -57,6 +57,14 @@ private struct Answer: Decodable {
     let tree: Node?
     let error: String?
     let out: String?
+    let history: History?
+}
+
+/// Time travel (a development build): which recorded change is showing.
+struct History: Decodable {
+    let at: Int
+    let of: Int
+    let label: String
 }
 
 /// The screen: the tree the core showed last.
@@ -64,6 +72,7 @@ private struct Answer: Decodable {
 final class Screen: ObservableObject {
     @Published var tree: Node?
     @Published var error: String?
+    @Published var history: History?
 
     init() {
         take(ely_ui_start())
@@ -80,6 +89,11 @@ final class Screen: ObservableObject {
         send(node, event, json)
     }
 
+    /// `$back`, `$forward`: step through the recorded changes.
+    func travel(_ step: String) {
+        take(ely_ui_event(0, step, "null"))
+    }
+
     private func take(_ reply: UnsafeMutablePointer<CChar>?) {
         guard let reply else { return }
         let json = String(cString: reply)
@@ -90,6 +104,7 @@ final class Screen: ObservableObject {
         }
         if let out = answer.out, !out.isEmpty { print(out, terminator: "") }
         if let tree = answer.tree { self.tree = tree; error = nil }
+        history = answer.history
         if let e = answer.error { error = e }
     }
 }
@@ -243,6 +258,35 @@ struct ScreenRoot: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .safeAreaInset(edge: .bottom) {
+            if let h = screen.history, h.of > 0 {
+                TimeBar(history: h, screen: screen)
+            }
+        }
+    }
+}
+
+/// The bar that steps back and forward through the changes: "2/5  App: Button onClick".
+struct TimeBar: View {
+    let history: History
+    let screen: Screen
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { screen.travel("$back") } label: { Image(systemName: "chevron.backward") }
+                .disabled(history.at == 0)
+                .accessibilityLabel("Step back")
+            Text("\(history.at)/\(history.of)  \(history.label)")
+                .font(.footnote.monospaced())
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button { screen.travel("$forward") } label: { Image(systemName: "chevron.forward") }
+                .disabled(history.at >= history.of)
+                .accessibilityLabel("Step forward")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.bar)
     }
 }
 

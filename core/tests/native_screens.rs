@@ -13,13 +13,18 @@ struct Screen {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     tree: Value,
+    history: Value,
     exe: std::path::PathBuf,
 }
 
 impl Screen {
     fn start(example: &str) -> Screen {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let exe = std::env::temp_dir().join(format!("ely-screen-{}-{}", example.replace('/', "_"), std::process::id()));
+        // One driver per test: tests run at once, and some share an app.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let name = example.replace(['/', '.'], "_");
+        let exe = std::env::temp_dir().join(format!("ely-screen-{}-{}-{}", name, std::process::id(), n));
         let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
             .args(["build", "--target", "screen"])
             .arg(root.join("examples").join(example))
@@ -31,7 +36,7 @@ impl Screen {
         let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
-        let mut s = Screen { child, input, output, tree: Value::Null, exe };
+        let mut s = Screen { child, input, output, tree: Value::Null, history: Value::Null, exe };
         s.send("start");
         s
     }
@@ -43,6 +48,12 @@ impl Screen {
         let v: Value = serde_json::from_str(&reply).unwrap_or_else(|e| panic!("not JSON ({}): {}", e, reply));
         assert!(v.get("error").is_none(), "`{}` failed: {}", line, v["error"]);
         self.tree = v["tree"].clone();
+        self.history = v["history"].clone();
+    }
+
+    /// A time travel step: `$back`, `$forward`, `$goto`.
+    fn travel(&mut self, step: &str, value: &str) {
+        self.send(&format!("event 0 {} {}", step, value));
     }
 
     /// Every view, depth first.
@@ -213,4 +224,41 @@ fn keyed_rows_keep_their_state() {
     // Without keys, Bo would now show Ana's 0 likes and Cy Bo's 2.
     s.event("Button", "Drop first", "onClick", "null");
     assert_eq!(s.words(), ["Bo 2", "Cy 1"]);
+}
+
+#[test]
+fn time_travel_steps_through_changes() {
+    let mut s = Screen::start("../tests/screens/keyed.elyx");
+    s.event("Button", "Like Bo", "onClick", "null");
+    s.event("Button", "Like Cy", "onClick", "null");
+    s.event("Button", "Drop first", "onClick", "null");
+    assert_eq!(s.words(), ["Bo 1", "Cy 1"]);
+    assert_eq!(s.history["at"], 3);
+    assert_eq!(s.history["label"], "App: Button onClick");
+    // Back past the drop: Ana's row comes back, with Bo's and Cy's likes kept.
+    s.travel("$back", "null");
+    assert_eq!(s.words(), ["Ana 0", "Bo 1", "Cy 1"]);
+    assert_eq!(s.history["label"], "Row1: Button onClick");
+    s.travel("$goto", "0");
+    assert_eq!(s.words(), ["Ana 0", "Bo 0", "Cy 0"]);
+    s.travel("$forward", "null");
+    assert_eq!(s.words(), ["Ana 0", "Bo 1", "Cy 0"]);
+    // A new change from the past drops the future.
+    s.event("Button", "Like Ana", "onClick", "null");
+    assert_eq!((s.history["at"].clone(), s.history["of"].clone()), (2.into(), 2.into()));
+    assert_eq!(s.words(), ["Ana 1", "Bo 1", "Cy 0"]);
+}
+
+#[test]
+fn typing_is_one_change() {
+    let mut s = Screen::start("todo_app.elyx");
+    for text in ["\"M\"", "\"Mi\"", "\"Milk\""] {
+        s.event("TextField", "", "onChange", text);
+    }
+    assert_eq!(s.history["of"], 1);
+    s.event("Button", "Add", "onClick", "null");
+    assert_eq!(s.history["of"], 2);
+    s.travel("$back", "null");
+    s.travel("$back", "null");
+    assert_eq!(s.find("TextField", "")["args"]["value"], "");
 }

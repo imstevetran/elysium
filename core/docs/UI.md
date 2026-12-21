@@ -245,6 +245,7 @@ How it works (decision 33): the app's logic and components are compiled to nativ
 
 - No Swift or Kotlin is generated for an app: the logic exists once, in Rust, and runs the same on every phone.
 - Built-in views map to each toolkit's own: `Screen` is a `NavigationStack` with a large title on iOS and a `Scaffold` with a `TopAppBar` on Android. `TextField`, `Button`, `Checkbox`, `Switch`, `Slider`, `Card`, `Row`, `Column`, `Stack`, `ScrollView` and `Image` work the same way. `examples/gallery/gallery.elyx` shows each one.
+- **Time travel** works here too, in builds from `elysium run`: a bar at the bottom steps back and forward through the changes ("2/5  TodoRow: Button onClick"). The core records every component's state before and after each event (typing into one field counts as one change), and putting a step back brings back rows that were removed, with their own state. `elysium build` leaves it out.
 - The bridge is three C functions with JSON (`ely_ui_start`, `ely_ui_event`, `ely_ui_free`), called from Swift directly and from Kotlin through JNI. `--target screen` builds the core without a host, answering the same calls on standard input; `tests/native_screens.rs` drives apps that way.
 - iOS builds need Xcode (the app is compiled with `swiftc`, no Xcode project). Android builds need the Android SDK with an NDK, and Gradle; the project (AGP 9, Compose with Material 3) is written beside the source and can be opened in Android Studio.
 

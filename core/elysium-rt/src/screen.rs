@@ -15,6 +15,11 @@
 //! of the events it answers. The host calls `event(id, name, value)` and
 //! gets the new tree. Every answer is `{"tree": view, "out": printed}` or
 //! `{"error": message, "out": printed}`.
+//!
+//! Time travel (development builds): each event that changes a
+//! component's state is recorded with every instance before and after it,
+//! and the events `$back`, `$forward` and `$goto` (value: the step) put
+//! them back. Answers then carry `"history": {"at", "of", "label"}`.
 
 use crate::modules::{json_parse, wire_stringify};
 use crate::value::*;
@@ -33,8 +38,81 @@ struct Screen {
     root: &'static str,
     /// Component instances by their place in the tree: (class, object).
     instances: HashMap<String, (String, V)>,
-    /// What each view of the last render answers: its `on` record.
+    /// What each view of the last render answers: its `on` record, and
+    /// its type and place (for time travel's labels).
     handlers: Vec<V>,
+    views: Vec<(String, String)>,
+    /// Time travel: on in development builds.
+    history: Option<History>,
+}
+
+type Instances = HashMap<String, (String, V)>;
+
+struct Change {
+    label: String,
+    place: String,
+    typing: bool,
+    before: Instances,
+    after: Instances,
+}
+
+#[derive(Default)]
+struct History {
+    changes: Vec<Change>,
+    at: usize,
+}
+
+/// The most changes kept; the oldest go first.
+const HISTORY_LIMIT: usize = 500;
+
+/// A deep copy of a value, keeping shared parts shared. Functions,
+/// exceptions and unique handles stay as they are.
+fn copy(v: &V, seen: &mut HashMap<usize, V>) -> V {
+    let id = match v {
+        V::List(l) | V::Set(l) => Rc::as_ptr(l) as *const () as usize,
+        V::Rec(r) => Rc::as_ptr(r) as *const () as usize,
+        V::Obj(o) => Rc::as_ptr(o) as *const () as usize,
+        _ => return v.clone(),
+    };
+    if let Some(done) = seen.get(&id) {
+        return done.clone();
+    }
+    match v {
+        V::List(l) | V::Set(l) => {
+            let out = Rc::new(RefCell::new(Vec::new()));
+            let made = if matches!(v, V::Set(_)) { V::Set(out.clone()) } else { V::List(out.clone()) };
+            seen.insert(id, made.clone());
+            let items: Vec<V> = l.borrow().iter().map(|x| copy(x, seen)).collect();
+            *out.borrow_mut() = items;
+            made
+        }
+        V::Rec(r) => {
+            let out = Rc::new(RefCell::new(Vec::new()));
+            seen.insert(id, V::Rec(out.clone()));
+            let items: Vec<_> = r.borrow().iter().map(|(k, x)| (k.clone(), copy(x, seen))).collect();
+            *out.borrow_mut() = items;
+            V::Rec(out)
+        }
+        V::Obj(o) => {
+            let made = Rc::new(Obj { ty: o.ty, fields: RefCell::new(Vec::new()) });
+            seen.insert(id, V::Obj(made.clone()));
+            let fields: Vec<_> = o.fields.borrow().iter().map(|(k, x)| (*k, copy(x, seen))).collect();
+            *made.fields.borrow_mut() = fields;
+            V::Obj(made)
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// Every instance, copied (sharing between them kept).
+fn snapshot(instances: &Instances) -> Instances {
+    let mut seen = HashMap::new();
+    instances.iter().map(|(p, (c, o))| (p.clone(), (c.clone(), copy(o, &mut seen)))).collect()
+}
+
+/// Two snapshots hold the same state.
+fn same(a: &Instances, b: &Instances) -> bool {
+    a.len() == b.len() && a.iter().all(|(p, (c, o))| b.get(p).is_some_and(|(c2, o2)| c == c2 && show(o) == show(o2)))
 }
 
 /// Called by the generated code for each component.
@@ -118,6 +196,7 @@ impl Screen {
                 let id = self.handlers.len();
                 let on = key(&v, "on");
                 self.handlers.push(on.clone());
+                self.views.push((text(&key(&v, "name")), place.to_string()));
                 out.push_str(&format!(
                     "{{\"id\":{},\"key\":{},\"type\":{},\"args\":{{",
                     id,
@@ -172,13 +251,71 @@ impl Screen {
 
     fn render(&mut self) -> Result<String, Ctl> {
         self.handlers.clear();
+        self.views.clear();
         let mut next = HashMap::new();
         let tree = self.instance(self.root, rec(vec![]), "", &mut next)?;
         let mut out = String::new();
         let place = format!(".{}", self.root);
         self.view(tree, &place, &mut next, &mut out)?;
         self.instances = next;
+        if let Some(h) = &self.history {
+            let label = h.at.checked_sub(1).map(|i| h.changes[i].label.as_str()).unwrap_or("");
+            out = format!("{}\u{0}{{\"at\":{},\"of\":{},\"label\":{}}}", out, h.at, h.changes.len(), json_quote(label));
+        }
         Ok(out)
+    }
+
+    /// `$back`, `$forward`, `$goto`: step through the recorded changes.
+    fn travel(&mut self, event: &str, value: &V) -> Result<(), Ctl> {
+        let Some(mut h) = self.history.take() else { return panic("time travel is on in development builds (`elysium run`)") };
+        let target = match event {
+            "$back" => h.at.saturating_sub(1),
+            "$forward" => (h.at + 1).min(h.changes.len()),
+            "$goto" => match value {
+                V::Int(n) => (*n).clamp(0, h.changes.len() as i64) as usize,
+                V::Float(n) => (n.max(0.0) as usize).min(h.changes.len()),
+                _ => h.at,
+            },
+            other => {
+                self.history = Some(h);
+                return panic(format!("no time travel step `{}`", other));
+            }
+        };
+        // A snapshot is copied again as it's put back, so it stays as it was.
+        if target < h.at {
+            self.instances = snapshot(&h.changes[target].before);
+        } else if target > h.at {
+            self.instances = snapshot(&h.changes[target - 1].after);
+        }
+        h.at = target;
+        self.history = Some(h);
+        Ok(())
+    }
+
+    /// After an event's handlers: record what they changed, if anything.
+    fn record(&mut self, (ty, place): (String, String), event: &str, before: Instances) {
+        let after = snapshot(&self.instances);
+        let Some(h) = self.history.as_mut() else { return };
+        if same(&before, &after) {
+            return;
+        }
+        // The component that shows the view: the last `.Name` in its place.
+        let owner = place.rsplit_once('.').map(|(_, c)| c.split('/').next().unwrap_or("")).unwrap_or("");
+        let label = format!("{}: {} {}", owner, ty, event);
+        let typing = event == "onChange" && ty == "TextField";
+        h.changes.truncate(h.at);
+        // Typing into one field is one change, not one per letter.
+        if let Some(last) = h.changes.last_mut() {
+            if typing && last.typing && last.place == place {
+                last.after = after;
+                return;
+            }
+        }
+        h.changes.push(Change { label, place, typing, before, after });
+        if h.changes.len() > HISTORY_LIMIT {
+            h.changes.remove(0);
+        }
+        h.at = h.changes.len();
     }
 }
 
@@ -199,17 +336,21 @@ fn answer(f: impl FnOnce() -> Result<String, Ctl>) -> String {
     clear_writer();
     let printed = json_quote(&out.borrow());
     match result {
-        Ok(Ok(tree)) => format!("{{\"tree\":{},\"out\":{}}}", tree, printed),
+        Ok(Ok(tree)) => match tree.split_once('\u{0}') {
+            Some((tree, history)) => format!("{{\"tree\":{},\"out\":{},\"history\":{}}}", tree, printed, history),
+            None => format!("{{\"tree\":{},\"out\":{}}}", tree, printed),
+        },
         Ok(Err(c)) => format!("{{\"error\":{},\"out\":{}}}", json_quote(&message(c)), printed),
         Err(_) => format!("{{\"error\":\"the app crashed (a runtime bug)\",\"out\":{}}}", printed),
     }
 }
 
 /// The program's top level runs, then the root component shows.
-pub fn start(init: fn() -> R, root: &'static str) -> String {
+pub fn start(init: fn() -> R, root: &'static str, time_travel: bool) -> String {
     answer(|| {
         finish(init())?;
-        let mut screen = Screen { root, instances: HashMap::new(), handlers: Vec::new() };
+        let history = if time_travel { Some(History::default()) } else { None };
+        let mut screen = Screen { root, instances: HashMap::new(), handlers: Vec::new(), views: Vec::new(), history };
         let tree = screen.render()?;
         SCREEN.with(|s| *s.borrow_mut() = Some(screen));
         Ok(tree)
@@ -220,9 +361,21 @@ pub fn start(init: fn() -> R, root: &'static str) -> String {
 /// its handler (a bound value first), then render again.
 pub fn event(id: usize, event: &str, value: &str) -> String {
     answer(|| {
+        let value = json_parse(value);
+        if event.starts_with('$') {
+            let screen = SCREEN.with(|s| s.borrow_mut().take());
+            let Some(mut screen) = screen else { return panic("the screen hasn't started") };
+            let moved = screen.travel(event, &value);
+            let tree = moved.and_then(|_| screen.render());
+            SCREEN.with(|s| *s.borrow_mut() = Some(screen));
+            return tree;
+        }
         let on = SCREEN.with(|s| s.borrow().as_ref().and_then(|s| s.handlers.get(id).cloned()));
         let Some(on) = on else { return panic("the screen hasn't started, or there is no such view") };
-        let value = json_parse(value);
+        // Time travel: the state before, and which view this was.
+        let before = SCREEN.with(|s| {
+            s.borrow().as_ref().filter(|s| s.history.is_some()).map(|s| (snapshot(&s.instances), s.views.get(id).cloned().unwrap_or_default()))
+        });
         if event == "onChange" {
             if let f @ V::Fun(_) = key(&on, "$bind") {
                 finish(call(&f, vec![value.clone()]))?;
@@ -233,6 +386,9 @@ pub fn event(id: usize, event: &str, value: &str) -> String {
         }
         let screen = SCREEN.with(|s| s.borrow_mut().take());
         let Some(mut screen) = screen else { return panic("the screen hasn't started") };
+        if let Some((before, view)) = before {
+            screen.record(view, event, before);
+        }
         let tree = screen.render();
         SCREEN.with(|s| *s.borrow_mut() = Some(screen));
         tree
@@ -270,7 +426,7 @@ pub fn drive(init: fn() -> R, root: &'static str) {
         let Ok(line) = line else { break };
         let mut parts = line.splitn(4, ' ');
         let reply = match parts.next() {
-            Some("start") => start(init, root),
+            Some("start") => start(init, root, true),
             Some("event") => {
                 let id = parts.next().and_then(|n| n.parse().ok()).unwrap_or(usize::MAX);
                 let name = parts.next().unwrap_or("onClick").to_string();
