@@ -1,0 +1,4 @@
+func half(n: Int) -> Int {
+    let xs = [1, 2]
+    xs[n] / 2
+}

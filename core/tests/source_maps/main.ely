@@ -1,0 +1,6 @@
+import "./lib.ely" as lib
+
+func main() {
+    print("start")
+    print(lib.half(4))
+}

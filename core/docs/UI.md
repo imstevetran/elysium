@@ -222,6 +222,8 @@ Non‑UI code (business logic, heavy computation) can go through either path:
 
 `elysium build --target web app.ely` writes a page: `index.html`, `app.js` (the program, its components, and a small runtime of about 400 lines), and a `.wasm` file with a `.js` loader for each core module. `elysium run --target web` builds a development page (with time travel) and serves it on this computer. The page has to be served, because browsers don't load modules or `.wasm` from a file.
 
+The page comes with `app.js.map`, a source map holding the `.ely` / `.elyx` files, so the browser's developer tools show your own files and lines in stack traces and the debugger. `elysium run --target js` uses one too: a crash under Node lists the Elysium lines it went through (`at half (lib.ely:3)`). Statements written inside markup (`onClick={...}`) aren't placed yet; they show as part of the generated code.
+
 - **No framework.** Each component is a JavaScript class that holds its `state`. Its `render()` returns plain objects describing the views. After a change, the runtime renders again and changes only the parts of the page that differ. A text field keeps its focus and caret while you type.
 - **Built-in views** become plain HTML: `Text` → `<p>`, `Button` → `<button>`, `TextField` → `<input>`, `Checkbox` and `Switch` → a `<label>` around a checkbox, `Column`/`Row` → flex `<div>`s, `Screen` → a title and a column. A short stylesheet makes them look like the Flutter versions.
 - **Core modules** (`"core"` in `elysium.json`) are built for `wasm32` and loaded before the page shows. Calls go to the same Rust code that phones run through `dart:ffi`, so the numbers match exactly.

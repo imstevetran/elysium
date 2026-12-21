@@ -56,3 +56,51 @@ fn examples_run_on_node_with_expected_output() {
     let _ = std::fs::remove_dir_all(&work);
     assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
 }
+
+/// Plan item 11: a crash names the Elysium lines it went through, in the
+/// file each function is in (through the source map Node reads).
+#[test]
+fn a_crash_names_the_elysium_lines() {
+    if Command::new("node").arg("--version").output().is_err() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/source_maps");
+    let run = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["run", "--target", "js", "main.ely"]).current_dir(&dir).output().unwrap();
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "start\n");
+    assert!(err.starts_with("error: position 4 is outside the list (it has 2 items)\n"), "{}", err);
+    assert!(err.contains("  at lib_half (lib.ely:3)\n  at main (main.ely:5)\n"), "{}", err);
+}
+
+/// A page carries app.js.map, naming the source files from the program's
+/// folder (with their text), so the browser's tools show the .elyx lines.
+#[test]
+fn a_page_has_a_source_map() {
+    if Command::new("node").arg("--version").output().is_err() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = std::env::temp_dir().join(format!("ely-js-map-{}", std::process::id()));
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "web"])
+        .arg(root.join("examples/todo_app.elyx"))
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let js = std::fs::read_to_string(out.join("app.js")).unwrap();
+    assert!(js.ends_with("//# sourceMappingURL=app.js.map\n"));
+    assert!(!js.contains('\u{1}'));
+    // Node's own reader: where do two lines of `summary` come from?
+    let check = r#"
+        const { SourceMap } = require("module"); const fs = require("fs"); const d = process.argv[1];
+        const m = new SourceMap(JSON.parse(fs.readFileSync(d + "/app.js.map", "utf8")));
+        const lines = fs.readFileSync(d + "/app.js", "utf8").split("\n");
+        const at = (re) => { const i = lines.findIndex((l) => re.test(l)); const e = m.findEntry(i, 2); return e.originalSource + ":" + (e.originalLine + 1); };
+        console.log(m.payload.sources.join(","), at(/return "All done!"/), at(/" left"/), m.payload.sourcesContent[0].length > 0);
+    "#;
+    let node = Command::new("node").args(["-e", check]).arg(&out).output().unwrap();
+    let _ = std::fs::remove_dir_all(&out);
+    assert_eq!(String::from_utf8_lossy(&node.stdout).trim(), "todo_app.elyx todo_app.elyx:28 todo_app.elyx:30 true", "{}", String::from_utf8_lossy(&node.stderr));
+}

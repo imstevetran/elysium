@@ -9,11 +9,69 @@ pub type Spanned<T> = (T, SourceSpan);
 pub struct SourceSpan {
     pub offset: usize,
     pub length: usize,
+    /// The file it's in: 0 when unknown, else a number from `sources::parsing`.
+    pub file: u32,
 }
 
 impl SourceSpan {
     pub fn new(offset: usize, length: usize) -> Self {
-        Self { offset, length }
+        Self { offset, length, file: sources::current() }
+    }
+}
+
+/// The source files a program was parsed from, so a span (and so generated
+/// code) can say which file and line it came from.
+pub mod sources {
+    use std::cell::{Cell, RefCell};
+    use std::path::{Path, PathBuf};
+
+    thread_local! {
+        static FILES: RefCell<Vec<(PathBuf, std::rc::Rc<str>)>> = RefCell::new(Vec::new());
+        static CURRENT: Cell<u32> = Cell::new(0);
+    }
+
+    /// The file being parsed now (0 outside `parsing`).
+    pub fn current() -> u32 {
+        CURRENT.with(|c| c.get())
+    }
+
+    /// Runs `parse` with spans made in it belonging to `path`.
+    pub fn parsing<T>(path: &Path, source: &str, parse: impl FnOnce() -> T) -> T {
+        let id = FILES.with(|f| {
+            let mut f = f.borrow_mut();
+            f.push((path.to_path_buf(), std::rc::Rc::from(source)));
+            f.len() as u32
+        });
+        let before = CURRENT.with(|c| c.replace(id));
+        let out = parse();
+        CURRENT.with(|c| c.set(before));
+        out
+    }
+
+    /// Runs `parse` on a piece cut out of a file (markup), whose offsets
+    /// aren't the file's: its spans say no file rather than a wrong line.
+    pub fn unplaced<T>(parse: impl FnOnce() -> T) -> T {
+        let before = CURRENT.with(|c| c.replace(0));
+        let out = parse();
+        CURRENT.with(|c| c.set(before));
+        out
+    }
+
+    /// File `id`'s path and text.
+    pub fn file(id: u32) -> Option<(PathBuf, std::rc::Rc<str>)> {
+        if id == 0 {
+            return None;
+        }
+        FILES.with(|f| f.borrow().get(id as usize - 1).cloned())
+    }
+
+    /// The file, line and column (both from 1) where `span` starts.
+    pub fn locate(span: &super::SourceSpan) -> Option<(PathBuf, usize, usize)> {
+        let (path, text) = file(span.file)?;
+        let before = &text[..span.offset.min(text.len())];
+        let line = before.matches('\n').count() + 1;
+        let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+        Some((path, line, col))
     }
 }
 

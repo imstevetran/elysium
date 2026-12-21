@@ -72,11 +72,13 @@ pub enum ElyxAttrValue {
 /// A source file as a program: `.elyx` files through [`parse_program`],
 /// others through the Elysium parser.
 pub fn parse_file(path: &std::path::Path, source: &str) -> Result<Program> {
-    if path.extension().map_or(false, |e| e == "elyx") {
-        parse_program(source)
-    } else {
-        Parser::new(source).parse_program()
-    }
+    crate::error::sources::parsing(path, source, || {
+        if path.extension().map_or(false, |e| e == "elyx") {
+            parse_program(source)
+        } else {
+            Parser::new(source).parse_program()
+        }
+    })
 }
 
 /// An `.elyx` file as a program: everything in it, with each component's
@@ -89,7 +91,7 @@ pub fn parse_program(source: &str) -> Result<Program> {
     let mut blocks = Vec::new();
     let mut from = 0;
     while let Some((at, open, close)) = find_render(source, from)? {
-        let root = parse_xml(&source[open + 1..close], open + 1)?;
+        let root = crate::error::sources::unplaced(|| parse_xml(&source[open + 1..close], open + 1))?;
         blocks.push((at, root));
         let blank: String = source[at..=close].chars().map(|c| if c == '\n' { '\n' } else { ' ' }).collect();
         code.replace_range(at..=close, &blank);
@@ -105,7 +107,7 @@ pub fn parse_program(source: &str) -> Result<Program> {
                 if c.view.is_some() {
                     return Err(CompileError::new(&format!("the component `{}` has two views; a component shows one", c.name)));
                 }
-                c.view = Some(to_view(&root)?);
+                c.view = Some(crate::error::sources::unplaced(|| to_view(&root))?);
             }
             _ => return Err(CompileError::new("a `render { }` block belongs inside a component")),
         }

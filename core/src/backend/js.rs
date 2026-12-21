@@ -49,6 +49,8 @@ pub enum JsMode {
 pub struct JsEmitter<'a> {
     tc: Option<&'a TypeChecker>,
     out: String,
+    /// Where each statement's code starts, for the source map.
+    marks: super::sourcemap::Marks,
     indent: usize,
     /// variant name → (enum name, field names)
     variants: HashMap<String, (String, Vec<String>)>,
@@ -92,17 +94,23 @@ pub struct WebOptions {
 /// A web page's script: the program, its components, and the UI runtime,
 /// as an ES module that shows the root component in `#app`.
 pub fn emit_web(program: &Program, tc: Option<&TypeChecker>, options: WebOptions) -> String {
+    emit_web_mapped(program, tc, options, super::sourcemap::Names::Absolute).code
+}
+
+/// A page's script and its source map.
+pub fn emit_web_mapped(program: &Program, tc: Option<&TypeChecker>, options: WebOptions, names: super::sourcemap::Names) -> super::sourcemap::Mapped {
     let mut e = new_emitter(tc);
     e.core = options.core;
     e.time_travel = options.time_travel;
     e.emit(program, JsMode::Web);
-    e.out
+    super::sourcemap::finish(&e.out, &e.marks, names)
 }
 
 fn new_emitter(tc: Option<&TypeChecker>) -> JsEmitter<'_> {
     JsEmitter {
         tc,
         out: String::new(),
+        marks: Default::default(),
         indent: 0,
         variants: HashMap::new(),
         classes: HashMap::new(),
@@ -121,9 +129,14 @@ fn new_emitter(tc: Option<&TypeChecker>) -> JsEmitter<'_> {
 }
 
 pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: JsMode) -> String {
+    emit_program_mapped(program, tc, mode, super::sourcemap::Names::Absolute).code
+}
+
+/// The program and its source map, which names the sources as `names` says.
+pub fn emit_program_mapped(program: &Program, tc: Option<&TypeChecker>, mode: JsMode, names: super::sourcemap::Names) -> super::sourcemap::Mapped {
     let mut e = new_emitter(tc);
     e.emit(program, mode);
-    e.out
+    super::sourcemap::finish(&e.out, &e.marks, names)
 }
 
 /// The functions that `spawn` runs and nothing else names: those that are
@@ -277,6 +290,12 @@ fn uses_propagate(block: &Block) -> bool {
 impl<'a> JsEmitter<'a> {
     // ----- output helpers -----
 
+    /// Where the code for `span` starts (taken out again by `sourcemap::finish`).
+    fn mark(&mut self, span: &crate::error::SourceSpan) {
+        let m = self.marks.mark(span);
+        self.out.push_str(&m);
+    }
+
     fn line(&mut self, text: &str) {
         for _ in 0..self.indent {
             self.out.push_str("  ");
@@ -416,6 +435,7 @@ impl<'a> JsEmitter<'a> {
         let mut has_main = false;
         let mut specs = Vec::new();
         for item in &program.items {
+            self.mark(&item.span);
             match &item.value {
                 Item::Function(f) => {
                     if f.name == "main" {
@@ -918,6 +938,7 @@ impl<'a> JsEmitter<'a> {
     fn emit_block_stmts(&mut self, block: &Block, tail: bool) {
         let n = block.statements.len();
         for (i, stmt) in block.statements.iter().enumerate() {
+            self.mark(&stmt.span);
             self.emit_stmt(&stmt.value, tail && i + 1 == n);
         }
     }

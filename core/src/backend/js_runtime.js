@@ -389,8 +389,31 @@ const __ely = (() => {
     else if (e instanceof Thrown) writeErr("Uncaught: " + messageOf(e.value) + "\n");
     else if (e instanceof RangeError && /call stack/.test(e.message)) writeErr("error: too many nested calls (stack overflow)\n");
     else writeErr("Uncaught: " + (e && e.message ? e.message : String(e)) + "\n");
+    const at = where(e);
+    if (at) writeErr(at);
+    // A browser maps its own console's stack (not e.stack): show it there.
+    else if (!isNode && e && e.stack) console.error(e);
     if (isNode) process.exitCode = 1;
   }
+  // The Elysium lines an error went through, from its stack once a source
+  // map has put the .ely lines in it (Node with --enable-source-maps).
+  function where(e) {
+    const stack = e && typeof e.stack === "string" ? e.stack : "";
+    const here = isNode ? process.cwd() + require_sep() : "";
+    const lines = [];
+    for (const l of stack.split("\n")) {
+      const m = /^\s*at (?:(?:async )?([^\s(]+) )?\(?(?:file:\/\/)?(.+?\.elyx?):(\d+):\d+\)?$/.exec(l);
+      if (!m) continue;
+      let file = m[2];
+      if (here && file.startsWith(here)) file = file.slice(here.length);
+      const fn = (m[1] || "").replace(/^Object\./, "").replace(/\$$/, "");
+      if (!fn || fn === "<anonymous>") continue; // the program's own start-up
+      lines.push("  at " + fn + " (" + file + ":" + m[3] + ")\n");
+      if (lines.length === 8) break;
+    }
+    return lines.join("");
+  }
+  function require_sep() { return isNode && process.platform === "win32" ? "\\" : "/"; }
   // ---------- background tasks (decision 29) ----------
   // `spawn work(a, b)` loads this same program again in a Web Worker (a
   // worker thread under Node), sets up its top-level values there and calls

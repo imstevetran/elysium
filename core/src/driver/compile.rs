@@ -248,10 +248,31 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
 /// rewrites, so the backend sees `for` loops, records and module calls as
 /// written.
 pub fn build_js(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool) -> error::Result<PathBuf> {
+    build_js_mapped(file, output, env, test, false)
+}
+
+/// With `inline`, the source map is inside the script and names the files
+/// by their full paths (a program run here); else it's `<out>.map` beside
+/// it, naming them from the program's folder.
+fn build_js_mapped(file: &PathBuf, output: Option<PathBuf>, env: &str, test: bool, inline: bool) -> error::Result<PathBuf> {
+    use crate::backend::sourcemap::{self, Names};
     let (program, type_checker) = load_checked(file, env, "js")?;
     let mode = if test { crate::backend::js::JsMode::Test } else { crate::backend::js::JsMode::Run };
-    let js = crate::backend::js::emit_program(&program, Some(&type_checker), mode);
+    let home = file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let names = if inline { Names::Absolute } else { Names::RelativeTo(&home) };
+    let mapped = crate::backend::js::emit_program_mapped(&program, Some(&type_checker), mode, names);
     let out = output.unwrap_or_else(|| file.with_extension("js"));
+    let mut js = mapped.code;
+    if let Some(map) = mapped.map {
+        if inline {
+            js.push_str(&sourcemap::inline(&map));
+        } else {
+            let map_file = PathBuf::from(format!("{}.map", out.display()));
+            write_file(&map_file, &map)?;
+            js.push_str(&format!("//# sourceMappingURL={}", map_file.file_name().unwrap().to_string_lossy()));
+        }
+        js.push('\n');
+    }
     fs::write(&out, js).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", out.display(), e)))?;
     Ok(out)
 }
@@ -1088,7 +1109,14 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
             }
         }
     }
-    let code = js::emit_web(&program, Some(&type_checker), js::WebOptions { core, time_travel });
+    // The page's browser tools show the .ely files through app.js.map.
+    let home = file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let mapped = js::emit_web_mapped(&program, Some(&type_checker), js::WebOptions { core, time_travel }, crate::backend::sourcemap::Names::RelativeTo(&home));
+    let mut code = mapped.code;
+    if let Some(map) = mapped.map {
+        write_file(&dir.join("app.js.map"), &map)?;
+        code.push_str("//# sourceMappingURL=app.js.map\n");
+    }
     write_file(&dir.join("app.js"), &code)?;
     copy_assets(file, dir)?;
     // The project's name when this file is its entry; else the file's.
@@ -1162,8 +1190,10 @@ pub fn run_js(file: &PathBuf, env: &str, test: bool) -> error::Result<()> {
 /// Build for JavaScript, run it with Node, and return its exit code.
 pub fn run_js_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32> {
     let out = std::env::temp_dir().join(format!("elysium-run-{}.js", std::process::id()));
-    build_js(file, Some(out.clone()), env, test)?;
+    build_js_mapped(file, Some(out.clone()), env, test, true)?;
+    // Errors then name the .ely lines (through the source map).
     let status = Command::new("node")
+        .arg("--enable-source-maps")
         .arg(&out)
         .status()
         .map_err(|e| error::CompileError::new(format!("couldn't start node (is Node.js installed?): {}", e)))?;
