@@ -1,0 +1,16 @@
+component App {
+    state count = 0
+    state names: [String] = ["a"]
+
+    render {
+        <Column>
+            <Button label="Add" onClick={
+                count = count + 1
+                let s: String = count
+            } />
+            for n in names {
+                <Text>{n}</Text>
+            }
+        </Column>
+    }
+}

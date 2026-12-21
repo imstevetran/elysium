@@ -1562,7 +1562,7 @@ impl<'a> DartEmitter<'a> {
         for c in children {
             match c {
                 ViewChild::View(v) => parts.push(self.view(v)),
-                ViewChild::If { cond, then, els } => {
+                ViewChild::If { cond, then, els, .. } => {
                     let c = self.expr(cond);
                     let t = self.view_children(then);
                     if els.is_empty() {
@@ -1572,7 +1572,7 @@ impl<'a> DartEmitter<'a> {
                         parts.push(format!("if ({} == true) ...<Widget>[{}] else ...<Widget>[{}]", c, t, e));
                     }
                 }
-                ViewChild::For { var, iter, body } => {
+                ViewChild::For { var, iter, body, .. } => {
                     let it = self.expr(iter);
                     self.push_scope();
                     let d = self.declare_let(var);

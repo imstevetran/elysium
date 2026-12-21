@@ -1061,6 +1061,14 @@ impl Parser {
     }
 
     fn parse_view_arg(&mut self) -> Result<ViewArg> {
+        let start = if self.pos < self.tokens.len() { self.tokens[self.pos].0 } else { 0 };
+        let mut arg = self.parse_view_arg_alone()?;
+        let (_, end) = self.last_span();
+        arg.span = Some(crate::error::SourceSpan::new(start, end.saturating_sub(start)));
+        Ok(arg)
+    }
+
+    fn parse_view_arg_alone(&mut self) -> Result<ViewArg> {
         if let Some(Token::Identifier(n)) = self.tok_at(0) {
             let n = n.clone();
             match self.tok_at(1) {
@@ -1068,20 +1076,20 @@ impl Parser {
                     self.advance();
                     self.advance();
                     let value = self.parse_expr()?;
-                    return Ok(ViewArg { name: Some(n), value, binding: false });
+                    return Ok(ViewArg { name: Some(n), value, binding: false, span: None });
                 }
                 // `value <- name` (or `value = name`): a two-way binding.
                 Some(Token::LeftArrow) | Some(Token::Assign) => {
                     self.advance();
                     self.advance();
                     let target = self.expect_identifier()?;
-                    return Ok(ViewArg { name: Some(n), value: Expr::Identifier(target), binding: true });
+                    return Ok(ViewArg { name: Some(n), value: Expr::Identifier(target), binding: true, span: None });
                 }
                 _ => {}
             }
         }
         let value = self.parse_expr()?;
-        Ok(ViewArg { name: None, value, binding: false })
+        Ok(ViewArg { name: None, value, binding: false, span: None })
     }
 
     fn parse_view_children(&mut self) -> Result<Vec<ViewChild>> {
@@ -1107,7 +1115,9 @@ impl Parser {
     fn parse_view_child(&mut self) -> Result<ViewChild> {
         if self.peek_is(&Token::If) {
             self.advance();
+            let from = if self.pos < self.tokens.len() { self.tokens[self.pos].0 } else { 0 };
             let cond = self.parse_or_expr()?;
+            let at = Some(crate::error::SourceSpan::new(from, self.last_span().1.saturating_sub(from)));
             if self.peek_is(&Token::Then) {
                 self.advance();
             }
@@ -1118,17 +1128,19 @@ impl Parser {
             } else {
                 vec![]
             };
-            return Ok(ViewChild::If { cond, then, els });
+            return Ok(ViewChild::If { cond, then, els, at });
         }
         if self.peek_is(&Token::For) {
             self.advance();
             let var = self.expect_identifier()?;
             self.expect(&Token::In)?;
+            let from = if self.pos < self.tokens.len() { self.tokens[self.pos].0 } else { 0 };
             let iter = self.parse_or_expr()?;
+            let at = Some(crate::error::SourceSpan::new(from, self.last_span().1.saturating_sub(from)));
             self.expect(&Token::LBrace)?;
             let body = self.parse_view_children()?;
             self.expect(&Token::RBrace)?;
-            return Ok(ViewChild::For { var, iter, body });
+            return Ok(ViewChild::For { var, iter, body, at });
         }
         if self.at_view_start() || matches!(self.tok_at(0), Some(Token::Identifier(n)) if n.chars().next().map_or(false, |c| c.is_ascii_uppercase())) {
             return Ok(ViewChild::View(self.parse_view_node()?));

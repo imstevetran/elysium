@@ -177,12 +177,12 @@ fn children(cs: &[ViewChild], props: &std::collections::HashMap<String, Vec<Stri
         .iter()
         .map(|c| match c {
             ViewChild::View(v) => n(view(v, props)),
-            ViewChild::If { cond, then, els } => n(Expr::IfThenElse {
+            ViewChild::If { cond, then, els, .. } => n(Expr::IfThenElse {
                 condition: b(cond.clone()),
                 then_expr: b(children(then, props)),
                 else_expr: Some(b(children(els, props))),
             }),
-            ViewChild::For { var, iter, body } => n(call_screen(
+            ViewChild::For { var, iter, body, .. } => n(call_screen(
                 "each",
                 vec![
                     iter.clone(),

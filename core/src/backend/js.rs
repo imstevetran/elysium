@@ -779,13 +779,13 @@ impl<'a> JsEmitter<'a> {
         for c in children {
             match c {
                 ViewChild::View(v) => parts.push(self.view(v)),
-                ViewChild::If { cond, then, els } => {
+                ViewChild::If { cond, then, els, .. } => {
                     let c = self.expr(cond);
                     let t = self.view_children(then);
                     let e = self.view_children(els);
                     parts.push(format!("...({} === true ? [{}] : [{}])", c, t, e));
                 }
-                ViewChild::For { var, iter, body } => {
+                ViewChild::For { var, iter, body, .. } => {
                     let it = self.expr(iter);
                     self.push_scope();
                     let d = self.declare_let(var);

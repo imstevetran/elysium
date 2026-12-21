@@ -143,6 +143,8 @@ pub struct ViewArg {
     pub name: Option<String>,
     pub value: Expr,
     pub binding: bool,
+    /// Where it's written, when known (for errors).
+    pub span: Option<crate::error::SourceSpan>,
 }
 
 /// `onClick { ... }`, or `onChange { text -> ... }` with the event's value.
@@ -157,9 +159,10 @@ pub struct ViewHandler {
 pub enum ViewChild {
     View(ViewNode),
     /// `if c { ... } else { ... }` (or `if c then V else V`) inside a view.
-    If { cond: Expr, then: Vec<ViewChild>, els: Vec<ViewChild> },
-    /// `for item in items { ... }` inside a view.
-    For { var: String, iter: Expr, body: Vec<ViewChild> },
+    /// `at` is where its condition is written, when known (for errors).
+    If { cond: Expr, then: Vec<ViewChild>, els: Vec<ViewChild>, at: Option<crate::error::SourceSpan> },
+    /// `for item in items { ... }` inside a view; `at` is where `items` is.
+    For { var: String, iter: Expr, body: Vec<ViewChild>, at: Option<crate::error::SourceSpan> },
 }
 
 #[derive(Debug, Clone)]

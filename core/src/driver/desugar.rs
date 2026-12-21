@@ -667,7 +667,7 @@ fn desugar_module_calls_in_children(children: &mut [ast::ViewChild], aliases: &s
     for c in children {
         match c {
             ast::ViewChild::View(v) => desugar_module_calls_in_view(v, aliases),
-            ast::ViewChild::If { cond, then, els } => {
+            ast::ViewChild::If { cond, then, els, .. } => {
                 desugar_module_calls_in_expr(cond, aliases);
                 desugar_module_calls_in_children(then, aliases);
                 desugar_module_calls_in_children(els, aliases);

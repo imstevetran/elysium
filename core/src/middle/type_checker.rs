@@ -1874,7 +1874,7 @@ impl TypeChecker {
 
     /// Errors found since `from` that don't say where they are happened in
     /// `span` (the innermost statement, or item, they were found in).
-    fn place(&mut self, from: usize, span: &SourceSpan) {
+    pub(super) fn place(&mut self, from: usize, span: &SourceSpan) {
         let from = from.min(self.errors.len());
         for e in &mut self.errors[from..] {
             if e.span.is_none() {

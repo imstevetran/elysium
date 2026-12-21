@@ -188,13 +188,24 @@ impl TypeChecker {
         };
         let mut positional = 0;
         for a in &v.args {
+            let found = self.errors.len();
+            self.check_view_arg(v, &spec, a, &mut positional);
+            if let Some(span) = &a.span {
+                self.place(found, span);
+            }
+        }
+        self.check_view_rest(v, &spec);
+    }
+
+    fn check_view_arg(&mut self, v: &ViewNode, spec: &ViewSpec, a: &crate::ast::ViewArg, positional: &mut usize) {
+        {
             let t = self.check_expr(&a.value);
             match &a.name {
                 None => {
-                    positional += 1;
+                    *positional += 1;
                     match spec.positional {
                         Some((want, many)) => {
-                            if positional > 1 && !many {
+                            if *positional > 1 && !many {
                                 self.errors.push(CompileError::new(format!("`{}` takes one value without a name", v.name)));
                             } else if !self.arg_fits(&t, want) {
                                 self.errors.push(CompileError::new(format!(
@@ -225,7 +236,7 @@ impl TypeChecker {
                             hint,
                             names.join(", ")
                         )));
-                        continue;
+                        return;
                     };
                     if a.binding {
                         self.check_binding(v, n, &a.value, want, can_bind, &t);
@@ -241,6 +252,9 @@ impl TypeChecker {
                 }
             }
         }
+    }
+
+    fn check_view_rest(&mut self, v: &ViewNode, spec: &ViewSpec) {
         if !spec.children && !v.children.is_empty() {
             self.errors.push(CompileError::new(format!(
                 "`{}` can't hold other views. Put them next to it in a `Column` or `Row`",
@@ -377,7 +391,8 @@ impl TypeChecker {
         for c in children {
             match c {
                 ViewChild::View(v) => self.check_view(v),
-                ViewChild::If { cond, then, els } => {
+                ViewChild::If { cond, then, els, at } => {
+                    let found = self.errors.len();
                     let t = self.check_expr(cond);
                     if !matches!(self.shallow(&t), Type::Bool | Type::Unknown | Type::Error | Type::Var(_)) {
                         self.errors.push(CompileError::new(format!(
@@ -385,10 +400,14 @@ impl TypeChecker {
                             self.type_display(&t)
                         )));
                     }
+                    if let Some(at) = at {
+                        self.place(found, at);
+                    }
                     self.check_view_children(then);
                     self.check_view_children(els);
                 }
-                ViewChild::For { var, iter, body } => {
+                ViewChild::For { var, iter, body, at } => {
+                    let found = self.errors.len();
                     let t = self.check_expr(iter);
                     let elem = match self.shallow(&t) {
                         Type::Array(e) => *e,
@@ -401,6 +420,9 @@ impl TypeChecker {
                             Type::Unknown
                         }
                     };
+                    if let Some(at) = at {
+                        self.place(found, at);
+                    }
                     self.push_scope();
                     self.declare(var, elem, BindKind::LoopVar);
                     self.check_view_children(body);
@@ -417,7 +439,9 @@ impl TypeChecker {
             self.declare(&n, t, BindKind::Param);
         }
         for s in &body.statements {
+            let found = self.errors.len();
             self.check_stmt(&s.value);
+            self.place(found, &s.span);
         }
         self.pop_scope();
         self.in_handler = prev;

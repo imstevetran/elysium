@@ -15,7 +15,7 @@ pub struct SourceSpan {
 
 impl SourceSpan {
     pub fn new(offset: usize, length: usize) -> Self {
-        Self { offset, length, file: sources::current() }
+        Self { offset: offset + sources::base(), length, file: sources::current() }
     }
 }
 
@@ -28,6 +28,21 @@ pub mod sources {
     thread_local! {
         static FILES: RefCell<Vec<(PathBuf, std::rc::Rc<str>)>> = RefCell::new(Vec::new());
         static CURRENT: Cell<u32> = Cell::new(0);
+        static BASE: Cell<usize> = Cell::new(0);
+    }
+
+    /// Added to every span's offset: where the piece being parsed starts.
+    pub fn base() -> usize {
+        BASE.with(|b| b.get())
+    }
+
+    /// Runs `parse` on a piece of the current file that starts at `offset`
+    /// (markup's `{...}`), so its spans are the file's.
+    pub fn shifted<T>(offset: usize, parse: impl FnOnce() -> T) -> T {
+        let before = BASE.with(|b| b.replace(offset));
+        let out = parse();
+        BASE.with(|b| b.set(before));
+        out
     }
 
     /// The file being parsed now (0 outside `parsing`).
@@ -43,7 +58,7 @@ pub mod sources {
             f.len() as u32
         });
         let before = CURRENT.with(|c| c.replace(id));
-        let out = parse();
+        let out = shifted(0, parse);
         CURRENT.with(|c| c.set(before));
         out
     }
@@ -52,7 +67,7 @@ pub mod sources {
     /// aren't the file's: its spans say no file rather than a wrong line.
     pub fn unplaced<T>(parse: impl FnOnce() -> T) -> T {
         let before = CURRENT.with(|c| c.replace(0));
-        let out = parse();
+        let out = shifted(0, parse);
         CURRENT.with(|c| c.set(before));
         out
     }
