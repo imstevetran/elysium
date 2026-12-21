@@ -649,6 +649,17 @@ impl<'a> JsEmitter<'a> {
     }
 
     fn view(&mut self, v: &ViewNode) -> String {
+        // `key={...}`: which item of a list it is, so the page keeps its state.
+        let key = v.args.iter().find(|a| a.name.as_deref() == Some("key")).map(|a| a.value.clone());
+        let key = match key {
+            Some(k) => {
+                let k = self.expr(&k);
+                format!(", {}", k)
+            }
+            None => String::new(),
+        };
+        let unkeyed = ViewNode { args: v.args.iter().filter(|a| a.name.as_deref() != Some("key")).cloned().collect(), ..v.clone() };
+        let v = &unkeyed;
         if let Some(props) = self.components.get(&v.name).cloned() {
             let args: Vec<String> = v
                 .args
@@ -666,7 +677,7 @@ impl<'a> JsEmitter<'a> {
                     format!("{}: {}", prop(&n), value)
                 })
                 .collect();
-            return format!("__ui.comp({}, {{{}}})", mangle(&v.name), args.join(", "));
+            return format!("__ui.comp({}, {{{}}}{})", mangle(&v.name), args.join(", "), key);
         }
         let mut named = Vec::new();
         let mut values = Vec::new();
@@ -698,12 +709,13 @@ impl<'a> JsEmitter<'a> {
         }
         let children = self.view_children(&v.children);
         format!(
-            "__ui.view({}, {{{}}}, [{}], [{}], {{{}}})",
+            "__ui.view({}, {{{}}}, [{}], [{}], {{{}}}{})",
             js_string(&v.name),
             named.join(", "),
             values.join(", "),
             children,
-            handlers.join(", ")
+            handlers.join(", "),
+            key
         )
     }
 

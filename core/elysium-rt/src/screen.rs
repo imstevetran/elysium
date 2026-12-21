@@ -146,11 +146,22 @@ impl Screen {
                     out.push_str(&names.join(","));
                 }
                 out.push_str("],\"children\":[");
+                // A child's place: its `key` if it has one (the first of
+                // equal keys; the rest by position), else its position.
+                let mut seen = std::collections::HashSet::new();
                 for (i, c) in iter(key(&v, "children"))?.into_iter().enumerate() {
                     if i > 0 {
                         out.push(',');
                     }
-                    self.view(c, &format!("{}/{}", place, i), next, out)?;
+                    let k = key(&c, "key");
+                    let at = match k {
+                        V::Nil => format!("{}/{}", place, i),
+                        k => {
+                            let name = format!("{}/#{}", place, show(&k));
+                            if seen.insert(name.clone()) { name } else { format!("{}/{}", place, i) }
+                        }
+                    };
+                    self.view(c, &at, next, out)?;
                 }
                 out.push_str("]}");
                 Ok(())

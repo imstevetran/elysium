@@ -202,3 +202,15 @@ fn gallery_inputs_change_state() {
     assert_eq!(s.words()[0], "Hello!");
     assert_eq!(s.words()[8], "Sent 0 times");
 }
+
+#[test]
+fn keyed_rows_keep_their_state() {
+    let mut s = Screen::start("../tests/screens/keyed.elyx");
+    s.event("Button", "Like Bo", "onClick", "null");
+    s.event("Button", "Like Bo", "onClick", "null");
+    s.event("Button", "Like Cy", "onClick", "null");
+    assert_eq!(s.words(), ["Ana 0", "Bo 2", "Cy 1"]);
+    // Without keys, Bo would now show Ana's 0 likes and Cy Bo's 2.
+    s.event("Button", "Drop first", "onClick", "null");
+    assert_eq!(s.words(), ["Bo 2", "Cy 1"]);
+}

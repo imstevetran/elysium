@@ -139,6 +139,16 @@ Text("Important") style {
 | `ScrollView` | Scrollable container        | `axis` (vertical/horizontal)  |
 | `ListView`   | Virtualised scrollable list | `items`, `renderItem`         |
 
+Any view or component also takes `key`. In a list that changes, give each item's view a key that names the item, so a component's `state` stays with its item when others are added, removed or moved:
+
+```elysium
+for p in people {
+    <PersonRow key={p.id} person={p} />
+}
+```
+
+Without a key, a view is matched by its position, so removing the first row would hand its state to the next one. Keys work the same on every target: Flutter gets a `ValueKey`, the web runtime and the native hosts match children by key.
+
 ---
 
 ### How It Fits the Elysium Philosophy

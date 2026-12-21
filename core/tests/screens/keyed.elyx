@@ -1,0 +1,26 @@
+/// Rows with their own state, in a list the app changes: with `key`, each
+/// row's state stays with its item when an earlier one goes.
+
+component Row1(name: String) {
+    state likes = 0
+
+    render {
+        <Row>
+            <Text>{name + " " + likes}</Text>
+            <Button label={"Like " + name} onClick={likes = likes + 1} />
+        </Row>
+    }
+}
+
+component App {
+    state names = ["Ana", "Bo", "Cy"]
+
+    render {
+        <Column>
+            for n in names {
+                <Row1 key={n} name={n} />
+            }
+            <Button label="Drop first" onClick={names = names.slice(1, names.length)} />
+        </Column>
+    }
+}

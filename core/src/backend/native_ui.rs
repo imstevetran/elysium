@@ -121,9 +121,16 @@ fn class_of(c: &Component, props: &std::collections::HashMap<String, Vec<String>
 }
 
 fn view(v: &ViewNode, props: &std::collections::HashMap<String, Vec<String>>) -> Expr {
+    // `key={...}`: the view's place among its siblings, instead of its position.
+    let key = v
+        .args
+        .iter()
+        .find(|a| a.name.as_deref() == Some("key"))
+        .map(|a| a.value.clone())
+        .unwrap_or(Expr::Literal(n(Literal::Nil)));
+    let args: Vec<&ViewArg> = v.args.iter().filter(|a| a.name.as_deref() != Some("key")).collect();
     if let Some(names) = props.get(&v.name) {
-        let given: Vec<(String, Node<Expr>)> = v
-            .args
+        let given: Vec<(String, Node<Expr>)> = args
             .iter()
             .enumerate()
             .map(|(i, a)| (a.name.clone().unwrap_or_else(|| names.get(i).cloned().unwrap_or_default()), n(a.value.clone())))
@@ -132,12 +139,13 @@ fn view(v: &ViewNode, props: &std::collections::HashMap<String, Vec<String>>) ->
             ("t".into(), n(str_lit("comp"))),
             ("cls".into(), n(str_lit(&v.name))),
             ("props".into(), n(Expr::Record(given))),
+            ("key".into(), n(key)),
         ]);
     }
     let mut named = Vec::new();
     let mut values = Vec::new();
     let mut on = Vec::new();
-    for a in &v.args {
+    for a in args {
         match &a.name {
             Some(name) => {
                 named.push((name.clone(), n(a.value.clone())));
@@ -160,6 +168,7 @@ fn view(v: &ViewNode, props: &std::collections::HashMap<String, Vec<String>>) ->
         ("values".into(), n(Expr::Array(values))),
         ("children".into(), n(children(&v.children, props))),
         ("on".into(), n(Expr::Record(on))),
+        ("key".into(), n(key)),
     ])
 }
 

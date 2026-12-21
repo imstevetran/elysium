@@ -318,6 +318,10 @@ impl TypeChecker {
             let prev = std::mem::replace(&mut self.in_handler, now);
             let t = self.check_expr(&a.value);
             self.in_handler = prev;
+            // `key`: which item of a list this is, for every view.
+            if a.name.as_deref() == Some("key") {
+                continue;
+            }
             let prop = match &a.name {
                 Some(n) => sig.props.iter().find(|p| &p.0 == n),
                 None => sig.props.get(i),

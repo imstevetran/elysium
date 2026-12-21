@@ -1481,6 +1481,11 @@ impl<'a> DartEmitter<'a> {
                 .iter()
                 .enumerate()
                 .map(|(i, a)| {
+                    // `key={...}`: Flutter keeps a widget's state with its key.
+                    if a.name.as_deref() == Some("key") {
+                        let k = self.expr(&a.value);
+                        return format!("key: ValueKey({})", k);
+                    }
                     let n = a.name.clone().unwrap_or_else(|| props.get(i).cloned().unwrap_or_default());
                     let value = match &a.value {
                         // A callback that changes something runs in `setState`, so this view redraws.

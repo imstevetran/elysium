@@ -10,8 +10,8 @@ const __ui = (() => {
     $restore(_) {}
   }
 
-  const view = (name, a, values, children, on) => ({ t: "el", name, a, values, children, on });
-  const comp = (cls, props) => ({ t: "comp", cls, props });
+  const view = (name, a, values, children, on, key) => ({ t: "el", name, a, values, children, on, key });
+  const comp = (cls, props, key) => ({ t: "comp", cls, props, key });
 
   // ---------- drawing ----------
   const named = {
@@ -174,9 +174,26 @@ const __ui = (() => {
     return rec;
   }
 
+  // A child with a `key` takes the old child with the same key (and kind),
+  // wherever it was; the rest go by position among those without keys.
   function children(rec, parent, vs) {
     const old = rec.kids;
-    const next = vs.map((v, i) => (i < old.length ? patch(old[i], v) : create(v)));
+    const byKey = new Map();
+    const loose = [];
+    for (const k of old) {
+      if (k.v.key != null && !byKey.has(__ely.show(k.v.key))) byKey.set(__ely.show(k.v.key), k);
+      else loose.push(k);
+    }
+    let n = 0;
+    const next = vs.map((v) => {
+      const k = v.key != null ? byKey.get(__ely.show(v.key)) : undefined;
+      if (k !== undefined) {
+        byKey.delete(__ely.show(v.key));
+        return patch(k, v);
+      }
+      if (v.key == null && n < loose.length) return patch(loose[n++], v);
+      return create(v);
+    });
     next.forEach((k, i) => {
       if (parent.childNodes[i] !== k.dom) {
         if (parent.childNodes[i]) parent.insertBefore(k.dom, parent.childNodes[i]);
