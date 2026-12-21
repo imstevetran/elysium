@@ -36,7 +36,7 @@ for entry in "${examples[@]}"; do
   out="$play/$name"
   rm -rf "${out:?}"
   mkdir -p "$out"
-  "$elysium" build --target web "$source" -o "$out/app" > /dev/null
+  "$elysium" build --target web --source-maps "$source" -o "$out/app" > /dev/null
   "$elysium" highlight "$source" --format html --output "$out/source.html"
   echo "built $name"
 done

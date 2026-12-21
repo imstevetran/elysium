@@ -33,6 +33,20 @@ fn unknown(target: &str) -> CompileError {
     CompileError::new(format!("unknown target `{}`. The targets are:\n{}", target, list.join("\n")))
 }
 
+/// How Flutter builds: `--debug`, or with `--release` an obfuscated
+/// release build (class and function names scrambled); the symbols that
+/// turn its crash reports back into names are kept in Elysium's cache, not
+/// in the app (`flutter symbolize -i <report> -d <that folder>/app.*.symbols`).
+fn flutter_mode(file: &PathBuf) -> Vec<String> {
+    if !super::options::get().release {
+        return vec!["--debug".into()];
+    }
+    let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
+    let symbols = super::compile::native_cache().with_file_name("flutter-symbols").join(stem);
+    println!("Obfuscated; the symbols for its crash reports are kept in {}", symbols.display());
+    vec!["--release".into(), "--obfuscate".into(), format!("--split-debug-info={}", symbols.display())]
+}
+
 pub(super) fn flutter_dir(file: &PathBuf, output: Option<PathBuf>) -> PathBuf {
     output.unwrap_or_else(|| {
         let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
@@ -69,7 +83,9 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
             let platform = desktop(target)?;
             super::build_flutter(file, &dir, env)?;
             super::compile::flutter_platform(&dir, platform)?;
-            flutter(&dir, &["build", platform, "--debug"])?;
+            let mut args = vec!["build".to_string(), platform.to_string()];
+            args.extend(flutter_mode(file));
+            flutter(&dir, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
             println!("Wrote the {} app in {}", platform, dir.join("build").join(platform).display());
             Ok(true)
         }
@@ -128,10 +144,23 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
         "flutter" | "ios" | "android" => {
             let dir = flutter_dir(file, output);
             super::build_flutter(file, &dir, env)?;
-            match target {
-                "ios" => flutter(&dir, &["build", "ios", "--simulator", "--debug"])?,
-                "android" => flutter(&dir, &["build", "apk", "--debug", "--target-platform", "android-arm64"])?,
-                _ => println!("Wrote the Flutter app to {} (run it with `flutter run` there)", dir.display()),
+            let mode = flutter_mode(file);
+            let release = super::options::get().release;
+            let mut args: Vec<String> = match target {
+                // A release build is for devices (signed in Xcode or with `flutter build ipa`).
+                "ios" if release => vec!["build".into(), "ios".into(), "--no-codesign".into()],
+                "ios" => vec!["build".into(), "ios".into(), "--simulator".into()],
+                "android" => vec!["build".into(), "apk".into(), "--target-platform".into(), "android-arm64".into()],
+                _ => Vec::new(),
+            };
+            if args.is_empty() {
+                println!("Wrote the Flutter app to {} (run it with `flutter run` there)", dir.display());
+                if release {
+                    println!("For a release build there: flutter build <platform> {}", mode.join(" "));
+                }
+            } else {
+                args.extend(mode);
+                flutter(&dir, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
             }
             Ok(true)
         }

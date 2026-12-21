@@ -4,7 +4,7 @@
 //! `.ely` / `.elyx` lines, so Node and browsers report crashes there.
 
 use crate::error::{sources, SourceSpan};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const START: char = '\u{1}';
 const END: char = '\u{2}';
@@ -253,7 +253,13 @@ impl Lines {
 }
 
 fn relative(path: &Path, dir: &Path) -> String {
-    let full = |p: &Path| p.canonicalize().unwrap_or_else(|_| std::env::current_dir().map(|d| d.join(p)).unwrap_or(p.to_path_buf()));
+    // Windows writes a found path as `\\?\D:\...` and a joined one as
+    // `D:\...`: both are put the second way, so they can be compared.
+    let plain = |p: PathBuf| match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => p,
+    };
+    let full = |p: &Path| plain(p.canonicalize().unwrap_or_else(|_| std::env::current_dir().map(|d| d.join(p)).unwrap_or(p.to_path_buf())));
     let (path, dir) = (full(path), full(dir));
     match path.strip_prefix(&dir) {
         Ok(p) => p.to_string_lossy().replace('\\', "/"),

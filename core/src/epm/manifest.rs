@@ -100,12 +100,18 @@ pub struct BrowserTarget {
     /// Compilation target: "js" (default) or "wasm"
     #[serde(default = "default_browser_target")]
     pub target: String,
+    /// The sites a built page runs on (`"shop.example.com"`, or
+    /// `"*.example.com"` for its subdomains too); anywhere else it doesn't
+    /// start. Empty: anywhere. `localhost` always works, for testing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub domains: Vec<String>,
 }
 
 impl Default for BrowserTarget {
     fn default() -> Self {
         Self {
             target: default_browser_target(),
+            domains: Vec::new(),
         }
     }
 }

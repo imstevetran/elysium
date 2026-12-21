@@ -9,7 +9,8 @@ fn main() {
     let cli = cli::Cli::parse();
 
     let result = match &cli.command {
-        cli::Commands::Build { file, output, emit_ir, debug, env, target } => {
+        cli::Commands::Build { file, output, emit_ir, debug, env, target, release, source_maps } => {
+            driver::options::set(driver::options::BuildOptions { release: *release, source_maps: *source_maps });
             let env = driver::resolve_env_alias(file, env);
             match driver::build_for(target, file, output.clone(), &env) {
                 Ok(true) => Ok(()),

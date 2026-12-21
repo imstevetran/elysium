@@ -242,7 +242,7 @@ fn mangle(name: &str) -> String {
     }
 }
 
-fn js_string(s: &str) -> String {
+pub fn js_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {

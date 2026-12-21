@@ -366,12 +366,14 @@ fn build_native_with(file: &PathBuf, output: Option<PathBuf>, env: &str, test: b
             .join(" "),
         ));
     }
-    cargo_build(&app, triple, false, &envs)?;
+    // `--release`: optimized, without symbols or debug info.
+    let release = super::options::get().release && !test;
+    cargo_build(&app, triple, release, &envs)?;
     let mut built = native_cache().join("target");
     if let Some(t) = triple {
         built = built.join(t);
     }
-    let built = built.join("debug").join(format!("{}{}", name, exe));
+    let built = built.join(if release { "release" } else { "debug" }).join(format!("{}{}", name, exe));
     let dest = output.unwrap_or_else(|| {
         let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "a".into());
         file.with_file_name(format!("{}{}", stem, exe))
@@ -459,7 +461,7 @@ pub(crate) fn write_crate(dir: &std::path::Path, name: &str, code: &str, kind: C
     };
     // Libraries are built without debug info: smaller and faster to build.
     let manifest = format!(
-        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n{lib}[dependencies]\nelysium-rt = {{ path = \"{rel}\"{features} }}\n{android}\n[profile.dev]\nopt-level = 1\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\nopt-level = \"s\"\nlto = true\n\n[workspace]\n"
+        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n{lib}[dependencies]\nelysium-rt = {{ path = \"{rel}\"{features} }}\n{android}\n[profile.dev]\nopt-level = 1\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\nopt-level = \"s\"\nlto = true\ncodegen-units = 1\ndebug = false\nstrip = true\n\n[workspace]\n"
     );
     write_if_changed(&dir.join("Cargo.toml"), &manifest)?;
     write_if_changed(&dir.join(main), code)
@@ -494,6 +496,21 @@ fn cargo_build_once(dir: &std::path::Path, triple: Option<&str>, release: bool, 
     }
     if let Some(t) = triple {
         cmd.args(["--target", t]);
+    }
+    // A release build doesn't carry this computer's paths (they'd name you
+    // in every panic message): your home folder becomes `~`.
+    let mut envs = envs.to_vec();
+    if release {
+        if let Some(home) = dirs::home_dir() {
+            let remap = format!("--remap-path-prefix={}=~", home.display());
+            match envs.iter_mut().find(|(k, _)| k.starts_with("CARGO_TARGET_") && k.ends_with("_RUSTFLAGS")) {
+                Some((_, v)) => {
+                    v.push(' ');
+                    v.push_str(&remap);
+                }
+                None => envs.push(("RUSTFLAGS".to_string(), remap)),
+            }
+        }
     }
     let out = cmd
         .current_dir(dir)
@@ -1110,6 +1127,18 @@ fn core_names(entry: &ast::Program, here: &Path, wanted: &Path, names: &[(String
 /// the program's root component; core modules come along as `.wasm`.
 /// `time_travel` makes a development page (`elysium run` / `elysium dev`):
 /// with time travel, and not minified. Otherwise the page is minified.
+/// The check at the start of a page with `domains`: on another site it
+/// says so and stops (a module that throws runs nothing more). It keeps a
+/// copied page from working as it is on someone else's site; it isn't a
+/// lock someone determined can't remove.
+fn domain_lock(domains: &[String]) -> String {
+    let list: Vec<String> = domains.iter().map(|d| crate::backend::js::js_string(&d.trim().to_ascii_lowercase())).collect();
+    format!(
+        "{{const h=location.hostname.toLowerCase();if(![{}].some(d=>d.startsWith(\"*.\")?h===d.slice(2)||h.endsWith(d.slice(1)):h===d)&&h!==\"localhost\"&&h!==\"127.0.0.1\"&&h!==\"[::1]\"){{document.body.textContent=\"This app runs on its own site.\";throw new Error(\"this page isn't on its own site\")}}}}\n",
+        list.join(",")
+    )
+}
+
 pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> error::Result<PathBuf> {
     use crate::backend::js;
     let (program, type_checker) = load_checked(file, env, "web")?;
@@ -1149,6 +1178,26 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
     // The page's browser tools show the .ely files through app.js.map.
     let home = file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let names = crate::backend::sourcemap::Names::RelativeTo(&home);
+    // A page to put online doesn't carry its source: its source maps hold
+    // the .ely files themselves, so they're kept in Elysium's cache for
+    // reading crash reports, unless `--source-maps` asks for them in the
+    // page. (A development build is only served here: it keeps them.)
+    let _ = fs::create_dir_all(dir);
+    let private_maps = (!time_travel && !super::options::get().source_maps).then(|| {
+        // One folder per page: its name, and a hash of where it's written.
+        use std::hash::{Hash, Hasher};
+        let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()).hash(&mut h);
+        native_cache().with_file_name("sourcemaps").join(format!("{}-{:08x}", stem, h.finish() as u32))
+    });
+    if let Some(keep) = &private_maps {
+        let _ = fs::remove_dir_all(keep);
+        fs::create_dir_all(keep).map_err(|e| error::CompileError::new(format!("couldn't create {}: {}", keep.display(), e)))?;
+    }
+    for old in ["app.js.map"] {
+        let _ = fs::remove_file(dir.join(old));
+    }
     // Lazy files from an earlier build go: this build writes its own.
     if let Ok(entries) = fs::read_dir(dir) {
         for e in entries.flatten() {
@@ -1170,8 +1219,14 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
                 code.push('\n');
             }
             if !chunk.lines.files.is_empty() {
-                write_file(&dir.join(format!("{}.map", chunk.file)), &chunk.lines.map_for(&small.points))?;
-                code.push_str(&format!("//# sourceMappingURL={}.map\n", chunk.file));
+                let map = chunk.lines.map_for(&small.points);
+                match &private_maps {
+                    None => {
+                        write_file(&dir.join(format!("{}.map", chunk.file)), &map)?;
+                        code.push_str(&format!("//# sourceMappingURL={}.map\n", chunk.file));
+                    }
+                    Some(keep) => write_file(&keep.join(format!("{}.map", chunk.file)), &map)?,
+                }
             }
             write_file(&dir.join(&chunk.file), &code)?;
         }
@@ -1182,9 +1237,22 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
     if !code.ends_with('\n') {
         code.push('\n');
     }
+    // A page that only runs on its own site (elysium.json: ui.browser.domains).
+    let domains = project.as_ref().map(|(_, m)| m.ui.browser.domains.clone()).unwrap_or_default();
+    if !domains.is_empty() && !time_travel {
+        code = format!("{}{}", domain_lock(&domains), code);
+    }
     if let Some(map) = map {
-        write_file(&dir.join("app.js.map"), &map)?;
-        code.push_str("//# sourceMappingURL=app.js.map\n");
+        match &private_maps {
+            None => {
+                write_file(&dir.join("app.js.map"), &map)?;
+                code.push_str("//# sourceMappingURL=app.js.map\n");
+            }
+            Some(keep) => {
+                write_file(&keep.join("app.js.map"), &map)?;
+                println!("The source maps (they hold your source) are kept in {}, not in the page", keep.display());
+            }
+        }
     }
     write_file(&dir.join("app.js"), &code)?;
     copy_assets(file, dir)?;

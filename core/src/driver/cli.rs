@@ -29,6 +29,12 @@ pub enum Commands {
         /// What to build for: native (default), js, dart, flutter, ios, android (web and wasm32 are planned)
         #[arg(long, default_value = "native")]
         target: String,
+        /// A build to ship: optimized, without symbols or debug info, obfuscated where the target can be
+        #[arg(long)]
+        release: bool,
+        /// Put a web page's source maps, with your source, next to the page (to show the source on purpose)
+        #[arg(long)]
+        source_maps: bool,
     },
     /// Run an Elysium source file (compile and execute)
     Run {

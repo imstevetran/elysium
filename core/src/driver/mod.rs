@@ -7,6 +7,7 @@ mod compile;
 mod dev;
 pub use dev::dev;
 mod native_ui;
+pub mod options;
 pub mod record;
 pub(crate) mod desugar;
 pub(crate) mod platform;

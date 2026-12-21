@@ -96,7 +96,7 @@ fn a_page_has_a_source_map() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let out = std::env::temp_dir().join(format!("ely-js-map-{}", std::process::id()));
     let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
-        .args(["build", "--target", "web"])
+        .args(["build", "--target", "web", "--source-maps"])
         .arg(root.join("examples/todo_app.elyx"))
         .arg("-o")
         .arg(&out)
@@ -119,4 +119,67 @@ fn a_page_has_a_source_map() {
     let node = Command::new("node").args(["-e", check]).arg(&out).output().unwrap();
     let _ = std::fs::remove_dir_all(&out);
     assert_eq!(String::from_utf8_lossy(&node.stdout).trim(), "todo_app.elyx todo_app.elyx:28 todo_app.elyx:30 true 54", "{}", String::from_utf8_lossy(&node.stderr));
+}
+
+/// A page built to put online doesn't carry its source: no source map in
+/// the folder or named by the page, and none of the program's comments
+/// or names left in the code. The map (with the source) is kept in
+/// Elysium's cache for reading crash reports.
+#[test]
+fn a_page_does_not_ship_its_source() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = std::env::temp_dir().join(format!("ely-js-private-{}", std::process::id()));
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "web"])
+        .arg(root.join("examples/todo_app.elyx"))
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let said = String::from_utf8_lossy(&build.stdout).to_string();
+    let files: Vec<String> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+    let js = std::fs::read_to_string(out.join("app.js")).unwrap();
+    let _ = std::fs::remove_dir_all(&out);
+    assert!(!files.iter().any(|f| f.ends_with(".map")), "{:?}", files);
+    assert!(!js.contains("sourceMappingURL"));
+    for secret in ["One thing to do", "openCount", "How many todos are still open"] {
+        assert!(!js.contains(secret), "the page still has {:?}", secret);
+    }
+    let kept = said.lines().find_map(|l| l.strip_prefix("The source maps (they hold your source) are kept in ")).and_then(|l| l.strip_suffix(", not in the page"));
+    let kept = Path::new(kept.expect(&said));
+    assert!(std::fs::read_to_string(kept.join("app.js.map")).unwrap().contains("One thing to do"));
+}
+
+/// elysium.json `ui.browser.domains`: the page checks where it is first.
+#[test]
+fn a_page_can_be_kept_to_its_own_site() {
+    let dir = std::env::temp_dir().join(format!("ely-js-domains-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/counter.elyx"), dir.join("src/app.elyx")).unwrap();
+    std::fs::write(
+        dir.join("elysium.json"),
+        r#"{"name": "locked", "version": "0.1.0", "entry": "src/app.elyx", "ui": {"browser": {"domains": ["shop.example.com", "*.example.org"]}}}"#,
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["build", "--target", "web", "src/app.elyx", "-o", "out"]).current_dir(&dir).output().unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let js = std::fs::read_to_string(dir.join("out/app.js")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(js.starts_with("{const h=location.hostname.toLowerCase();if(![\"shop.example.com\",\"*.example.org\"]"), "{}", &js[..200.min(js.len())]);
+    if Command::new("node").arg("--version").output().is_err() {
+        return;
+    }
+    // The check alone, on a few sites: which start?
+    let check = js.lines().next().unwrap().replace("document.body.textContent=", "void ");
+    let script = format!(
+        "for (const h of ['shop.example.com','a.example.org','example.org','evil.com','localhost','shop.example.com.evil.com']) {{ globalThis.location = {{hostname: h}}; try {{ {check} console.log(h, 'runs'); }} catch (e) {{ console.log(h, 'stops'); }} }}"
+    );
+    let out = Command::new("node").args(["-e", &script]).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "shop.example.com runs\na.example.org runs\nexample.org runs\nevil.com stops\nlocalhost runs\nshop.example.com.evil.com stops\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

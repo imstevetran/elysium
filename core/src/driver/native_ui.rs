@@ -108,12 +108,13 @@ pub fn build_swiftui(file: &PathBuf, dir: &Path, env: &str, apple: Apple, time_t
     let krate = native_cache().join("apps").join(&crate_name);
     write_crate(&krate, &crate_name, &code, CrateKind::Lib)?;
     let deployment = [("IPHONEOS_DEPLOYMENT_TARGET".to_string(), "17.0".to_string()), ("MACOSX_DEPLOYMENT_TARGET".to_string(), "14.0".to_string())];
-    cargo_build(&krate, apple.rust_triple(), false, &deployment)?;
+    let release = super::options::get().release && !time_travel;
+    cargo_build(&krate, apple.rust_triple(), release, &deployment)?;
     let mut lib = native_cache().join("target");
     if let Some(t) = apple.rust_triple() {
         lib = lib.join(t);
     }
-    let lib = lib.join("debug").join(format!("lib{}.a", crate_name));
+    let lib = lib.join(if release { "release" } else { "debug" }).join(format!("lib{}.a", crate_name));
 
     // The host, compiled against it.
     let title = display(&name);
@@ -128,7 +129,7 @@ pub fn build_swiftui(file: &PathBuf, dir: &Path, env: &str, apple: Apple, time_t
     let host = native_cache().join("apps").join(&crate_name).join("ElysiumScreen.swift");
     fs::write(&host, SWIFT_HOST).map_err(fail("write the SwiftUI host"))?;
     let out = Command::new("xcrun")
-        .args(["--sdk", apple.sdk(), "swiftc", "-target", apple.swift_target(), "-parse-as-library", "-Onone"])
+        .args(["--sdk", apple.sdk(), "swiftc", "-target", apple.swift_target(), "-parse-as-library", if release { "-O" } else { "-Onone" }])
         .arg(&host)
         .arg(&lib)
         .arg("-o")
@@ -236,8 +237,9 @@ fn android_core(file: &PathBuf, env: &str, name: &str, sdk: &Path, time_travel: 
         ("AR_aarch64_linux_android".to_string(), bin.join("llvm-ar").to_string_lossy().to_string()),
     ];
     let triple = "aarch64-linux-android";
-    cargo_build(&krate, Some(triple), false, &envs)?;
-    Ok(native_cache().join("target").join(triple).join("debug").join(format!("lib{}.so", crate_name)))
+    let release = super::options::get().release;
+    cargo_build(&krate, Some(triple), release, &envs)?;
+    Ok(native_cache().join("target").join(triple).join(if release { "release" } else { "debug" }).join(format!("lib{}.so", crate_name)))
 }
 
 /// Gradle's wrapper (gradlew and its jar), made once with the `gradle`
@@ -283,7 +285,7 @@ fn compose_project(dir: &Path, id: &str, title: &str, sdk: &Path) -> Result<()> 
         (
             "app/build.gradle.kts",
             format!(
-                "plugins {{\n    id(\"com.android.application\")\n    id(\"org.jetbrains.kotlin.plugin.compose\")\n}}\n\nandroid {{\n    namespace = \"dev.elysium.screen\"\n    compileSdk = 36\n\n    defaultConfig {{\n        applicationId = \"{id}\"\n        minSdk = 26\n        targetSdk = 36\n        versionCode = 1\n        versionName = \"1.0\"\n        ndk {{\n            abiFilters += \"arm64-v8a\"\n        }}\n    }}\n\n    buildFeatures {{\n        compose = true\n    }}\n\n    compileOptions {{\n        sourceCompatibility = JavaVersion.VERSION_17\n        targetCompatibility = JavaVersion.VERSION_17\n    }}\n}}\n\ndependencies {{\n    implementation(platform(\"androidx.compose:compose-bom:2026.06.01\"))\n    implementation(\"androidx.compose.material3:material3\")\n    implementation(\"androidx.compose.foundation:foundation\")\n    implementation(\"androidx.activity:activity-compose:1.12.4\")\n}}\n"
+                "plugins {{\n    id(\"com.android.application\")\n    id(\"org.jetbrains.kotlin.plugin.compose\")\n}}\n\nandroid {{\n    namespace = \"dev.elysium.screen\"\n    compileSdk = 36\n\n    defaultConfig {{\n        applicationId = \"{id}\"\n        minSdk = 26\n        targetSdk = 36\n        versionCode = 1\n        versionName = \"1.0\"\n        ndk {{\n            abiFilters += \"arm64-v8a\"\n        }}\n    }}\n\n    buildTypes {{\n        release {{\n            isMinifyEnabled = true\n            isShrinkResources = true\n            proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\")\n        }}\n    }}\n\n    buildFeatures {{\n        compose = true\n    }}\n\n    compileOptions {{\n        sourceCompatibility = JavaVersion.VERSION_17\n        targetCompatibility = JavaVersion.VERSION_17\n    }}\n}}\n\ndependencies {{\n    implementation(platform(\"androidx.compose:compose-bom:2026.06.01\"))\n    implementation(\"androidx.compose.material3:material3\")\n    implementation(\"androidx.compose.foundation:foundation\")\n    implementation(\"androidx.activity:activity-compose:1.12.4\")\n}}\n"
             ),
         ),
         (
@@ -293,6 +295,10 @@ fn compose_project(dir: &Path, id: &str, title: &str, sdk: &Path) -> Result<()> 
             ),
         ),
         ("app/src/main/java/dev/elysium/screen/ElysiumScreen.kt", COMPOSE_HOST.to_string()),
+        (
+            "app/proguard-rules.pro",
+            "# The host the app's core (Rust, through JNI) calls by name: R8 keeps it as it is.\n-keep class dev.elysium.screen.** { *; }\n".to_string(),
+        ),
     ];
     for (path, text) in files {
         let to = dir.join(path);
@@ -333,8 +339,9 @@ pub fn build_compose(file: &PathBuf, dir: &Path, env: &str, apk: bool, time_trav
     }
     let dir = &dir.canonicalize().map_err(fail("find the Android project"))?;
     let gradlew = dir.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" });
+    let release_apk = super::options::get().release && !time_travel;
     let out = Command::new(&gradlew)
-        .args(["assembleDebug", "-q", "--console=plain"])
+        .args([if release_apk { "assembleRelease" } else { "assembleDebug" }, "-q", "--console=plain"])
         .current_dir(dir)
         .output()
         .map_err(|e| CompileError::new(format!("couldn't start Gradle: {}", e)))?;
@@ -345,7 +352,10 @@ pub fn build_compose(file: &PathBuf, dir: &Path, env: &str, apk: bool, time_trav
             String::from_utf8_lossy(&out.stderr)
         )));
     }
-    Ok((dir.join("app/build/outputs/apk/debug/app-debug.apk"), id))
+    // A release APK isn't signed: sign it with your key (apksigner, or
+    // Play App Signing) before it goes out.
+    let built = if release_apk { "app/build/outputs/apk/release/app-release-unsigned.apk" } else { "app/build/outputs/apk/debug/app-debug.apk" };
+    Ok((dir.join(built), id))
 }
 
 /// The device to run on: ANDROID_SERIAL, else the first 64-bit ARM phone
