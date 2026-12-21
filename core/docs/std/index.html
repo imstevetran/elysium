@@ -341,12 +341,16 @@ transport.mqttDisconnect(client)</code></pre>
     <!-- DateTime -->
     <section id="datetime" class="content-section animate-on-scroll">
       <h2><code>datetime</code> — Date &amp; Time</h2>
-      <p>Unified date/time APIs across backend (C <code>time.h</code>) and frontend (JS <code>Date</code>). All APIs use <strong>unix timestamps</strong> (seconds since epoch, <code>Int</code>) as the universal bridge.</p>
+      <p>Unified date/time APIs on every target. All APIs use <strong>unix timestamps</strong> (seconds since epoch, <code>Int</code>) as the universal bridge.</p>
 
       <h3>Core Functions</h3>
       <div class="api-item">
         <div class="signature">datetime.now() -> Int</div>
         <p>Current unix timestamp (seconds since epoch).</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">datetime.nowMs() -> Int</div>
+        <p>Milliseconds since the epoch, to time things: <code>let t = datetime.nowMs()</code> … <code>datetime.nowMs() - t</code>.</p>
       </div>
       <div class="api-item">
         <div class="signature">datetime.fromTimestamp(ts: Int) -> String</div>

@@ -4402,6 +4402,7 @@ mod tests {
     fn bools_tuples_and_records_have_their_methods() {
         assert_ok("func f(b: Bool) -> String { b.toString() }");
         assert_ok("func f() -> String { 'a'.toUpper() }");
+        assert_ok("func f() -> Int { datetime.nowMs() - datetime.now() }");
         assert_err("func f() { 'a'.nope() }", "a Char has no method `nope`");
         assert_err("func f(b: Bool) { b.nope() }", "a Bool has no method `nope`");
         assert_err("func f() { let t = (1, 2)  t.nope() }", "a tuple has no method `nope`");

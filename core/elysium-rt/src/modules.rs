@@ -386,6 +386,8 @@ fn datetime(name: &str, a: &[V]) -> Option<R> {
     let part = |g: fn(&chrono::DateTime<chrono::FixedOffset>) -> i64| -> R { Ok(V::Int(g(&local(&arg(a, 0))?))) };
     Some(match name {
         "now" => Ok(V::Int((crate::host::now_ms() / 1000.0).floor() as i64)),
+        // Milliseconds since 1970, to time things.
+        "nowMs" => Ok(V::Int(crate::host::now_ms().floor() as i64)),
         "parse" => {
             let t = text(a, 0);
             let parsed = chrono::DateTime::parse_from_rfc3339(&t)

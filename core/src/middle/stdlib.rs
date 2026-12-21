@@ -109,6 +109,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("regex", "split", "(String, String) -> [String]"),
     // datetime: whole seconds since 1970 (Unix time), read in local time
     ("datetime", "now", "() -> Int"),
+    ("datetime", "nowMs", "() -> Int"),
     ("datetime", "parse", "(String) -> Int?"),
     ("datetime", "fromTimestamp", "(Int) -> String"),
     ("datetime", "toString", "(Int) -> String"),

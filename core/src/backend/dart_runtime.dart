@@ -1085,6 +1085,7 @@ final Map<String, Map<String, Fn>> modules = {
   },
   'datetime': {
     'now': (a) => DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    'nowMs': (a) => DateTime.now().millisecondsSinceEpoch,
     'parse': (a) {
       final d = DateTime.tryParse('${a[0]}');
       return d == null ? null : d.millisecondsSinceEpoch ~/ 1000;

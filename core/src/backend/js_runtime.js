@@ -637,6 +637,7 @@ const __ely = (() => {
   const D = (t) => new Date(t * 1000);
   const datetime = {
     now: () => Math.floor(Date.now() / 1000),
+    nowMs: () => Date.now(),
     parse: (s) => { const t = Date.parse(s); return Number.isNaN(t) ? null : Math.floor(t / 1000); },
     fromTimestamp: (t) => D(t).toISOString(),
     addMinutes: (t, n) => t + n * 60,
