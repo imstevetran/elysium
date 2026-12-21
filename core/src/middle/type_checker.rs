@@ -116,6 +116,14 @@ enum BindKind {
 pub mod views;
 
 pub struct TypeChecker {
+    /// Whether a value is used (a `Result` that isn't is an error): for the
+    /// next block checked, the statement being checked, the expression being
+    /// checked, and the arms of the match being checked.
+    want_block: bool,
+    stmt_want: bool,
+    this_expr_want: bool,
+    expr_want: bool,
+    match_want: bool,
     /// Components, for using them inside views.
     components: HashMap<String, views::ComponentSig>,
     /// Inside an event handler, where `state` may change.
@@ -228,6 +236,11 @@ pub struct FunctionSignature {
 impl TypeChecker {
     pub fn new() -> Self {
         let mut tc = Self {
+            want_block: false,
+            stmt_want: false,
+            this_expr_want: true,
+            expr_want: true,
+            match_want: true,
             components: HashMap::new(),
             in_handler: false,
             types: HashMap::new(),
@@ -1335,6 +1348,9 @@ impl TypeChecker {
             }
         }
 
+        // A function's last value is what it gives back; nothing takes
+        // `main`'s (or a file's top level), so a Result there is lost.
+        self.want_block = !crate::frontend::ast::is_module_main(&f.name);
         let inferred_ret = self.check_block(&f.body).unwrap_or(Type::Nil);
         if crate::frontend::ast::is_module_main(&f.name) {
             self.collect_globals(&f.body);
@@ -1839,7 +1855,11 @@ impl TypeChecker {
         self.block_assigned.push(std::collections::HashSet::new());
         let facts_mark = self.facts.len();
         let mut last_type = None;
-        for stmt in &block.statements {
+        // The last statement is the block's value: used when the block's is.
+        let want = std::mem::replace(&mut self.want_block, false);
+        let n = block.statements.len();
+        for (i, stmt) in block.statements.iter().enumerate() {
+            self.stmt_want = want && i + 1 == n;
             last_type = Some(self.check_stmt(&stmt.value));
         }
         self.facts.truncate(facts_mark);
@@ -1997,6 +2017,7 @@ impl TypeChecker {
     }
 
     fn check_stmt(&mut self, stmt: &Stmt) -> Type {
+        let want = std::mem::replace(&mut self.stmt_want, false);
         match stmt {
             Stmt::Let(boxed_node) => {
                 let let_stmt = &boxed_node.value;
@@ -2050,7 +2071,11 @@ impl TypeChecker {
                 binding_ty
             }
             Stmt::Expr(boxed) => {
+                self.expr_want = want;
                 let t = self.check_expr(&boxed.value);
+                if want {
+                    return t;
+                }
                 if let Type::Result(_, _) = self.shallow(&t) {
                     self.errors.push(CompileError::new(format!(
                         "a {} is ignored in '{}', so its error would be lost. Handle it with `match`, pass it on with `?`, or discard it on purpose with `let _ = ...`",
@@ -2147,6 +2172,7 @@ impl TypeChecker {
                 let absent = self.nil_checks(&ifs.condition.value, false);
                 self.push_scope();
                 self.narrow(&present);
+                self.want_block = want;
                 let then_ty = self.check_block(&ifs.then_block);
                 self.pop_scope();
                 self.facts.truncate(mark);
@@ -2156,7 +2182,10 @@ impl TypeChecker {
                 let _else_ty = ifs
                     .else_block
                     .as_ref()
-                    .map(|b| self.check_block(b))
+                    .map(|b| {
+                        self.want_block = want;
+                        self.check_block(b)
+                    })
                     .unwrap_or(None);
                 self.pop_scope();
                 self.moved.extend(after_then);
@@ -2231,17 +2260,20 @@ impl TypeChecker {
             Stmt::Match(boxed) => {
                 let ms = &boxed.value;
                 let value_ty = self.check_expr(&ms.value.value);
+                self.match_want = want;
                 self.check_match(&value_ty, &ms.arms)
             }
             Stmt::TryCatch(boxed) => {
                 let tc = &boxed.value;
                 self.try_depth += 1;
+                self.want_block = want;
                 let try_ty = self.check_block(&tc.try_block);
                 self.try_depth -= 1;
                 self.push_scope();
                 if let Some(Pattern::Binding(name)) = &tc.catch_pattern {
                     self.declare(name, Type::Unknown, BindKind::Let);
                 }
+                self.want_block = want;
                 let catch_ty = self.check_block(&tc.catch_block);
                 self.pop_scope();
                 if let Some(fin) = &tc.finally_block {
@@ -3053,6 +3085,7 @@ impl TypeChecker {
     /// require the arms to cover every case (decision 15), and give the match
     /// the arms' common type.
     fn check_match(&mut self, value_ty: &Type, arms: &[MatchArm]) -> Type {
+        let want = std::mem::replace(&mut self.match_want, true);
         let mut catch_all = false;
         let mut covered: Vec<String> = Vec::new();
         let mut enum_name: Option<String> = match self.shallow(value_ty) {
@@ -3128,6 +3161,7 @@ impl TypeChecker {
                 }
                 Pattern::OnlyType(_) => {}
             }
+            self.want_block = want;
             let t = self.check_block(&arm.body).unwrap_or(Type::Nil);
             arm_types.push(t);
             self.pop_scope();
@@ -3193,7 +3227,14 @@ impl TypeChecker {
         matches!(t, Type::Int | Type::Float)
     }
 
+    /// Whether the expression being checked is used (read before checking
+    /// any part of it).
+    fn this_want(&mut self) -> bool {
+        self.this_expr_want
+    }
+
     fn check_expr(&mut self, expr: &Expr) -> Type {
+        self.this_expr_want = std::mem::replace(&mut self.expr_want, true);
         let t = self.check_expr_inner(expr);
         // Remember each expression's type for the backends (keyed by address:
         // valid while the checked program isn't changed).
@@ -3486,7 +3527,10 @@ impl TypeChecker {
                 self.saw_return = prev_saw;
                 Type::Function(param_types, Box::new(ret_ty))
             }
-            Expr::Block(block) => self.check_block(block).unwrap_or(Type::Nil),
+            Expr::Block(block) => {
+                self.want_block = self.this_want();
+                self.check_block(block).unwrap_or(Type::Nil)
+            }
             Expr::Array(items) => {
                 if items.is_empty() {
                     return Type::Array(Box::new(self.fresh()));
@@ -3600,7 +3644,9 @@ impl TypeChecker {
                 }
             }
             Expr::MatchExpression { value, arms } => {
+                let want = self.this_want();
                 let value_ty = self.check_expr(&value.value);
+                self.match_want = want;
                 self.check_match(&value_ty, arms)
             }
             Expr::Is { value, .. } => {
@@ -4010,10 +4056,27 @@ mod tests {
     }
 
     #[test]
+    fn optional_records_lists_and_results() {
+        assert_ok("func m(b: Bool) -> {v: Int}? { if b { return {\"v\": 1} }  nil }\nfunc f() { let r = m(true)  if r != nil { print(r.v) } }");
+        assert_ok("func m() -> [Int]? { nil }");
+        assert_ok("func m() -> Result<Int, String>? { nil }");
+        assert_err("func m() -> {v: Int}? { {\"v\": \"x\"} }", "mismatch");
+    }
+
+    #[test]
     fn test_ignored_result_is_an_error() {
         let g = "func g() -> Result<Int, String> { return ok(1) }\n";
         assert_err(&format!("{}func f() {{ g()  print(1) }}", g), "is ignored in 'f'");
         assert_ok(&format!("{}func f() {{ let _ = g()  print(1) }}", g));
+        // A function's last value is given back, so a Result there isn't lost:
+        // directly, through `if` / `match`, or in a block used as a value.
+        assert_ok("func f(s: String) -> Result<Int, String> { ok(s.length) }");
+        assert_ok("func f(s: String) -> Result<Int, String> { if s == \"\" { err(\"e\") } else { ok(1) } }");
+        assert_ok(&format!("{}func f(b: Bool) -> Result<Int, String> {{ match b {{ case true => g()  case false => ok(0) }} }}", g));
+        // But not at the end of a loop, an `if` that isn't the last, or `main`.
+        assert_err(&format!("{}func f() {{ if true {{ g() }}  print(1) }}", g), "is ignored in 'f'");
+        assert_err(&format!("{}func f() {{ for i in 0..2 {{ g() }} }}", g), "is ignored in 'f'");
+        assert_err(&format!("{}func main() {{ g() }}", g), "is ignored in 'main'");
         assert_ok(&format!("{}func f() -> Result<Int, String> {{ let n = g()?  return ok(n) }}", g));
         assert_err(&format!("{}func f() {{ let n: String = g()? }}", g), "type mismatch");
         assert_err("func g() -> Result<Int, String> { return ok(\"a\") }", "return type mismatch");

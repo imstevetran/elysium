@@ -1429,7 +1429,12 @@ impl<'a> JsEmitter<'a> {
                     }
                     other => {
                         let v = self.expr(other);
-                        format!("(({}) => {})", plist, v)
+                        // An object literal as the body needs brackets, or it reads as a block.
+                        if v.starts_with('{') {
+                            format!("(({}) => ({}))", plist, v)
+                        } else {
+                            format!("(({}) => {})", plist, v)
+                        }
                     }
                 };
                 self.pop_scope();

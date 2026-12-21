@@ -1,0 +1,52 @@
+// Functions that give back records: through a type alias, nested records
+// and lists in records, inside a Result, as an optional (`{v: Int}?`), from a
+// method and from a closure. The same on every target.
+
+typealias Point = {x: Int, y: Int}
+
+func origin() -> Point {
+    {"x": 0, "y": 0}
+}
+
+func box(w: Int) -> {size: {w: Int, h: Int}, tags: [String]} {
+    {"size": {"w": w, "h": w * 2}, "tags": ["a", "b"]}
+}
+
+func parse(s: String) -> Result<{n: Int, text: String}, String> {
+    if s == "" {
+        return err("empty")
+    }
+    ok({"n": s.length, "text": s})
+}
+
+func maybe(b: Bool) -> {v: Int}? {
+    if b { {"v": 1} } else { nil }
+}
+
+class Shape {
+    var w: Int
+    func bounds() -> {w: Int, h: Int} {
+        {"w": w, "h": w}
+    }
+}
+
+func main() {
+    let o = origin()
+    print(o.x + o.y)
+    let b = box(3)
+    print(b.size.h)
+    print(b.tags.length)
+    match parse("hey") {
+        case ok(r) => print(r.text + " " + r.n)
+        case err(e) => print(e)
+    }
+    let m = maybe(true)
+    if m != nil {
+        print(m.v)
+    }
+    print(Shape(4).bounds().h)
+    let make = (n: Int) -> {"k": n}
+    print(make(7).k)
+    let pts: [Point] = [origin(), {"x": 1, "y": 2}]
+    print(pts[1].y)
+}

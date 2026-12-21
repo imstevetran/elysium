@@ -374,6 +374,10 @@ let value = doRisky()?   // returns early if Result is err
 A `Result` can't be ignored: `parseNumber("x")` on its own line is a compile
 error. Handle it with `match`, pass it on with `?`, or write `let _ = ...` to
 discard it on purpose.
+A function's last value is what it gives back, so `ok(...)` or `err(...)` (or
+an `if` / `match` choosing between them) can end a function returning a
+`Result` without `return`. At the end of `main` nothing receives it, so there
+it's still an error.
 
 ### 7.4 `unique` — Unique Identifiers (like JS Symbol)
 
@@ -1099,7 +1103,8 @@ are for what the program should do, not for these.
 
 ### Optional values
 
-`T?` is a value that may be `nil`. A plain `T` and `nil` both fit where a `T?`
+`T?` is a value that may be `nil`; `T` can be any type: `Int?`, `[Int]?`,
+`{x: Int, y: Int}?`, `Result<Int, String>?`. A plain `T` and `nil` both fit where a `T?`
 is expected; a `T?` doesn't fit where a plain `T` is expected until it's been
 checked. `var x = nil` makes `x` optional, with its type learned from what's
 assigned to it later.

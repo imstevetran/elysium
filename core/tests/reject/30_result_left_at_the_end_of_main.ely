@@ -1,0 +1,14 @@
+// expect-error: is ignored in 'main'
+// The last value of a function is what it gives back, so a Result there is
+// fine; but nothing takes main's, so its error would be lost.
+func save(s: String) -> Result<Int, String> {
+    if s == "" {
+        err("nothing to save")
+    } else {
+        ok(s.length)
+    }
+}
+
+func main() {
+    save("")
+}

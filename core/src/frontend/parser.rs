@@ -518,7 +518,19 @@ impl Parser {
         }
     }
 
+    /// A type, and `?` after it for "or nil": `Int?`, `[Int]?`, `{v: Int}?`.
     fn parse_primary_type(&mut self) -> Result<TypeExpr> {
+        let mut t = self.parse_type_alone()?;
+        while self.peek_is(&Token::Question) {
+            self.advance(); // "?"
+            if !matches!(t, TypeExpr::Option(_)) {
+                t = TypeExpr::Option(Box::new(t));
+            }
+        }
+        Ok(t)
+    }
+
+    fn parse_type_alone(&mut self) -> Result<TypeExpr> {
         // Record type: { name: Type, name: Type, ... }
         if self.peek_is(&Token::LBrace) {
             return self.parse_record_type();
@@ -598,9 +610,6 @@ impl Parser {
                 }
                 _ => Ok(TypeExpr::Named(name)),
             }
-        } else if self.peek_is(&Token::Question) {
-            self.advance(); // "?"
-            Ok(TypeExpr::Option(Box::new(TypeExpr::Named(name))))
         } else {
             Ok(TypeExpr::Named(name))
         }
