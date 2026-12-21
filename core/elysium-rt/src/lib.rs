@@ -2,7 +2,7 @@
 //!
 //! Generated Rust programs (decision 23) use [`prelude`]: values, the
 //! operations on them, and the standard modules. The older modules (`arc`,
-//! `task`, `channel`, `ui`) are kept for the planned typed fast paths.
+//! `task`, `channel`, `ui`) are kept for later typed code; [`fast`] has the typed fast paths.
 //!
 //! ```
 //! use elysium_rt::prelude::*;
@@ -11,6 +11,7 @@
 
 pub mod arc;
 pub mod channel;
+pub mod fast;
 pub mod ffi;
 pub mod game;
 #[cfg(feature = "game")]

@@ -20,6 +20,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("Cargo.toml", include_str!("../../elysium-rt/Cargo.toml")),
     ("src/lib.rs", include_str!("../../elysium-rt/src/lib.rs")),
     ("src/value.rs", include_str!("../../elysium-rt/src/value.rs")),
+    ("src/fast.rs", include_str!("../../elysium-rt/src/fast.rs")),
     ("src/ffi.rs", include_str!("../../elysium-rt/src/ffi.rs")),
     ("src/game.rs", include_str!("../../elysium-rt/src/game.rs")),
     ("src/game_window.rs", include_str!("../../elysium-rt/src/game_window.rs")),
@@ -61,6 +62,8 @@ struct Local {
 
 pub struct RustEmitter<'a> {
     tc: Option<&'a TypeChecker>,
+    /// Functions with a typed fast path: their code (see `rust_fast`).
+    fast: HashMap<String, String>,
     out: String,
     indent: usize,
     /// variant name → (enum name, field names)
@@ -210,6 +213,8 @@ pub extern "C" fn ely_{n}_set_host(f: elysium_rt::ffi::HostFn) {{
 pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: RustMode) -> String {
     let mut e = RustEmitter {
         tc,
+        // ELYSIUM_NO_FAST=1 builds without them (to compare).
+        fast: if std::env::var_os("ELYSIUM_NO_FAST").is_some() { HashMap::new() } else { crate::backend::rust_fast::plan(program) },
         out: String::new(),
         indent: 0,
         variants: HashMap::new(),
@@ -706,6 +711,12 @@ impl<'a> RustEmitter<'a> {
     }
 
     fn emit_function(&mut self, f: &Function, class_fields: Option<&HashSet<String>>) {
+        if class_fields.is_none() && self.current_class.is_none() {
+            if let Some(code) = self.fast.get(&f.name) {
+                self.out.push_str(code);
+                return;
+            }
+        }
         let name = match (&self.current_class, class_fields) {
             (Some(c), Some(_)) => format!("m_{}_{}", ident(c), ident(&f.name)),
             _ => format!("f_{}", ident(&f.name)),

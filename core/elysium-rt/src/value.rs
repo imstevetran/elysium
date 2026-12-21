@@ -440,17 +440,22 @@ fn cmp(a: &V, b: &V) -> Result<std::cmp::Ordering, Ctl> {
     panic(format!("can't compare {} with {}", type_name(a), type_name(b)))
 }
 
+/// NaN is neither less, greater nor equal: every comparison with it is
+/// false, as on the other targets.
+fn has_nan(a: &V, b: &V) -> bool {
+    matches!(a, V::Float(x) if x.is_nan()) || matches!(b, V::Float(y) if y.is_nan())
+}
 pub fn lt(a: V, b: V) -> R {
-    Ok(V::Bool(cmp(&a, &b)?.is_lt()))
+    Ok(V::Bool(!has_nan(&a, &b) && cmp(&a, &b)?.is_lt()))
 }
 pub fn gt(a: V, b: V) -> R {
-    Ok(V::Bool(cmp(&a, &b)?.is_gt()))
+    Ok(V::Bool(!has_nan(&a, &b) && cmp(&a, &b)?.is_gt()))
 }
 pub fn le(a: V, b: V) -> R {
-    Ok(V::Bool(cmp(&a, &b)?.is_le()))
+    Ok(V::Bool(!has_nan(&a, &b) && cmp(&a, &b)?.is_le()))
 }
 pub fn ge(a: V, b: V) -> R {
-    Ok(V::Bool(cmp(&a, &b)?.is_ge()))
+    Ok(V::Bool(!has_nan(&a, &b) && cmp(&a, &b)?.is_ge()))
 }
 
 // ---------- equality and types ----------

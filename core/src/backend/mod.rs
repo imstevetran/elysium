@@ -6,5 +6,6 @@ pub mod minify;
 pub mod dart;
 pub mod native_ui;
 pub mod rust;
+pub mod rust_fast;
 pub mod bindings;
 pub mod codegen_tools;

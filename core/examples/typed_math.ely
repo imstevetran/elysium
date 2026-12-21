@@ -1,0 +1,81 @@
+/// Summary: functions of numbers and booleans. Natively these run on plain
+/// i64/f64/bool (typed fast paths), with the same answers and checks.
+
+func grow(n: Int) -> Int {
+    var x = 1
+    var i = 0
+    while i < n {
+        x = x * 3
+        i = i + 1
+    }
+    x
+}
+
+func split(a: Int, b: Int) -> Int {
+    a / b + a % b
+}
+
+func nanCheck(x: Float) -> Bool {
+    let n = x / 0.0 - x / 0.0
+    n <= x && !(n < x)
+}
+
+func firstOver(limit: Int) -> Int {
+    var i = 0
+    while true {
+        i = i + 1
+        if i * i > limit {
+            break
+        }
+    }
+    i
+}
+
+func sign(x: Float) -> Int {
+    if x < 0.0 {
+        return -1
+    } else if x == 0.0 {
+        0
+    } else {
+        1
+    }
+}
+
+func label(x: Int) -> Int {
+    print("not fast: it prints")
+    x
+}
+
+func usesLabel(x: Int) -> Int {
+    label(x) + 1
+}
+
+func mixed(a: Int, b: Float) -> Float {
+    a * b + a / 2
+}
+
+func fib(n: Int) -> Int {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+func main() {
+    print(grow(5))
+    print(split(17, 5))
+    print(split(-17, 5))
+    print(nanCheck(1.0))
+    print(firstOver(50))
+    print(sign(-2.5))
+    print(sign(0.0))
+    print(sign(3.0))
+    print(usesLabel(4))
+    print(mixed(3, 1.5))
+    let f = (n) -> grow(n)
+    print(f(2))
+    print(fib(25))
+    // 3 to the 50th doesn't fit in a whole number: the program stops, with
+    // the same message on every target and in the fast path.
+    print(grow(50))
+}
