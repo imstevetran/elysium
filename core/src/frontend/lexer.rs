@@ -8,8 +8,10 @@ fn string_literal(lex: &mut logos::Lexer<Token>) -> Option<String> {
     while i < rest.len() {
         match rest[i] {
             b'"' => {
-                let body = &lex.remainder()[..i];
-                let text = unescape(body);
+                // A line break in the file is "\n" however the file was
+                // saved (Windows saves "\r\n"); a written `\r` stays.
+                let body = lex.remainder()[..i].replace("\r\n", "\n");
+                let text = unescape(&body);
                 lex.bump(i + 1);
                 return Some(text);
             }
@@ -198,7 +200,7 @@ pub enum Token {
     /// E.g. `{"key": "value", "nested": [1, 2]}`
     #[regex(r#"`[^`]*`"#, |lex| {
         let s = lex.slice();
-        Some(s[1..s.len()-1].to_string())
+        Some(s[1..s.len()-1].replace("\r\n", "\n"))
     })]
     BacktickString(String),
     #[regex(r#"'[^']'"#, |lex| {
@@ -453,6 +455,8 @@ mod tests {
             Token::StringLiteral(s) => assert!(s.len() == 300_002 && s.ends_with("\"b")),
             other => panic!("expected a string, got {:?}", other),
         }
+        // A line break saved as CRLF is still one "\n"; an escaped \r stays.
+        assert_eq!(tokenize("`a\r\nb` \"c\r\nd\\r\""), vec![Token::BacktickString("a\nb".into()), Token::StringLiteral("c\nd\r".into())]);
         assert_eq!(tokenize(r#""a\\" "b""#), vec![Token::StringLiteral("a\\".into()), Token::StringLiteral("b".into())]);
     }
 

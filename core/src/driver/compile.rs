@@ -179,7 +179,7 @@ pub fn compile_and_run(file: &PathBuf, debug_enabled: bool, emit_ir: bool, env: 
     // Build to a temporary program, run it, and pass on its exit code.
     // (This used to build to `output.bc`, which the cleanup step then deleted,
     // so `run` never ran anything.)
-    let exe = std::env::temp_dir().join(format!("elysium-run-{}", std::process::id()));
+    let exe = std::env::temp_dir().join(format!("elysium-run-{}{}", std::process::id(), std::env::consts::EXE_SUFFIX));
     compile_merged(&source, &program, &file_path, debug_enabled, emit_ir, Some(exe.clone()))?;
     if emit_ir {
         return Ok(());

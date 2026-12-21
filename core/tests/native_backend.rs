@@ -206,12 +206,14 @@ fn game_plays_videos() {
     // with a bar below that turns green when it ends. Frames are 1/60 s.
     let video = |frames| capture("game/movie", frames, 320, 240).map(|px| (px(160, 120), px(82, 194)));
     let Some((red, bar)) = video(30) else { return };
-    assert_eq!(red, (0xfe, 0x00, 0x00), "half a second in");
+    // Decoders round differently by a step or two (0xfe here, 0xff on Windows).
+    let near = |(r, g, b): (u8, u8, u8), (wr, wg, wb): (u8, u8, u8)| r.abs_diff(wr) <= 2 && g.abs_diff(wg) <= 2 && b.abs_diff(wb) <= 2;
+    assert!(near(red, (0xfe, 0x00, 0x00)), "half a second in: {:?}", red);
     assert_eq!(bar, (0xff, 0xff, 0xff), "still playing");
     let (blue, _) = video(90).unwrap();
-    assert_eq!(blue, (0x00, 0x00, 0xff), "a second and a half in");
+    assert!(near(blue, (0x00, 0x00, 0xff)), "a second and a half in: {:?}", blue);
     let (last, bar) = video(150).unwrap();
-    assert_eq!(last, (0x00, 0x00, 0xff), "the last picture stays");
+    assert!(near(last, (0x00, 0x00, 0xff)), "the last picture stays: {:?}", last);
     assert_eq!(bar, (0x43, 0xa0, 0x47), "done");
 }
 
