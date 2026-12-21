@@ -1472,6 +1472,14 @@ impl<'a> JsEmitter<'a> {
                         return format!("{}.{}({})", mangle(m), mangle(method), a);
                     }
                 }
+                // `x.toString()` of something holding decimals: they show as
+                // `2.0`, as on the other targets (JavaScript has one kind of number).
+                if method == "toString" && args.is_empty() {
+                    let t = self.type_of(&object.value);
+                    if has_float(&t) {
+                        return format!("__ely.show({}, {})", self.expr(&object.value), shape(&t));
+                    }
+                }
                 let o = self.expr(&object.value);
                 let a = self.args(args);
                 let sep = if a.is_empty() { "" } else { ", " };

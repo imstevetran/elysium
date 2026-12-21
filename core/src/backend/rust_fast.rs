@@ -340,6 +340,34 @@ impl<'a> E<'a> {
                 }
             }
             Expr::BinaryOp { op, left, right } => self.binary(*op, &left.value, &right.value)?,
+            // Methods on numbers, as `value.rs` does them.
+            Expr::MethodCall { object, method, args } => {
+                let (t, x) = self.expr(&object.value)?;
+                let one = |e: &mut Self| -> Fx<String> {
+                    match args.as_slice() {
+                        [a] => e.value(&a.value, t),
+                        _ => None,
+                    }
+                };
+                if !matches!(method.as_str(), "min" | "max") && !args.is_empty() {
+                    return None;
+                }
+                match (t, method.as_str()) {
+                    (S::Int, "toFloat") => (S::Float, format!("({} as f64)", x)),
+                    (S::Int, "abs") => (S::Int, format!("iabs({})?", x)),
+                    (S::Int, "min") => (S::Int, format!("{}.min({})", x, one(self)?)),
+                    (S::Int, "max") => (S::Int, format!("{}.max({})", x, one(self)?)),
+                    (S::Float, "abs") => (S::Float, format!("{}.abs()", x)),
+                    (S::Float, "toInt") => (S::Int, format!("whole({}.trunc())?", x)),
+                    (S::Float, "round") => (S::Int, format!("whole({}.round())?", x)),
+                    (S::Float, "floor") => (S::Int, format!("whole({}.floor())?", x)),
+                    (S::Float, "ceil") => (S::Int, format!("whole({}.ceil())?", x)),
+                    (S::Float, "isNaN") => (S::Bool, format!("{}.is_nan()", x)),
+                    (S::Float, "min") => (S::Float, format!("fmin({}, {})", x, one(self)?)),
+                    (S::Float, "max") => (S::Float, format!("fmax({}, {})", x, one(self)?)),
+                    _ => return None,
+                }
+            }
             Expr::IfThenElse { condition, then_expr, else_expr } => {
                 let c = self.value(&condition.value, S::Bool)?;
                 let (t, a) = self.expr(&then_expr.value)?;

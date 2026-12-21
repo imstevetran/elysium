@@ -2889,6 +2889,40 @@ impl TypeChecker {
                 Some(self.check_std_call("string", method, &all))
             }
             Type::Array(elem) => Some(self.check_array_method(&elem, method, args)),
+            t @ (Type::Int | Type::Float) => {
+                let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
+                let int = t == Type::Int;
+                let (takes, result): (usize, Type) = match (method, int) {
+                    ("toString", _) => (0, Type::String),
+                    ("abs", _) => (0, t.clone()),
+                    ("min" | "max", _) => (1, t.clone()),
+                    ("toFloat", true) => (0, Type::Float),
+                    ("toInt" | "round" | "floor" | "ceil", false) => (0, Type::Int),
+                    ("isNaN", false) => (0, Type::Bool),
+                    _ => {
+                        self.errors.push(CompileError::new(format!(
+                            "{} has no method `{}`. It has: {}",
+                            if int { "an Int" } else { "a Float" },
+                            method,
+                            if int { "toString, toFloat, abs, min, max" } else { "toString, toInt, round, floor, ceil, abs, min, max, isNaN" }
+                        )));
+                        return Some(Type::Error);
+                    }
+                };
+                if arg_tys.len() != takes {
+                    self.errors.push(CompileError::new(format!(
+                        "`{}` on {} takes {}",
+                        method,
+                        if int { "an Int" } else { "a Float" },
+                        if takes == 0 { "no arguments".to_string() } else if int { "one Int".to_string() } else { "one Float".to_string() }
+                    )));
+                } else if takes == 1 {
+                    if let Err(e) = self.try_unify(&t, &arg_tys[0]) {
+                        self.errors.push(CompileError::new(format!("`{}` on {}: {}", method, if int { "an Int" } else { "a Float" }, e)));
+                    }
+                }
+                Some(result)
+            }
             _ => None,
         }
     }
@@ -4267,6 +4301,19 @@ mod tests {
         // A new binding with the same name is fine.
         assert_ok("func f() { only let a = [1]  let b = a  only let a = [2]  print(a) }");
         assert_err("func f() -> [Int] { only let a = [1]  let xs = [a]  return a }", "put into an array");
+    }
+
+    #[test]
+    fn numbers_have_methods() {
+        assert_ok("func f(i: Int, x: Float) -> Int { let a: Float = i.toFloat()  let b: Int = x.round() + x.floor() + x.ceil() + x.toInt()  i.max(3).min(9) + b }");
+        assert_ok("func f(x: Float) -> Bool { let y: Float = x.abs().max(1.0)  x.isNaN() }");
+        assert_err("func f(i: Int) { let s: String = i.toFloat() }", "type mismatch");
+        assert_err("func f(i: Int) { i.nope() }", "an Int has no method `nope`. It has: toString, toFloat");
+        assert_err("func f(i: Int) { i.round() }", "an Int has no method `round`");
+        assert_err("func f(x: Float) { x.toFloat() }", "a Float has no method `toFloat`");
+        assert_err("func f(i: Int) { i.max() }", "`max` on an Int takes one Int");
+        assert_err("func f(i: Int) { i.max(1.5) }", "`max` on an Int");
+        assert_err("func f(x: Float) { x.round(2) }", "`round` on a Float takes no arguments");
     }
 
     #[test]

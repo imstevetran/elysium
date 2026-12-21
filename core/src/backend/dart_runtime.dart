@@ -545,9 +545,30 @@ final Map<String, dynamic Function(List, List)> arrayMethods = {
   'toString': (l, a) => show(l),
 };
 
+/// A decimal as a whole number: it has to be one that fits.
+int _whole(double x) {
+  if (!x.isFinite || x.abs() >= 9.223372036854775e18) panic("can't make a whole number of ${show(x)}");
+  return x.toInt();
+}
+
+/// Methods on numbers: `n.toFloat()`, `x.round()`, `a.max(b)`, ...
+final Map<String, dynamic Function(num, List)> numberMethods = {
+  'toFloat': (n, a) => n.toDouble(),
+  'abs': (n, a) => n.abs(),
+  'toInt': (x, a) => _whole(x.toDouble().truncateToDouble()),
+  // Halves away from zero, as on the other targets.
+  'round': (x, a) => _whole(x.toDouble().roundToDouble()),
+  'floor': (x, a) => _whole(x.toDouble().floorToDouble()),
+  'ceil': (x, a) => _whole(x.toDouble().ceilToDouble()),
+  'isNaN': (x, a) => x.isNaN,
+  'min': (x, a) => (a[0] < x ? a[0] : x),
+  'max': (x, a) => (a[0] > x ? a[0] : x),
+};
+
 /// `o.name(args)`: built-in values by name; class instances through `invoke`.
 dynamic method(dynamic o, String name, List<dynamic> args, dynamic Function(dynamic, List) invoke) {
   if (o == null) panic("can't call `$name` on nil");
+  if (o is num && numberMethods.containsKey(name)) return numberMethods[name]!(o, args);
   if (o is String && stringMethods.containsKey(name)) return stringMethods[name]!(o, args);
   // "hello".sha256(), "a".base64Encode(): the `string` module's functions.
   if (o is String && modules['string']!.containsKey(name)) return modules['string']![name]!(<dynamic>[o, ...args]);

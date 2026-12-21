@@ -270,8 +270,27 @@ const __ely = (() => {
     remove: (a, i) => at(a, i) && a.splice(i, 1)[0],
     toString: (a) => show(a),
   };
+  // A decimal as a whole number: it has to be one that fits.
+  function whole(x) {
+    if (!Number.isFinite(x) || Math.abs(x) >= 9.223372036854775e18) panic("can't make a whole number of " + show(x));
+    return x === 0 ? 0 : x;
+  }
+  // Methods on numbers (one kind in JavaScript: the checker knows which).
+  const numberMethods = {
+    toFloat: (n) => n,
+    abs: (n) => Math.abs(n),
+    toInt: (x) => whole(Math.trunc(x)),
+    // Halves away from zero, as on the other targets.
+    round: (x) => whole(Math.sign(x) * Math.round(Math.abs(x))),
+    floor: (x) => whole(Math.floor(x)),
+    ceil: (x) => whole(Math.ceil(x)),
+    isNaN: (x) => Number.isNaN(x),
+    min: (a, b) => (b < a ? b : a),
+    max: (a, b) => (b > a ? b : a),
+  };
   function method(o, name, ...args) {
     if (o === null || o === undefined) panic("can't call `" + name + "` on nil");
+    if (typeof o === "number" && Object.hasOwn(numberMethods, name)) return numberMethods[name](o, ...args);
     if (typeof o === "string" && stringMethods[name]) return stringMethods[name](o, ...args);
     if (Array.isArray(o) && arrayMethods[name]) return arrayMethods[name](o, ...args);
     const f = o[name];

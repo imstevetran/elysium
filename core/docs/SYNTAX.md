@@ -480,6 +480,17 @@ The `string` functions are also methods, with the string first:
 `reduce`, `join`, `reversed`, `sorted`, `slice`, `concat`, `insert`, `remove`.
 These are checked too: `[1, 2].push("a")` is an error.
 
+Numbers have methods too, checked the same way:
+
+- `Int`: `toString()`, `toFloat()`, `abs()`, `min(n)`, `max(n)`
+- `Float`: `toString()`, `toInt()` (drops the fraction), `round()` (halves
+  away from zero), `floor()`, `ceil()` (these four give an `Int`), `abs()`,
+  `min(x)`, `max(x)`, `isNaN()`
+
+`(2.5).round()` is `3` and `(-2.5).round()` is `-3` on every target. Making a
+whole number of NaN, an infinity or a decimal too big for an `Int` stops the
+program (`can't make a whole number of Infinity`).
+
 ---
 
 ### 7.6 Platform Code: `expect` and `actual`

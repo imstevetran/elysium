@@ -404,6 +404,42 @@ pub fn rem(a: V, b: V) -> R {
     }
 }
 
+/// A decimal as a whole number (`toInt`, `round`, ...): it has to be one that fits.
+pub fn whole(x: f64) -> Result<i64, Ctl> {
+    if x.is_finite() && x.abs() < 9.223372036854775e18 {
+        Ok(x as i64)
+    } else {
+        panic(format!("can't make a whole number of {}", show(&V::Float(x))))
+    }
+}
+
+/// Methods on numbers: `n.toFloat()`, `x.round()`, `a.max(b)`, ...
+fn number_method(o: &V, name: &str, args: &[V]) -> Option<R> {
+    let other = || args.first().cloned().unwrap_or(V::Nil);
+    Some(match (o, name) {
+        (V::Int(n), "toFloat") => Ok(V::Float(*n as f64)),
+        (V::Int(n), "abs") => match n.checked_abs() {
+            Some(a) => Ok(V::Int(a)),
+            None => panic(format!("whole number too big: abs of {}", n)),
+        },
+        (V::Float(x), "abs") => Ok(V::Float(x.abs())),
+        (V::Float(x), "toInt") => whole(x.trunc()).map(V::Int),
+        (V::Float(x), "round") => whole(x.round()).map(V::Int),
+        (V::Float(x), "floor") => whole(x.floor()).map(V::Int),
+        (V::Float(x), "ceil") => whole(x.ceil()).map(V::Int),
+        (V::Float(x), "isNaN") => Ok(V::Bool(x.is_nan())),
+        (_, "min") => {
+            let b = other();
+            Ok(if truthy(&lt(b.clone(), o.clone()).ok()?) { b } else { o.clone() })
+        }
+        (_, "max") => {
+            let b = other();
+            Ok(if truthy(&gt(b.clone(), o.clone()).ok()?) { b } else { o.clone() })
+        }
+        _ => return None,
+    })
+}
+
 pub fn neg(a: V) -> R {
     match a {
         V::Int(x) => match x.checked_neg() {
@@ -1135,6 +1171,11 @@ pub fn call_method(o: V, name: &str, args: Vec<V>) -> R {
             let mut all = vec![o.clone()];
             all.extend(args.iter().cloned());
             if let Some(r) = crate::modules::try_call("set", name, all) {
+                return r;
+            }
+        }
+        V::Int(_) | V::Float(_) => {
+            if let Some(r) = number_method(&o, name, &args) {
                 return r;
             }
         }

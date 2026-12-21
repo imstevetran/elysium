@@ -42,6 +42,21 @@ pub fn ineg(x: i64) -> F<i64> {
     x.checked_neg().ok_or_else(|| Ctl::Panic(format!("whole number too big: -{}", x)))
 }
 
+#[inline]
+pub fn iabs(x: i64) -> F<i64> {
+    x.checked_abs().ok_or_else(|| Ctl::Panic(format!("whole number too big: abs of {}", x)))
+}
+/// `a.min(b)` / `a.max(b)`, as on values (`b` only when it's smaller / larger).
+#[inline]
+pub fn fmin(a: f64, b: f64) -> f64 {
+    if b < a { b } else { a }
+}
+#[inline]
+pub fn fmax(a: f64, b: f64) -> f64 {
+    if b > a { b } else { a }
+}
+pub use crate::value::whole;
+
 /// A value passed to a fast function's `Int` parameter.
 pub fn arg_int(v: V, f: &str, p: &str) -> F<i64> {
     match v {
