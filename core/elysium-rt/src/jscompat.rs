@@ -40,6 +40,21 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "isNaN" => V::Bool(number(&v(0)).is_nan()),
         "round" => V::Float((number(&v(0)) + 0.5).floor()),
         "exec" => return Some(exec(&to_str(&v(0)), &to_str(&v(1)), &to_str(&v(2)))),
+        // A regular expression with `g` or `y` remembers where it got to.
+        // `f(a, b)` for a function kept as a value: missing arguments are
+        // nil, extra ones left out, as in JavaScript.
+        "invoke" => {
+            let args = match v(1) {
+                V::List(l) => l.borrow().clone(),
+                _ => Vec::new(),
+            };
+            return Some(match v(0) {
+                f @ V::Fun(_) => crate::value::call(&f, args),
+                other => panic(format!("TypeError: {} is not a function", to_str(&other))),
+            });
+        }
+        "regexState" => rec(vec![("lastIndex", V::Float(0.0)), ("index", V::Float(0.0))]),
+        "execFrom" => return Some(exec_from(&v(0), &to_str(&v(1)), &to_str(&v(2)), &to_str(&v(3)))),
         "replace" => return Some(replace(&to_str(&v(0)), &to_str(&v(1)), &to_str(&v(2)), &to_str(&v(3)))),
         "nullValue" => null(),
         "get" => return Some(get(&v(0), &v(1))),
@@ -598,6 +613,46 @@ fn exec(pattern: &str, flags: &str, text: &str) -> R {
         Ok(None) => V::Nil,
         Err(e) => return panic(format!("the regular expression /{}/ failed: {}", pattern, e)),
     })
+}
+
+/// `re.exec(text)` for a regular expression with `g` or `y`: from
+/// `state.lastIndex` (in UTF-16 units, as JavaScript counts), which moves to
+/// the match's end, or back to 0 when there's none; `state.index` is where
+/// the match starts. With `y` the match must start right there.
+fn exec_from(state: &V, pattern: &str, flags: &str, text: &str) -> R {
+    let r = regex(pattern, flags)?;
+    let last = integer(&get(state, &s("lastIndex"))?);
+    let units = |b: usize| text[..b].encode_utf16().count() as f64;
+    // The byte where UTF-16 unit `last` starts, if it's inside the text.
+    let mut at = None;
+    let mut count = 0.0;
+    for (b, ch) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+        if count >= last {
+            at = (count == last).then_some(b);
+            break;
+        }
+        count += ch.len_utf16() as f64;
+    }
+    let found = match at {
+        Some(at) if last >= 0.0 => match r.captures_from_pos(text, at) {
+            Ok(Some(c)) if !flags.contains('y') || c.get(0).is_some_and(|m| m.start() == at) => Some(c),
+            Ok(_) => None,
+            Err(e) => return panic(format!("the regular expression /{}/ failed: {}", pattern, e)),
+        },
+        _ => None,
+    };
+    match found {
+        Some(c) => {
+            let m = c.get(0).expect("a match has group 0");
+            set(state, &s("lastIndex"), V::Float(units(m.end())))?;
+            set(state, &s("index"), V::Float(units(m.start())))?;
+            Ok(list(c.iter().map(|g| g.map(|m| s(m.as_str())).unwrap_or(V::Nil)).collect()))
+        }
+        None => {
+            set(state, &s("lastIndex"), V::Float(0.0))?;
+            Ok(V::Nil)
+        }
+    }
 }
 
 /// `text.replace(/pattern/flags, replacement)`: the first match, or every

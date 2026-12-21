@@ -788,6 +788,20 @@ const __ely = (() => {
       const m = new RegExp(jsStr(pattern), jsStr(flags).replace(/[gy]/g, "")).exec(jsStr(text));
       return m ? Array.from(m, (g) => (g === undefined ? null : g)) : null;
     },
+    invoke: (f, args) => {
+      if (typeof f !== "function") throw new Error("TypeError: " + jsStr(f) + " is not a function");
+      return f(...args);
+    },
+    regexState: () => ({ lastIndex: 0, index: 0 }),
+    execFrom: (state, pattern, flags, text) => {
+      const re = new RegExp(jsStr(pattern), jsStr(flags));
+      re.lastIndex = jsNum(state.lastIndex);
+      const m = re.exec(jsStr(text));
+      state.lastIndex = re.lastIndex;
+      if (!m) return null;
+      state.index = m.index;
+      return Array.from(m, (g) => (g === undefined ? null : g));
+    },
     replace: (text, pattern, flags, replacement) =>
       jsStr(text).replace(new RegExp(jsStr(pattern), jsStr(flags).replace(/y/g, "")), jsStr(replacement)),
     toFixed: (x, digits) => jsNum(x).toFixed(jsNum(digits) || 0),

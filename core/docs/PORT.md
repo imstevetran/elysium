@@ -108,6 +108,7 @@ Ported and passing their own tests on every target:
 | `negotiator` 0.6.3 | 245 / 245 (5 modules, a class; 4 test files, 3 pending left out) |
 | `negotiator` 1.0.0 | 249 / 249 (a function chosen at run time passed as a callback) |
 | `media-typer` 1.1.0 | 39 / 39 (named exports only, a constructor without methods; tests from its repository) |
+| `content-type` 1.0.5 | 43 / 43 (a global regular expression driven by `lastIndex`; tests from its repository) |
 
 `for` loops port to `while` (a `continue` runs the update first), and
 `match.index` after `re.exec(text)` to `js.search`.
@@ -122,11 +123,19 @@ A module of named exports only (`exports.parse = parse`) ports as a module
 of those functions (`mediaTyper.parse(x)`). A function used with `new`
 is a constructor even with no prototype methods.
 
+A regular expression with `g` or `y` keeps its `lastIndex` as JavaScript
+does: `re.exec(text)` starts there and moves it on (`js.execFrom`), and
+`m.index` is where that match started. `obj.f(x)`, where `f` isn't a
+method of the package's classes or of JavaScript's own values, calls the
+function kept in `obj.f` (missing arguments are `undefined`, extra ones
+dropped).
+
 In the tests, `assert.throws(f, /re/)` also checks the error's message
 against `/re/` (the message only: the error's type isn't kept), `f.bind(null, x)`
 there is the call `f(x)`, and `items.forEach(function (x) { it(...) })`
 over an array written out in the tests writes the `it`s once per item
-(`JSON.stringify(x)` in a title is worked out while porting).
+(`JSON.stringify(x)` in a title is worked out while porting). `require('deep-equal')` in
+the tests is the same comparison as `assert.deepEqual`.
 
 A function of the package used as a value (`cond ? function ... : compareSpecs`)
 becomes a lambda that calls it; any other callback is passed as it is.

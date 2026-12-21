@@ -609,6 +609,10 @@ struct Porter {
     loops: Vec<Vec<String>>,
     /// `var m = re.exec(text)`: m's pattern, flags and text, for `m.index`.
     matches: HashMap<String, (String, String, String)>,
+    /// In the tests: names bound to `require('deep-equal')`.
+    deep_equal: HashSet<String>,
+    /// `m = re.exec(text)` where re has `g` or `y`: re's state, for `m.index`.
+    exec_states: HashMap<String, String>,
 }
 
 impl Porter {
@@ -636,6 +640,8 @@ impl Porter {
             regexes: HashMap::new(),
             hoisted: HashSet::new(),
             arrays: HashMap::new(),
+            exec_states: HashMap::new(),
+            deep_equal: HashSet::new(),
             fresh: 0,
             loops: Vec::new(),
             matches: HashMap::new(),
@@ -676,6 +682,10 @@ impl Porter {
                 for d in &v.decls {
                     if let (Pat::Ident(i), Some(Expr::Lit(Lit::Regex(r)))) = (&d.name, d.init.as_deref()) {
                         self.regexes.insert(i.id.sym.to_string(), (r.exp.to_string(), r.flags.to_string()));
+                        // With `g` or `y`, `exec` starts at `lastIndex`: kept here.
+                        if r.flags.contains('g') || r.flags.contains('y') {
+                            self.line(&format!("var {}_state: Any = js.regexState()", escape_name(&i.id.sym)));
+                        }
                     }
                 }
             }
@@ -803,10 +813,15 @@ impl Porter {
     fn remember_match(&mut self, name: &str, value: Option<&Expr>) {
         // Assigning to either name makes what we knew about it stale.
         self.matches.retain(|m, (_, _, text)| m != name && text != name);
+        self.exec_states.remove(name);
         let Some(Expr::Call(c)) = value else { return };
         let Callee::Expr(callee) = &c.callee else { return };
         let Expr::Member(m) = &**callee else { return };
         if !matches!(&m.prop, MemberProp::Ident(p) if &*p.sym == "exec") || c.args.len() != 1 {
+            return;
+        }
+        if let Some(state) = self.regex_state(&m.obj) {
+            self.exec_states.insert(name.to_string(), state);
             return;
         }
         let (Some((exp, flags)), Expr::Ident(text)) = (self.regex_of(&m.obj), &*c.args[0].expr) else { return };
@@ -1061,6 +1076,16 @@ impl Porter {
 
     /// `o.k = v`, `o[k] = v` (a list grows to take it), `list.length = n`.
     fn member_assign(&mut self, m: &MemberExpr, a: &AssignExpr) {
+        // `re.lastIndex = i`, for a regular expression with `g` or `y`.
+        if let (Some(state), MemberProp::Ident(p)) = (self.regex_state(&m.obj), &m.prop) {
+            if &*p.sym == "lastIndex" {
+                let current = format!("js.get({}, \"lastIndex\")", state);
+                let value = self.expr(&a.right).0;
+                let value = self.compound(a, &current, value);
+                self.line(&format!("js.set({}, \"lastIndex\", {})", state, value));
+                return;
+            }
+        }
         let obj = self.expr(&m.obj).0;
         match &m.prop {
             MemberProp::Ident(p) if &*p.sym == "length" && a.op == AssignOp::Assign => {
@@ -1388,6 +1413,9 @@ impl Porter {
                     let args = self.pad(&f, args, c.span);
                     return (format!("{}({})", f, args.join(", ")), Kind::Any);
                 }
+                if self.deep_equal.contains(n) && args.len() == 2 {
+                    return (format!("({} == {})", args[0], args[1]), Kind::Bool);
+                }
                 self.unsupported(i.span, &format!("calling `{}`", n));
                 ("nil".into(), Kind::Any)
             }
@@ -1441,6 +1469,13 @@ impl Porter {
             1 => Some(found.pop()),
             _ => Some(None),
         }
+    }
+
+    /// A named regular expression with `g` or `y`: its state's name.
+    fn regex_state(&self, e: &Expr) -> Option<String> {
+        let Expr::Ident(i) = e else { return None };
+        let (_, flags) = self.regexes.get(&*i.sym)?;
+        (flags.contains('g') || flags.contains('y')).then(|| format!("{}_state", escape_name(&i.sym)))
     }
 
     /// The pattern and flags of a regular expression written here or named.
@@ -1561,7 +1596,11 @@ impl Porter {
         // `/re/flags.exec(text)` and `.test(text)`.
         if let Some((exp, flags)) = self.regex_of(&m.obj) {
             let a = self.args(args);
-            let call = format!("js.exec({}, {}, {})", quote(&exp), quote(&flags), a.first().cloned().unwrap_or_else(|| "nil".into()));
+            let text = a.first().cloned().unwrap_or_else(|| "nil".into());
+            let call = match self.regex_state(&m.obj) {
+                Some(state) => format!("js.execFrom({}, {}, {}, {})", state, quote(&exp), quote(&flags), text),
+                None => format!("js.exec({}, {}, {})", quote(&exp), quote(&flags), text),
+            };
             return match method {
                 "exec" => (call, Kind::Any),
                 "test" => (format!("({} != nil)", call), Kind::Bool),
@@ -1671,6 +1710,10 @@ impl Porter {
             ("push", 1) => (format!("js.push({}, {})", target, a[0]), Kind::Num),
             ("join", 0) => (format!("js.join({}, nil)", target), Kind::Str),
             ("join", 1) => (format!("js.join({}, {})", target, a[0]), Kind::Str),
+            // `res.getHeader(name)`: a function kept in an object, called.
+            // (A built-in method of text, lists or numbers isn't this: it's
+            // reported, so a missing one doesn't fail only when it runs.)
+            (m, _) if !BUILT_IN_METHODS.contains(&m) => (format!("js.invoke(js.get({}, {}), [{}])", target, quote(m), a.join(", ")), Kind::Any),
             _ => {
                 self.unsupported(span, &format!("the method `{}`", method));
                 ("nil".into(), Kind::Any)
@@ -1708,6 +1751,14 @@ impl Porter {
             if &*p.sym == "index" {
                 if let Some((exp, flags, text)) = self.matches.get(&*o.sym).cloned() {
                     return (format!("js.search({}, {}, {})", text, quote(&exp), quote(&flags)), Kind::Num);
+                }
+                if let Some(state) = self.exec_states.get(&*o.sym) {
+                    return (format!("js.number(js.get({}, \"index\"))", state), Kind::Num);
+                }
+            }
+            if &*p.sym == "lastIndex" {
+                if let Some(state) = self.regex_state(&m.obj) {
+                    return (format!("js.number(js.get({}, \"lastIndex\"))", state), Kind::Num);
                 }
             }
         }
@@ -1811,6 +1862,18 @@ fn returned_test(f: &Function) -> Option<&Function> {
         _ => None,
     }
 }
+
+/// Methods JavaScript's own values have (text, lists, numbers, objects).
+const BUILT_IN_METHODS: &[&str] = &[
+    "at", "charAt", "charCodeAt", "codePointAt", "concat", "endsWith", "includes", "indexOf", "lastIndexOf", "localeCompare",
+    "match", "matchAll", "normalize", "padEnd", "padStart", "repeat", "replace", "replaceAll", "search", "slice", "split",
+    "startsWith", "substring", "substr", "toLowerCase", "toUpperCase", "toLocaleLowerCase", "toLocaleUpperCase", "toString",
+    "trim", "trimStart", "trimEnd", "trimLeft", "trimRight", "valueOf", "copyWithin", "entries", "every", "fill", "filter",
+    "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "forEach", "join", "keys", "map", "pop", "push",
+    "reduce", "reduceRight", "reverse", "shift", "some", "sort", "splice", "toReversed", "toSorted", "toSpliced", "unshift",
+    "values", "with", "toFixed", "toExponential", "toPrecision", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
+    "toLocaleString", "call", "apply", "bind", "exec", "test",
+];
 
 /// `JSON.stringify` of a text: quoted, with `"`, `\\` and control characters escaped.
 fn json_string(s: &str) -> String {
@@ -1946,6 +2009,9 @@ impl Porter {
         if module.starts_with('.') {
             let lib = self.lib.clone().expect("the tests have their library");
             self.imports.insert(name.to_string(), Import { alias: lib.module.clone(), lib });
+        } else if module == "deep-equal" {
+            // A test helper, like `assert.deepEqual`: the same comparison.
+            self.deep_equal.insert(name.to_string());
         } else if !FRAMEWORKS.contains(&module) {
             self.unsupported(span, &format!("requiring `{}`", module));
         }

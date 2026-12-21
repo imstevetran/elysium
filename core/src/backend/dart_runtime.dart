@@ -1149,6 +1149,32 @@ final Map<String, Map<String, Fn>> modules = {
       if (m == null) return null;
       return <dynamic>[for (var i = 0; i <= m.groupCount; i++) m.group(i)];
     },
+    'invoke': (a) => _jsInvoke(_arg(a, 0), (_arg(a, 1) as List?) ?? const []),
+    'regexState': (a) => <String, dynamic>{'lastIndex': 0.0, 'index': 0.0},
+    'execFrom': (a) {
+      final state = _arg(a, 0) as Map;
+      final flags = _jsStr(_arg(a, 2));
+      final text = _jsStr(_arg(a, 3));
+      final re = RegExp(_jsStr(_arg(a, 1)), caseSensitive: !flags.contains('i'), multiLine: flags.contains('m'), dotAll: flags.contains('s'));
+      final last = _jsInt(state['lastIndex']);
+      RegExpMatch? m;
+      if (last >= 0 && last <= text.length) {
+        if (flags.contains('y')) {
+          final p = re.matchAsPrefix(text, last);
+          m = p is RegExpMatch ? p : null;
+        } else {
+          final all = re.allMatches(text, last);
+          m = all.isEmpty ? null : all.first;
+        }
+      }
+      if (m == null) {
+        state['lastIndex'] = 0.0;
+        return null;
+      }
+      state['lastIndex'] = m.end.toDouble();
+      state['index'] = m.start.toDouble();
+      return <dynamic>[for (var i = 0; i <= m.groupCount; i++) m.group(i)];
+    },
     'replace': (a) => _jsReplace(_jsStr(_arg(a, 0)), _jsStr(_arg(a, 1)), _jsStr(_arg(a, 2)), _jsStr(_arg(a, 3))),
     'toFixed': (a) {
       final x = _jsNum(_arg(a, 0));
@@ -1992,6 +2018,30 @@ double _jsIndexOf(dynamic t, dynamic x, dynamic from) {
   }
   final s = _jsStr(t);
   return s.indexOf(_jsStr(x), f.clamp(0, s.length)).toDouble();
+}
+
+/// `f(args)` with JavaScript's leniency: missing arguments are null,
+/// extra ones left out.
+dynamic _jsInvoke(dynamic f, List<dynamic> args) {
+  if (f is! Function) panic('TypeError: ${_jsStr(f)} is not a function');
+  final int n;
+  if (f is dynamic Function()) {
+    n = 0;
+  } else if (f is dynamic Function(dynamic)) {
+    n = 1;
+  } else if (f is dynamic Function(dynamic, dynamic)) {
+    n = 2;
+  } else if (f is dynamic Function(dynamic, dynamic, dynamic)) {
+    n = 3;
+  } else if (f is dynamic Function(dynamic, dynamic, dynamic, dynamic)) {
+    n = 4;
+  } else if (f is dynamic Function(dynamic, dynamic, dynamic, dynamic, dynamic)) {
+    n = 5;
+  } else {
+    return Function.apply(f, args);
+  }
+  final given = <dynamic>[for (var i = 0; i < n; i++) i < args.length ? args[i] : null];
+  return Function.apply(f, given);
 }
 
 double _jsLastIndexOf(dynamic t, dynamic x, dynamic from) {

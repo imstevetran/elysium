@@ -88,3 +88,10 @@ fn media_typer_passes_its_own_tests() {
     // `assert.throws(f.bind(null, x), /re/)` and `it`s made in a `forEach`.
     port_and_test("media-typer", &[("mediaTyper_test.ely", 39)]);
 }
+
+#[test]
+fn content_type_passes_its_own_tests() {
+    // A global regular expression driven by `lastIndex` (and `match.index`),
+    // `res.getHeader(...)` on an object, and `deep-equal` in the tests.
+    port_and_test("content-type", &[("contentType_contentTypeFormat_test.ely", 13), ("contentType_contentTypeParse_test.ely", 30)]);
+}
