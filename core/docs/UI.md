@@ -220,7 +220,11 @@ Non‑UI code (business logic, heavy computation) can go through either path:
 
 #### The web
 
-`elysium build --target web app.ely` writes a page: `index.html`, `app.js` (the program, its components, and a small runtime of about 400 lines), and a `.wasm` file with a `.js` loader for each core module. `elysium run --target web` builds a development page (with time travel) and serves it on this computer. The page has to be served, because browsers don't load modules or `.wasm` from a file.
+`elysium build --target web app.ely` writes a page: `index.html`, `app.js` (the program, its components, and the parts of the runtime they use), and a `.wasm` file with a `.js` loader for each core module. `elysium run --target web` builds a development page (with time travel) and serves it on this computer. The page has to be served, because browsers don't load modules or `.wasm` from a file.
+
+**Small pages.** A page carries only what it uses (tree shaking): the parts of the runtime its code names (`game`, `json`, background tasks and so on) and its own functions and classes that something calls. `elysium build` also minifies it (swc): the counter example is 14 KB (5 KB compressed) instead of 76 KB. Its `app.js.map` still points at the `.ely` / `.elyx` lines, so the browser's tools and errors show your code. Development pages (`run`, `dev`) aren't minified.
+
+**`elysium dev app.elyx`** builds a development page, serves it, and rebuilds every time you save a `.ely` / `.elyx` file or an asset in the program's folder (it takes a few milliseconds). The open page reloads itself. When a change doesn't build, the terminal and the page show the error, with its place, over the last good build; the next save that builds clears it.
 
 The page comes with `app.js.map`, a source map holding the `.ely` / `.elyx` files, so the browser's developer tools show your own files and lines in stack traces and the debugger. `elysium run --target js` uses one too: a crash under Node lists the Elysium lines it went through (`at half (lib.ely:3)`). That includes statements written inside markup (`onClick={...}`).
 

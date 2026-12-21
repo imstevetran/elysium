@@ -1083,6 +1083,8 @@ fn core_names(entry: &ast::Program, here: &Path, wanted: &Path, names: &[(String
 
 /// `elysium build --target web`: a page (`index.html` + `app.js`) that shows
 /// the program's root component; core modules come along as `.wasm`.
+/// `time_travel` makes a development page (`elysium run` / `elysium dev`):
+/// with time travel, and not minified. Otherwise the page is minified.
 pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> error::Result<PathBuf> {
     use crate::backend::js;
     let (program, type_checker) = load_checked(file, env, "web")?;
@@ -1121,9 +1123,20 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
     }
     // The page's browser tools show the .ely files through app.js.map.
     let home = file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let mapped = js::emit_web_mapped(&program, Some(&type_checker), js::WebOptions { core, time_travel }, crate::backend::sourcemap::Names::RelativeTo(&home));
-    let mut code = mapped.code;
-    if let Some(map) = mapped.map {
+    let names = crate::backend::sourcemap::Names::RelativeTo(&home);
+    let (mut code, map) = if time_travel {
+        let mapped = js::emit_web_mapped(&program, Some(&type_checker), js::WebOptions { core, time_travel }, names);
+        (mapped.code, mapped.map)
+    } else {
+        let lines = js::emit_web_lines(&program, Some(&type_checker), js::WebOptions { core, time_travel }, names);
+        let small = crate::backend::minify::minify(&lines.code).map_err(error::CompileError::new)?;
+        let map = (!lines.files.is_empty()).then(|| lines.map_for(&small.points));
+        (small.code, map)
+    };
+    if !code.ends_with('\n') {
+        code.push('\n');
+    }
+    if let Some(map) = map {
         write_file(&dir.join("app.js.map"), &map)?;
         code.push_str("//# sourceMappingURL=app.js.map\n");
     }
@@ -1143,6 +1156,24 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
     let index = dir.join("index.html");
     write_file(&index, &html)?;
     Ok(index)
+}
+
+/// The Content-Type of a file a page loads.
+pub(crate) fn content_type(file: &Path) -> &'static str {
+    match file.extension().and_then(|e| e.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+        Some("wasm") => "application/wasm",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") | Some("map") => "application/json",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("svg") => "image/svg+xml",
+        Some("wav") => "audio/wav",
+        Some("mp3") => "audio/mpeg",
+        Some("mp4") => "video/mp4",
+        _ => "application/octet-stream",
+    }
 }
 
 /// Serve a built page on this computer until stopped (`elysium run --target web`).
@@ -1167,16 +1198,7 @@ pub fn serve_dir(dir: &Path) -> error::Result<()> {
         let inside = file.canonicalize().map_or(false, |f| f.starts_with(&root));
         let (status, body, kind) = match (inside, fs::read(&file)) {
             (true, Ok(body)) => {
-                let kind = match file.extension().and_then(|e| e.to_str()) {
-                    Some("html") => "text/html; charset=utf-8",
-                    Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
-                    Some("wasm") => "application/wasm",
-                    Some("css") => "text/css; charset=utf-8",
-                    Some("json") => "application/json",
-                    Some("png") => "image/png",
-                    Some("svg") => "image/svg+xml",
-                    _ => "application/octet-stream",
-                };
+                let kind = content_type(&file);
                 ("200 OK", body, kind)
             }
             _ => ("404 Not Found", b"not found".to_vec(), "text/plain"),

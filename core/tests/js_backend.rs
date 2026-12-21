@@ -86,7 +86,7 @@ fn a_dart_crash_names_the_elysium_lines() {
     assert!(err.contains("  at lib_half (lib.ely:3)\n  at main (main.ely:5)\n"), "{}", err);
 }
 
-/// A page carries app.js.map, naming the source files from the program's
+/// A page (minified) carries app.js.map, naming the source files from the program's
 /// folder (with their text), so the browser's tools show the .elyx lines.
 #[test]
 fn a_page_has_a_source_map() {
@@ -111,9 +111,10 @@ fn a_page_has_a_source_map() {
         const { SourceMap } = require("module"); const fs = require("fs"); const d = process.argv[1];
         const m = new SourceMap(JSON.parse(fs.readFileSync(d + "/app.js.map", "utf8")));
         const lines = fs.readFileSync(d + "/app.js", "utf8").split("\n");
-        const at = (re) => { const i = lines.findIndex((l) => re.test(l)); const e = m.findEntry(i, 2); return e.originalSource + ":" + (e.originalLine + 1); };
-        const handler = (re) => { const i = lines.findIndex((l) => re.test(l)); const e = m.findEntry(i, lines[i].search(/\S/)); return e.originalLine + 1; };
-        console.log(m.payload.sources.join(","), at(/return "All done!"/), at(/" left"/), m.payload.sourcesContent[0].length > 0, handler(/this\.todos = __ely\.add/));
+        // The page is minified: find each piece's place within its line.
+        const find = (re) => { for (const [i, l] of lines.entries()) { const c = l.search(re); if (c >= 0) return m.findEntry(i, c); } return {}; };
+        const at = (re) => { const e = find(re); return e.originalSource + ":" + (e.originalLine + 1); };
+        console.log(m.payload.sources.join(","), at(/"All done!"/), at(/" left"/), m.payload.sourcesContent[0].length > 0, find(/this\.todos=\w+\.add\(/).originalLine + 1);
     "#;
     let node = Command::new("node").args(["-e", check]).arg(&out).output().unwrap();
     let _ = std::fs::remove_dir_all(&out);

@@ -1,6 +1,8 @@
 pub mod codegen;
 pub mod js;
 pub mod sourcemap;
+pub mod shake;
+pub mod minify;
 pub mod dart;
 pub mod native_ui;
 pub mod rust;

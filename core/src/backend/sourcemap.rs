@@ -135,6 +135,8 @@ pub fn finish(code: &str, marks: &Marks, names: Names) -> Mapped {
 pub struct Lines {
     pub code: String,
     pub files: Vec<String>,
+    /// The files' ids (`sources`), in the same order.
+    pub ids: Vec<u32>,
     pub runs: Vec<(usize, Option<usize>, usize)>,
 }
 
@@ -192,7 +194,54 @@ pub fn lines(code: &str, marks: &Marks, names: Names) -> Lines {
             }
         })
         .collect();
-    Lines { code: out, files, runs }
+    Lines { code: out, files, runs, ids }
+}
+
+impl Lines {
+    /// The place of line `line` of the code (from 0): (file, line from 0).
+    pub fn place(&self, line: usize) -> Option<(usize, usize)> {
+        let i = self.runs.partition_point(|r| r.0 <= line + 1);
+        let r = self.runs.get(i.checked_sub(1)?)?;
+        Some((r.1?, r.2.checked_sub(1)?))
+    }
+
+    /// A version 3 source map for code made from this code (minified), given
+    /// each of its places as (line, column, line of this code), all from 0.
+    pub fn map_for(&self, points: &[(u32, u32, usize)]) -> String {
+        let mut mappings = String::new();
+        let (mut p_src, mut p_line) = (0i64, 0i64);
+        let mut gen_line = 0u32;
+        let mut p_gen = 0i64;
+        let mut first_on_line = true;
+        for &(line, col, from) in points {
+            let Some((f, l)) = self.place(from) else { continue };
+            while gen_line < line {
+                mappings.push(';');
+                gen_line += 1;
+                p_gen = 0;
+                first_on_line = true;
+            }
+            if !first_on_line {
+                mappings.push(',');
+            }
+            first_on_line = false;
+            for v in [col as i64 - p_gen, f as i64 - p_src, l as i64 - p_line, 0] {
+                vlq(&mut mappings, v);
+            }
+            p_gen = col as i64;
+            p_src = f as i64;
+            p_line = l as i64;
+        }
+        let contents: Vec<serde_json::Value> = self.ids.iter().map(|id| serde_json::Value::String(sources::file(*id).map(|(_, t)| t.to_string()).unwrap_or_default())).collect();
+        serde_json::json!({
+            "version": 3,
+            "sources": self.files,
+            "sourcesContent": contents,
+            "names": [],
+            "mappings": mappings,
+        })
+        .to_string()
+    }
 }
 
 fn relative(path: &Path, dir: &Path) -> String {
