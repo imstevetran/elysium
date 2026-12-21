@@ -25,6 +25,18 @@ func cartLine(prices: [Float], taxPercent: Float) -> String {
     "" + n + " " + word + ", " + total(prices, taxPercent)
 }
 
+/// How many prices the app's `keep` accepts. `keep` is a function the app
+/// passes in: the core module calls back into the app for each price.
+func countWhere(prices: [Float], keep: (Float) -> Bool) -> Int {
+    var n = 0
+    for p in prices {
+        if keep(p) {
+            n = n + 1
+        }
+    }
+    n
+}
+
 private func unused() -> Int {
     1
 }

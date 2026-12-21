@@ -241,7 +241,7 @@ Anything that runs on someone's device can be read by them in the end: a page's 
 
 - **No framework.** Each component is a JavaScript class that holds its `state`. Its `render()` returns plain objects describing the views. After a change, the runtime renders again and changes only the parts of the page that differ. A text field keeps its focus and caret while you type.
 - **Built-in views** become plain HTML: `Text` → `<p>`, `Button` → `<button>`, `TextField` → `<input>`, `Checkbox` and `Switch` → a `<label>` around a checkbox, `Column`/`Row` → flex `<div>`s, `Screen` → a title and a column. A short stylesheet makes them look like the Flutter versions.
-- **Core modules** (`"core"` in `elysium.json`) are built for `wasm32` and loaded before the page shows. Calls go to the same Rust code that phones run through `dart:ffi`, so the numbers match exactly. Next to each module's `<m>.js` the build writes `<m>.d.ts`, its functions' types for TypeScript and editors: `[Float]` is `number[]`, `String?` is `string | null`, a record is an object type, and a `Result` is `{ $result: "ok"; value } | { $result: "err"; error }`, as it crosses.
+- **Core modules** (`"core"` in `elysium.json`) are built for `wasm32` and loaded before the page shows. Calls go to the same Rust code that phones run through `dart:ffi`, so the numbers match exactly. A core function can also take a function from the app, a callback (`func countWhere(prices: [Float], keep: (Float) -> Bool) -> Int`, called as `pricing.countWhere(prices, (p) -> p < 5.0)`): the core module calls back into the app while it runs, through `dart:ffi` on Flutter and a wasm import on the web. The callback's own parameters and result are data too. It lives as long as the call it's passed to, it can't call the same core module again, and an error it throws reaches the core module as one it can `catch`. Next to each module's `<m>.js` the build writes `<m>.d.ts`, its functions' types for TypeScript and editors: `[Float]` is `number[]`, `String?` is `string | null`, a record is an object type, and a `Result` is `{ $result: "ok"; value } | { $result: "err"; error }`, as it crosses.
 - **Time travel** works as on Flutter: each change is recorded with its state before and after, and a bar at the bottom steps back and forward. You can also use it from the browser's console: `elysium.history.back()`.
 
 Why not React? A component already says what it shows from its state, so the page needs only the patching step. React would add 40+ KB and a second idea of state for the same work. The runtime is small enough to read, and the `port_js` work is still how JavaScript libraries are brought into Elysium.
@@ -320,8 +320,6 @@ A tone sounds the same everywhere: natively it's played through **cpal**, on the
 Pictures live in an `assets` folder beside the program. Every build takes them along: next to a native program, into a web build, and into a Flutter app's bundle (listed in its pubspec). `elysium run` reads them where they are. A picture that is still loading on the web or a phone isn't drawn yet; natively it's loaded on first use, and a missing one stops the game with its path. `examples/game/rocket.ely` steers a picture of a rocket.
 
 `examples/game/fingers.ely` draws a circle under each finger.
-
-Not yet: recorded sounds and sprite sheets (parts of a picture).
 
 #### Rules every backend follows
 

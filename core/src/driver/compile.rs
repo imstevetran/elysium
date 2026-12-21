@@ -476,11 +476,16 @@ pub fn core_library(file: &PathBuf, env: &str) -> error::Result<(String, Vec<(St
         if !own.contains(&f.name) {
             continue;
         }
-        let types = f.params.iter().filter_map(|p| p.type_ann.as_ref()).chain(f.return_type.as_ref());
-        for t in types {
+        // A parameter can be a function the app passes (a callback) whose
+        // own parameters and result are data; nothing else can be a function.
+        let params = f.params.iter().filter_map(|p| p.type_ann.as_ref()).flat_map(|t| match t {
+            ast::TypeExpr::Function(ps, r, _) => ps.iter().chain(std::iter::once(&**r)).collect::<Vec<_>>(),
+            t => vec![t],
+        });
+        for t in params.chain(f.return_type.as_ref()) {
             if let Some(b) = bad(t, &not_data) {
                 return Err(error::CompileError::new(format!(
-                    "{}: `{}` is called from the app, so only data can cross: numbers, text, Bool, nil, and lists and records of them. It uses `{}`; make the function `private`, or pass the data it needs",
+                    "{}: `{}` is called from the app, so only data can cross: numbers, text, Bool, nil, and lists and records of them, and functions of them passed in. It uses `{}`; make the function `private`, or pass the data it needs",
                     file.display(),
                     f.name,
                     b

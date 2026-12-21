@@ -9,6 +9,7 @@ component App {
         <Screen title="Shop">
             <Text size={18} bold={true}>{pricing.cartLine(prices, 10.0)}</Text>
             <Text>{"Address: /" + pricing.slug(title)}</Text>
+            <Text>{"Under 5.00: " + pricing.countWhere(prices, (p) -> p < 5.0)}</Text>
             <Row spacing={8}>
                 <TextField value=title placeholder="Product name" />
                 <Button label="Add 2.50" onClick={prices = prices + [2.5]} />

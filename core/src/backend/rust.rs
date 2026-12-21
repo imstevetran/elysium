@@ -196,6 +196,12 @@ pub extern "C" fn ely_{n}_alloc(len: usize) -> *mut u8 {{
 pub unsafe extern "C" fn ely_{n}_free(ptr: *mut u8, len: usize) {{
     elysium_rt::ffi::free(ptr, len)
 }}
+
+/// A native host's entry point for callbacks (the web's is a wasm import).
+#[no_mangle]
+pub extern "C" fn ely_{n}_set_host(f: elysium_rt::ffi::HostFn) {{
+    elysium_rt::ffi::set_host(f)
+}}
 "#
     ));
     code

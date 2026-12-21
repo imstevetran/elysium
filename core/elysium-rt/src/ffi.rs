@@ -8,6 +8,14 @@
 //! its length (little-endian), then JSON: `{"ok": value, "out": printed}` or
 //! `{"error": message, "out": printed}`. The caller frees it with length + 4. Only data crosses: numbers,
 //! text, Bool, nil, and lists and records of them.
+//!
+//! A function the app passes (a callback) crosses as `{"$fn": id}`. Calling
+//! it calls the host's `ely_host_callback(id, args, args_len)` with the
+//! arguments as a JSON list; the host answers in a buffer it fills through
+//! `ely_<m>_alloc` (length, then `{"ok": value}` or `{"error": message}`),
+//! which is freed here. On the web that function is a wasm import; a native
+//! host hands it over once with `ely_<m>_set_host`. A callback lives as long
+//! as the call it was passed to.
 
 use crate::modules::{json_parse, wire_stringify};
 use crate::value::*;
@@ -19,6 +27,78 @@ pub type Dispatch = fn(&str, Vec<V>) -> Option<R>;
 
 thread_local! {
     static READY: Cell<bool> = Cell::new(false);
+    static HOST: Cell<Option<HostFn>> = Cell::new(None);
+}
+
+/// The host's callback entry point: callback id, JSON arguments -> its answer.
+pub type HostFn = unsafe extern "C" fn(u32, *const u8, usize) -> *mut u8;
+
+/// A native host's callback entry point (the body of `ely_<m>_set_host`).
+pub fn set_host(f: HostFn) {
+    HOST.with(|h| h.set(Some(f)));
+}
+
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "env")]
+extern "C" {
+    fn ely_host_callback(id: u32, args: *const u8, len: usize) -> *mut u8;
+}
+
+fn host() -> Option<HostFn> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        Some(ely_host_callback)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        HOST.with(|h| h.get())
+    }
+}
+
+/// Call the host's callback `id`.
+fn call_host(id: u32, args: Vec<V>) -> R {
+    let Some(f) = host() else {
+        return Err(Ctl::Panic("this app can't take calls back from the core module".into()));
+    };
+    let a = wire_stringify(&list(args)).into_bytes();
+    let reply = unsafe {
+        let rp = f(id, a.as_ptr(), a.len());
+        let len = u32::from_le_bytes(std::slice::from_raw_parts(rp, 4).try_into().unwrap()) as usize;
+        let text = String::from_utf8_lossy(std::slice::from_raw_parts(rp.add(4), len)).into_owned();
+        free(rp, len + 4);
+        text
+    };
+    let r = json_parse(&reply);
+    let field = |k: &str| match &r {
+        V::Rec(fs) => fs.borrow().iter().find(|(n, _)| &**n == k).map(|(_, v)| v.clone()),
+        _ => None,
+    };
+    match (field("ok"), field("error")) {
+        (_, Some(e)) => Err(Ctl::Thrown(exc(match e {
+            V::Str(t) => t.to_string(),
+            _ => "the callback failed".into(),
+        }))),
+        (Some(v), _) => Ok(v),
+        _ => Ok(V::Nil),
+    }
+}
+
+/// An argument `{"$fn": id}` becomes a function that calls the host back.
+fn callbacks(v: V) -> V {
+    let id = match &v {
+        V::Rec(fs) => {
+            let fs = fs.borrow();
+            match fs.as_slice() {
+                [(k, V::Int(id))] if &**k == "$fn" => Some(*id as u32),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    match id {
+        Some(id) => fun(move |args| call_host(id, args)),
+        None => v,
+    }
 }
 
 fn answer(key: &str, value: String, out: &str) -> String {
@@ -43,7 +123,7 @@ pub fn call_json(init: fn() -> R, dispatch: Dispatch, name: &str, args: &str) ->
             finish(init())?;
         }
         let args = match json_parse(args) {
-            V::List(l) => l.borrow().clone(),
+            V::List(l) => l.borrow().iter().cloned().map(callbacks).collect(),
             _ => return panic("the arguments must be a JSON list"),
         };
         match dispatch(name, args) {
