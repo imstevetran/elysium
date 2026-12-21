@@ -128,6 +128,73 @@ pub fn finish(code: &str, marks: &Marks, names: Names) -> Mapped {
     Mapped { code: out, map: Some(map.to_string()) }
 }
 
+/// For targets without source maps (Dart): the code without its marks, the
+/// files, and where each run of lines comes from, as
+/// `(first generated line, file, source line)`, lines counted from 1. A
+/// run lasts until the next one; `file` is `None` where code can't be placed.
+pub struct Lines {
+    pub code: String,
+    pub files: Vec<String>,
+    pub runs: Vec<(usize, Option<usize>, usize)>,
+}
+
+/// Takes the marks out of `code` and says which source line each line is.
+pub fn lines(code: &str, marks: &Marks, names: Names) -> Lines {
+    let mut out = String::with_capacity(code.len());
+    let mut ids: Vec<u32> = Vec::new();
+    let mut runs: Vec<(usize, Option<usize>, usize)> = Vec::new();
+    // The place the current line continues, when it has no mark of its own.
+    let mut current: Option<(usize, usize)> = None;
+    for (i, line) in code.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let mut text = String::with_capacity(line.len());
+        let mut first: Option<Option<(usize, usize)>> = None;
+        let mut last: Option<Option<(usize, usize)>> = None;
+        let mut rest = line;
+        while let Some(at) = rest.find(START) {
+            let Some(end) = rest[at + 1..].find(END).map(|e| at + 1 + e) else { break };
+            text.push_str(&rest[..at]);
+            let place = rest[at + 1..end].parse::<usize>().ok().and_then(|n| marks.spans.get(n)).and_then(|s| {
+                let (_, line, _) = sources::locate(s)?;
+                let f = ids.iter().position(|&f| f == s.file).unwrap_or_else(|| {
+                    ids.push(s.file);
+                    ids.len() - 1
+                });
+                Some((f, line))
+            });
+            // A mark after code on the line doesn't change where the line starts.
+            if first.is_none() && text.trim().is_empty() {
+                first = Some(place);
+            }
+            last = Some(place);
+            rest = &rest[end + 1..];
+        }
+        text.push_str(rest);
+        let here = first.unwrap_or(current);
+        if let Some(l) = last {
+            current = l;
+        }
+        let run = (i + 1, here.map(|(f, _)| f), here.map_or(0, |(_, l)| l));
+        if runs.last().map_or(true, |r| (r.1, r.2) != (run.1, run.2)) {
+            runs.push(run);
+        }
+        out.push_str(&text);
+    }
+    let files = ids
+        .iter()
+        .map(|id| {
+            let (path, _) = sources::file(*id).expect("a marked file");
+            match names {
+                Names::Absolute => path.canonicalize().unwrap_or(path.clone()).to_string_lossy().to_string(),
+                Names::RelativeTo(dir) => relative(&path, dir),
+            }
+        })
+        .collect();
+    Lines { code: out, files, runs }
+}
+
 fn relative(path: &Path, dir: &Path) -> String {
     let full = |p: &Path| p.canonicalize().unwrap_or_else(|_| std::env::current_dir().map(|d| d.join(p)).unwrap_or(p.to_path_buf()));
     let (path, dir) = (full(path), full(dir));
@@ -210,5 +277,18 @@ mod tests {
         assert_eq!(map["sources"][0], "m.ely");
         // Lines 3, 4 and 5 (the continued call) map to lines 2, 3 and 3; col 5.
         assert_eq!(map["mappings"], ";;AACI;AACA;AAAA;AAAA;AAAA");
+    }
+
+    #[test]
+    fn marks_become_line_runs() {
+        let src = "func f() {\n    let a = 1\n    print(a)\n}\n";
+        let (s1, s2) = sources::parsing(Path::new("m.ely"), src, || (SourceSpan::new(15, 9), SourceSpan::new(29, 8)));
+        let mut marks = Marks::default();
+        let code = format!("// runtime\nvoid f() {{\n{}  var a = 1;\n{}  print(\n    a);\n}}\n", marks.mark(&s1), marks.mark(&s2));
+        let l = lines(&code, &marks, Names::RelativeTo(Path::new(".")));
+        assert!(l.code.starts_with("// runtime\nvoid f() {\n  var a = 1;\n"));
+        assert_eq!(l.files, ["m.ely"]);
+        // Lines 1-2 aren't placed; 3 is line 2; 4 and the call going on (5, 6, 7) are line 3.
+        assert_eq!(l.runs, [(1, None, 0), (3, Some(0), 2), (4, Some(0), 3)]);
     }
 }

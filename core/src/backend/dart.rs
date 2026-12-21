@@ -84,6 +84,8 @@ pub struct DartEmitter<'a> {
     core: HashMap<String, (String, String)>,
     /// Whether the program uses `spawn` (decision 29).
     spawns: bool,
+    /// Where each statement's code starts, for the line table.
+    marks: crate::backend::sourcemap::Marks,
 }
 
 pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: DartMode) -> String {
@@ -111,9 +113,31 @@ pub fn emit_program_with_core(program: &Program, tc: Option<&TypeChecker>, mode:
         component: String::new(),
         core,
         spawns: false,
+        marks: Default::default(),
     };
     e.emit(program, mode);
-    e.out
+    with_places(&e.out, &e.marks)
+}
+
+/// Takes the marks out and adds the table of which `.ely` line each Dart
+/// line is, which the runtime reads when the program crashes
+/// (`$ely.places`), so it can say where in the source it was.
+fn with_places(code: &str, marks: &crate::backend::sourcemap::Marks) -> String {
+    use crate::backend::sourcemap::{lines, Names};
+    let here = std::env::current_dir().unwrap_or_default();
+    let l = lines(code, marks, Names::RelativeTo(&here));
+    let mut out = l.code;
+    let files: Vec<String> = l.files.iter().map(|f| dart_string(f)).collect();
+    let runs: Vec<String> = l.runs.iter().map(|(at, f, line)| format!("{}, {}, {}", at, f.map_or(-1, |f| f as i64), line)).collect();
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "\n// Which source line each line above is: (line here, file, line there).\nconst $placeFiles = <String>[{}];\nconst $placeRuns = <int>[{}];\n",
+        files.join(", "),
+        runs.join(", ")
+    ));
+    out
 }
 
 fn mangle(name: &str) -> String {
@@ -359,6 +383,8 @@ impl<'a> DartEmitter<'a> {
         let mut schedules = Vec::new();
         let mut components = Vec::new();
         for item in &program.items {
+            let m = self.marks.mark(&item.span);
+            self.out.push_str(&m);
             match &item.value {
                 Item::Function(f) => {
                     if f.name == "main" {
@@ -417,6 +443,7 @@ impl<'a> DartEmitter<'a> {
         match mode {
             DartMode::Run => {
                 self.line("void main() {");
+                self.line("  $ely.places($placeFiles, $placeRuns);");
                 let a = if async_main { "async " } else { "" };
                 if has_main {
                     self.line(&format!("  $ely.runMain(() {}{{ {}{}return main$(); }});", a, init_calls, sched));
@@ -427,6 +454,7 @@ impl<'a> DartEmitter<'a> {
             }
             DartMode::Test => {
                 self.line("void main() {");
+                self.line("  $ely.places($placeFiles, $placeRuns);");
                 self.indent += 1;
                 self.line("$ely.runMain(() async {");
                 self.indent += 1;
@@ -494,6 +522,7 @@ impl<'a> DartEmitter<'a> {
                     classes.join(", ")
                 ));
                 self.line("void main() {");
+                self.line("  $ely.places($placeFiles, $placeRuns);");
                 match root {
                     Some(r) => self.line(&format!("  $ui.start({}, () => {}());", start, mangle(&r))),
                     None => self.line(&format!("  $ui.start({}, null);", start)),
@@ -652,6 +681,8 @@ impl<'a> DartEmitter<'a> {
     fn emit_block_stmts(&mut self, block: &Block, tail: bool) {
         let n = block.statements.len();
         for (i, stmt) in block.statements.iter().enumerate() {
+            let m = self.marks.mark(&stmt.span);
+            self.out.push_str(&m);
             self.emit_stmt(&stmt.value, tail && i + 1 == n);
         }
     }

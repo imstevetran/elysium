@@ -56,6 +56,14 @@ void start(dynamic Function() setup, Widget Function()? root) {
     }
   };
   ely.errWriter = (s) => debugPrint(s.trimRight());
+  // An error in a handler or a frame: Flutter shows it as always, then
+  // where it was in the Elysium source.
+  final shown = FlutterError.onError;
+  FlutterError.onError = (details) {
+    shown?.call(details);
+    final at = ely.where(details.stack);
+    if (at.isNotEmpty) debugPrint('In the Elysium source:\n${at.trimRight()}');
+  };
   ely.modules['game'] = _game.module();
   ely.runMain(setup);
   // A program with no component may have started a game in `main`.

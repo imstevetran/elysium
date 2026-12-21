@@ -72,6 +72,20 @@ fn a_crash_names_the_elysium_lines() {
     assert!(err.contains("  at lib_half (lib.ely:3)\n  at main (main.ely:5)\n"), "{}", err);
 }
 
+/// On Dart too: the runtime reads the line table the compiler adds.
+#[test]
+fn a_dart_crash_names_the_elysium_lines() {
+    if Command::new("dart").arg("--version").output().is_err() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/source_maps");
+    let run = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["run", "--target", "dart", "main.ely"]).current_dir(&dir).output().unwrap();
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "start\n");
+    assert!(err.starts_with("error: position 4 is outside the list (it has 2 items)\n"), "{}", err);
+    assert!(err.contains("  at lib_half (lib.ely:3)\n  at main (main.ely:5)\n"), "{}", err);
+}
+
 /// A page carries app.js.map, naming the source files from the program's
 /// folder (with their text), so the browser's tools show the .elyx lines.
 #[test]

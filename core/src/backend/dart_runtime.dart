@@ -744,7 +744,48 @@ dynamic builtin(String name, List<dynamic> a) {
 }
 
 // ---------- running ----------
-void report(Object e) {
+// Which source line each line of main.dart is (the compiler adds the table
+// and main() hands it here): runs of (line here, file, line there).
+List<String> _placeFiles = const [];
+List<int> _placeRuns = const [];
+void places(List<String> files, List<int> runs) {
+  _placeFiles = files;
+  _placeRuns = runs;
+}
+
+/// `file.ely:N` for line [at] of main.dart, if it has a place.
+String? placeOf(int at) {
+  String? found;
+  for (var i = 0; i + 2 < _placeRuns.length; i += 3) {
+    if (_placeRuns[i] > at) break;
+    final f = _placeRuns[i + 1];
+    found = f < 0 ? null : '${_placeFiles[f]}:${_placeRuns[i + 2]}';
+  }
+  return found;
+}
+
+/// The program's frames of [st], at their source lines.
+String where(StackTrace? st) {
+  if (st == null || _placeRuns.isEmpty) return '';
+  final frame = RegExp(r'^#\d+\s+(.+?) \((?:file://|package:)?(.*?main\.dart):(\d+)(?::\d+)?\)$');
+  final out = StringBuffer();
+  var n = 0;
+  for (final l in st.toString().split('\n')) {
+    final m = frame.firstMatch(l.trim());
+    if (m == null) continue;
+    var fn = m.group(1)!;
+    // The program's own start-up and closures without a name.
+    if (fn.contains('<anonymous closure>') || fn == 'main' || fn.startsWith('runMain')) continue;
+    if (fn.endsWith(r'$')) fn = fn.substring(0, fn.length - 1);
+    final place = placeOf(int.parse(m.group(3)!));
+    if (place == null) continue;
+    out.write('  at $fn ($place)\n');
+    if (++n == 8) break;
+  }
+  return out.toString();
+}
+
+void report(Object e, [StackTrace? st]) {
   if (e is Panic) {
     writeErr('error: ${e.message}\n');
   } else if (e is Thrown) {
@@ -756,6 +797,7 @@ void report(Object e) {
   } else {
     writeErr('Uncaught: ${messageOf(e)}\n');
   }
+  writeErr(where(st));
   _failed = true;
 }
 
@@ -928,15 +970,15 @@ void runMain(dynamic Function() main) {
   try {
     final r = main();
     if (r is Future) {
-      r.then((_) => _finish(), onError: (Object e) {
-        report(e);
+      r.then((_) => _finish(), onError: (Object e, StackTrace st) {
+        report(e, st);
         _finish();
       });
     } else {
       _finish();
     }
-  } catch (e) {
-    report(e);
+  } catch (e, st) {
+    report(e, st);
     _finish();
   }
 }
