@@ -235,7 +235,7 @@ fn capture(name: &str, frames: u32, w: usize, h: usize) -> Option<impl Fn(usize,
     std::fs::create_dir_all(&work).unwrap();
     // Not in the temp folder itself, so the build copies the assets as a
     // kept build would.
-    let exe = work.join("game");
+    let exe = work.join(if cfg!(windows) { "game.exe" } else { "game" });
     let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
         .arg("build")
         .arg(root.join(format!("examples/{}.ely", name)))

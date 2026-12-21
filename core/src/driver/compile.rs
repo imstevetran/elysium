@@ -307,6 +307,16 @@ fn write_file(path: &std::path::Path, text: &str) -> error::Result<()> {
 
 /// Where native builds live: the runtime crate, one folder per program, and
 /// one shared Cargo target folder so the runtime is compiled once.
+/// A program for Windows ends in `.exe`, or Windows won't start it.
+fn with_exe(path: PathBuf, exe: &str) -> PathBuf {
+    if exe.is_empty() || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+        return path;
+    }
+    let mut s = path.into_os_string();
+    s.push(exe);
+    PathBuf::from(s)
+}
+
 pub(crate) fn native_cache() -> PathBuf {
     dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("elysium").join("native")
 }
@@ -344,7 +354,7 @@ fn build_native_with(file: &PathBuf, output: Option<PathBuf>, env: &str, test: b
     let name = format!("ely_{}{}", cache_name(file), if test { "_test" } else { "" });
     let app = native_cache().join("apps").join(&name);
     write_crate(&app, &name, &code, CrateKind::Bin)?;
-    let exe = if triple.is_some_and(|t| t.contains("windows")) { ".exe" } else { "" };
+    let exe = if triple.map_or(cfg!(windows), |t| t.contains("windows")) { ".exe" } else { "" };
     if triple.is_some_and(|t| t.ends_with("windows-gnu")) && which("x86_64-w64-mingw32-gcc").is_none() {
         return Err(error::CompileError::new(
             "a Windows program is linked with MinGW, which isn't installed (on a Mac: `brew install mingw-w64`)".to_string(),
@@ -374,7 +384,7 @@ fn build_native_with(file: &PathBuf, output: Option<PathBuf>, env: &str, test: b
         built = built.join(t);
     }
     let built = built.join(if release { "release" } else { "debug" }).join(format!("{}{}", name, exe));
-    let dest = output.unwrap_or_else(|| {
+    let dest = output.map(|o| with_exe(o, exe)).unwrap_or_else(|| {
         let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "a".into());
         file.with_file_name(format!("{}{}", stem, exe))
     });
@@ -587,8 +597,9 @@ fn main() {{
     let app = native_cache().join("apps").join(&name);
     write_crate(&app, &name, &code, CrateKind::Bin)?;
     cargo_build(&app, None, false, &[])?;
-    let built = native_cache().join("target").join("debug").join(&name);
-    let dest = output.unwrap_or_else(|| file.with_extension("screen"));
+    let exe = if cfg!(windows) { ".exe" } else { "" };
+    let built = native_cache().join("target").join("debug").join(format!("{}{}", name, exe));
+    let dest = with_exe(output.unwrap_or_else(|| file.with_extension("screen")), exe);
     fs::copy(&built, &dest).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", dest.display(), e)))?;
     Ok(dest)
 }
@@ -720,7 +731,7 @@ pub fn run_native_status(file: &PathBuf, env: &str, test: bool) -> error::Result
     let status = cmd
         .status()
         .map_err(|e| error::CompileError::new(format!("couldn't run {}: {}", exe.display(), e)))?;
-    let _ = fs::remove_file(&dest);
+    let _ = fs::remove_file(&exe);
     Ok(status.code().unwrap_or(1))
 }
 

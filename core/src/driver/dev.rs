@@ -93,7 +93,7 @@ fn dev_native(file: &PathBuf, env: &str) -> error::Result<()> {
     let mut start = |child: &mut Option<std::process::Child>| -> bool {
         let started = std::time::Instant::now();
         builds += 1;
-        let dest = std::env::temp_dir().join(format!("elysium-dev-{}-{}", std::process::id(), builds));
+        let dest = std::env::temp_dir().join(format!("elysium-dev-{}-{}{}", std::process::id(), builds, std::env::consts::EXE_SUFFIX));
         match super::compile::native_for_dev(file, env, &dest) {
             Ok(mut cmd) => {
                 if let Some(mut old) = child.take() {
