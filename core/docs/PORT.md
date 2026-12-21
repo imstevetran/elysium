@@ -51,20 +51,31 @@ its own `spec`, named by both). expect.js assertions become `expect`:
 | `expect(a).to.be.a('number')` | `expect (js.typeof(a) == "number")` |
 | `expect(fn).to.throwError()` | the function's body in a `try`, then `expect threw` |
 
+node's `assert` works the same way: `assert.equal`, `strictEqual` and
+`deepEqual` become `expect a == b`, the `not` forms `!=`, `assert(x)` and
+`assert.ok(x)` `expect js.truthy(x)`, and `assert.throws(fn)` the `try`
+form. Values a `describe` shares with its tests move to the top of the
+file. With several test files (mocha with no files named runs `test/*.js`)
+each becomes `<name>_<file>_test.ely`.
+
 ## What ports today
 
-CommonJS modules that export one function, with top-level `var`s and
-functions; `if`, `switch`, `while`, `return`, `throw new Error(...)`;
+CommonJS modules that export a function (`module.exports = f`, with
+`module.exports.x = g` for more), with top-level `var`s and functions; `if`, `switch`, `while`, `return`, `throw new Error(...)`;
 string, number, boolean, `null` / `undefined`, array and object literals;
 `Math.*`, `JSON.stringify` / `parse`, `String`, `Number`, `parseFloat`,
-`isFinite`, `isNaN`, regular expressions with `.exec` / `.test`, and the
-common string methods.
+`isFinite`, `isNaN`, `Number.isFinite`, `parseInt`, regular expressions
+(lookaround too, written there or named once at the top) with `.exec`,
+`.test` and `.replace`, `toFixed`, `split`, `join`, `map` with a function,
+functions as values, bit operators on numbers written out, and the common
+string methods.
 
 Ported and passing their own tests on every target:
 
 | Package | Tests |
 | --- | --- |
 | `ms` 2.1.3 | 49 / 49 |
+| `bytes` 3.1.2 | 30 / 30 (3 test files, 143 assertions) |
 
-Not yet: `for` loops, functions as values, classes and `this`, `try` in
+Not yet: `for` loops, classes and `this`, `try` in
 the library, template strings, more than one file, ES modules.

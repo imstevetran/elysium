@@ -1,0 +1,9 @@
+{
+  "name": "bytes",
+  "description": "Utility to parse a string bytes to bytes and vice-versa",
+  "version": "3.1.2",
+  "license": "MIT",
+  "scripts": {
+    "test": "mocha --check-leaks --reporter spec"
+  }
+}

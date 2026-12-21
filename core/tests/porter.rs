@@ -9,15 +9,17 @@ fn has(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Port `tests/porter/<name>` and run its tests on each target that's installed.
-fn port_and_test(name: &str, tests: usize) {
+/// Port `tests/porter/<name>` and run its tests on each target that's
+/// installed: each ported test file with how many tests it has.
+fn port_and_test(name: &str, files: &[(&str, usize)]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = std::env::temp_dir().join(format!("ely-port-{}-{}", name, std::process::id()));
     let elysium = env!("CARGO_BIN_EXE_elysium");
     let out = Command::new(elysium).arg("port").arg(root.join("tests/porter").join(name)).arg("-o").arg(&work).output().unwrap();
     assert!(out.status.success(), "the port failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    let test_file = work.join(format!("{}_test.ely", name));
-    assert!(test_file.is_file(), "the tests were ported");
+    for (file, _) in files {
+        assert!(work.join(file).is_file(), "{} was ported", file);
+    }
 
     let mut targets = vec!["native"];
     if has("node") {
@@ -27,15 +29,22 @@ fn port_and_test(name: &str, tests: usize) {
         targets.push("dart");
     }
     for target in targets {
-        let run = Command::new(elysium).args(["test", "--target", target]).arg(&test_file).output().unwrap();
-        let text = String::from_utf8_lossy(&run.stdout).to_string() + &String::from_utf8_lossy(&run.stderr);
-        assert!(run.status.success(), "{}'s tests failed on {}:\n{}", name, target, text);
-        assert!(text.contains(&format!("{} passed, 0 failed", tests)), "{} on {}:\n{}", name, target, text);
+        for (file, tests) in files {
+            let run = Command::new(elysium).args(["test", "--target", target]).arg(work.join(file)).output().unwrap();
+            let text = String::from_utf8_lossy(&run.stdout).to_string() + &String::from_utf8_lossy(&run.stderr);
+            assert!(run.status.success(), "{} failed on {}:\n{}", file, target, text);
+            assert!(text.contains(&format!("{} passed, 0 failed", tests)), "{} on {}:\n{}", file, target, text);
+        }
     }
     let _ = std::fs::remove_dir_all(&work);
 }
 
 #[test]
 fn ms_passes_its_own_tests() {
-    port_and_test("ms", 49);
+    port_and_test("ms", &[("ms_test.ely", 49)]);
+}
+
+#[test]
+fn bytes_passes_its_own_tests() {
+    port_and_test("bytes", &[("bytes_byteFormat_test.ely", 14), ("bytes_byteParse_test.ely", 11), ("bytes_bytes_test.ely", 5)]);
 }

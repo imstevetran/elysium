@@ -1058,6 +1058,25 @@ final Map<String, Map<String, Fn>> modules = {
       if (m == null) return null;
       return <dynamic>[for (var i = 0; i <= m.groupCount; i++) m.group(i)];
     },
+    'replace': (a) => _jsReplace(_jsStr(_arg(a, 0)), _jsStr(_arg(a, 1)), _jsStr(_arg(a, 2)), _jsStr(_arg(a, 3))),
+    'toFixed': (a) {
+      final x = _jsNum(_arg(a, 0));
+      final d = _jsNum(_arg(a, 1));
+      if (!x.isFinite || x.abs() >= 1e21) return _jsNumber(x);
+      return (x == 0 ? 0.0 : x).toStringAsFixed(d.isNaN ? 0 : d.toInt());
+    },
+    'parseInt': (a) => _jsParseInt(_jsStr(_arg(a, 0)), _arg(a, 1)),
+    'numberIsFinite': (a) => _arg(a, 0) is num && (_arg(a, 0) as num).isFinite,
+    'join': (a) => (_arg(a, 0) as List).map((x) => x == null ? '' : _jsStr(x)).join(_arg(a, 1) == null ? ',' : _jsStr(_arg(a, 1))),
+    'split': (a) {
+      final (t, sep) = (_jsStr(_arg(a, 0)), _jsStr(_arg(a, 1)));
+      return <dynamic>[...(sep.isEmpty ? t.split('') : t.split(sep))];
+    },
+    'map': (a) {
+      final xs = _arg(a, 0) as List;
+      final f = _arg(a, 1) as Function;
+      return <dynamic>[for (var i = 0; i < xs.length; i++) f(xs[i], i, xs)];
+    },
   },
   'json': {
     'buildArray': (a) => <dynamic>[...a],
@@ -1670,4 +1689,77 @@ double _jsParseFloat(String text) {
   if (t.endsWith('Infinity')) return t.startsWith('-') ? double.negativeInfinity : double.infinity;
   if (t.endsWith('.')) t = '${t}0';
   return double.parse(t.replaceFirst('.e', '.0e').replaceFirst('.E', '.0E'));
+}
+
+/// `text.replace(/pattern/flags, replacement)` with JavaScript's `$1`, `$&`, `$$`.
+String _jsReplace(String text, String pattern, String flags, String replacement) {
+  final re = RegExp(pattern, caseSensitive: !flags.contains('i'), multiLine: flags.contains('m'), dotAll: flags.contains('s'));
+  String expand(RegExpMatch m) {
+    final out = StringBuffer();
+    var i = 0;
+    while (i < replacement.length) {
+      final c = replacement[i];
+      if (c != r'$' || i + 1 == replacement.length) {
+        out.write(c);
+        i++;
+        continue;
+      }
+      final n = replacement[i + 1];
+      if (n == r'$') {
+        out.write(r'$');
+      } else if (n == '&') {
+        out.write(m.group(0));
+      } else if (n == '`') {
+        out.write(text.substring(0, m.start));
+      } else if (n == "'") {
+        out.write(text.substring(m.end));
+      } else if (RegExp(r'\d').hasMatch(n)) {
+        final one = int.parse(n);
+        final two = i + 2 < replacement.length && RegExp(r'\d').hasMatch(replacement[i + 2]) ? one * 10 + int.parse(replacement[i + 2]) : -1;
+        if (two >= 1 && two <= m.groupCount) {
+          out.write(m.group(two) ?? '');
+          i += 3;
+          continue;
+        }
+        if (one >= 1 && one <= m.groupCount) {
+          out.write(m.group(one) ?? '');
+        } else {
+          out.write(r'$' + n);
+        }
+      } else {
+        out.write(r'$' + n);
+      }
+      i += 2;
+    }
+    return out.toString();
+  }
+  if (flags.contains('g')) return text.replaceAllMapped(re, (m) => expand(m as RegExpMatch));
+  final m = re.firstMatch(text);
+  return m == null ? text : text.substring(0, m.start) + expand(m) + text.substring(m.end);
+}
+
+double _jsParseInt(String text, dynamic radix) {
+  var t = text.trimLeft();
+  var neg = false;
+  if (t.startsWith('-') || t.startsWith('+')) {
+    neg = t.startsWith('-');
+    t = t.substring(1);
+  }
+  var r = radix == null ? 0 : _jsNum(radix).toInt();
+  if ((r == 0 || r == 16) && (t.startsWith('0x') || t.startsWith('0X'))) {
+    t = t.substring(2);
+    r = 16;
+  }
+  if (r == 0) r = 10;
+  if (r < 2 || r > 36) return double.nan;
+  var value = 0.0;
+  var any = false;
+  for (final c in t.toLowerCase().codeUnits) {
+    final d = c >= 48 && c <= 57 ? c - 48 : (c >= 97 && c <= 122 ? c - 87 : 99);
+    if (d >= r) break;
+    value = value * r + d;
+    any = true;
+  }
+  if (!any) return double.nan;
+  return neg ? -value : value;
 }

@@ -688,6 +688,14 @@ const __ely = (() => {
       const m = new RegExp(jsStr(pattern), jsStr(flags).replace(/[gy]/g, "")).exec(jsStr(text));
       return m ? Array.from(m, (g) => (g === undefined ? null : g)) : null;
     },
+    replace: (text, pattern, flags, replacement) =>
+      jsStr(text).replace(new RegExp(jsStr(pattern), jsStr(flags).replace(/y/g, "")), jsStr(replacement)),
+    toFixed: (x, digits) => jsNum(x).toFixed(jsNum(digits) || 0),
+    parseInt: (text, radix) => parseInt(jsStr(text), radix === null || radix === undefined ? undefined : jsNum(radix)),
+    numberIsFinite: (v) => Number.isFinite(v),
+    join: (xs, sep) => xs.map((x) => (x === null || x === undefined ? "" : jsStr(x))).join(sep === null || sep === undefined ? "," : jsStr(sep)),
+    split: (text, sep) => jsStr(text).split(jsStr(sep)),
+    map: (xs, f) => xs.map((x, i) => f(x, i, xs)),
   };
   const jsreflect = {
     get: (o, k) => member(o, k), set: (o, k, v) => { o[k] = v; return true; }, has: (o, k) => k in o,

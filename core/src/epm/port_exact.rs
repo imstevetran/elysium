@@ -46,10 +46,18 @@ pub fn port_package(dir: &Path, out: &Path) -> Result<Vec<PathBuf>> {
     std::fs::write(&lib_file, format!("{}{}", header, lib.code)).map_err(|e| fail(format!("couldn't write {}: {}", lib_file.display(), e)))?;
     written.push(lib_file);
 
-    for test in test_files(dir, &manifest) {
-        let text = std::fs::read_to_string(&test).map_err(|e| fail(format!("couldn't read {}: {}", test.display(), e)))?;
-        let code = port_tests(&text, &file_label(&test, dir), &name, &lib)?;
-        let file = out.join(format!("{}_test.ely", name));
+    let tests = test_files(dir, &manifest);
+    let several = tests.len() > 1;
+    for test in &tests {
+        let text = std::fs::read_to_string(test).map_err(|e| fail(format!("couldn't read {}: {}", test.display(), e)))?;
+        let code = port_tests(&text, &file_label(test, dir), &name, &lib)?;
+        // One test file: `<name>_test.ely`; several: `<name>_<file>_test.ely`.
+        let file = if several {
+            let stem = test.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            out.join(format!("{}_{}_test.ely", name, identifier_for(&stem)))
+        } else {
+            out.join(format!("{}_test.ely", name))
+        };
         std::fs::write(&file, format!("// The tests of `{}`, ported by `elysium port`.\n\n{}", package, code))
             .map_err(|e| fail(format!("couldn't write {}: {}", file.display(), e)))?;
         written.push(file);
@@ -92,6 +100,16 @@ fn test_files(dir: &Path, manifest: &serde_json::Value) -> Vec<PathBuf> {
     if !named.is_empty() {
         return named;
     }
+    // mocha with no files named runs `test/*.js`.
+    if script.contains("mocha") && dir.join("test").is_dir() {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("test"))
+            .map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "js")).collect())
+            .unwrap_or_default();
+        files.sort();
+        if !files.is_empty() {
+            return files;
+        }
+    }
     ["test.js", "tests.js", "test/index.js", "test/test.js"].iter().map(|f| dir.join(f)).filter(|p| p.is_file()).take(1).collect()
 }
 
@@ -124,20 +142,28 @@ fn port_library(source: &str, label: &str, name: &str) -> Result<Library> {
     let (script, cm) = parse(source, label)?;
     let mut p = Porter::new(cm, label);
 
-    // The functions, the export first among them.
+    // The functions, and which one is the export.
     let mut funcs: Vec<(String, &Function)> = Vec::new();
     let mut rest: Vec<&Stmt> = Vec::new();
+    let mut export = name.to_string();
     for stmt in &script.body {
         match stmt {
             Stmt::Decl(Decl::Fn(f)) => funcs.push((escape_name(&f.ident.sym), &f.function)),
-            Stmt::Expr(ExprStmt { expr, .. }) => match module_export(expr) {
-                Some(Expr::Fn(f)) => funcs.push((name.to_string(), &f.function)),
-                Some(other) => p.unsupported(other.span(), "an export that isn't a function"),
-                None => rest.push(stmt),
+            Stmt::Expr(ExprStmt { expr, .. }) if is_directive(expr) => {}
+            Stmt::Expr(ExprStmt { expr, .. }) => match (module_export(expr), named_export(expr)) {
+                (Some(Expr::Fn(f)), _) => funcs.push((name.to_string(), &f.function)),
+                (Some(Expr::Ident(i)), _) => export = escape_name(&i.sym),
+                (Some(other), _) => p.unsupported(other.span(), "an export that isn't a function"),
+                // `module.exports.parse = parse`: every function is the module's.
+                (None, Some((_, Expr::Ident(_)))) => {}
+                (None, Some((key, Expr::Fn(f)))) => funcs.push((escape_name(&key), &f.function)),
+                (None, Some((_, other))) => p.unsupported(other.span(), "an export that isn't a function"),
+                (None, None) => rest.push(stmt),
             },
             _ => rest.push(stmt),
         }
     }
+    let name = export.as_str();
     if !funcs.iter().any(|(n, _)| n == name) {
         return Err(CompileError::new(format!("{}: the module doesn't export a function (`module.exports = function ...`)", label)));
     }
@@ -168,6 +194,26 @@ fn module_export(e: &Expr) -> Option<&Expr> {
         return None;
     }
     Some(&a.right)
+}
+
+/// `module.exports.key = X` or `exports.key = X`: key and X.
+fn named_export(e: &Expr) -> Option<(String, &Expr)> {
+    let Expr::Assign(a) = e else { return None };
+    let AssignTarget::Simple(SimpleAssignTarget::Member(m)) = &a.left else { return None };
+    let MemberProp::Ident(key) = &m.prop else { return None };
+    let on_exports = match &*m.obj {
+        Expr::Ident(i) => &*i.sym == "exports",
+        Expr::Member(inner) => {
+            matches!(&*inner.obj, Expr::Ident(i) if &*i.sym == "module") && matches!(&inner.prop, MemberProp::Ident(p) if &*p.sym == "exports")
+        }
+        _ => false,
+    };
+    (on_exports && a.op == AssignOp::Assign).then(|| (key.sym.to_string(), &*a.right))
+}
+
+/// `'use strict';`
+fn is_directive(e: &Expr) -> bool {
+    matches!(e, Expr::Lit(Lit::Str(_)))
 }
 
 /// The functions that can throw: those with a `throw`, and those that call one.
@@ -324,6 +370,12 @@ struct Porter {
     library: HashSet<String>,
     alias: String,
     lib_name: String,
+    /// In the tests: the library's functions and their parameters.
+    lib_arity: HashMap<String, usize>,
+    /// Names bound to a regular expression: its pattern and flags.
+    regexes: HashMap<String, (String, String)>,
+    /// In the tests: values a `describe` shares, moved to the top.
+    hoisted: HashSet<String>,
     /// Counter for names the port makes up (`threw1`, ...).
     fresh: usize,
 }
@@ -341,6 +393,9 @@ impl Porter {
             library: HashSet::new(),
             alias: String::new(),
             lib_name: String::new(),
+            lib_arity: HashMap::new(),
+            regexes: HashMap::new(),
+            hoisted: HashSet::new(),
             fresh: 0,
         }
     }
@@ -374,6 +429,14 @@ impl Porter {
 
     fn top_stmt(&mut self, s: &Stmt) {
         match s {
+            // `var re = /.../g`: used where it's used, not stored.
+            Stmt::Decl(Decl::Var(v)) if v.decls.iter().all(|d| matches!(d.init.as_deref(), Some(Expr::Lit(Lit::Regex(_))))) => {
+                for d in &v.decls {
+                    if let (Pat::Ident(i), Some(Expr::Lit(Lit::Regex(r)))) = (&d.name, d.init.as_deref()) {
+                        self.regexes.insert(i.id.sym.to_string(), (r.exp.to_string(), r.flags.to_string()));
+                    }
+                }
+            }
             Stmt::Decl(Decl::Var(v)) => self.var_decl(v, true),
             Stmt::Empty(_) => {}
             other => self.unsupported(other.span(), "a top-level statement other than a declaration"),
@@ -610,10 +673,11 @@ impl Porter {
                 "undefined" => ("nil".into(), Kind::Any),
                 "NaN" => ("js.number(\"NaN\")".into(), Kind::Num),
                 "Infinity" => ("js.number(\"Infinity\")".into(), Kind::Num),
-                n if self.library.contains(n) => {
-                    self.unsupported(i.span, "using the library's function as a value");
+                n if self.regexes.contains_key(n) => {
+                    self.unsupported(i.span, "a regular expression used as a value");
                     (n.to_string(), Kind::Any)
                 }
+                n if self.library.contains(n) => (format!("{}.{}", self.alias, self.lib_name), Kind::Any),
                 n => (escape_name(n), Kind::Any),
             },
             Expr::Paren(p) => {
@@ -642,6 +706,7 @@ impl Porter {
                 (format!("[{}]", items.join(", ")), Kind::Any)
             }
             Expr::Object(o) => self.object(o),
+            Expr::Fn(_) | Expr::Arrow(_) => (self.callback(e, 0), Kind::Any),
             other => {
                 self.unsupported(other.span(), expression_name(other));
                 ("nil".into(), Kind::Any)
@@ -691,8 +756,8 @@ impl Porter {
                 return (format!("{} {} {}", wrap(&l), if b.op == LogicalAnd { "&&" } else { "||" }, wrap(&r)), Kind::Bool);
             }
             // The value of `a || b` is `a` or `b`: `a` must be safe to read twice.
-            if !simple(&b.left) {
-                self.unsupported(b.span, "`||` or `&&` on a value that isn't a name, member or literal");
+            if !pure(&b.left) {
+                self.unsupported(b.span, "`||` or `&&` on a value that calls something or changes something");
             }
             let truthy = if kl == Kind::Bool { l.clone() } else { format!("js.truthy({})", l) };
             let text = if b.op == LogicalOr {
@@ -701,6 +766,16 @@ impl Porter {
                 format!("if {} {{ {} }} else {{ {} }}", truthy, r, l)
             };
             return (text, if kl == kr { kl } else { Kind::Any });
+        }
+        // Bit operators on numbers written out: worked out here.
+        if matches!(b.op, LShift | RShift | ZeroFillRShift | BitOr | BitAnd | BitXor) {
+            return match const_num(&Expr::Bin(b.clone())) {
+                Some(v) => (number_text(v, None), Kind::Num),
+                None => {
+                    self.unsupported(b.span, &format!("the `{}` operator on values that aren't written out", b.op.as_str()));
+                    ("nil".into(), Kind::Num)
+                }
+            };
         }
         let (l, kl) = self.expr(&b.left);
         let (r, kr) = self.expr(&b.right);
@@ -755,13 +830,17 @@ impl Porter {
                     "Number" => return (format!("js.number({})", one(&args)), Kind::Num),
                     "Boolean" => return (format!("js.truthy({})", one(&args)), Kind::Bool),
                     "parseFloat" => return (format!("js.parseFloat({})", one(&args)), Kind::Num),
+                    "parseInt" => {
+                        let radix = args.get(1).cloned().unwrap_or_else(|| "nil".into());
+                        return (format!("js.parseInt({}, {})", one(&args), radix), Kind::Num);
+                    }
                     "isFinite" => return (format!("js.isFinite({})", one(&args)), Kind::Bool),
                     "isNaN" => return (format!("js.isNaN({})", one(&args)), Kind::Bool),
                     _ => {}
                 }
                 if self.library.contains(n) {
                     let f = self.lib_name.clone();
-                    let args = self.pad(&f, args, c.span);
+                    let args = self.pad_lib(&f, args, c.span);
                     return (format!("{}.{}({})", self.alias, f, args.join(", ")), Kind::Any);
                 }
                 let f = escape_name(n);
@@ -778,6 +857,80 @@ impl Porter {
                 ("nil".into(), Kind::Any)
             }
         }
+    }
+
+    /// The arguments for the library's function `f`, from the tests.
+    fn pad_lib(&mut self, f: &str, args: Vec<String>, span: Span) -> Vec<String> {
+        let saved = std::mem::replace(&mut self.arity, self.lib_arity.clone());
+        let out = self.pad(f, args, span);
+        self.arity = saved;
+        out
+    }
+
+    /// The pattern and flags of a regular expression written here or named.
+    fn regex_of(&self, e: &Expr) -> Option<(String, String)> {
+        match e {
+            Expr::Lit(Lit::Regex(r)) => Some((r.exp.to_string(), r.flags.to_string())),
+            Expr::Ident(i) => self.regexes.get(&*i.sym).cloned(),
+            Expr::Paren(p) => self.regex_of(&p.expr),
+            _ => None,
+        }
+    }
+
+    /// A function written as a value, as a lambda with at least `at_least`
+    /// parameters (JavaScript calls a callback with more than it names).
+    fn callback(&mut self, e: &Expr, at_least: usize) -> String {
+        let (params, body): (Vec<&Pat>, Option<&BlockStmtOrExpr>) = match e {
+            Expr::Fn(f) if !f.function.is_async && !f.function.is_generator => {
+                (f.function.params.iter().map(|p| &p.pat).collect(), None)
+            }
+            Expr::Arrow(a) if !a.is_async => (a.params.iter().collect(), Some(&*a.body)),
+            other => {
+                self.unsupported(other.span(), "a callback that isn't a function written there");
+                return "nil".into();
+            }
+        };
+        let stmts: &[Stmt] = match (e, body) {
+            (Expr::Fn(f), _) => f.function.body.as_ref().map(|b| b.stmts.as_slice()).unwrap_or(&[]),
+            (_, Some(BlockStmtOrExpr::BlockStmt(b))) => b.stmts.as_slice(),
+            _ => &[],
+        };
+        let mut scan = Scan::default();
+        stmts.iter().for_each(|s| scan.stmt(s));
+        let saved = std::mem::take(&mut self.out);
+        let mut names = Vec::new();
+        self.depth += 1;
+        for p in &params {
+            let Pat::Ident(i) = p else {
+                self.unsupported(p.span(), "a parameter that isn't a plain name");
+                continue;
+            };
+            let n = escape_name(&i.id.sym);
+            if scan.assigned.contains(&*i.id.sym) {
+                names.push(format!("{}_: Any", n));
+                self.line(&format!("var {}: Any = {}_", n, n));
+            } else {
+                names.push(format!("{}: Any", n));
+            }
+        }
+        while names.len() < at_least {
+            names.push(format!("unused{}: Any", names.len()));
+        }
+        match body {
+            Some(BlockStmtOrExpr::Expr(x)) => {
+                let v = self.expr(x).0;
+                self.line(&format!("return {}", v));
+            }
+            _ => {
+                self.stmts(stmts);
+                if !stmts.last().is_some_and(ends) {
+                    self.line("return nil");
+                }
+            }
+        }
+        self.depth -= 1;
+        let inner = std::mem::replace(&mut self.out, saved);
+        format!("({}) -> {{\n{}{}}}", names.join(", "), inner, "    ".repeat(self.depth))
     }
 
     /// The arguments for ported function `f`: missing ones are `nil`, as in JavaScript.
@@ -799,9 +952,9 @@ impl Porter {
         };
         let method = &*prop.sym;
         // `/re/flags.exec(text)` and `.test(text)`.
-        if let Expr::Lit(Lit::Regex(re)) = &*m.obj {
+        if let Some((exp, flags)) = self.regex_of(&m.obj) {
             let a = self.args(args);
-            let call = format!("js.exec({}, {}, {})", quote(&re.exp), quote(&re.flags), a.first().cloned().unwrap_or_else(|| "nil".into()));
+            let call = format!("js.exec({}, {}, {})", quote(&exp), quote(&flags), a.first().cloned().unwrap_or_else(|| "nil".into()));
             return match method {
                 "exec" => (call, Kind::Any),
                 "test" => (format!("({} != nil)", call), Kind::Bool),
@@ -811,7 +964,19 @@ impl Porter {
                 }
             };
         }
+        // `bytes.format(x)` in the tests: the library's function.
         if let Expr::Ident(o) = &*m.obj {
+            if self.library.contains(&*o.sym) {
+                let f = escape_name(method);
+                if !self.lib_arity.contains_key(&f) {
+                    self.unsupported(span, &format!("`{}`, which the library doesn't have", method));
+                }
+                let a = self.args(args);
+                let a = self.pad_lib(&f, a, span);
+                return (format!("{}.{}({})", self.alias, f, a.join(", ")), Kind::Any);
+            }
+        }
+        if let Some(o) = m.obj.as_ident().filter(|o| matches!(&*o.sym, "Math" | "JSON" | "Object" | "Array" | "Number" | "String")) {
             let a = self.args(args);
             let math = |f: &str| format!("math.{}({})", f, a.join(", "));
             match (&*o.sym, method) {
@@ -823,6 +988,7 @@ impl Porter {
                 ("Math", "max") if a.len() == 2 => return (math("max"), Kind::Num),
                 ("Math", "min") if a.len() == 2 => return (math("min"), Kind::Num),
                 ("Math", "round") => return (format!("js.round({})", a.join(", ")), Kind::Num),
+                ("Number", "isFinite") if a.len() == 1 => return (format!("js.numberIsFinite({})", a[0]), Kind::Bool),
                 ("JSON", "stringify") if a.len() == 1 => return (format!("json.stringify({})", a[0]), Kind::Str),
                 ("JSON", "parse") if a.len() == 1 => return (format!("json.parse({})", a[0]), Kind::Any),
                 ("Math" | "JSON" | "Object" | "Array" | "Number" | "String", _) => {
@@ -832,8 +998,18 @@ impl Porter {
                 _ => {}
             }
         }
-        // Methods of text.
+        // Methods of text and lists.
         let target = self.expr(&m.obj).0;
+        if method == "replace" && args.len() == 2 {
+            if let Some((exp, flags)) = self.regex_of(&args[0].expr) {
+                let r = self.expr(&args[1].expr).0;
+                return (format!("js.replace({}, {}, {}, {})", target, quote(&exp), quote(&flags), r), Kind::Str);
+            }
+        }
+        if method == "map" && args.len() == 1 {
+            let f = self.callback(&args[0].expr, 3);
+            return (format!("js.map({}, {})", target, f), Kind::Any);
+        }
         let a = self.args(args);
         let string = |f: &str, extra: &[String]| {
             let mut all = vec![target.clone()];
@@ -847,6 +1023,11 @@ impl Porter {
             ("startsWith", 1) => (string("startsWith", &a), Kind::Bool),
             ("endsWith", 1) => (string("endsWith", &a), Kind::Bool),
             ("toString", 0) => (format!("js.str({})", target), Kind::Str),
+            ("toFixed", 0) => (format!("js.toFixed({}, 0)", target), Kind::Str),
+            ("toFixed", 1) => (format!("js.toFixed({}, {})", target, a[0]), Kind::Str),
+            ("split", 1) => (format!("js.split({}, {})", target, a[0]), Kind::Any),
+            ("join", 0) => (format!("js.join({}, nil)", target), Kind::Str),
+            ("join", 1) => (format!("js.join({}, {})", target, a[0]), Kind::Str),
             _ => {
                 self.unsupported(span, &format!("the method `{}`", method));
                 ("nil".into(), Kind::Any)
@@ -917,7 +1098,7 @@ impl Porter {
 fn port_tests(source: &str, label: &str, name: &str, lib: &Library) -> Result<String> {
     let (script, cm) = parse(source, label)?;
     let mut p = Porter::new(cm, label);
-    p.arity = HashMap::from([(lib.name.clone(), lib.arity.get(&lib.name).copied().unwrap_or(0))]);
+    p.lib_arity = lib.arity.clone();
     p.throwing = lib.throwing.clone();
     p.alias = name.to_string();
     p.lib_name = lib.name.clone();
@@ -978,6 +1159,9 @@ impl Porter {
 
     /// `describe(name, function () { ... })` at the top, or inside one.
     fn test_top(&mut self, s: &Stmt, outer: &[String]) {
+        if matches!(s, Stmt::Expr(ExprStmt { expr, .. }) if is_directive(expr)) {
+            return;
+        }
         let Some((kind, title, body)) = suite_call(s) else {
             self.unsupported(s.span(), "a statement in the tests outside `describe` and `it`");
             return;
@@ -986,8 +1170,21 @@ impl Porter {
             "describe" => {
                 let mut names = outer.to_vec();
                 names.push(title);
+                // Values it shares with its tests go to the top of the file.
+                let (shared, body): (Vec<&Stmt>, Vec<&Stmt>) = body.iter().partition(|s| matches!(s, Stmt::Decl(Decl::Var(_))));
+                for v in shared {
+                    let Stmt::Decl(Decl::Var(v)) = v else { continue };
+                    for d in &v.decls {
+                        if let Pat::Ident(i) = &d.name {
+                            if !self.hoisted.insert(i.id.sym.to_string()) {
+                                self.unsupported(d.span, &format!("two `describe`s sharing a value named `{}`", i.id.sym));
+                            }
+                        }
+                    }
+                    self.var_decl(v, false);
+                }
                 // Its own tests in one spec; inner `describe`s become their own.
-                let (tests, inner): (Vec<&Stmt>, Vec<&Stmt>) = body.iter().partition(|s| matches!(suite_call(s), Some(("it", _, _))));
+                let (tests, inner): (Vec<&Stmt>, Vec<&Stmt>) = body.into_iter().partition(|s| matches!(suite_call(s), Some(("it", _, _))));
                 if !tests.is_empty() {
                     self.line(&format!("spec {} {{", quote(&names.join(" "))));
                     self.depth += 1;
@@ -1017,7 +1214,7 @@ impl Porter {
 
     fn test_stmt(&mut self, s: &Stmt) {
         if let Stmt::Expr(ExprStmt { expr, .. }) = s {
-            if let Some(check) = expectation(expr) {
+            if let Some(check) = expectation(expr).or_else(|| assertion(expr)) {
                 self.expectation(check);
                 return;
             }
@@ -1028,7 +1225,7 @@ impl Porter {
     fn expectation(&mut self, x: Expectation) {
         let not = if x.negated { "!" } else { "" };
         match x.assertion {
-            "be" | "equal" | "eql" if x.args.len() == 1 => {
+            "be" | "equal" | "eql" | "strictEqual" | "deepEqual" | "deepStrictEqual" if x.args.len() == 1 => {
                 let (a, _) = self.expr(x.subject);
                 let (b, _) = self.expr(&x.args[0].expr);
                 self.line(&format!("expect {} {} {}", a, if x.negated { "!=" } else { "==" }, b));
@@ -1042,7 +1239,7 @@ impl Porter {
                 let (t, _) = self.expr(&x.args[0].expr);
                 self.line(&format!("expect {}(js.typeof({}) == {})", not, a, t));
             }
-            "throwError" | "throwException" | "throw" if x.args.is_empty() => {
+            "throwError" | "throwException" | "throw" | "throws" if x.args.is_empty() => {
                 // The function's body runs here, in a `try`.
                 self.fresh += 1;
                 let flag = format!("threw{}", self.fresh);
@@ -1108,6 +1305,34 @@ fn expectation(e: &Expr) -> Option<Expectation<'_>> {
     }
 }
 
+/// node's `assert`: `assert.equal(a, b)`, `assert(x)`, `assert.throws(f)`
+/// (a message after the values is left out).
+fn assertion(e: &Expr) -> Option<Expectation<'_>> {
+    let Expr::Call(call) = e else { return None };
+    let Callee::Expr(callee) = &call.callee else { return None };
+    let method: &str = match &**callee {
+        Expr::Ident(i) if &*i.sym == "assert" => "ok",
+        Expr::Member(m) => match (&*m.obj, &m.prop) {
+            (Expr::Ident(o), MemberProp::Ident(p)) if &*o.sym == "assert" => &p.sym,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let args = call.args.as_slice();
+    let (assertion, negated, values): (&str, bool, usize) = match method {
+        "equal" | "strictEqual" | "deepEqual" | "deepStrictEqual" => ("equal", false, 2),
+        "notEqual" | "notStrictEqual" | "notDeepEqual" | "notDeepStrictEqual" => ("equal", true, 2),
+        "ok" => ("ok", false, 1),
+        "throws" => ("throws", false, 1),
+        "doesNotThrow" => ("throws", true, 1),
+        _ => return None,
+    };
+    if args.len() < values || args.len() > values + 1 {
+        return None;
+    }
+    Some(Expectation { subject: &args[0].expr, negated, assertion, args: &args[1..values] })
+}
+
 /// `describe("x", function () {...})` or `it(...)`: the kind, title and body.
 fn suite_call(s: &Stmt) -> Option<(&'static str, String, &[Stmt])> {
     let Stmt::Expr(ExprStmt { expr, .. }) = s else { return None };
@@ -1168,13 +1393,43 @@ fn ends(s: &Stmt) -> bool {
     }
 }
 
-/// Safe to read twice: a name, a member of one, or a literal.
-fn simple(e: &Expr) -> bool {
+/// Safe to work out twice: calls nothing and changes nothing.
+fn pure(e: &Expr) -> bool {
     match e {
         Expr::Ident(_) | Expr::Lit(_) => true,
-        Expr::Member(m) => simple(&m.obj) && !matches!(&m.prop, MemberProp::Computed(c) if !simple(&c.expr)),
-        Expr::Paren(p) => simple(&p.expr),
+        Expr::Member(m) => pure(&m.obj) && !matches!(&m.prop, MemberProp::Computed(c) if !pure(&c.expr)),
+        Expr::Paren(p) => pure(&p.expr),
+        Expr::Unary(u) => u.op != UnaryOp::Delete && pure(&u.arg),
+        Expr::Bin(b) => pure(&b.left) && pure(&b.right),
+        Expr::Cond(c) => pure(&c.test) && pure(&c.cons) && pure(&c.alt),
         _ => false,
+    }
+}
+
+/// A number worked out from numbers written out (`1 << 10`), as JavaScript would.
+fn const_num(e: &Expr) -> Option<f64> {
+    match e {
+        Expr::Lit(Lit::Num(n)) => Some(n.value),
+        Expr::Paren(p) => const_num(&p.expr),
+        Expr::Unary(u) if u.op == UnaryOp::Minus => const_num(&u.arg).map(|v| -v),
+        Expr::Bin(b) => {
+            let (l, r) = (const_num(&b.left)?, const_num(&b.right)?);
+            let (li, ri) = (l as i64 as i32, r as i64 as i32);
+            Some(match b.op {
+                BinaryOp::Add => l + r,
+                BinaryOp::Sub => l - r,
+                BinaryOp::Mul => l * r,
+                BinaryOp::Div => l / r,
+                BinaryOp::LShift => li.wrapping_shl(ri as u32 & 31) as f64,
+                BinaryOp::RShift => li.wrapping_shr(ri as u32 & 31) as f64,
+                BinaryOp::ZeroFillRShift => ((li as u32) >> (ri as u32 & 31)) as f64,
+                BinaryOp::BitOr => (li | ri) as f64,
+                BinaryOp::BitAnd => (li & ri) as f64,
+                BinaryOp::BitXor => (li ^ ri) as f64,
+                _ => return None,
+            })
+        }
+        _ => None,
     }
 }
 

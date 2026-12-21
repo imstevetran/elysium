@@ -6,6 +6,8 @@ description = "Runtime library for Elysium 2.0 - ARC, async scheduler, channels,
 
 [dependencies]
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
+# JavaScript's regular expressions (lookaround) for ported code (`js.*`).
+fancy-regex = { version = "0.19", default-features = false, features = ["std", "unicode"] }
 sha2 = "0.10"
 hmac = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
