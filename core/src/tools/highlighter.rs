@@ -54,7 +54,7 @@ fn token_kind(tok: &Token) -> Option<SpanKind> {
         | Token::Unowned | Token::Typealias
         | Token::Import | Token::As | Token::Do | Token::Render
         | Token::Extension
-        | Token::Spec | Token::Describe | Token::Feat | Token::It | Token::Expect
+        | Token::Spec | Token::Feat | Token::Expect
         | Token::Todo | Token::KwQuestion
         | Token::Bench | Token::Bm
         | Token::Stub

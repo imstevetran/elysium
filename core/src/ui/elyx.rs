@@ -696,7 +696,14 @@ impl<'a> XmlParser<'a> {
                 }
 
                 let expr = shifted(span_offset, || Parser::new(&expr_source).parse_expr())
-                    .map_err(|e| CompileError::new(&format!("In attribute expression: {}", e.message)))?;
+                    .map_err(|mut e| {
+                        // The error keeps its place in the file.
+                        e.message = format!("In attribute expression: {}", e.message);
+                        if e.span.is_none() {
+                            e.span = Some(SourceSpan::new(span_offset, span_len.max(1)));
+                        }
+                        e
+                    })?;
 
                 Ok((
                     name,

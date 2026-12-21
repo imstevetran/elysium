@@ -46,7 +46,7 @@ impl Parser {
                 || self.peek_is(&Token::Typealias)
                 || self.peek_is(&Token::Import)
                 || self.peek_is(&Token::Spec)
-                || self.peek_is(&Token::Describe)
+                || self.peek_word_then_string("describe")
                 || self.peek_is(&Token::Worker)
                 || self.peek_is(&Token::Extension)
                 || is_mod
@@ -82,7 +82,7 @@ impl Parser {
                         || self.peek_is(&Token::Component) || self.peek_is(&Token::Typealias)
                         || self.peek_is(&Token::Import)
                         || self.peek_is(&Token::Spec)
-                        || self.peek_is(&Token::Describe)
+                        || self.peek_word_then_string("describe")
                         || self.peek_is(&Token::Worker)
                         || self.peek_is(&Token::Extension)
                     {
@@ -153,7 +153,7 @@ impl Parser {
             self.parse_typealias_def()
         } else if self.peek_is(&Token::Import) {
             self.parse_import()
-        } else if self.peek_is(&Token::Spec) || self.peek_is(&Token::Describe) {
+        } else if self.peek_is(&Token::Spec) || self.peek_word_then_string("describe") {
             self.parse_spec()
         } else if self.peek_is(&Token::Worker) {
             self.parse_worker_def()
@@ -1255,7 +1255,7 @@ impl Parser {
         self.expect(&Token::LBrace)?;
         let mut feats = Vec::new();
         while !self.peek_is(&Token::RBrace) && self.pos < self.tokens.len() {
-            if self.peek_is(&Token::Feat) || self.peek_is(&Token::It) {
+            if self.peek_is(&Token::Feat) || self.peek_word_then_string("it") {
                 feats.push(self.parse_feat()?);
             } else {
                 return Err(self.error("expected `feat` or `it` inside spec"));
@@ -2599,9 +2599,7 @@ impl Parser {
             (Token::Do, Token::Do) => true,
             (Token::Render, Token::Render) => true,
             (Token::Spec, Token::Spec) => true,
-            (Token::Describe, Token::Describe) => true,
             (Token::Feat, Token::Feat) => true,
-            (Token::It, Token::It) => true,
             (Token::Expect, Token::Expect) => true,
             (Token::Todo, Token::Todo) => true,
             (Token::KwQuestion, Token::KwQuestion) => true,
@@ -2694,6 +2692,13 @@ impl Parser {
     fn is_float_lit(&self) -> bool {
         if self.pos >= self.tokens.len() { return false; }
         matches!(self.tokens[self.pos].1, Token::FloatLiteral(_))
+    }
+
+    /// `describe "..."` and `it "..."`: words that start a spec or a test
+    /// only before a quoted name, and are plain names everywhere else.
+    fn peek_word_then_string(&self, word: &str) -> bool {
+        matches!(self.tok_at(0), Some(Token::Identifier(n)) if n == word)
+            && matches!(self.tok_at(1), Some(Token::StringLiteral(_) | Token::BacktickString(_)))
     }
 
     fn is_string_lit(&self) -> bool {
@@ -2792,8 +2797,8 @@ impl Parser {
             | (Token::True, Token::True) | (Token::False, Token::False)
             | (Token::Nil, Token::Nil) | (Token::Do, Token::Do)
             | (Token::Render, Token::Render)
-            | (Token::Spec, Token::Spec) | (Token::Describe, Token::Describe)
-            | (Token::Feat, Token::Feat) | (Token::It, Token::It)
+            | (Token::Spec, Token::Spec)
+            | (Token::Feat, Token::Feat)
             | (Token::Expect, Token::Expect)
             | (Token::Todo, Token::Todo) | (Token::KwQuestion, Token::KwQuestion)
             | (Token::Bench, Token::Bench) | (Token::Bm, Token::Bm)
@@ -2972,6 +2977,15 @@ mod tests {
     fn parse(src: &str) -> Program {
         let mut p = Parser::new(src);
         p.parse_program().expect("parse failed")
+    }
+
+    /// `describe` and `it` start a spec and a test only before a quoted
+    /// name; anywhere else they're names like any other.
+    #[test]
+    fn describe_and_it_are_names_unless_a_name_follows() {
+        let p = parse("func describe(n: Int) -> Int { n }\nfunc main() {\n    let it = describe(1)\n    print(it)\n}\ndescribe \"math\" {\n    it \"adds\" {\n        expect 1 + 1 == 2\n    }\n}\n");
+        assert_eq!(p.items.len(), 3);
+        assert!(matches!(&p.items[2].value, Item::Spec(_)), "{:?}", p.items[2].value);
     }
 
     fn parse_stmt(src: &str) -> Stmt {

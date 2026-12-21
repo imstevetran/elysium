@@ -151,12 +151,8 @@ pub enum Token {
     // Testing keywords
     #[token("spec")]
     Spec,
-    #[token("describe")]
-    Describe,
     #[token("feat")]
     Feat,
-    #[token("it")]
-    It,
     #[token("expect")]
     Expect,
     #[token("todo")]
@@ -352,10 +348,9 @@ mod tests {
     }
 
     #[test]
-    fn test_lex_describe_keyword() {
-        let toks = tokenize("describe");
-        assert_eq!(toks.len(), 1);
-        assert_eq!(toks[0], Token::Describe);
+    fn describe_and_it_are_names() {
+        // They start a spec and a test only before a quoted name (the parser's call).
+        assert_eq!(tokenize("describe it"), vec![Token::Identifier("describe".into()), Token::Identifier("it".into())]);
     }
 
     #[test]
@@ -365,12 +360,6 @@ mod tests {
         assert_eq!(toks[0], Token::Feat);
     }
 
-    #[test]
-    fn test_lex_it_keyword() {
-        let toks = tokenize("it");
-        assert_eq!(toks.len(), 1);
-        assert_eq!(toks[0], Token::It);
-    }
 
     #[test]
     fn test_lex_expect_keyword() {
@@ -420,7 +409,7 @@ mod tests {
         let src = r#"spec "my tests" { feat "add" { expect 1 + 1 } }"#;
         let toks = tokenize(src);
         let keywords: Vec<&Token> = toks.iter().filter(|t| matches!(t,
-            Token::Spec | Token::Describe | Token::Feat | Token::It
+            Token::Spec | Token::Feat
             | Token::Expect | Token::Todo | Token::KwQuestion
             | Token::Bench | Token::Bm | Token::Import | Token::As
         )).collect();
