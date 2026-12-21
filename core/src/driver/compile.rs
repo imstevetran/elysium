@@ -430,9 +430,15 @@ pub(crate) fn write_crate(dir: &std::path::Path, name: &str, code: &str, kind: C
     };
     // A game opens a window and draws with the GPU (decision 26).
     let features = if code.contains("call_mod(\"game\"") { ", features = [\"game\"]" } else { "" };
+    // A native screen answers the Compose host through JNI on Android.
+    let android = if code.contains("Java_dev_elysium_screen_Core_start") {
+        "\n[target.'cfg(target_os = \"android\")'.dependencies]\njni = \"0.21\"\n"
+    } else {
+        ""
+    };
     // Libraries are built without debug info: smaller and faster to build.
     let manifest = format!(
-        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n{lib}[dependencies]\nelysium-rt = {{ path = \"{rel}\"{features} }}\n\n[profile.dev]\nopt-level = 1\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\nopt-level = \"s\"\nlto = true\n\n[workspace]\n"
+        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n{lib}[dependencies]\nelysium-rt = {{ path = \"{rel}\"{features} }}\n{android}\n[profile.dev]\nopt-level = 1\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\nopt-level = \"s\"\nlto = true\n\n[workspace]\n"
     );
     write_if_changed(&dir.join("Cargo.toml"), &manifest)?;
     write_if_changed(&dir.join(main), code)
@@ -443,7 +449,11 @@ pub(crate) fn cargo_build(dir: &std::path::Path, triple: Option<&str>, release: 
     match cargo_build_once(dir, triple, release, envs, true) {
         // A crate the runtime needs isn't downloaded yet (the first game
         // build fetches wgpu and winit): fetch it once, then build again.
-        Err(e) if e.message.contains("failed to download") || e.message.contains("attempting to make an HTTP request") => {
+        Err(e)
+            if e.message.contains("failed to download")
+                || e.message.contains("attempting to make an HTTP request")
+                || e.message.contains("you're using offline mode") =>
+        {
             eprintln!("Downloading the Rust crates this program needs (once)...");
             cargo_build_once(dir, triple, release, envs, false)
         }

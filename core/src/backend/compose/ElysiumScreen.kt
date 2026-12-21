@@ -1,0 +1,255 @@
+// Elysium's Jetpack Compose host (decision 33). The app's components run
+// in its native core (Rust, loaded as libelysium_app.so); this draws what
+// they show with Compose's own widgets and sends what the user does back.
+// The same file serves every app.
+
+package dev.elysium.screen
+
+import android.graphics.BitmapFactory
+import android.os.Bundle
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** The app's core: the C functions of the native screen, through JNI. */
+object Core {
+    init {
+        System.loadLibrary("elysium_app")
+    }
+
+    @JvmStatic external fun start(): String
+
+    @JvmStatic external fun event(id: Int, event: String, value: String): String
+}
+
+/** One view the core shows. */
+class Node(json: JSONObject) {
+    val id: Int = json.getInt("id")
+    val key: String = json.getString("key")
+    val type: String = json.getString("type")
+    val args: JSONObject = json.getJSONObject("args")
+    val values: List<String> = json.getJSONArray("values").let { a -> List(a.length()) { a.getString(it) } }
+    val events: List<String> = json.getJSONArray("events").let { a -> List(a.length()) { a.getString(it) } }
+    val children: List<Node> = json.getJSONArray("children").let { a -> List(a.length()) { Node(a.getJSONObject(it)) } }
+
+    fun text(name: String): String? = if (args.has(name) && !args.isNull(name)) args.get(name).let { v ->
+        if (v is Number && v.toDouble() == Math.rint(v.toDouble())) v.toLong().toString() else v.toString()
+    } else null
+    fun number(name: String): Double? = (args.opt(name) as? Number)?.toDouble()
+    fun bool(name: String): Boolean? = args.opt(name) as? Boolean
+    val shown: String get() = values.joinToString("")
+}
+
+/** The screen: the tree the core showed last. */
+class Screen {
+    var tree by mutableStateOf<Node?>(null)
+    var error by mutableStateOf<String?>(null)
+
+    fun start() = take(Core.start())
+
+    /** `value` is JSON: `null`, `true`, `"text"`, `0.5`. */
+    fun send(node: Node, event: String, value: String = "null") {
+        if (event in node.events) take(Core.event(node.id, event, value))
+    }
+
+    fun sendText(node: Node, event: String, text: String) = send(node, event, JSONObject.quote(text))
+
+    private fun take(json: String) {
+        val answer = JSONObject(json)
+        answer.optString("out").takeIf { it.isNotEmpty() }?.let { Log.i("elysium", it) }
+        if (answer.has("tree")) {
+            tree = Node(answer.getJSONObject("tree"))
+            error = null
+        }
+        if (answer.has("error")) error = answer.getString("error")
+    }
+}
+
+private val named = mapOf(
+    "red" to Color(0xFFE53935), "green" to Color(0xFF43A047), "blue" to Color(0xFF1E88E5), "black" to Color.Black,
+    "white" to Color.White, "grey" to Color(0xFF9E9E9E), "gray" to Color(0xFF9E9E9E), "orange" to Color(0xFFFB8C00),
+    "yellow" to Color(0xFFFDD835), "purple" to Color(0xFF8E24AA), "pink" to Color(0xFFD81B60), "teal" to Color(0xFF00897B),
+    "transparent" to Color.Transparent,
+)
+
+fun color(v: String?): Color? {
+    if (v == null) return null
+    named[v.lowercase()]?.let { return it }
+    var hex = v.removePrefix("#")
+    if (hex.length == 3) hex = hex.map { "$it$it" }.joinToString("")
+    return hex.takeIf { it.length == 6 }?.toLongOrNull(16)?.let { Color(0xFF000000 or it) }
+}
+
+/** Inside a view that scrolls already: a ScrollView doesn't scroll again. */
+private val Scrolling = compositionLocalOf { false }
+
+@Composable
+private fun Kids(node: Node, screen: Screen) {
+    node.children.forEach { child -> key(child.key) { NodeView(child, screen) } }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NodeView(node: Node, screen: Screen) {
+    var m: Modifier = Modifier
+    node.number("width")?.let { m = m.width(it.dp) }
+    node.number("height")?.let { m = m.height(it.dp) }
+    color(node.text("background"))?.let { m = m.background(it) }
+    node.number("padding")?.let { m = m.padding(it.dp) }
+    val spacing = Arrangement.spacedBy((node.number("spacing") ?: 8.0).dp)
+    val tint = color(node.text("color"))
+    CompositionLocalProvider(LocalContentColor provides (tint ?: LocalContentColor.current)) {
+        when (node.type) {
+            "Text" -> Text(
+                node.shown,
+                modifier = m,
+                fontSize = (node.number("size") ?: 16.0).sp,
+                fontWeight = if (node.bool("bold") == true) FontWeight.Bold else FontWeight.Normal,
+            )
+            "Button" -> Button(
+                onClick = { screen.send(node, "onClick") },
+                modifier = m,
+                enabled = node.bool("enabled") != false && "onClick" in node.events,
+            ) { Text(node.text("label") ?: node.values.firstOrNull() ?: "") }
+            "TextField" -> OutlinedTextField(
+                value = node.text("value") ?: "",
+                onValueChange = { screen.sendText(node, "onChange", it) },
+                modifier = m,
+                placeholder = { Text(node.text("placeholder") ?: "") },
+                singleLine = true,
+            )
+            "Checkbox" -> Row(m.clickable { screen.send(node, "onChange", if (node.bool("checked") == true) "false" else "true") }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = node.bool("checked") == true, onCheckedChange = { screen.send(node, "onChange", it.toString()) })
+                Text(node.text("label") ?: "")
+            }
+            "Switch" -> Row(m, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(node.text("label") ?: "", Modifier.weight(1f))
+                Switch(checked = node.bool("on") == true, onCheckedChange = { screen.send(node, "onChange", it.toString()) })
+            }
+            "Slider" -> {
+                val low = (node.number("min") ?: 0.0).toFloat()
+                val high = maxOf((node.number("max") ?: 1.0).toFloat(), low + 0.0001f)
+                Slider(
+                    value = (node.number("value") ?: 0.0).toFloat(),
+                    onValueChange = { screen.send(node, "onChange", it.toString()) },
+                    valueRange = low..high,
+                    modifier = m,
+                )
+            }
+            "Image" -> {
+                val src = node.text("src") ?: node.values.firstOrNull() ?: ""
+                val picture by produceState<ImageBitmap?>(null, src) {
+                    value = withContext(Dispatchers.IO) {
+                        runCatching { java.net.URL(src).openStream().use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
+                    }
+                }
+                picture?.let { Image(it, contentDescription = null, modifier = m) }
+            }
+            "Spacer" -> Spacer(node.number("size")?.let { m.size(it.dp) } ?: m.height(8.dp))
+            "Row" -> Row(m, horizontalArrangement = spacing, verticalAlignment = Alignment.CenterVertically) { Kids(node, screen) }
+            "Stack" -> Box(m) { Kids(node, screen) }
+            "ScrollView", "ListView" -> {
+                val scroll = if (Scrolling.current) m else m.verticalScroll(rememberScrollState())
+                CompositionLocalProvider(Scrolling provides true) { Column(scroll, verticalArrangement = spacing) { Kids(node, screen) } }
+            }
+            "Card" -> Card(m.fillMaxWidth().clickable(enabled = "onClick" in node.events) { screen.send(node, "onClick") }) {
+                Column(Modifier.padding(12.dp), verticalArrangement = spacing) { Kids(node, screen) }
+            }
+            "Screen" -> Scaffold(
+                modifier = m,
+                topBar = { TopAppBar(title = { Text(node.text("title") ?: "") }) },
+            ) { inner ->
+                CompositionLocalProvider(Scrolling provides true) {
+                    Column(
+                        Modifier.padding(inner).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) { Kids(node, screen) }
+                }
+            }
+            // Column, and any view this host doesn't know: its children in a column.
+            else -> Column(m, verticalArrangement = spacing) { Kids(node, screen) }
+        }
+    }
+}
+
+/** The whole app: the root component, or what went wrong. */
+@Composable
+fun ScreenRoot() {
+    val screen = remember { Screen() }
+    LaunchedEffect(Unit) { screen.start() }
+    Column(Modifier.fillMaxSize()) {
+        screen.tree?.let { tree ->
+            val m = if (tree.type == "Screen") Modifier else Modifier.safeDrawingPadding().padding(16.dp)
+            Box(m) { NodeView(tree, screen) }
+        }
+        screen.error?.let { Text(it, color = Color.Red, modifier = Modifier.safeDrawingPadding().padding(16.dp)) }
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+                Surface(Modifier.fillMaxSize()) { ScreenRoot() }
+            }
+        }
+    }
+}

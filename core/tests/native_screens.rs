@@ -154,3 +154,33 @@ fn swiftui_host_draws_and_answers() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(String::from_utf8_lossy(&run.stdout), "Count: 0 | [Increment]\nCount: 1 | [Increment]\n");
 }
+
+/// The Compose host compiles (Kotlin, Gradle) into an APK with the app's
+/// core inside, when the Android SDK, its NDK and Gradle are here.
+#[test]
+fn compose_host_builds_an_apk() {
+    let sdk = std::env::var_os("ANDROID_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join("Library/Android/sdk")))
+        .filter(|p| p.join("ndk").is_dir());
+    if sdk.is_none() || Command::new("gradle").arg("--version").output().map_or(true, |o| !o.status.success()) {
+        eprintln!("no Android SDK, NDK or Gradle here: skipped");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!("ely-compose-{}", std::process::id()));
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "compose"])
+        .arg(root.join("examples/counter.elyx"))
+        .arg("-o")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "build failed\n{}", String::from_utf8_lossy(&build.stderr));
+    let apk = dir.join("app/build/outputs/apk/debug/app-debug.apk");
+    let listing = Command::new("unzip").arg("-l").arg(&apk).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let listing = String::from_utf8_lossy(&listing.stdout);
+    assert!(listing.contains("lib/arm64-v8a/libelysium_app.so"), "{}", listing);
+    assert!(listing.contains("classes.dex"), "{}", listing);
+}

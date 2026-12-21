@@ -25,3 +25,10 @@ npm-package/node_modules/
 
 # macOS
 .DS_Store
+
+# Apps built next to their source (elysium build/run --target ...)
+*_flutter/
+*_web/
+*_swiftui/
+*_swiftui_macos/
+*_compose/

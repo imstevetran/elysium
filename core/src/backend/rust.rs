@@ -144,6 +144,32 @@ pub unsafe extern "C" fn ely_ui_free(text: *mut std::os::raw::c_char) {{
 pub fn __drive() {{
     elysium_rt::screen::drive(__init, {root})
 }}
+
+// The Compose host's calls (dev.elysium.screen.Core), through JNI.
+#[cfg(target_os = "android")]
+mod __android {{
+    use jni::objects::{{JClass, JString}};
+    use jni::sys::{{jint, jstring}};
+    use jni::JNIEnv;
+
+    fn give(env: &mut JNIEnv, text: String) -> jstring {{
+        env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+    }}
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_elysium_screen_Core_start(mut env: JNIEnv, _: JClass) -> jstring {{
+        let tree = elysium_rt::screen::start(super::__init, {root});
+        give(&mut env, tree)
+    }}
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_elysium_screen_Core_event(mut env: JNIEnv, _: JClass, id: jint, event: JString, value: JString) -> jstring {{
+        let event: String = env.get_string(&event).map(|s| s.into()).unwrap_or_default();
+        let value: String = env.get_string(&value).map(|s| s.into()).unwrap_or_default();
+        let tree = elysium_rt::screen::event(id as usize, &event, &value);
+        give(&mut env, tree)
+    }}
+}}
 "#
     ));
     code

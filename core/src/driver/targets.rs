@@ -23,6 +23,7 @@ pub const TARGETS: &[(&str, &str)] = &[
     ("wasm32", "a core module as WebAssembly, with a .js module to call it from a page"),
     ("swiftui", "a UI app with SwiftUI's own widgets, for the iOS Simulator (an .app); run installs and opens it"),
     ("swiftui-macos", "a UI app with SwiftUI's own widgets, for this Mac (an .app)"),
+    ("compose", "a UI app with Jetpack Compose's own widgets: an Android project and its debug APK (arm64); run installs and opens it"),
     ("screen", "a UI app's native core without a host: answers the host's calls on standard input (for tests)"),
 ];
 
@@ -91,6 +92,12 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
             let dir = native_dir(file, output, target);
             let (app, _) = super::native_ui::build_swiftui(file, &dir, env, apple)?;
             println!("Wrote {}", app.display());
+            Ok(true)
+        }
+        "compose" => {
+            let dir = native_dir(file, output, target);
+            let (apk, _) = super::native_ui::build_compose(file, &dir, env, true)?;
+            println!("Wrote the Android project in {} and {}", dir.display(), apk.display());
             Ok(true)
         }
         "screen" => super::compile::build_screen_driver(file, output, env).map(|p| {
@@ -220,6 +227,12 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
                     return Err(CompileError::new(format!("couldn't open {}", app.display())));
                 }
             }
+            Ok(true)
+        }
+        "compose" => {
+            let dir = native_dir(file, None, target);
+            let (apk, id) = super::native_ui::build_compose(file, &dir, env, true)?;
+            super::native_ui::run_on_android(&apk, &id)?;
             Ok(true)
         }
         "wasm32" | "wasm" | "lib" => Err(CompileError::new(format!(
