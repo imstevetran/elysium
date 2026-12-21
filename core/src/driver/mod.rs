@@ -5,6 +5,7 @@ pub mod cli;
 mod commands;
 mod compile;
 mod native_ui;
+pub mod record;
 pub(crate) mod desugar;
 pub(crate) mod platform;
 pub mod targets;

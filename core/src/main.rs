@@ -17,9 +17,9 @@ fn main() {
                 Ok(false) => driver::compile_file(file, output.clone(), *emit_ir, *debug, &env),
             }
         }
-        cli::Commands::Run { file, debug, emit_ir, env, target } => {
+        cli::Commands::Run { file, debug, emit_ir, env, target, record } => {
             let env = driver::resolve_env_alias(file, env);
-            match driver::run_for(target, file, &env) {
+            match driver::run_for(target, file, &env, record.as_ref()) {
                 Ok(true) => Ok(()),
                 Err(e) => Err(e),
                 Ok(false) => driver::compile_and_run(file, *debug, *emit_ir, &env),

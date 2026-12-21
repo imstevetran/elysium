@@ -46,6 +46,10 @@ pub enum Commands {
         /// What to run on: native (default), js (Node), dart, flutter, ios, android
         #[arg(long, default_value = "native")]
         target: String,
+        /// Save every state change of a Flutter app to this file, for a test
+        /// to replay with `elysiumReplay(...)`
+        #[arg(long, value_name = "FILE")]
+        record: Option<PathBuf>,
     },
     /// Type-check an Elysium source file without compiling
     Check {

@@ -7,6 +7,7 @@ library;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/scheduler.dart' show Ticker;
+import 'dart:convert' as cv;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -496,7 +497,27 @@ mixin Recorded<T extends StatefulWidget> on State<T> {
   Map<String, dynamic> $state();
   void $restore(Map<String, dynamic> s);
   void $apply(void Function() fn) => setState(fn);
+
+  @override
+  void initState() {
+    super.initState();
+    _mounted.add(this);
+  }
+
+  @override
+  void dispose() {
+    _mounted.remove(this);
+    super.dispose();
+  }
 }
+
+/// Components on screen, in the order they appeared: a recorded change names
+/// its component by type and by which one of that type it is.
+final List<Recorded> _mounted = [];
+
+String _kind(Recorded r) => r.widget.runtimeType.toString();
+
+int _nth(Recorded r) => _mounted.where((m) => _kind(m) == _kind(r)).toList().indexOf(r);
 
 class Change {
   final String label;
@@ -505,6 +526,89 @@ class Change {
   Map<String, dynamic> after;
   final bool typing;
   Change(this.label, this.owner, this.before, this.after, this.typing);
+
+  /// As a line of a recorded session.
+  Map<String, dynamic> toJson() => {
+        'component': _kind(owner),
+        'nth': _nth(owner),
+        'label': label,
+        'before': _save(before),
+        'after': _save(after),
+      };
+}
+
+// ==== Recorded sessions ====
+// `elysium run --record session.json` runs a debug build that prints each
+// change as one line; the tool keeps them in the file. A test puts the app
+// back in that state with `elysiumReplay(file)` from main.dart.
+
+/// Recording for `elysium run --record`.
+const bool _recording = bool.fromEnvironment('ELYSIUM_RECORD');
+
+/// Prints change `n` for `elysium run --record`, in pieces short enough that
+/// a phone's log keeps each whole: `elysium-record <n> <piece>/<pieces> <text>`.
+/// A change merged into the last one (typing) is printed again with its number.
+void _print(int n, String json) {
+  const size = 700;
+  final parts = (json.length / size).ceil().clamp(1, 1 << 30);
+  for (var i = 0; i < parts; i++) {
+    final end = (i + 1) * size < json.length ? (i + 1) * size : json.length;
+    debugPrint('elysium-record $n ${i + 1}/$parts ${json.substring(i * size, end)}', wrapWidth: null);
+  }
+}
+
+/// A value as JSON that `_load` turns back into the same value.
+dynamic _save(dynamic v) {
+  if (v == null || v is bool || v is String) return v;
+  if (v is num) return v.isFinite ? v : null;
+  if (v is List) return [for (final x in v) _save(x)];
+  if (v is Set) return {r'$set': [for (final x in v) _save(x)]};
+  if (v is Map) return {for (final e in v.entries) '${e.key}': _save(e.value)};
+  if (v is ely.Obj) return {r'$class': v.$type, r'$fields': _save(v.$fields())};
+  if (v is ely.Variant) return {r'$enum': v.enumName, r'$tag': v.tag, r'$values': _save(v.values), r'$names': v.names};
+  if (v is ely.Result) return {r'$result': v.ok ? 'ok' : 'err', r'$value': _save(v.ok ? v.value : v.error)};
+  throw StateError("a recorded session can't keep ${ely.show(v)}");
+}
+
+dynamic _load(dynamic v, Map<String, ely.Obj Function()> classes) {
+  if (v is List) return <dynamic>[for (final x in v) _load(x, classes)];
+  if (v is! Map) return v;
+  if (v.containsKey(r'$class')) {
+    final make = classes[v[r'$class']];
+    if (make == null) throw StateError('the session has a ${v[r'$class']}, which this app has no class for');
+    return make()..$load(_load(v[r'$fields'], classes) as Map<String, dynamic>);
+  }
+  if (v.containsKey(r'$enum')) {
+    return ely.Variant(v[r'$enum'] as String, v[r'$tag'] as String, _load(v[r'$values'], classes) as List<dynamic>, [for (final n in v[r'$names'] as List) '$n']);
+  }
+  if (v.containsKey(r'$result')) {
+    final x = _load(v[r'$value'], classes);
+    return v[r'$result'] == 'ok' ? ely.ok(x) : ely.err(x);
+  }
+  if (v.containsKey(r'$set')) return <dynamic>{for (final x in v[r'$set'] as List) _load(x, classes)};
+  return <String, dynamic>{for (final e in v.entries) '${e.key}': _load(e.value, classes)};
+}
+
+/// The changes so far, as a recorded session.
+String session() => cv.jsonEncode([for (final c in history.changes.take(history.cursor)) c.toJson()]);
+
+/// Applies a recorded session to the components on screen, one change at a
+/// time, as if each had just happened; the step bar can go back through it.
+void replay(String json, Map<String, ely.Obj Function()> classes) {
+  final steps = cv.jsonDecode(json) as List;
+  for (final (i, s) in steps.indexed) {
+    final step = s as Map<String, dynamic>;
+    final kind = step['component'] as String, nth = step['nth'] as int;
+    final same = _mounted.where((m) => _kind(m) == kind).toList();
+    if (nth >= same.length) {
+      throw StateError('step ${i + 1} (${step['label']}) changes $kind number ${nth + 1}, and there are ${same.length} on screen');
+    }
+    final owner = same[nth];
+    final before = _load(step['before'], classes) as Map<String, dynamic>;
+    final after = _load(step['after'], classes) as Map<String, dynamic>;
+    history._put(owner, after);
+    history.record(Change(step['label'] as String, owner, before, after, false));
+  }
 }
 
 class History extends ChangeNotifier {
@@ -530,6 +634,7 @@ class History extends ChangeNotifier {
       changes.add(c);
     }
     cursor = changes.length;
+    if (_recording) _print(changes.length, cv.jsonEncode(changes.last.toJson()));
     notifyListeners();
   }
 

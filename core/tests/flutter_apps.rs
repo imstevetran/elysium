@@ -12,6 +12,30 @@ fn flutter(dir: &Path, args: &[&str]) -> (bool, String) {
     (out.status.success(), text)
 }
 
+/// Phase 7b: the changes a recording build prints, kept the way
+/// `elysium run --record` keeps them, make a file that a test replays.
+fn record_and_replay(dir: &Path) -> Result<(), String> {
+    let (ok, text) = flutter(dir, &["test", "--dart-define=ELYSIUM_RECORD=true", "test/todo_app_record_test.dart"]);
+    if !ok {
+        return Err(text);
+    }
+    let mut session = elysium::driver::record::Session::default();
+    for line in text.lines() {
+        session.line(line);
+    }
+    if session.len() != 3 {
+        return Err(format!("recorded {} changes, not 3:\n{}\n{}", session.len(), session.json(), text));
+    }
+    let file = dir.join("session.json");
+    std::fs::write(&file, session.json()).unwrap();
+    let define = format!("--dart-define=ELYSIUM_SESSION={}", file.display());
+    let (ok, text) = flutter(dir, &["test", &define, "test/todo_app_session_file_test.dart"]);
+    if !ok || !text.contains("All tests passed") {
+        return Err(text);
+    }
+    Ok(())
+}
+
 #[test]
 fn example_apps_pass_analyze_and_widget_tests() {
     if Command::new("flutter").arg("--version").output().is_err() {
@@ -59,6 +83,11 @@ fn example_apps_pass_analyze_and_widget_tests() {
         let (ok, text) = flutter(&dir, &["test"]);
         if !ok {
             failures.push(format!("{}: flutter test\n{}", app, text));
+        }
+        if app == "todo_app" {
+            if let Err(e) = record_and_replay(&dir) {
+                failures.push(format!("todo_app: --record\n{}", e));
+            }
         }
     }
     let _ = std::fs::remove_dir_all(&work);

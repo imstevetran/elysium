@@ -963,6 +963,29 @@ and a bar at the bottom of the screen steps back and forward through them
 Making a new change after stepping back drops the steps you undid. Release
 builds record nothing and show no bar.
 
+To keep a session, run the app with `--record`:
+
+```
+elysium run --target ios --record bug.json app.elyx
+```
+
+Every change is written to `bug.json` as it happens: which component, the
+handler's label, and the state before and after (objects, enums and results
+included). A Flutter widget test puts a fresh app in the state the session
+ended in, one change at a time, so it can check what went wrong; the step bar
+can then go back through it:
+
+```dart
+await tester.pumpWidget(ui.ElysiumApp(home: App()));
+elysiumReplay(File('bug.json').readAsStringSync()); // from the app's main.dart
+await tester.pump();
+expect(find.text('2 left'), findsOneWidget);
+```
+
+Replay puts back the recorded states; it doesn't run the handlers again.
+`--record` works for apps run on Flutter (`--target flutter`, `ios`,
+`android`, or a desktop app with components).
+
 ### 12.9 Core modules
 
 UI code becomes Dart (or JavaScript), but a module of logic can instead run

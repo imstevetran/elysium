@@ -177,12 +177,24 @@ fn web_dir(file: &PathBuf, output: Option<PathBuf>) -> PathBuf {
 }
 
 /// `elysium run --target <target>`. Returns false for llvm, which the caller runs.
-pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
+pub fn run_for(target: &str, file: &PathBuf, env: &str, record: Option<&PathBuf>) -> Result<bool> {
     let target = match target {
         "ios" if super::native_ui::wants_native(file) => "swiftui",
         "android" if super::native_ui::wants_native(file) => "compose",
         t => t,
     };
+    // A debug Flutter run; with --record, its changes are kept in a file.
+    let run = |dir: &PathBuf, args: &[&str]| match record {
+        Some(f) => super::record::run_recording(dir, args, f),
+        None => flutter(dir, args),
+    };
+    let flutter_app = matches!(target, "flutter" | "ios" | "android")
+        || (matches!(target, "native" | "macos" | "windows" | "linux") && super::compile::has_components(file));
+    if record.is_some() && !flutter_app {
+        return Err(CompileError::new(
+            "--record saves the changes of an app with components run on Flutter: `--target flutter`, `ios`, `android`, or a desktop app (`native`)".to_string(),
+        ));
+    }
     match target {
         "llvm" => Ok(false),
         "native" | "macos" | "windows" | "linux" if super::compile::has_components(file) => {
@@ -190,7 +202,7 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
             let platform = desktop(target)?;
             super::build_flutter(file, &dir, env)?;
             super::compile::flutter_platform(&dir, platform)?;
-            flutter(&dir, &["run", "-d", platform])?;
+            run(&dir, &["run", "-d", platform])?;
             Ok(true)
         }
         "native" | "macos" => super::run_native(file, env, false).map(|_| true),
@@ -215,7 +227,7 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
                 "android" => vec!["run", "-d", "android"],
                 _ => vec!["run"],
             };
-            flutter(&dir, &device)?;
+            run(&dir, &device)?;
             Ok(true)
         }
         "web" => {

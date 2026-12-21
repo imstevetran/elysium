@@ -479,6 +479,20 @@ impl<'a> DartEmitter<'a> {
                 } else {
                     format!("() {{ {}{}return null; }}", init_calls, sched)
                 };
+                let classes: Vec<String> = program
+                    .items
+                    .iter()
+                    .filter_map(|i| match &i.value {
+                        Item::Class(c) => Some(format!("{}: {}.$blank", dart_string(&c.name), mangle(&c.name))),
+                        _ => None,
+                    })
+                    .collect();
+                self.line("/// Puts the app in the state a session recorded with `elysium run --record`");
+                self.line("/// ended in, one change at a time (the step bar can go back through it).");
+                self.line(&format!(
+                    "void elysiumReplay(String session) => $ui.replay(session, <String, $ely.Obj Function()>{{{}}});",
+                    classes.join(", ")
+                ));
                 self.line("void main() {");
                 match root {
                     Some(r) => self.line(&format!("  $ui.start({}, () => {}());", start, mangle(&r))),
@@ -563,6 +577,12 @@ impl<'a> DartEmitter<'a> {
             self.line(&format!("  o.{} = $ely.copy({}, seen);", m, m));
         }
         self.line("  return o;");
+        self.line("}");
+        self.line("@override");
+        self.line("void $load(Map<String, dynamic> f) {");
+        for f in &c.fields {
+            self.line(&format!("  {} = f[{}];", member_name(&f.name), dart_string(&f.name)));
+        }
         self.line("}");
         for m in c.methods.iter().filter(|m| m.name != "init") {
             self.emit_function(m, Some(&fields));

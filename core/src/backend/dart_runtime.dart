@@ -76,6 +76,9 @@ abstract class Obj {
 
   /// A deep copy, for time-travel snapshots. `seen` keeps shared values shared.
   Obj $copy(Map<Object, Object> seen);
+
+  /// Sets every field from `f`, for a recorded session read back.
+  void $load(Map<String, dynamic> f);
 }
 
 /// A deep copy of a value: lists, records and objects are copied, and a value
