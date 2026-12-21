@@ -123,6 +123,11 @@ A module of named exports only (`exports.parse = parse`) ports as a module
 of those functions (`mediaTyper.parse(x)`). A function used with `new`
 is a constructor even with no prototype methods.
 
+`try { } catch (err) { } finally { }` ports to Elysium's own; what the
+`try` throws is caught, so a function whose `catch` handles everything
+isn't `throws` (a `catch` that throws again is). `err.message` there is
+the exception's message.
+
 A regular expression with `g` or `y` keeps its `lastIndex` as JavaScript
 does: `re.exec(text)` starts there and moves it on (`js.execFrom`), and
 `m.index` is where that match started. `obj.f(x)`, where `f` isn't a
@@ -140,5 +145,5 @@ the tests is the same comparison as `assert.deepEqual`.
 A function of the package used as a value (`cond ? function ... : compareSpecs`)
 becomes a lambda that calls it; any other callback is passed as it is.
 
-Not yet: `try` in the library, template strings, ES modules, `class`
+Not yet: template strings, ES modules, `class`
 syntax, requiring other npm packages, and changes inside an `else if` or `for` test.

@@ -461,6 +461,28 @@ impl Scan {
                 f.update.iter().for_each(|e| self.expr(e));
                 self.stmt(&f.body);
             }
+            // What a `try` with a `catch` throws (or calls that throw) is caught.
+            Stmt::Try(t) => {
+                let mut inner = Scan::default();
+                t.block.stmts.iter().for_each(|s| inner.stmt(s));
+                if t.handler.is_none() {
+                    self.throws |= inner.throws;
+                    self.calls.extend(inner.calls);
+                }
+                self.assigned.extend(inner.assigned);
+                self.constructed.extend(inner.constructed);
+                for d in inner.declared {
+                    if !self.declared.contains(&d) {
+                        self.declared.push(d);
+                    }
+                }
+                if let Some(h) = &t.handler {
+                    h.body.stmts.iter().for_each(|s| self.stmt(s));
+                }
+                if let Some(f) = &t.finalizer {
+                    f.stmts.iter().for_each(|s| self.stmt(s));
+                }
+            }
             _ => {}
         }
     }
@@ -609,6 +631,8 @@ struct Porter {
     loops: Vec<Vec<String>>,
     /// `var m = re.exec(text)`: m's pattern, flags and text, for `m.index`.
     matches: HashMap<String, (String, String, String)>,
+    /// The `catch`es we're in: the names their errors are bound to.
+    caught: Vec<String>,
     /// In the tests: names bound to `require('deep-equal')`.
     deep_equal: HashSet<String>,
     /// `m = re.exec(text)` where re has `g` or `y`: re's state, for `m.index`.
@@ -642,6 +666,7 @@ impl Porter {
             arrays: HashMap::new(),
             exec_states: HashMap::new(),
             deep_equal: HashSet::new(),
+            caught: Vec::new(),
             fresh: 0,
             loops: Vec::new(),
             matches: HashMap::new(),
@@ -890,6 +915,39 @@ impl Porter {
             Stmt::Block(b) => self.stmts(&b.stmts),
             Stmt::Expr(e) => self.expr_stmt(&e.expr),
             Stmt::Switch(sw) => self.switch(sw),
+            // `try { } catch (e) { } finally { }`: Elysium's own.
+            Stmt::Try(t) => {
+                self.line("try {");
+                self.depth += 1;
+                self.stmts(&t.block.stmts);
+                self.depth -= 1;
+                if let Some(h) = &t.handler {
+                    let name = match &h.param {
+                        Some(Pat::Ident(i)) => escape_name(&i.id.sym),
+                        None => {
+                            self.fresh += 1;
+                            format!("caught{}", self.fresh)
+                        }
+                        Some(other) => {
+                            self.unsupported(other.span(), "a `catch` that takes its error apart");
+                            "e".into()
+                        }
+                    };
+                    self.line(&format!("}} catch {} {{", name));
+                    self.depth += 1;
+                    self.caught.push(name.clone());
+                    self.stmts(&h.body.stmts);
+                    self.caught.pop();
+                    self.depth -= 1;
+                }
+                if let Some(f) = &t.finalizer {
+                    self.line("} finally {");
+                    self.depth += 1;
+                    self.stmts(&f.stmts);
+                    self.depth -= 1;
+                }
+                self.line("}");
+            }
             Stmt::While(w) => {
                 // A test that changes something runs at the top of each turn.
                 let saved = std::mem::take(&mut self.out);
@@ -1755,6 +1813,10 @@ impl Porter {
                 if let Some(state) = self.exec_states.get(&*o.sym) {
                     return (format!("js.number(js.get({}, \"index\"))", state), Kind::Num);
                 }
+            }
+            // `err.message` in a `catch`: the exception's message.
+            if &*p.sym == "message" && self.caught.contains(&escape_name(&o.sym)) {
+                return (format!("exception.message({})", escape_name(&o.sym)), Kind::Str);
             }
             if &*p.sym == "lastIndex" {
                 if let Some(state) = self.regex_state(&m.obj) {
@@ -2718,6 +2780,19 @@ mod tests {
         assert!(tests.contains("import \"./secs.ely\" as secs"), "{}", tests);
         assert!(tests.contains("expect secs.secs(\"ab\", nil) == \"2s\""), "{}", tests);
         assert!(tests.contains("expect threw1"), "{}", tests);
+    }
+
+    #[test]
+    fn try_in_the_library() {
+        let (lib, code) = port_source(
+            "module.exports = safe\nmodule.exports.strict = strict\nfunction parse (t) { if (!t) throw new Error('none'); return t }\nfunction safe (t) { try { return parse(t) } catch (err) { return null } finally { t = 1 } }\nfunction strict (t) { try { return parse(t) } catch (e) { throw new Error('strict: ' + e.message) } }\n",
+            "safe",
+        )
+        .unwrap();
+        // A caught throw doesn't make the function `throws`; a rethrow does.
+        assert!(!lib.throwing.contains("safe") && lib.throwing.contains("strict") && lib.throwing.contains("parse"), "{:?}", lib.throwing);
+        assert!(code.contains("    try {\n        return parse(t)\n    } catch err {\n        return js.nullValue()\n    } finally {\n"), "{}", code);
+        assert!(code.contains("exception.message(e)"), "{}", code);
     }
 
     #[test]
