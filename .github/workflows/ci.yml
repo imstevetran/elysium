@@ -52,14 +52,16 @@ jobs:
           if (-not (Test-Path "$prefix\Library\bin\llvm-config.exe")) { throw "llvm-config.exe isn't in $prefix\Library\bin" }
           "LLVM_SYS_181_PREFIX=$prefix\Library" | Out-File -FilePath $env:GITHUB_ENV -Append
           "$prefix\Library\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
-          # llvm-config names the import libraries by their DLLs
-          # (zstd.dll.lib); conda-forge ships them as zstd.lib.
+          # llvm-config names libraries the way LLVM's own build did
+          # (zstd.dll.lib, xml2.lib, z.lib); conda-forge spells them
+          # zstd.lib, libxml2.lib, zlib.lib. Give each missing one its name.
           $lib = "$prefix\Library\lib"
-          Get-ChildItem $lib -Filter *.lib | Out-Null
-          & "$prefix\Library\bin\llvm-config.exe" --system-libs --link-static | Write-Host
-          foreach ($name in (& "$prefix\Library\bin\llvm-config.exe" --system-libs --link-static) -split '\s+' | Where-Object { $_ -like '*.dll.lib' }) {
-            $plain = $name -replace '\.dll\.lib$', '.lib'
-            if (-not (Test-Path "$lib\$name") -and (Test-Path "$lib\$plain")) { Copy-Item "$lib\$plain" "$lib\$name"; Write-Host "made $name from $plain" }
+          $wanted = (& "$prefix\Library\bin\llvm-config.exe" --system-libs --link-static) -split '\s+' | Where-Object { $_ -like '*.lib' }
+          foreach ($name in $wanted) {
+            if (Test-Path "$lib\$name") { continue }
+            $base = $name -replace '\.dll\.lib$', '' -replace '\.lib$', ''
+            $found = @("$base.lib", "lib$base.lib", "${base}lib.lib", "lib$base" + "_a.lib", "$base" + "_static.lib") + $(if ($base -eq 'z') { @('zlib.lib', 'zlibstatic.lib') } else { @() }) | Where-Object { Test-Path "$lib\$_" } | Select-Object -First 1
+            if ($found) { Copy-Item "$lib\$found" "$lib\$name"; Write-Host "made $name from $found" } else { Write-Host "$name isn't in $lib (a Windows library, or missing)" }
           }
           "LIB=$lib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append
 
