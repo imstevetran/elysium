@@ -1,0 +1,9 @@
+// expect-error: a message to or from a background task is plain data
+func idle() -> Int {
+    return 0
+}
+
+func main() {
+    let t = spawn idle()
+    t.send((x) -> x * 2)
+}

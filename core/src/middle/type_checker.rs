@@ -2578,6 +2578,9 @@ impl TypeChecker {
     fn check_std_call(&mut self, module: &str, func: &str, args: &[Node<Expr>]) -> Type {
         use super::stdlib::{StdType, COMPLETE_MODULES};
         let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
+        if module == "parent" && func == "send" {
+            self.check_message(arg_tys.first());
+        }
         let Some(sig) = super::stdlib::signature(module, func) else {
             if COMPLETE_MODULES.contains(&module) {
                 self.errors.push(CompileError::new(format!(
@@ -2701,6 +2704,16 @@ impl TypeChecker {
         Type::Named("Task".into(), vec![ret])
     }
 
+    /// A message to or from a task crosses too: plain data only.
+    fn check_message(&mut self, t: Option<&Type>) {
+        if let Some(bad) = t.and_then(|t| self.not_plain(t)) {
+            self.errors.push(CompileError::new(format!(
+                "a message to or from a background task is plain data (numbers, strings, lists, records), but this is {}",
+                bad
+            )));
+        }
+    }
+
     /// The part of a type that can't cross to another thread, if any.
     fn not_plain(&self, t: &Type) -> Option<String> {
         match self.shallow(t) {
@@ -2719,18 +2732,27 @@ impl TypeChecker {
     fn check_value_method(&mut self, obj_ty: &Type, method: &str, args: &[Node<Expr>]) -> Option<Type> {
         match self.shallow(obj_ty) {
             Type::Named(n, ps) if n == "Task" && ps.len() == 1 => {
-                for a in args {
-                    self.check_expr(&a.value);
-                }
-                if !args.is_empty() {
-                    self.errors.push(CompileError::new(format!("`{}` on a Task takes no arguments", method)));
+                let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
+                let takes = if method == "send" { 1 } else { 0 };
+                if arg_tys.len() != takes {
+                    self.errors.push(CompileError::new(match takes {
+                        1 => "`send` on a Task takes the message: `job.send(x)`".to_string(),
+                        _ => format!("`{}` on a Task takes no arguments", method),
+                    }));
                 }
                 match method {
                     "done" => Some(Type::Bool),
                     "result" => Some(ps[0].clone()),
+                    // Messages to and from the task (its `parent.tryReceive()`
+                    // and `parent.send(x)`): plain data, or nil when there's none.
+                    "send" => {
+                        self.check_message(arg_tys.first());
+                        Some(Type::Nil)
+                    }
+                    "tryReceive" => Some(Type::Unknown),
                     other => {
                         self.errors.push(CompileError::new(format!(
-                            "a Task has `done()` and `result()`, not `{}`",
+                            "a Task has `done()`, `result()`, `send(x)` and `tryReceive()`, not `{}`",
                             other
                         )));
                         Some(Type::Error)

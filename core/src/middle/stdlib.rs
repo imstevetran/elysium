@@ -35,7 +35,7 @@ pub enum StdType {
 /// Modules whose every function is listed here: any other name is a mistake.
 pub const COMPLETE_MODULES: &[&str] = &[
     "console", "fs", "string", "regex", "datetime", "math", "json", "set", "dict", "env", "exception",
-    "worker", "game", "js",
+    "worker", "game", "js", "parent",
 ];
 
 const TABLE: &[(&str, &str, &str)] = &[
@@ -254,6 +254,9 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("worker", "terminateAll", "() -> Nil"),
     // game (decision 26): an immediate-mode 2D game. `run` calls the frame
     // function with the seconds since the last frame; it draws each time.
+    // parent: in a background task, messages to and from its starter
+    ("parent", "send", "(Any) -> Nil"),
+    ("parent", "tryReceive", "() -> Any"),
     ("game", "run", "(String, Int, Int, Any) -> Nil"),
     ("game", "clear", "(String) -> Nil"),
     ("game", "rect", "(Num, Num, Num, Num, String) -> Nil"),

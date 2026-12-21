@@ -429,6 +429,28 @@ const __ely = (() => {
     const bad = notPlain(v);
     if (bad) panic("a background task takes and gives plain data (numbers, strings, lists, records), not a " + bad);
   };
+  const messageOnly = (v) => {
+    const bad = notPlain(v);
+    if (bad) panic("a message to or from a background task is plain data (numbers, strings, lists, records), not a " + bad);
+  };
+  // In a task: `parent.send(x)` and `parent.tryReceive()`, to and from the
+  // program that started it.
+  const parentQueue = [];
+  let parentPost = null;
+  let parentPoll = () => {};
+  const parent = {
+    send: (v) => {
+      if (!parentPost) panic("`parent` is for a background task, to talk to the program that started it");
+      messageOnly(v);
+      parentPost({ message: v === undefined ? null : v });
+      return null;
+    },
+    tryReceive: () => {
+      if (!parentPost) panic("`parent` is for a background task, to talk to the program that started it");
+      parentPoll();
+      return parentQueue.length ? parentQueue.shift() : null;
+    },
+  };
   function errorText(e) {
     if (e instanceof Panic) return e.message;
     if (e instanceof Thrown) return messageOf(e.value);
@@ -457,25 +479,39 @@ const __ely = (() => {
     }
     let outcome = null;
     let poll = () => {};
+    let post = () => {};
+    // Messages from the task (`parent.send(x)`), oldest first.
+    const inbox = [];
+    const arrived = (m) => {
+      if (m && "message" in m) inbox.push(m.message);
+      else outcome = m;
+    };
     if (isNode && nodeThreads && taskScript) {
       const { port1, port2 } = new nodeThreads.MessageChannel();
       const w = new nodeThreads.Worker(taskScript, { workerData: { elysiumTask: true, name, args, port: port2 }, transferList: [port2] });
       w.unref();
       // A program that waits in a loop never gives the event loop a turn:
-      // take the answer straight off the port.
+      // take the answers straight off the port.
       poll = () => {
-        const m = nodeThreads.receiveMessageOnPort(port1);
-        if (m) { outcome = m.message; port1.close(); }
+        let m;
+        while (!outcome && (m = nodeThreads.receiveMessageOnPort(port1))) arrived(m.message);
+        if (outcome) port1.close();
       };
+      post = (v) => { if (!outcome) port1.postMessage({ message: v }); };
     } else if (typeof Worker !== "undefined" && taskScript) {
       const w = new Worker(taskScript, { type: "module" });
-      w.onmessage = (e) => { outcome = e.data; w.terminate(); };
+      w.onmessage = (e) => { arrived(e.data); if (outcome) w.terminate(); };
       w.onerror = (e) => { outcome = { error: e.message || "it crashed" }; w.terminate(); };
       w.postMessage({ elysiumTask: true, name, args });
+      post = (v) => { if (!outcome) w.postMessage({ message: v }); };
     } else {
       panic("background tasks need a browser with Web Workers or Node");
     }
     return {
+      // `job.send(x)`: a copy of x for the task's `parent.tryReceive()`.
+      send: (v) => { messageOnly(v); post(structuredClone(v)); return null; },
+      // `job.tryReceive()`: the task's next `parent.send(x)`, or nil.
+      tryReceive: () => { poll(); return inbox.length ? inbox.shift() : null; },
       done: () => { if (!outcome) poll(); return outcome !== null; },
       result: () => {
         if (!outcome) poll();
@@ -490,12 +526,21 @@ const __ely = (() => {
     if (!inTask) return false;
     if (nodeThreads && !nodeThreads.isMainThread && nodeThreads.workerData && nodeThreads.workerData.elysiumTask) {
       const { name, args, port } = nodeThreads.workerData;
+      parentPost = (m) => port.postMessage(m);
+      parentPoll = () => {
+        let m;
+        while ((m = nodeThreads.receiveMessageOnPort(port))) parentQueue.push(m.message.message);
+      };
       runTask(name, args).then((r) => port.postMessage(r));
       return true;
     }
     if (typeof WorkerGlobalScope !== "undefined" && typeof self !== "undefined" && self instanceof WorkerGlobalScope) {
+      parentPost = (m) => self.postMessage(m);
+      // A browser worker hears its starter between turns: a task that waits
+      // (`wait`) between tries gets its messages.
       self.onmessage = (e) => {
         if (e.data && e.data.elysiumTask) runTask(e.data.name, e.data.args).then((r) => self.postMessage(r));
+        else if (e.data && "message" in e.data) parentQueue.push(e.data.message);
       };
       return true;
     }
@@ -1162,7 +1207,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth,
-    transport, http, worker, webworker: worker, game,
+    transport, http, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();

@@ -555,10 +555,12 @@ dynamic method(dynamic o, String name, List<dynamic> args, dynamic Function(dyna
   }
   if (o is Obj) return invoke(o, args);
   if (o is Task) {
+    if (name == 'send' && args.length == 1) return o.send(args[0]);
     if (args.isNotEmpty) panic('`$name` on a Task takes no arguments');
     if (name == 'done') return o.done();
     if (name == 'result') return o.result();
-    panic('a Task has `done()` and `result()`, not `$name`');
+    if (name == 'tryReceive') return o.tryReceive();
+    panic('a Task has `done()`, `result()`, `send(x)` and `tryReceive()`, not `$name`');
   }
   if (name == 'toString') return show(o);
   if (name == 'length' || name == 'count') return length(o);
@@ -788,10 +790,69 @@ String _errorText(Object e) {
   return e.toString();
 }
 
+// Messages between a task and its starter: numbered files in a folder for
+// each way (written, then renamed into place), read in order.
+class TaskMailbox {
+  final String dir;
+  var _sent = 0;
+  var _read = 0;
+  TaskMailbox(this.dir);
+
+  void send(dynamic v) {
+    final Object? plain;
+    try {
+      plain = _plainOut(v);
+    } on Panic {
+      panic('a message to or from a background task is plain data (numbers, strings, lists, records), not a ${typeName(v)}');
+    }
+    final path = '$dir/${++_sent}.json';
+    io.File('$path.part').writeAsStringSync(cv.jsonEncode(plain));
+    io.File('$path.part').renameSync(path);
+  }
+
+  dynamic tryReceive() {
+    final f = io.File('$dir/${_read + 1}.json');
+    if (!f.existsSync()) return null;
+    _read++;
+    final v = _plainIn(cv.jsonDecode(f.readAsStringSync()));
+    f.deleteSync();
+    return v;
+  }
+}
+
+// In a task: its mailboxes from and to the program that started it.
+TaskMailbox? _fromParent;
+TaskMailbox? _toParent;
+
+dynamic _parentCall(String name, List<dynamic> a) {
+  if (_fromParent == null) panic('`parent` is for a background task, to talk to the program that started it');
+  if (name == 'send') {
+    _toParent!.send(_arg(a, 0));
+    return null;
+  }
+  return _fromParent!.tryReceive();
+}
+
 class Task {
   final String path;
   Map<String, dynamic>? _outcome;
-  Task(this.path);
+  final TaskMailbox? _toTask;
+  final TaskMailbox? _fromTask;
+  Task(this.path, [this._toTask, this._fromTask]);
+
+  // `job.send(x)`: a copy of x for the task's `parent.tryReceive()`.
+  dynamic send(dynamic v) {
+    final to = _toTask;
+    if (to == null) {
+      _plainOut(v);
+      return null;
+    }
+    if (!done()) to.send(v);
+    return null;
+  }
+
+  // `job.tryReceive()`: the task's next `parent.send(x)`, or nil.
+  dynamic tryReceive() => _fromTask?.tryReceive();
 
   bool done() {
     if (_outcome == null && path.isNotEmpty) {
@@ -825,9 +886,13 @@ Task spawnTask(Function f, List<dynamic> args, Function init) {
   if (_settingUp) return Task('');
   final dir = _taskDir ??= io.Directory.systemTemp.createTempSync('elysium-tasks');
   final path = '${dir.path}/${++_taskCount}.json';
+  final toTask = io.Directory('${dir.path}/$_taskCount.in')..createSync();
+  final fromTask = io.Directory('${dir.path}/$_taskCount.out')..createSync();
   final given = List<dynamic>.of(args);
   Isolate.run(() async {
     String text;
+    _fromParent = TaskMailbox(toTask.path);
+    _toParent = TaskMailbox(fromTask.path);
     try {
       _settingUp = true;
       try {
@@ -844,7 +909,7 @@ Task spawnTask(Function f, List<dynamic> args, Function init) {
     io.File('$path.part').writeAsStringSync(text);
     io.File('$path.part').renameSync(path);
   });
-  return Task(path);
+  return Task(path, TaskMailbox(toTask.path), TaskMailbox(fromTask.path));
 }
 
 Future<void> _finish() async {
@@ -1339,6 +1404,10 @@ final Map<String, Map<String, Fn>> modules = {
   'worker': _worker,
   'webworker': _worker,
   'game': _headlessGame,
+  'parent': {
+    'send': (a) => _parentCall('send', a),
+    'tryReceive': (a) => _parentCall('tryReceive', a),
+  },
 };
 
 // `game` (decision 26) without a screen: input reads as idle and drawing does

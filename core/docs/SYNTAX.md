@@ -558,7 +558,7 @@ var job = spawn countPrimes(100000)
 func main() {
     game.run("Game", 480, 640, (dt) -> {
         if job.done() {
-            game.text("primes: " + str(job.result()), 20, 40, 20, "white")
+            game.text("primes: " + job.result(), 20, 40, 20, "white")
         }
     })
 }
@@ -581,6 +581,40 @@ thread) that loads the same `app.js`; in Dart and Flutter an isolate. A
 program may wait for a task in a loop (`while !t.done() { wait 1 }`) on
 every target. Each task starts a fresh copy of the program, so start one per
 job (when something has changed), not one every frame.
+
+**Messages.** A task can keep running and take jobs as they come.
+`job.send(x)` gives the task a copy of `x`; in the task,
+`parent.tryReceive()` gives the next message, or `nil` when there's none
+yet. The other way, the task calls `parent.send(x)` and the program
+`job.tryReceive()`. Messages are plain data and arrive in order;
+`tryReceive()` never waits, so a game checks once a frame and a task waits a
+little between tries:
+
+```elysium
+func squarer() -> Int {
+    while true {
+        let m = parent.tryReceive()
+        if m == nil {
+            wait 5
+        } else if m == "stop" {
+            return 0
+        } else {
+            parent.send({"n": m, "square": m * m})
+        }
+    }
+    return 0
+}
+
+var job = spawn squarer()
+// later, in a frame: job.send(12), then job.tryReceive() until a reply comes.
+```
+
+Natively the messages go through shared queues, in Node over the worker's
+port (read even while the program waits in a loop), in a browser by
+`postMessage`, and in Dart as numbered files. A browser page hears its
+tasks between frames (or events), as with `done()`; a function that only
+`spawn` runs is made `async` on the web, so its `wait` lets messages in.
+`parent` outside a task is an error. See `examples/messages.ely`.
 
 ---
 

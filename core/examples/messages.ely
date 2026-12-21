@@ -1,0 +1,49 @@
+// Messages between a program and a background task it started (decision
+// 29): `job.send(x)` and `job.tryReceive()` on the program's side,
+// `parent.send(x)` and `parent.tryReceive()` in the task. Messages are
+// plain data, copied across, and arrive in order; `tryReceive()` never
+// waits: it gives the next message, or nil when there's none yet.
+//
+// Here one long-lived task squares the numbers it's sent until "stop",
+// instead of one task per number.
+
+/// Summary: a worker that squares the numbers it's sent, until "stop".
+func squarer() -> Int {
+    var done = 0
+    while true {
+        let m = parent.tryReceive()
+        if m == nil {
+            wait 1
+        } else if m == "stop" {
+            return done
+        } else {
+            parent.send({"n": m, "square": m * m})
+            done = done + 1
+        }
+    }
+    return done
+}
+
+func main() {
+    var job = spawn squarer()
+    print(job.tryReceive())
+    for n in [3, 4, 12] {
+        job.send(n)
+    }
+    var got = 0
+    while got < 3 {
+        let r = job.tryReceive()
+        if r == nil {
+            wait 1
+        } else {
+            print(r)
+            got = got + 1
+        }
+    }
+    job.send("stop")
+    while !job.done() {
+        wait 1
+    }
+    print("squared")
+    print(job.result())
+}

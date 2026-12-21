@@ -1112,7 +1112,7 @@ pub fn call_method(o: V, name: &str, args: Vec<V>) -> R {
             }
         }
         V::Obj(ob) if ob.ty == "Task" => {
-            if let Some(r) = crate::spawn::task_method(&o, name) {
+            if let Some(r) = crate::spawn::task_method(&o, name, &args) {
                 return r;
             }
         }
