@@ -11,7 +11,7 @@ pub fn is_elyx_file(file: &PathBuf) -> bool {
 
 pub fn read_source(file: &PathBuf) -> error::Result<String> {
     fs::read_to_string(file)
-        .map_err(|e| error::CompileError::new(format!("Failed to read file: {}", e)))
+        .map_err(|e| error::CompileError::new(format!("couldn't read {}: {}", file.display(), e)))
 }
 
 /// Quick check whether a file contains any `import` statements.

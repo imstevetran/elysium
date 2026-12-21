@@ -23,6 +23,7 @@ pub const TARGETS: &[(&str, &str)] = &[
     ("wasm32", "a core module as WebAssembly, with a .js module to call it from a page"),
     ("swiftui", "a UI app with SwiftUI's own widgets, for the iOS Simulator (an .app); run installs and opens it"),
     ("swiftui-macos", "a UI app with SwiftUI's own widgets, for this Mac (an .app)"),
+    ("xcode", "a UI app with SwiftUI's own widgets as an Xcode project, to sign and run on an iPhone or iPad (or publish)"),
     ("compose", "a UI app with Jetpack Compose's own widgets: an Android project and its debug APK (arm64); run installs and opens it"),
     ("screen", "a UI app's native core without a host: answers the host's calls on standard input (for tests)"),
 ];
@@ -132,6 +133,15 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
                 "android" => flutter(&dir, &["build", "apk", "--debug", "--target-platform", "android-arm64"])?,
                 _ => println!("Wrote the Flutter app to {} (run it with `flutter run` there)", dir.display()),
             }
+            Ok(true)
+        }
+        "xcode" => {
+            let dir = output.unwrap_or_else(|| {
+                let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
+                file.with_file_name(format!("{}_xcode", stem))
+            });
+            let project = super::native_ui::build_xcode(file, &dir, env)?;
+            println!("Wrote {} (open it in Xcode, choose your team under Signing, and run it on a device)", project.display());
             Ok(true)
         }
         "web" => {

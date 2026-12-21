@@ -166,6 +166,44 @@ fn swiftui_host_draws_and_answers() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "Count: 0 | [Increment]\nCount: 1 | [Increment]\n");
 }
 
+/// `--target xcode` writes an Xcode project that builds for the Simulator
+/// and for devices (signing is left to Xcode and your team).
+#[test]
+fn xcode_project_builds_for_simulator_and_device() {
+    let targets = Command::new("rustup").args(["target", "list", "--installed"]).output();
+    let have = targets.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    if !cfg!(target_os = "macos")
+        || Command::new("xcodebuild").arg("-version").output().map_or(true, |o| !o.status.success())
+        || !have.lines().any(|l| l == "aarch64-apple-ios")
+        || !have.lines().any(|l| l == "aarch64-apple-ios-sim")
+    {
+        eprintln!("no Xcode or Rust's iOS targets here: skipped");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!("ely-xcode-{}", std::process::id()));
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "xcode"])
+        .arg(root.join("examples/gallery/gallery.elyx"))
+        .arg("-o")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "build failed\n{}", String::from_utf8_lossy(&build.stderr));
+    for sdk in ["iphonesimulator", "iphoneos"] {
+        let out = Command::new("xcodebuild")
+            .args(["-project", "Gallery.xcodeproj", "-target", "Gallery", "-sdk", sdk, "-configuration", "Debug", "CODE_SIGNING_ALLOWED=NO"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success() && text.contains("** BUILD SUCCEEDED **"), "{sdk}:\n{}", text.lines().filter(|l| l.contains("error")).collect::<Vec<_>>().join("\n"));
+        let app = dir.join(format!("build/Debug-{sdk}/Gallery.app"));
+        assert!(app.join("Gallery").exists() && app.join("assets/rocket.png").exists(), "{sdk}: the app or its picture is missing");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The Compose host compiles (Kotlin, Gradle) into an APK with the app's
 /// core inside, when the Android SDK, its NDK and Gradle are here.
 #[test]

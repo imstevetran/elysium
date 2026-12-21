@@ -389,3 +389,93 @@ pub fn run_on_android(apk: &Path, id: &str) -> Result<()> {
     println!("Opened {} on Android", id);
     Ok(())
 }
+
+// ==================== An Xcode project (device builds) ====================
+
+/// `elysium build --target xcode`: `<dir>/<Name>.xcodeproj`, an iOS app
+/// project to open in Xcode, sign with your team and run on an iPhone or
+/// iPad (or publish). The app's core (its components and logic, in Rust)
+/// is `Core.xcframework`, built for devices and for the Simulator; the
+/// host is `Sources/ElysiumScreen.swift`; pictures are `Resources/assets`.
+/// Build it again after changing the source: the project stays, its
+/// pieces are written over. Returns the project.
+pub fn build_xcode(file: &PathBuf, dir: &Path, env: &str) -> Result<PathBuf> {
+    let code = screen_code(file, env, false)?;
+    let (name, id) = identity(file);
+    let crate_name = format!("ely_{}_ui", name);
+    let krate = native_cache().join("apps").join(&crate_name);
+    write_crate(&krate, &crate_name, &code, CrateKind::Lib)?;
+    let deployment = [("IPHONEOS_DEPLOYMENT_TARGET".to_string(), "17.0".to_string())];
+    let mut libs = Vec::new();
+    for triple in ["aarch64-apple-ios", "aarch64-apple-ios-sim"] {
+        cargo_build(&krate, Some(triple), true, &deployment).map_err(|e| {
+            if e.message.contains("target may not be installed") || e.message.contains("can't find crate for `core`") {
+                CompileError::new(format!("Rust can't build for {triple} yet: `rustup target add {triple}`"))
+            } else {
+                e
+            }
+        })?;
+        libs.push(native_cache().join("target").join(triple).join("release").join(format!("lib{}.a", crate_name)));
+    }
+    fs::create_dir_all(dir).map_err(fail("create the project folder"))?;
+    let framework = dir.join("Core.xcframework");
+    let _ = fs::remove_dir_all(&framework);
+    let mut xc = Command::new("xcodebuild");
+    xc.arg("-create-xcframework");
+    for l in &libs {
+        xc.arg("-library").arg(l);
+    }
+    let out = xc.arg("-output").arg(&framework).output().map_err(|e| CompileError::new(format!("couldn't start xcodebuild (is Xcode installed?): {}", e)))?;
+    if !out.status.success() {
+        return Err(CompileError::new(format!("xcodebuild -create-xcframework failed:\n{}", String::from_utf8_lossy(&out.stderr))));
+    }
+    fs::create_dir_all(dir.join("Sources")).map_err(fail("create Sources"))?;
+    fs::write(dir.join("Sources").join("ElysiumScreen.swift"), SWIFT_HOST).map_err(fail("write the SwiftUI host"))?;
+    let resources = dir.join("Resources");
+    let _ = fs::remove_dir_all(resources.join("assets"));
+    let has_assets = !super::compile::copy_assets(file, &resources)?.is_empty();
+    let title = display(&name);
+    let target = title.replace(' ', "");
+    let project = dir.join(format!("{}.xcodeproj", target));
+    fs::create_dir_all(&project).map_err(fail("create the Xcode project"))?;
+    fs::write(project.join("project.pbxproj"), pbxproj(&target, &title, &id, has_assets)).map_err(fail("write the Xcode project"))?;
+    Ok(project)
+}
+
+/// The project file: one iOS app target, automatic signing (Xcode asks for
+/// your team the first time), iOS 17 and up, iPhone and iPad.
+fn pbxproj(target: &str, title: &str, bundle_id: &str, assets: bool) -> String {
+    let n = |k: u32| format!("E1A5E0{:018X}", k);
+    let (project, main_group, products, app, swift, swift_build, fw, fw_build, fw_embed) = (n(1), n(2), n(3), n(4), n(5), n(6), n(7), n(8), n(9));
+    let (sources_phase, frameworks_phase, resources_phase, native, proj_list, target_list) = (n(10), n(11), n(12), n(13), n(14), n(15));
+    let (proj_debug, proj_release, target_debug, target_release, assets_ref, assets_build) = (n(16), n(17), n(18), n(19), n(20), n(21));
+    let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+    let target_settings = |config: &str| {
+        format!(
+            "\t\t\tbuildSettings = {{\n\t\t\t\tCODE_SIGN_STYLE = Automatic;\n\t\t\t\tCURRENT_PROJECT_VERSION = 1;\n\t\t\t\t\"EXCLUDED_ARCHS[sdk=iphonesimulator*]\" = x86_64;\n\t\t\t\tGENERATE_INFOPLIST_FILE = YES;\n\t\t\t\tINFOPLIST_KEY_CFBundleDisplayName = {title};\n\t\t\t\tINFOPLIST_KEY_UILaunchScreen_Generation = YES;\n\t\t\t\tINFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = \"UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\";\n\t\t\t\tINFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = \"UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\";\n\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 17.0;\n\t\t\t\tLD_RUNPATH_SEARCH_PATHS = \"$(inherited) @executable_path/Frameworks\";\n\t\t\t\tMARKETING_VERSION = 1.0;\n\t\t\t\tOTHER_SWIFT_FLAGS = \"$(inherited) -parse-as-library\";\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = {id};\n\t\t\t\tPRODUCT_NAME = \"$(TARGET_NAME)\";\n\t\t\t\tSDKROOT = iphoneos;\n\t\t\t\tSWIFT_VERSION = 5.0;\n\t\t\t\tTARGETED_DEVICE_FAMILY = \"1,2\";{opt}\n\t\t\t}};\n\t\t\tname = {config};\n",
+            title = q(title),
+            id = q(bundle_id),
+            opt = if config == "Debug" { "\n\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = \"-Onone\";" } else { "\n\t\t\t\tSWIFT_OPTIMIZATION_LEVEL = \"-O\";" },
+        )
+    };
+    let project_settings = |config: &str| {
+        format!(
+            "\t\t\tbuildSettings = {{\n\t\t\t\tALWAYS_SEARCH_USER_PATHS = NO;\n\t\t\t\tENABLE_USER_SCRIPT_SANDBOXING = YES;\n\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 17.0;\n\t\t\t\tSDKROOT = iphoneos;{extra}\n\t\t\t}};\n\t\t\tname = {config};\n",
+            extra = if config == "Debug" { "\n\t\t\t\tDEBUG_INFORMATION_FORMAT = dwarf;\n\t\t\t\tONLY_ACTIVE_ARCH = YES;" } else { "\n\t\t\t\tDEBUG_INFORMATION_FORMAT = \"dwarf-with-dsym\";\n\t\t\t\tVALIDATE_PRODUCT = YES;" },
+        )
+    };
+    let assets_file = if assets { format!("\t\t{assets_ref} /* assets */ = {{isa = PBXFileReference; lastKnownFileType = folder; name = assets; path = Resources/assets; sourceTree = \"<group>\"; }};\n") } else { String::new() };
+    let assets_buildfile = if assets { format!("\t\t{assets_build} /* assets in Resources */ = {{isa = PBXBuildFile; fileRef = {assets_ref} /* assets */; }};\n") } else { String::new() };
+    let assets_child = if assets { format!("\t\t\t\t{assets_ref} /* assets */,\n") } else { String::new() };
+    let assets_res = if assets { format!("\t\t\t\t{assets_build} /* assets in Resources */,\n") } else { String::new() };
+    let _ = fw_embed;
+    format!(
+        "// !$*UTF8*$!\n// Written by the Elysium compiler (`elysium build --target xcode`).\n{{\n\tarchiveVersion = 1;\n\tclasses = {{\n\t}};\n\tobjectVersion = 56;\n\tobjects = {{\n\n/* Begin PBXBuildFile section */\n\t\t{swift_build} /* ElysiumScreen.swift in Sources */ = {{isa = PBXBuildFile; fileRef = {swift} /* ElysiumScreen.swift */; }};\n\t\t{fw_build} /* Core.xcframework in Frameworks */ = {{isa = PBXBuildFile; fileRef = {fw} /* Core.xcframework */; }};\n{assets_buildfile}/* End PBXBuildFile section */\n\n/* Begin PBXFileReference section */\n\t\t{app} /* {target}.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = {app_path}; sourceTree = BUILT_PRODUCTS_DIR; }};\n\t\t{swift} /* ElysiumScreen.swift */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ElysiumScreen.swift; path = Sources/ElysiumScreen.swift; sourceTree = \"<group>\"; }};\n\t\t{fw} /* Core.xcframework */ = {{isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Core.xcframework; sourceTree = \"<group>\"; }};\n{assets_file}/* End PBXFileReference section */\n\n/* Begin PBXFrameworksBuildPhase section */\n\t\t{frameworks_phase} /* Frameworks */ = {{\n\t\t\tisa = PBXFrameworksBuildPhase;\n\t\t\tbuildActionMask = 2147483647;\n\t\t\tfiles = (\n\t\t\t\t{fw_build} /* Core.xcframework in Frameworks */,\n\t\t\t);\n\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\t\t}};\n/* End PBXFrameworksBuildPhase section */\n\n/* Begin PBXGroup section */\n\t\t{main_group} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{swift} /* ElysiumScreen.swift */,\n\t\t\t\t{fw} /* Core.xcframework */,\n{assets_child}\t\t\t\t{products} /* Products */,\n\t\t\t);\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n\t\t{products} /* Products */ = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{app} /* {target}.app */,\n\t\t\t);\n\t\t\tname = Products;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n/* End PBXGroup section */\n\n/* Begin PBXNativeTarget section */\n\t\t{native} /* {target} */ = {{\n\t\t\tisa = PBXNativeTarget;\n\t\t\tbuildConfigurationList = {target_list} /* Build configuration list for PBXNativeTarget \"{target}\" */;\n\t\t\tbuildPhases = (\n\t\t\t\t{sources_phase} /* Sources */,\n\t\t\t\t{frameworks_phase} /* Frameworks */,\n\t\t\t\t{resources_phase} /* Resources */,\n\t\t\t);\n\t\t\tbuildRules = (\n\t\t\t);\n\t\t\tdependencies = (\n\t\t\t);\n\t\t\tname = {target_q};\n\t\t\tproductName = {target_q};\n\t\t\tproductReference = {app} /* {target}.app */;\n\t\t\tproductType = \"com.apple.product-type.application\";\n\t\t}};\n/* End PBXNativeTarget section */\n\n/* Begin PBXProject section */\n\t\t{project} /* Project object */ = {{\n\t\t\tisa = PBXProject;\n\t\t\tattributes = {{\n\t\t\t\tBuildIndependentTargetsInParallel = 1;\n\t\t\t\tLastSwiftUpdateCheck = 1500;\n\t\t\t\tLastUpgradeCheck = 1500;\n\t\t\t}};\n\t\t\tbuildConfigurationList = {proj_list} /* Build configuration list for PBXProject \"{target}\" */;\n\t\t\tcompatibilityVersion = \"Xcode 14.0\";\n\t\t\tdevelopmentRegion = en;\n\t\t\thasScannedForEncodings = 0;\n\t\t\tknownRegions = (\n\t\t\t\ten,\n\t\t\t\tBase,\n\t\t\t);\n\t\t\tmainGroup = {main_group};\n\t\t\tproductRefGroup = {products} /* Products */;\n\t\t\tprojectDirPath = \"\";\n\t\t\tprojectRoot = \"\";\n\t\t\ttargets = (\n\t\t\t\t{native} /* {target} */,\n\t\t\t);\n\t\t}};\n/* End PBXProject section */\n\n/* Begin PBXResourcesBuildPhase section */\n\t\t{resources_phase} /* Resources */ = {{\n\t\t\tisa = PBXResourcesBuildPhase;\n\t\t\tbuildActionMask = 2147483647;\n\t\t\tfiles = (\n{assets_res}\t\t\t);\n\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\t\t}};\n/* End PBXResourcesBuildPhase section */\n\n/* Begin PBXSourcesBuildPhase section */\n\t\t{sources_phase} /* Sources */ = {{\n\t\t\tisa = PBXSourcesBuildPhase;\n\t\t\tbuildActionMask = 2147483647;\n\t\t\tfiles = (\n\t\t\t\t{swift_build} /* ElysiumScreen.swift in Sources */,\n\t\t\t);\n\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\t\t}};\n/* End PBXSourcesBuildPhase section */\n\n/* Begin XCBuildConfiguration section */\n\t\t{proj_debug} /* Debug */ = {{\n\t\t\tisa = XCBuildConfiguration;\n{pd}\t\t}};\n\t\t{proj_release} /* Release */ = {{\n\t\t\tisa = XCBuildConfiguration;\n{pr}\t\t}};\n\t\t{target_debug} /* Debug */ = {{\n\t\t\tisa = XCBuildConfiguration;\n{td}\t\t}};\n\t\t{target_release} /* Release */ = {{\n\t\t\tisa = XCBuildConfiguration;\n{tr}\t\t}};\n/* End XCBuildConfiguration section */\n\n/* Begin XCConfigurationList section */\n\t\t{proj_list} /* Build configuration list for PBXProject \"{target}\" */ = {{\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\t{proj_debug} /* Debug */,\n\t\t\t\t{proj_release} /* Release */,\n\t\t\t);\n\t\t\tdefaultConfigurationIsVisible = 0;\n\t\t\tdefaultConfigurationName = Release;\n\t\t}};\n\t\t{target_list} /* Build configuration list for PBXNativeTarget \"{target}\" */ = {{\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\t{target_debug} /* Debug */,\n\t\t\t\t{target_release} /* Release */,\n\t\t\t);\n\t\t\tdefaultConfigurationIsVisible = 0;\n\t\t\tdefaultConfigurationName = Release;\n\t\t}};\n/* End XCConfigurationList section */\n\t}};\n\trootObject = {project} /* Project object */;\n}}\n",
+        app_path = q(&format!("{}.app", target)),
+        target_q = q(target),
+        pd = project_settings("Debug"),
+        pr = project_settings("Release"),
+        td = target_settings("Debug"),
+        tr = target_settings("Release"),
+    )
+}
