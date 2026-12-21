@@ -1,6 +1,6 @@
 # Elysium Language — VS Code Extension
 
-Syntax highlighting, snippets, and language support for the [Elysium programming language](https://github.com/imstevetran/ellysium-pl).
+Syntax highlighting, snippets, and language support for the [Elysium programming language](https://github.com/imstevetran/elysium).
 
 Elysium is a human-friendly, AI-compatible language with: ARC memory management, spec-driven development, async/await, parallel blocks, declarative UI components, and more.
 

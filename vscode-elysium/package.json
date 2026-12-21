@@ -22,7 +22,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/imstevetran/ellysium-pl.git"
+    "url": "https://github.com/imstevetran/elysium.git"
   },
   "main": "./src/extension.js",
   "activationEvents": [
