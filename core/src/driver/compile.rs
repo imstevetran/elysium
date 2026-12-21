@@ -404,7 +404,7 @@ fn copy_tree(from: &Path, to: &Path, rel: &str, dirs: &mut Vec<String>) -> error
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum CrateKind {
+pub(crate) enum CrateKind {
     Bin,
     /// A core module: a dynamic library (and a static one), or `.wasm`.
     Lib,
@@ -419,7 +419,7 @@ fn write_runtime(dir: &std::path::Path) -> error::Result<()> {
 }
 
 /// A generated crate in `dir`, using the runtime at `../elysium-rt`.
-fn write_crate(dir: &std::path::Path, name: &str, code: &str, kind: CrateKind) -> error::Result<()> {
+pub(crate) fn write_crate(dir: &std::path::Path, name: &str, code: &str, kind: CrateKind) -> error::Result<()> {
     let parent = dir.parent().expect("a crate folder has a parent");
     let rt = if parent.ends_with("apps") { parent.parent().unwrap().join("elysium-rt") } else { parent.join("elysium-rt") };
     write_runtime(&rt)?;
@@ -439,7 +439,7 @@ fn write_crate(dir: &std::path::Path, name: &str, code: &str, kind: CrateKind) -
 }
 
 /// `cargo build --offline` in a generated crate, with the shared target folder.
-fn cargo_build(dir: &std::path::Path, triple: Option<&str>, release: bool, envs: &[(String, String)]) -> error::Result<()> {
+pub(crate) fn cargo_build(dir: &std::path::Path, triple: Option<&str>, release: bool, envs: &[(String, String)]) -> error::Result<()> {
     match cargo_build_once(dir, triple, release, envs, true) {
         // A crate the runtime needs isn't downloaded yet (the first game
         // build fetches wgpu and winit): fetch it once, then build again.
@@ -699,7 +699,7 @@ pub fn run_dart(file: &PathBuf, env: &str, test: bool) -> error::Result<()> {
 }
 
 /// The Flutter project name for a source file: `todo_app.elyx` → `todo_app`.
-fn flutter_name(file: &PathBuf) -> String {
+pub(crate) fn flutter_name(file: &PathBuf) -> String {
     let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
     let mut n: String = stem
         .chars()

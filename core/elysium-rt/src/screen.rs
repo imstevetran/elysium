@@ -8,8 +8,9 @@
 //! "props"}` for a component. Instances are kept by their place in the
 //! tree across renders, so their state stays.
 //!
-//! The host sees JSON. Each view is `{"id", "type", "args", "values",
-//! "children", "events"}`: `values` are the positional values as text,
+//! The host sees JSON. Each view is `{"id", "key", "type", "args",
+//! "values", "children", "events"}` (`key` is its place, the same across
+//! renders while the tree keeps its shape): `values` are the positional values as text,
 //! `args` the named ones (`label` and `title` as text), `events` the names
 //! of the events it answers. The host calls `event(id, name, value)` and
 //! gets the new tree. Every answer is `{"tree": view, "out": printed}` or
@@ -117,7 +118,12 @@ impl Screen {
                 let id = self.handlers.len();
                 let on = key(&v, "on");
                 self.handlers.push(on.clone());
-                out.push_str(&format!("{{\"id\":{},\"type\":{},\"args\":{{", id, json_quote(&text(&key(&v, "name")))));
+                out.push_str(&format!(
+                    "{{\"id\":{},\"key\":{},\"type\":{},\"args\":{{",
+                    id,
+                    json_quote(place),
+                    json_quote(&text(&key(&v, "name")))
+                ));
                 if let V::Rec(r) = key(&v, "a") {
                     for (i, (n, x)) in r.borrow().iter().enumerate() {
                         let value = if matches!(n.as_ref(), "label" | "title") { json_quote(&text(x)) } else { wire_stringify(x) };

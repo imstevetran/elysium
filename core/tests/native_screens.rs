@@ -131,3 +131,26 @@ fn shop_uses_its_core_module() {
     s.event("Button", "Add 2.50", "onClick", "null");
     assert_eq!(s.words()[0], "3 items, 19.22");
 }
+
+/// The SwiftUI host compiles against an app's core and drives it (on this
+/// Mac; the iOS Simulator build is the same host for another SDK).
+#[test]
+fn swiftui_host_draws_and_answers() {
+    if !cfg!(target_os = "macos") || Command::new("xcrun").args(["--find", "swiftc"]).output().map_or(true, |o| !o.status.success()) {
+        eprintln!("no Xcode here: skipped");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!("ely-swiftui-{}", std::process::id()));
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "swiftui-macos"])
+        .arg(root.join("examples/counter.elyx"))
+        .arg("-o")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "build failed\n{}", String::from_utf8_lossy(&build.stderr));
+    let run = Command::new(dir.join("Counter.app/Contents/MacOS/Counter")).env("ELYSIUM_SCREEN_CHECK", "1").output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "Count: 0 | [Increment]\nCount: 1 | [Increment]\n");
+}

@@ -1,0 +1,266 @@
+// Elysium's SwiftUI host (decision 33). The app's components run in its
+// native core (Rust); this draws what they show with SwiftUI's own views
+// and sends what the user does back. The same file serves every app.
+
+import SwiftUI
+
+@_silgen_name("ely_ui_start")
+func ely_ui_start() -> UnsafeMutablePointer<CChar>?
+@_silgen_name("ely_ui_event")
+func ely_ui_event(_ id: UInt32, _ event: UnsafePointer<CChar>, _ value: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+@_silgen_name("ely_ui_free")
+func ely_ui_free(_ text: UnsafeMutablePointer<CChar>?)
+
+/// A value the core sent: JSON.
+enum Value: Decodable, Equatable {
+    case null, bool(Bool), number(Double), text(String), list([Value]), record([String: Value])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else if let t = try? c.decode(String.self) { self = .text(t) }
+        else if let l = try? c.decode([Value].self) { self = .list(l) }
+        else { self = .record(try c.decode([String: Value].self)) }
+    }
+
+    var text: String? {
+        switch self {
+        case .text(let t): return t
+        case .number(let n): return n == n.rounded() && abs(n) < 1e15 ? String(Int(n)) : String(n)
+        case .bool(let b): return b ? "true" : "false"
+        default: return nil
+        }
+    }
+    var number: Double? { if case .number(let n) = self { return n } else { return nil } }
+    var bool: Bool? { if case .bool(let b) = self { return b } else { return nil } }
+}
+
+/// One view the core shows.
+struct Node: Decodable, Identifiable {
+    let id: Int
+    let key: String
+    let type: String
+    let args: [String: Value]
+    let values: [String]
+    let events: [String]
+    let children: [Node]
+
+    func text(_ name: String) -> String? { args[name]?.text }
+    func number(_ name: String) -> CGFloat? { args[name]?.number.map { CGFloat($0) } }
+    func bool(_ name: String) -> Bool? { args[name]?.bool }
+    var shown: String { values.joined() }
+}
+
+private struct Answer: Decodable {
+    let tree: Node?
+    let error: String?
+    let out: String?
+}
+
+/// The screen: the tree the core showed last.
+@MainActor
+final class Screen: ObservableObject {
+    @Published var tree: Node?
+    @Published var error: String?
+
+    init() {
+        take(ely_ui_start())
+    }
+
+    /// `value` is JSON: `null`, `true`, `"text"`, `0.5`.
+    func send(_ node: Node, _ event: String, _ value: String = "null") {
+        guard node.events.contains(event) else { return }
+        take(ely_ui_event(UInt32(node.id), event, value))
+    }
+
+    func send(_ node: Node, _ event: String, text: String) {
+        let json = (try? JSONEncoder().encode(text)).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
+        send(node, event, json)
+    }
+
+    private func take(_ reply: UnsafeMutablePointer<CChar>?) {
+        guard let reply else { return }
+        let json = String(cString: reply)
+        ely_ui_free(reply)
+        guard let answer = try? JSONDecoder().decode(Answer.self, from: Data(json.utf8)) else {
+            error = "the core sent something that isn't a screen"
+            return
+        }
+        if let out = answer.out, !out.isEmpty { print(out, terminator: "") }
+        if let tree = answer.tree { self.tree = tree; error = nil }
+        if let e = answer.error { error = e }
+    }
+}
+
+private let named: [String: Color] = [
+    "red": .red, "green": .green, "blue": .blue, "black": .black, "white": .white, "grey": .gray, "gray": .gray,
+    "orange": .orange, "yellow": .yellow, "purple": .purple, "pink": .pink, "teal": .teal, "transparent": .clear,
+]
+
+func color(_ v: String?) -> Color? {
+    guard let v else { return nil }
+    if let c = named[v.lowercased()] { return c }
+    var hex = v.hasPrefix("#") ? String(v.dropFirst()) : v
+    if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
+    guard hex.count == 6, let n = UInt32(hex, radix: 16) else { return nil }
+    return Color(red: Double((n >> 16) & 255) / 255, green: Double((n >> 8) & 255) / 255, blue: Double(n & 255) / 255)
+}
+
+/// Draws one view and what it holds.
+struct NodeView: View {
+    let node: Node
+    @ObservedObject var screen: Screen
+
+    var body: some View {
+        styled(content)
+    }
+
+    private var kids: some View {
+        ForEach(node.children, id: \.key) { NodeView(node: $0, screen: screen) }
+    }
+
+    @ViewBuilder private var content: some View {
+        let spacing = node.number("spacing") ?? 8
+        switch node.type {
+        case "Text":
+            Text(node.shown)
+                .font(.system(size: node.number("size") ?? 17, weight: node.bool("bold") == true ? .bold : .regular))
+        case "Button":
+            Button(node.text("label") ?? node.values.first ?? "") { screen.send(node, "onClick") }
+                .buttonStyle(.borderedProminent)
+                .disabled(node.bool("enabled") == false || !node.events.contains("onClick"))
+        case "TextField":
+            TextField(
+                node.text("placeholder") ?? "",
+                text: Binding(get: { node.text("value") ?? "" }, set: { screen.send(node, "onChange", text: $0) })
+            )
+            .textFieldStyle(.roundedBorder)
+            .onSubmit { screen.send(node, "onSubmit", text: node.text("value") ?? "") }
+        case "Checkbox":
+            let on = node.bool("checked") == true
+            Button {
+                screen.send(node, "onChange", on ? "false" : "true")
+            } label: {
+                HStack {
+                    Image(systemName: on ? "checkmark.square.fill" : "square")
+                    Text(node.text("label") ?? "").foregroundStyle(.primary)
+                }
+            }
+            .buttonStyle(.plain)
+        case "Switch":
+            Toggle(
+                node.text("label") ?? "",
+                isOn: Binding(get: { node.bool("on") == true }, set: { screen.send(node, "onChange", $0 ? "true" : "false") })
+            )
+        case "Slider":
+            Slider(
+                value: Binding(
+                    get: { node.args["value"]?.number ?? 0 },
+                    set: { screen.send(node, "onChange", String($0)) }
+                ),
+                in: (node.args["min"]?.number ?? 0)...(max(node.args["max"]?.number ?? 1, (node.args["min"]?.number ?? 0) + 0.0001))
+            )
+        case "Image":
+            AsyncImage(url: URL(string: node.text("src") ?? node.values.first ?? "")) { image in
+                image.resizable().scaledToFit()
+            } placeholder: {
+                ProgressView()
+            }
+        case "Spacer":
+            if let size = node.number("size") { Spacer().frame(width: size, height: size) } else { Spacer() }
+        case "Row":
+            HStack(spacing: spacing) { kids }
+        case "Stack":
+            ZStack { kids }
+        case "ScrollView", "ListView":
+            ScrollView { VStack(alignment: .leading, spacing: spacing) { kids } }
+        case "Card":
+            VStack(alignment: .leading, spacing: spacing) { kids }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.gray.opacity(0.12)))
+                .onTapGesture { screen.send(node, "onClick") }
+        case "Screen":
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) { kids }
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .navigationTitle(node.text("title") ?? "")
+            }
+        default:
+            // Column, and any view this host doesn't know: its children in a column.
+            VStack(alignment: .leading, spacing: spacing) { kids }
+        }
+    }
+
+    private func styled<V: View>(_ v: V) -> some View {
+        v.padding(node.number("padding") ?? 0)
+            .frame(width: node.number("width"), height: node.number("height"))
+            .modifier(Tint(color: color(node.text("color"))))
+            .background(color(node.text("background")) ?? .clear)
+    }
+}
+
+/// A text color only where the app gives one: buttons keep their own.
+struct Tint: ViewModifier {
+    let color: Color?
+
+    func body(content: Content) -> some View {
+        if let color { content.foregroundStyle(color) } else { content }
+    }
+}
+
+/// The whole app: the root component, or what went wrong.
+struct ScreenRoot: View {
+    @StateObject private var screen = Screen()
+
+    var body: some View {
+        VStack {
+            if let tree = screen.tree {
+                NodeView(node: tree, screen: screen)
+            }
+            if let e = screen.error {
+                Text(e).foregroundStyle(.red).padding()
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+@main
+struct ElysiumApp: App {
+    init() {
+        // A run without a window, for a test: print the tree's texts, press
+        // the first button, print them again.
+        if ProcessInfo.processInfo.environment["ELYSIUM_SCREEN_CHECK"] != nil {
+            MainActor.assumeIsolated {
+                let screen = Screen()
+                func texts(_ n: Node?) -> [String] {
+                    guard let n else { return [] }
+                    let own = n.type == "Text" ? [n.shown] : (n.type == "Button" ? ["[" + (n.text("label") ?? "") + "]"] : [])
+                    return own + n.children.flatMap(texts)
+                }
+                func first(_ n: Node?, _ type: String) -> Node? {
+                    guard let n else { return nil }
+                    if n.type == type { return n }
+                    return n.children.lazy.compactMap { first($0, type) }.first
+                }
+                print(texts(screen.tree).joined(separator: " | "))
+                if let b = first(screen.tree, "Button") { screen.send(b, "onClick") }
+                print(texts(screen.tree).joined(separator: " | "))
+                if let e = screen.error { print("error: " + e) }
+            }
+            exit(0)
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            ScreenRoot()
+        }
+    }
+}

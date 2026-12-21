@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use super::native_ui::Apple;
 use crate::error::{CompileError, Result};
 
 /// Every target, with what it makes.
@@ -20,6 +21,8 @@ pub const TARGETS: &[(&str, &str)] = &[
     ("android", "a Flutter app, built as an Android debug APK (arm64)"),
     ("web", "a web page (index.html + app.js) from your components; run serves it"),
     ("wasm32", "a core module as WebAssembly, with a .js module to call it from a page"),
+    ("swiftui", "a UI app with SwiftUI's own widgets, for the iOS Simulator (an .app); run installs and opens it"),
+    ("swiftui-macos", "a UI app with SwiftUI's own widgets, for this Mac (an .app)"),
     ("screen", "a UI app's native core without a host: answers the host's calls on standard input (for tests)"),
 ];
 
@@ -83,6 +86,13 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
             println!("Wrote {} and its Dart bindings", p.display());
             true
         }),
+        "swiftui" | "swiftui-macos" => {
+            let apple = if target == "swiftui" { Apple::Simulator } else { Apple::Macos };
+            let dir = native_dir(file, output, target);
+            let (app, _) = super::native_ui::build_swiftui(file, &dir, env, apple)?;
+            println!("Wrote {}", app.display());
+            Ok(true)
+        }
         "screen" => super::compile::build_screen_driver(file, output, env).map(|p| {
             println!("Wrote {} (send it `start` on standard input)", p.display());
             true
@@ -138,6 +148,14 @@ fn desktop(target: &str) -> Result<&'static str> {
     }
 }
 
+/// Where a native-widget app is written: `<stem>_swiftui` beside the source.
+fn native_dir(file: &PathBuf, output: Option<PathBuf>, target: &str) -> PathBuf {
+    output.unwrap_or_else(|| {
+        let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
+        file.with_file_name(format!("{}_{}", stem, target.replace('-', "_")))
+    })
+}
+
 fn web_dir(file: &PathBuf, output: Option<PathBuf>) -> PathBuf {
     output.unwrap_or_else(|| {
         let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
@@ -188,6 +206,20 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
             let dir = super::compile::native_cache().with_file_name("web").join(stem);
             super::compile::build_web(file, &dir, env, true)?;
             super::compile::serve_dir(&dir)?;
+            Ok(true)
+        }
+        "swiftui" | "swiftui-macos" => {
+            let apple = if target == "swiftui" { Apple::Simulator } else { Apple::Macos };
+            let dir = native_dir(file, None, target);
+            let (app, id) = super::native_ui::build_swiftui(file, &dir, env, apple)?;
+            if apple == Apple::Simulator {
+                super::native_ui::run_on_simulator(&app, &id)?;
+            } else {
+                let status = Command::new("open").arg(&app).status().map_err(|e| CompileError::new(format!("couldn't open the app: {}", e)))?;
+                if !status.success() {
+                    return Err(CompileError::new(format!("couldn't open {}", app.display())));
+                }
+            }
             Ok(true)
         }
         "wasm32" | "wasm" | "lib" => Err(CompileError::new(format!(
