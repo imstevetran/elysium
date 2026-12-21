@@ -47,7 +47,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          conda install -y -n llvm -c conda-forge "llvmdev=18.1" zlib zstd libxml2
+          conda install -y -n llvm -c conda-forge "llvmdev=18.1" zlib zstd libxml2 libxml2-devel
           $prefix = ((conda env list --json | ConvertFrom-Json).envs | Where-Object { (Split-Path $_ -Leaf) -eq 'llvm' } | Select-Object -First 1)
           if (-not (Test-Path "$prefix\Library\bin\llvm-config.exe")) { throw "llvm-config.exe isn't in $prefix\Library\bin" }
           "LLVM_SYS_181_PREFIX=$prefix\Library" | Out-File -FilePath $env:GITHUB_ENV -Append
@@ -56,6 +56,7 @@ jobs:
           # (zstd.dll.lib, xml2.lib, z.lib); conda-forge spells them
           # zstd.lib, libxml2.lib, zlib.lib. Give each missing one its name.
           $lib = "$prefix\Library\lib"
+          Get-ChildItem $lib -Filter *.lib | Where-Object { $_.Name -match "xml|zstd|^z|zlib" } | ForEach-Object { Write-Host "conda has $($_.Name)" }
           $wanted = (& "$prefix\Library\bin\llvm-config.exe" --system-libs --link-static) -split '\s+' | Where-Object { $_ -like '*.lib' }
           foreach ($name in $wanted) {
             if (Test-Path "$lib\$name") { continue }
