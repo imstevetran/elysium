@@ -1003,6 +1003,17 @@ const __ely = (() => {
     // Pictures from the game's assets folder, by name. One that is still
     // loading isn't drawn yet.
     const images = new Map();
+    // The picture `assets/<name>`, once it has loaded (it starts loading the first time).
+    const picture = (name) => {
+      let img = images.get(name);
+      if (!img) {
+        img = new Image();
+        img.onerror = () => writeErr(`can't load the image assets/${name}\n`);
+        img.src = "assets/" + name;
+        images.set(name, img);
+      }
+      return img.complete && img.naturalWidth ? img : null;
+    };
     // Sounds by name: a promise of the decoded audio.
     const sounds = new Map();
     // Videos by name: a <video> element, never added to the page.
@@ -1111,14 +1122,16 @@ const __ely = (() => {
       },
       image: (name, x, y, w, h) => {
         if (!ctx) return null;
-        let img = images.get(name);
-        if (!img) {
-          img = new Image();
-          img.onerror = () => writeErr(`can't load the image assets/${name}\n`);
-          img.src = "assets/" + name;
-          images.set(name, img);
-        }
-        if (img.complete && img.naturalWidth) ctx.drawImage(img, x, y, w ?? img.naturalWidth, h ?? img.naturalHeight);
+        const img = picture(name);
+        if (img) ctx.drawImage(img, x, y, w ?? img.naturalWidth, h ?? img.naturalHeight);
+        return null;
+      },
+      // A part of a picture (a frame of a sprite sheet): sw x sh pixels from
+      // (sx, sy), drawn at x, y and stretched to w x h (its own size if left out).
+      sprite: (name, sx, sy, sw, sh, x, y, w, h) => {
+        if (!ctx) return null;
+        const img = picture(name);
+        if (img) ctx.drawImage(img, sx, sy, sw, sh, x, y, w ?? sw, h ?? sh);
         return null;
       },
       // An MP4 from the assets, drawn from a <video> the page doesn't show.

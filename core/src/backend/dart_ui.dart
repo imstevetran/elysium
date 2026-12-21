@@ -248,6 +248,21 @@ class _Game {
       });
       return null;
     },
+    // A part of a picture (a frame of a sprite sheet): sw x sh pixels from
+    // (sx, sy), drawn at x, y and stretched to w x h (its own size if left out).
+    'sprite': (a) {
+      final name = '${a[0]}';
+      if (!images.containsKey(name)) _load(name);
+      final (sx, sy, sw, sh, x, y) = (_n(a[1]), _n(a[2]), _n(a[3]), _n(a[4]), _n(a[5]), _n(a[6]));
+      double? given(int i) => a.length > i && a[i] != null ? _n(a[i]) : null;
+      final (w, h) = (given(7) ?? sw, given(8) ?? sh);
+      _draw('sprite $name ${_t(sx)} ${_t(sy)} ${_t(x)} ${_t(y)}', (cv) {
+        final img = images[name];
+        if (img == null) return;
+        cv.drawImageRect(img, Rect.fromLTWH(sx, sy, sw, sh), Rect.fromLTWH(x, y, w, h), Paint()..filterQuality = FilterQuality.none);
+      });
+      return null;
+    },
     'video': (a) {
       final name = '${a[0]}';
       if (videos.add(name)) {

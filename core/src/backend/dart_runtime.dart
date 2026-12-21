@@ -1415,7 +1415,7 @@ final Map<String, Map<String, Fn>> modules = {
 // in place (`dart_ui.dart`).
 final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
   'run': (a) => panic('a game needs a screen: run it with --target ios, android or flutter'),
-  for (final n in ['clear', 'rect', 'circle', 'line', 'text', 'tone', 'image', 'sound', 'video']) n: (a) => null,
+  for (final n in ['clear', 'rect', 'circle', 'line', 'text', 'tone', 'image', 'sprite', 'sound', 'video']) n: (a) => null,
   'videoDone': (a) => false,
   for (final n in ['keyDown', 'keyPressed', 'mouseDown', 'mousePressed']) n: (a) => false,
   for (final n in ['mouseX', 'mouseY', 'touchX', 'touchY', 'width', 'height', 'time', 'videoTime']) n: (a) => 0.0,

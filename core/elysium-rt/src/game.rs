@@ -138,10 +138,37 @@ fn image(a: &[V]) -> R {
     Ok(V::Nil)
 }
 
+/// `game.sprite(name, sx, sy, sw, sh, x, y, w, h)`: the part of the image
+/// `assets/<name>` from (sx, sy), sw by sh pixels (a frame of a sprite
+/// sheet), drawn at x, y; w and h stretch it (its own size if left out).
+fn sprite(a: &[V]) -> R {
+    let name = show(a.first().unwrap_or(&V::Nil));
+    let Some(id) = load(&name)? else { return Ok(V::Nil) };
+    let given = |i: usize, own: f32| if a.len() > i && !matches!(a[i], V::Nil) { num_at(a, i) } else { own };
+    let (sx, sy, sw, sh) = (num_at(a, 1), num_at(a, 2), num_at(a, 3), num_at(a, 4));
+    let (x, y, w, h) = (num_at(a, 5), num_at(a, 6), given(7, sw), given(8, sh));
+    STATE.with(|s| sprite_part(&mut s.borrow_mut(), id, [sx, sy, sw, sh], [x, y, w, h]));
+    Ok(V::Nil)
+}
+
+/// The `part` (x, y, w, h in the image's pixels) of image `id` over `to`.
+fn sprite_part(s: &mut State, id: usize, part: [f32; 4], to: [f32; 4]) {
+    let (iw, ih) = (s.images[id].width.max(1) as f32, s.images[id].height.max(1) as f32);
+    let [sx, sy, sw, sh] = part;
+    textured(s, id, to, [sx / iw, sy / ih, (sx + sw) / iw, (sy + sh) / ih]);
+}
+
 /// Image `id` stretched over x, y, w, h.
 fn picture(s: &mut State, id: usize, x: f32, y: f32, w: f32, h: f32) {
+    textured(s, id, [x, y, w, h], [0.0, 0.0, 1.0, 1.0]);
+}
+
+/// Image `id`'s part between `uv` (u0, v0, u1, v1, as fractions) over `to`.
+fn textured(s: &mut State, id: usize, to: [f32; 4], uv: [f32; 4]) {
+    let [x, y, w, h] = to;
+    let [u0, v0, u1, v1] = uv;
     s.using(id as i32);
-    for (px, py, u, v) in [(x, y, 0.0, 0.0), (x + w, y, 1.0, 0.0), (x, y + h, 0.0, 1.0), (x + w, y, 1.0, 0.0), (x + w, y + h, 1.0, 1.0), (x, y + h, 0.0, 1.0)] {
+    for (px, py, u, v) in [(x, y, u0, v0), (x + w, y, u1, v0), (x, y + h, u0, v1), (x + w, y, u1, v0), (x + w, y + h, u1, v1), (x, y + h, u0, v1)] {
         s.verts.extend_from_slice(&[px, py, u, v, 1.0, 1.0, 1.0, 1.0]);
     }
 }
@@ -328,6 +355,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             draw(|v| text(v, &t, x, y, size, c))
         }
         "image" => image(a),
+        "sprite" => sprite(a),
         "sound" => {
             let volume = if a.len() > 1 && !matches!(a[1], V::Nil) { num_at(a, 1).clamp(0.0, 1.0) } else { 1.0 };
             sound(&show(a.first().unwrap_or(&V::Nil)), volume)
@@ -622,5 +650,20 @@ mod tests {
         assert_eq!(STATE.with(|s| s.borrow().verts.len()), 48 + 18 * 48);
         // Shapes are one run, without an image.
         assert_eq!(STATE.with(|s| s.borrow().runs.clone()), vec![(0, -1)]);
+    }
+
+    #[test]
+    fn a_sprite_is_part_of_its_image() {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.verts.clear();
+            s.images.push(Image { width: 64, height: 32, rgba: vec![0; 64 * 32 * 4], version: 0 });
+            let id = s.images.len() - 1;
+            // The second 16 x 16 frame of the top row, drawn twice its size.
+            sprite_part(&mut s, id, [16.0, 0.0, 16.0, 16.0], [100.0, 50.0, 32.0, 32.0]);
+            let corner = |i: usize| (s.verts[i * 8], s.verts[i * 8 + 1], s.verts[i * 8 + 2], s.verts[i * 8 + 3]);
+            assert_eq!(corner(0), (100.0, 50.0, 0.25, 0.0));
+            assert_eq!(corner(4), (132.0, 82.0, 0.5, 0.5));
+        });
     }
 }

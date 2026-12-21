@@ -1,0 +1,23 @@
+// A sprite sheet: one picture holding the frames of an animation side by
+// side. `game.sprite(name, sx, sy, sw, sh, x, y, w, h)` draws the sw x sh
+// part from (sx, sy), at x, y, stretched to w x h (its own size if left
+// out). Here assets/walker.png has four 16 x 16 frames in a row; the game
+// shows each for a tenth of a second, at four times their size, and the
+// whole sheet below for comparison.
+
+let FRAME = 16
+let FRAMES = 4
+
+func main() {
+    game.run("Sprites", 320, 240, (dt) -> {
+        game.clear("#1d1b26")
+        let frame = math.floor(game.time() * 10) % FRAMES
+        game.sprite("walker.png", frame * FRAME, 0, FRAME, FRAME, 128, 40, 64, 64)
+        // Each frame on its own, at its own size.
+        for f in 0..FRAMES {
+            game.sprite("walker.png", f * FRAME, 0, FRAME, FRAME, 100 + f * 32, 140)
+        }
+        game.image("walker.png", 96, 190, 128, 32)
+        game.text("frame " + frame, 10, 10, 16, "#e8e6f0")
+    })
+}

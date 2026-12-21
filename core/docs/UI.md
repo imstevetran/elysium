@@ -279,6 +279,7 @@ func main() {
 | `game.touches()`, `game.touchX(i)`, `game.touchY(i)` | How many fingers are on the screen, and where finger `i` is (0 is the one that touched first). The mouse follows the first finger, so one-finger games need only the mouse |
 | `game.width()`, `game.height()`, `game.time()` | The game's size, and seconds since it started |
 | `game.image(name, x, y, w?, h?)` | Draws the picture `assets/<name>` (a PNG), at its own size unless `w` and `h` are given. Pixels stay crisp when it's scaled up |
+| `game.sprite(name, sx, sy, sw, sh, x, y, w?, h?)` | Draws part of a picture: the `sw` by `sh` pixels from (`sx`, `sy`), such as one frame of a sprite sheet, at `x`, `y` (stretched to `w` by `h` if given). See `examples/sprites` |
 | `game.video(name, x, y, w?, h?)` | Draws the current picture of the video `assets/<name>` (an MP4); it starts, with its sound, the first time it's drawn, and its last picture stays when it ends |
 | `game.videoTime(name)` | Seconds the video has played (0 before it starts) |
 | `game.videoDone(name)` | Whether the video has ended |
