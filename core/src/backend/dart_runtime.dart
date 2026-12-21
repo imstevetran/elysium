@@ -1039,6 +1039,8 @@ final Map<String, Map<String, Fn>> modules = {
     'nullValue': (a) => <String, dynamic>{'__js': 'null'},
     'get': (a) => _jsGet(_arg(a, 0), _arg(a, 1)),
     'set': (a) => _jsSet(_arg(a, 0), _arg(a, 1), _arg(a, 2)),
+    'isArray': (a) => _arg(a, 0) is List,
+    'array': (a) => List<dynamic>.filled(_jsNum(_arg(a, 0)).toInt(), null, growable: true),
     'setLength': (a) {
       final xs = _arg(a, 0) as List;
       final n = _jsNum(_arg(a, 1)).toInt();
@@ -1070,6 +1072,12 @@ final Map<String, Map<String, Fn>> modules = {
     },
     'indexOf': (a) => _jsIndexOf(_arg(a, 0), _arg(a, 1), _arg(a, 2)),
     'lastIndexOf': (a) => _jsLastIndexOf(_arg(a, 0), _arg(a, 1), _arg(a, 2)),
+    'extname': (a) {
+      final s = _jsStr(_arg(a, 0)).replaceAll(RegExp(r'/+$'), '');
+      final base = s.substring(s.lastIndexOf('/') + 1);
+      final i = base.lastIndexOf('.');
+      return i > 0 && base != '..' ? base.substring(i) : '';
+    },
     'substr': (a) {
       final t = _jsStr(_arg(a, 0));
       final n = t.length;

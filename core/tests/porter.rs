@@ -95,3 +95,11 @@ fn content_type_passes_its_own_tests() {
     // `res.getHeader(...)` on an object, and `deep-equal` in the tests.
     port_and_test("content-type", &[("contentType_contentTypeFormat_test.ely", 13), ("contentType_contentTypeParse_test.ely", 30)]);
 }
+
+#[test]
+fn type_is_and_its_dependencies_pass_its_tests() {
+    // type-is 2.0.1 requires content-type, media-typer and mime-types from
+    // node_modules; mime-types requires mime-db, which is a JSON file. All
+    // of it is ported, each file its own module.
+    port_and_test("type-is", &[("typeIs_test.ely", 52)]);
+}

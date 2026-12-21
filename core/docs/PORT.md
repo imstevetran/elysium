@@ -17,6 +17,13 @@ Each file the library requires (`require('./lib/charset')`) becomes a
 module of its own, `<name>_libCharset.ely`, imported where it's used; a
 file required in a circle stops the port.
 
+A package it depends on (`require('content-type')`) is found as Node
+finds it, in a `node_modules` folder beside the file or further up, and
+is ported too: its main file becomes `<dependency>.ely` (`contentType.ely`),
+its other files `<dependency>_<path>.ely`. A JSON file
+(`require('./db.json')`) becomes a module whose `value` is the parsed data.
+`require('path').extname` is Node's own, and so is its `js.extname`.
+
 ## Exact, not approximate
 
 The port works on the parsed program, not on its text, and keeps
@@ -109,6 +116,7 @@ Ported and passing their own tests on every target:
 | `negotiator` 1.0.0 | 249 / 249 (a function chosen at run time passed as a callback) |
 | `media-typer` 1.1.0 | 39 / 39 (named exports only, a constructor without methods; tests from its repository) |
 | `content-type` 1.0.5 | 43 / 43 (a global regular expression driven by `lastIndex`; tests from its repository) |
+| `type-is` 2.0.1 | 52 / 52 with its dependencies from `node_modules`: `content-type` 1.0.5, `media-typer` 1.1.1, `mime-types` 3.0.2 and `mime-db` 1.54.0 (a 200 KB JSON file); tests from its repository |
 
 `for` loops port to `while` (a `continue` runs the update first), and
 `match.index` after `re.exec(text)` to `js.search`.
@@ -145,5 +153,15 @@ the tests is the same comparison as `assert.deepEqual`.
 A function of the package used as a value (`cond ? function ... : compareSpecs`)
 becomes a lambda that calls it; any other callback is passed as it is.
 
+`exports.types = {}` is a variable of the module (`exports.types` inside
+it, `mime.types` from another), and a call at the top level
+(`populateMaps(...)`) runs when the module loads. `module.exports.is =
+typeis` exports `is` too. A function that reads `arguments` gets every
+argument it was called with as a list, last (`arguments_`); calls pass
+it. Default parameters (`source = 'default'`), `const [a, b] = list`,
+`a?.b` and `a?.m(x)` (when `a` is safe to read twice), `Array.isArray`,
+`new Array(n)` and `Array.prototype.slice.call(xs, i)` port too. A
+`switch` with no `default` gets an empty `else`.
+
 Not yet: template strings, ES modules, `class`
-syntax, requiring other npm packages, and changes inside an `else if` or `for` test.
+syntax, and changes inside an `else if` or `for` test.

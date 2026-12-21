@@ -59,6 +59,9 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "nullValue" => null(),
         "get" => return Some(get(&v(0), &v(1))),
         "set" => return Some(set(&v(0), &v(1), v(2))),
+        "isArray" => V::Bool(matches!(v(0), V::List(_))),
+        // `new Array(n)`: n empty places.
+        "array" => list(vec![V::Nil; number(&v(0)).max(0.0) as usize]),
         "setLength" => match v(0) {
             V::List(items) => {
                 let n = number(&v(1)).max(0.0) as usize;
@@ -84,6 +87,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         },
         "indexOf" => V::Float(index_of(&v(0), &v(1), &v(2))),
         "lastIndexOf" => V::Float(last_index_of(&v(0), &v(1), &v(2))),
+        "extname" => V::Str(extname(&to_str(&v(0))).into()),
         "substr" => {
             let units: Vec<u16> = to_str(&v(0)).encode_utf16().collect();
             let n = units.len() as f64;
@@ -549,6 +553,17 @@ fn sort(xs: &V, f: &V) -> R {
 }
 
 /// `text.indexOf(part, from)` or `list.indexOf(item, from)`.
+/// Node's `path.extname(p)`: the last part's `.ext`, or "" (for `.bashrc`
+/// too). Slashes at the end don't count.
+fn extname(p: &str) -> String {
+    let p = p.trim_end_matches('/');
+    let base = p.rsplit('/').next().unwrap_or(p);
+    match base.rfind('.') {
+        Some(i) if i > 0 && base != ".." => base[i..].to_string(),
+        _ => String::new(),
+    }
+}
+
 /// `t.lastIndexOf(x, from)`: the last match at or before `from`.
 fn last_index_of(target: &V, x: &V, from: &V) -> f64 {
     match target {

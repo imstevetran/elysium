@@ -45,9 +45,12 @@ pub fn port_package(dir: &Path, out: &Path) -> Result<Vec<PathBuf>> {
     let lib = modules.port(&main, &name)?;
     std::fs::create_dir_all(out).map_err(|e| fail(format!("couldn't create {}: {}", out.display(), e)))?;
     let mut written = Vec::new();
-    for (module, file, code) in &modules.code {
+    for (module, file, code, owner) in &modules.code {
         let path = out.join(format!("{}.ely", module));
-        let header = format!("// {} — `{}` of the JavaScript package `{}`, ported by `elysium port`.\n\n", module, file, package);
+        let header = match owner == &package {
+            true => format!("// {} — `{}` of the JavaScript package `{}`, ported by `elysium port`.\n\n", module, file, package),
+            false => format!("// {} — `{}` of the JavaScript package `{}` (a dependency of `{}`), ported by `elysium port`.\n\n", module, file, owner, package),
+        };
         std::fs::write(&path, format!("{}{}", header, code)).map_err(|e| fail(format!("couldn't write {}: {}", path.display(), e)))?;
         written.push(path);
     }
@@ -135,11 +138,17 @@ fn parse(source: &str, label: &str) -> Result<(Script, Arc<SourceMap>)> {
 
 /// What the library port tells the test port: its functions and how many
 /// parameters each takes, and which can throw.
+#[derive(Clone)]
 pub struct Library {
     /// The module the library's file became (`negotiator`, `negotiator_libCharset`).
     module: String,
-    /// The module's export: a function called `name`.
+    /// The module's export: a function called `name` (or, for a JSON file,
+    /// the variable `value`).
     name: String,
+    /// `exports.key = value`: variables of the module, read as `m.key`.
+    values: HashSet<String>,
+    /// Functions that read `arguments`: they take every argument, as a list, last.
+    variadic: HashSet<String>,
     arity: HashMap<String, usize>,
     throwing: HashSet<String>,
     /// Constructors with prototype methods: class → method → function.
@@ -152,8 +161,8 @@ struct Modules {
     package: String,
     done: HashMap<PathBuf, Rc<Library>>,
     stack: Vec<PathBuf>,
-    /// Each module, its source file and its code, in the order ported.
-    code: Vec<(String, String, String)>,
+    /// Each module, its source file, its code and its package, in the order ported.
+    code: Vec<(String, String, String, String)>,
 }
 
 impl Modules {
@@ -161,37 +170,122 @@ impl Modules {
         if let Some(lib) = self.done.get(file) {
             return Ok(lib.clone());
         }
-        let label = file_label(file, &self.dir);
+        let (root, package) = self.owner(file);
+        let label = if root == canonical(&self.dir) { file_label(file, &self.dir) } else { format!("{}/{}", package, file_label(file, &root)) };
         if self.stack.iter().any(|f| f == file) {
             return Err(CompileError::new(format!("{}: files that require each other in a circle can't be ported yet", label)));
         }
         let source = std::fs::read_to_string(file).map_err(|e| CompileError::new(format!("couldn't read {}: {}", file.display(), e)))?;
+        // `require('./db.json')`: its value, parsed when the module loads.
+        if file.extension().is_some_and(|x| x == "json") {
+            if serde_json::from_str::<serde_json::Value>(&source).is_err() {
+                return Err(CompileError::new(format!("{}: this isn't JSON", label)));
+            }
+            let lib = Rc::new(Library {
+                module: module.to_string(),
+                name: "value".into(),
+                values: HashSet::from(["value".to_string()]),
+                variadic: HashSet::new(),
+                arity: HashMap::new(),
+                throwing: HashSet::new(),
+                classes: HashMap::new(),
+            });
+            self.done.insert(file.to_path_buf(), lib.clone());
+            self.code.push((module.to_string(), label, format!("var value: Any = json.parse({})\n", quote(source.trim_end())), package));
+            return Ok(lib);
+        }
         self.stack.push(file.to_path_buf());
         let result = port_library(self, file, &source, &label, module);
         self.stack.pop();
         let (lib, code) = result?;
         let lib = Rc::new(lib);
         self.done.insert(file.to_path_buf(), lib.clone());
-        self.code.push((module.to_string(), label, code));
+        // `module.exports = require('./x')`: importers use x itself.
+        if lib.module == module {
+            self.code.push((module.to_string(), label, code, package));
+        }
         Ok(lib)
     }
 
-    /// `require('./lib/charset')` from `from`: the file.
+    /// `require('./lib/charset')` from `from`: the file. A bare name
+    /// (`require('content-type')`) is a package in a `node_modules` folder
+    /// here or further up, as Node finds it.
     fn resolve(&self, from: &Path, spec: &str) -> Option<PathBuf> {
-        let base = from.parent()?.join(spec);
-        [base.clone(), base.with_extension("js"), PathBuf::from(format!("{}.js", base.display())), base.join("index.js")]
-            .into_iter()
-            .find(|p| p.is_file())
-            .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
+        if spec.starts_with('.') || spec.starts_with('/') {
+            return file_at(&from.parent()?.join(spec));
+        }
+        let mut dir = from.parent();
+        while let Some(d) = dir {
+            let base = d.join("node_modules").join(spec);
+            if base.join("package.json").is_file() {
+                if let Some(main) = package_main(&base) {
+                    return Some(main);
+                }
+            }
+            if let Some(f) = file_at(&base) {
+                return Some(f);
+            }
+            dir = d.parent();
+        }
+        None
     }
 
-    /// The module a library file becomes: `<package>_<path>`.
-    fn module_for(&self, file: &Path) -> String {
-        let dir = std::fs::canonicalize(&self.dir).unwrap_or(self.dir.clone());
-        let rel = file.strip_prefix(&dir).unwrap_or(file).with_extension("");
-        let rel = rel.display().to_string().replace(['/', '\\'], "_");
-        format!("{}_{}", self.package, identifier_for(&rel))
+    /// The package a file belongs to: the nearest folder above it with a
+    /// `package.json`, and the package's name.
+    fn owner(&self, file: &Path) -> (PathBuf, String) {
+        let top = canonical(&self.dir);
+        let mut dir = file.parent();
+        while let Some(d) = dir {
+            if d == top {
+                break;
+            }
+            if let Some(name) = package_name(d) {
+                return (d.to_path_buf(), name);
+            }
+            dir = d.parent();
+        }
+        (top.clone(), package_name(&top).unwrap_or_else(|| self.package.clone()))
     }
+
+    /// The module a library file becomes: `<package>_<path>`, or for a
+    /// package it depends on, `<dependency>` (its main file) or
+    /// `<dependency>_<path>`.
+    fn module_for(&self, file: &Path) -> String {
+        let (root, package) = self.owner(file);
+        let prefix = if root == canonical(&self.dir) { self.package.clone() } else { identifier_for(&package) };
+        if root != canonical(&self.dir) && package_main(&root).as_deref() == Some(file) {
+            return prefix;
+        }
+        let rel = file.strip_prefix(&root).unwrap_or(file).with_extension("");
+        let rel = rel.display().to_string().replace(['/', '\\'], "_");
+        format!("{}_{}", prefix, identifier_for(&rel))
+    }
+}
+
+fn canonical(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// `./x` as Node finds it: the file, `.js` added, or the folder's `index.js`.
+fn file_at(base: &Path) -> Option<PathBuf> {
+    [base.to_path_buf(), base.with_extension("js"), PathBuf::from(format!("{}.js", base.display())), base.join("index.js")]
+        .into_iter()
+        .find(|p| p.is_file())
+        .map(|p| canonical(&p))
+}
+
+/// The `name` in a folder's `package.json`.
+fn package_name(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
+    let manifest: serde_json::Value = serde_json::from_str(&text).ok()?;
+    manifest["name"].as_str().map(String::from)
+}
+
+/// A package's main file: its `main`, or `index.js`.
+fn package_main(dir: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
+    let manifest: serde_json::Value = serde_json::from_str(&text).ok()?;
+    file_at(&dir.join(manifest["main"].as_str().unwrap_or("index.js")))
 }
 
 /// `F.prototype.m = X`: F, m and X.
@@ -226,10 +320,23 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
     let mut named = false;
     let mut classes: HashMap<String, HashMap<String, String>> = HashMap::new();
     let mut aliases: Vec<(String, String, String)> = Vec::new();
+    let mut forward: Option<Rc<Library>> = None;
+    let mut renamed: Vec<(String, String)> = Vec::new();
     for stmt in &script.body {
+        // `var extname = require('path').extname`: one of Node's own.
+        if let Stmt::Decl(Decl::Var(v)) = stmt {
+            if v.decls.iter().all(|d| d.init.as_deref().and_then(node_builtin).is_some()) {
+                for d in &v.decls {
+                    if let (Pat::Ident(i), Some(f)) = (&d.name, d.init.as_deref().and_then(node_builtin)) {
+                        p.builtins.insert(i.id.sym.to_string(), f.to_string());
+                    }
+                }
+                continue;
+            }
+        }
         // `var x = require('./y')`: the module y, ported first.
         if let Stmt::Decl(Decl::Var(v)) = stmt {
-            if v.decls.iter().all(|d| d.init.as_deref().and_then(required).is_some_and(|r| r.starts_with('.'))) {
+            if v.decls.iter().all(|d| d.init.as_deref().and_then(required).is_some_and(|r| r.starts_with('.') || modules.resolve(file, &r).is_some())) {
                 for d in &v.decls {
                     let (Pat::Ident(i), Some(spec)) = (&d.name, d.init.as_deref().and_then(required)) else { continue };
                     let Some(target) = modules.resolve(file, &spec) else {
@@ -239,7 +346,7 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
                     let module = modules.module_for(&target);
                     let lib = modules.port(&target, &module)?;
                     let alias = escape_name(&format!("m_{}", identifier_for(&spec.replace(['.', '/'], "_"))));
-                    let _ = writeln!(imports_code, "import \"./{}.ely\" as {}", module, alias);
+                    let _ = writeln!(imports_code, "import \"./{}.ely\" as {}", lib.module, alias);
                     p.imports.insert(i.id.sym.to_string(), Import { alias, lib });
                 }
                 continue;
@@ -265,20 +372,48 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
                 }
             }
             Stmt::Expr(ExprStmt { expr, .. }) => match (module_export(expr), named_export(expr)) {
+                // `module.exports = require('./db.json')`: that module, as it is.
+                (Some(e), _) if required(e).is_some() => {
+                    let spec = required(e).expect("checked");
+                    let Some(target) = modules.resolve(file, &spec) else {
+                        p.unsupported(e.span(), &format!("requiring `{}`, which isn't there", spec));
+                        continue;
+                    };
+                    let module = modules.module_for(&target);
+                    forward = Some(modules.port(&target, &module)?);
+                }
                 (Some(Expr::Fn(f)), _) => funcs.push((name.to_string(), &f.function)),
                 (Some(Expr::Ident(i)), _) => export = escape_name(&i.sym),
                 (Some(other), _) => p.unsupported(other.span(), "an export that isn't a function"),
                 // `module.exports.parse = parse`: every function is the module's.
-                (None, Some((_, Expr::Ident(_)))) => named = true,
+                // `module.exports.is = typeis`: `is` too.
+                (None, Some((key, Expr::Ident(f)))) => {
+                    named = true;
+                    if key != &*f.sym {
+                        renamed.push((escape_name(&key), escape_name(&f.sym)));
+                    }
+                }
                 (None, Some((key, Expr::Fn(f)))) => {
                     named = true;
                     funcs.push((escape_name(&key), &f.function))
                 }
-                (None, Some((_, other))) => p.unsupported(other.span(), "an export that isn't a function"),
+                // `exports.types = {}`: a variable of the module.
+                (None, Some((key, _))) => {
+                    named = true;
+                    p.values.insert(escape_name(&key));
+                    rest.push(stmt)
+                }
                 (None, None) => rest.push(stmt),
             },
             _ => rest.push(stmt),
         }
+    }
+    if let Some(lib) = forward {
+        if funcs.is_empty() && rest.is_empty() && !named {
+            p.finish()?;
+            return Ok(((*lib).clone(), String::new()));
+        }
+        p.unsupported(script.span, "`module.exports = require(...)` beside other code");
     }
     for (class, method, other) in aliases {
         let methods = classes.entry(class).or_default();
@@ -312,14 +447,39 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
     methods.extend(classes.keys().cloned());
     for (n, f) in &funcs {
         p.arity.insert(n.clone(), f.params.len() + methods.contains(n) as usize);
+        if uses_arguments(f) {
+            if methods.contains(n) {
+                p.unsupported(f.span, "a method that reads `arguments`");
+            }
+            p.variadic.insert(n.clone());
+        }
+    }
+    for (key, f) in &renamed {
+        match p.arity.get(f).copied() {
+            Some(n) => {
+                p.arity.insert(key.clone(), n);
+                if p.variadic.contains(f) {
+                    p.variadic.insert(key.clone());
+                }
+            }
+            None => p.unsupported(script.span, &format!("exporting `{}`, which isn't a function of the module", f)),
+        }
     }
     for class in classes.keys() {
         if let Some((_, f)) = funcs.iter().find(|(n, _)| n == class) {
             p.arity.insert(format!("{}_new", class), f.params.len());
         }
     }
-    let imported: HashSet<String> = p.imports.iter().filter(|(_, i)| i.lib.throwing.contains(&i.lib.name)).map(|(b, _)| escape_name(b)).collect();
+    let mut imported: HashSet<String> = p.imports.iter().filter(|(_, i)| i.lib.throwing.contains(&i.lib.name)).map(|(b, _)| escape_name(b)).collect();
+    for (binding, i) in &p.imports {
+        imported.extend(i.lib.throwing.iter().map(|f| format!("{}.{}", binding, f)));
+    }
     p.throwing = throwing(&funcs, &imported);
+    for (key, f) in &renamed {
+        if p.throwing.contains(f) {
+            p.throwing.insert(key.clone());
+        }
+    }
     for class in classes.keys() {
         if p.throwing.contains(class) {
             p.throwing.insert(format!("{}_new", class));
@@ -346,9 +506,23 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
             p.constructor(n, f.params.len());
         }
     }
+    // `module.exports.is = typeis`: `is` calls `typeis`.
+    for (key, f) in &renamed {
+        let n = p.arity.get(f).copied().unwrap_or(0);
+        let mut params: Vec<String> = (0..n).map(|i| format!("a{}", i)).collect();
+        if p.variadic.contains(f) {
+            params.push("arguments_".into());
+        }
+        let throws = if p.throwing.contains(f) { " throws" } else { "" };
+        let typed: Vec<String> = params.iter().map(|a| format!("{}: Any", a)).collect();
+        p.line(&format!("func {}({}){} -> Any {{", key, typed.join(", "), throws));
+        p.line(&format!("    return {}({})", f, params.join(", ")));
+        p.line("}");
+        p.out.push('\n');
+    }
     p.finish()?;
     let code = if imports_code.is_empty() { p.out } else { format!("{}\n{}", imports_code, p.out) };
-    Ok((Library { module, name: name.to_string(), arity: p.arity, throwing: p.throwing, classes }, code))
+    Ok((Library { module, name: name.to_string(), values: p.values, variadic: p.variadic, arity: p.arity, throwing: p.throwing, classes }, code))
 }
 
 
@@ -376,6 +550,60 @@ fn named_export(e: &Expr) -> Option<(String, &Expr)> {
         _ => false,
     };
     (on_exports && a.op == AssignOp::Assign).then(|| (key.sym.to_string(), &*a.right))
+}
+
+/// A parameter's name: `x`, or `x = default`.
+fn param_name(p: &Pat) -> Option<String> {
+    match p {
+        Pat::Ident(i) => Some(i.id.sym.to_string()),
+        Pat::Assign(a) => a.left.as_ident().map(|i| i.id.sym.to_string()),
+        _ => None,
+    }
+}
+
+/// `Array.prototype.slice`.
+fn is_array_slice(e: &Expr) -> bool {
+    let Expr::Member(m) = e else { return false };
+    let Expr::Member(proto) = &*m.obj else { return false };
+    matches!(&m.prop, MemberProp::Ident(p) if &*p.sym == "slice")
+        && matches!(&proto.prop, MemberProp::Ident(p) if &*p.sym == "prototype")
+        && matches!(&*proto.obj, Expr::Ident(i) if &*i.sym == "Array")
+}
+
+/// Does the function read `arguments` (its own, not an inner function's)?
+fn uses_arguments(f: &Function) -> bool {
+    use swc_core::ecma::visit::{Visit, VisitWith};
+    struct Find(bool);
+    impl Visit for Find {
+        fn visit_ident(&mut self, i: &Ident) {
+            self.0 |= &*i.sym == "arguments";
+        }
+        fn visit_function(&mut self, _: &Function) {}
+    }
+    let mut find = Find(false);
+    if let Some(b) = &f.body {
+        b.visit_with(&mut find);
+    }
+    find.0
+}
+
+/// `exports` or `module.exports`.
+fn is_exports(e: &Expr) -> bool {
+    match e {
+        Expr::Ident(i) => &*i.sym == "exports",
+        Expr::Member(m) => matches!(&*m.obj, Expr::Ident(i) if &*i.sym == "module") && matches!(&m.prop, MemberProp::Ident(p) if &*p.sym == "exports"),
+        _ => false,
+    }
+}
+
+/// `require('path').extname`: the runtime's function for it.
+fn node_builtin(e: &Expr) -> Option<&'static str> {
+    let Expr::Member(m) = e else { return None };
+    let MemberProp::Ident(p) = &m.prop else { return None };
+    match (required(&m.obj)?.as_str(), &*p.sym) {
+        ("path", "extname") => Some("js.extname"),
+        _ => None,
+    }
 }
 
 /// `'use strict';`
@@ -489,8 +717,12 @@ impl Scan {
 
     fn var(&mut self, v: &VarDecl) {
         for d in &v.decls {
-            if let Pat::Ident(i) = &d.name {
-                let n = i.id.sym.to_string();
+            let names: Vec<String> = match &d.name {
+                Pat::Ident(i) => vec![i.id.sym.to_string()],
+                Pat::Array(a) => a.elems.iter().flatten().filter_map(|p| p.as_ident()).map(|i| i.id.sym.to_string()).collect(),
+                _ => Vec::new(),
+            };
+            for n in names {
                 if !self.declared.contains(&n) {
                     self.declared.push(n);
                 }
@@ -506,6 +738,16 @@ impl Scan {
                     if let Expr::Ident(i) = &**callee {
                         self.calls.insert(escape_name(&i.sym));
                     } else {
+                        // `exports.lookup(x)` is the module's `lookup`;
+                        // `contentType.parse(x)` is `contentType.parse`.
+                        if let Expr::Member(m) = &**callee {
+                            if let (Expr::Ident(o), MemberProp::Ident(p)) = (&*m.obj, &m.prop) {
+                                match &*o.sym {
+                                    "exports" => self.calls.insert(escape_name(&p.sym)),
+                                    o => self.calls.insert(format!("{}.{}", o, escape_name(&p.sym))),
+                                };
+                            }
+                        }
                         self.expr(callee);
                     }
                 }
@@ -631,6 +873,14 @@ struct Porter {
     loops: Vec<Vec<String>>,
     /// `var m = re.exec(text)`: m's pattern, flags and text, for `m.index`.
     matches: HashMap<String, (String, String, String)>,
+    /// `exports.key = value` in this module: its variables.
+    values: HashSet<String>,
+    /// Names bound to Node's own functions: name → the runtime's.
+    builtins: HashMap<String, String>,
+    /// Functions that read `arguments`.
+    variadic: HashSet<String>,
+    /// Top-level calls so far, each kept in a variable.
+    inits: usize,
     /// The `catch`es we're in: the names their errors are bound to.
     caught: Vec<String>,
     /// In the tests: names bound to `require('deep-equal')`.
@@ -667,6 +917,10 @@ impl Porter {
             exec_states: HashMap::new(),
             deep_equal: HashSet::new(),
             caught: Vec::new(),
+            values: HashSet::new(),
+            builtins: HashMap::new(),
+            inits: 0,
+            variadic: HashSet::new(),
             fresh: 0,
             loops: Vec::new(),
             matches: HashMap::new(),
@@ -716,6 +970,19 @@ impl Porter {
             }
             Stmt::Decl(Decl::Var(v)) => self.var_decl(v, true),
             Stmt::Empty(_) => {}
+            // `exports.types = {}`: the module's variable `types`.
+            Stmt::Expr(ExprStmt { expr, .. }) if named_export(expr).is_some() => {
+                let (key, value) = named_export(expr).expect("checked");
+                let (v, _) = self.expr(value);
+                self.line(&format!("var {}: Any = {}", escape_name(&key), v));
+            }
+            // `populateMaps(...)` when the module loads: kept in a variable,
+            // as a module runs only declarations.
+            Stmt::Expr(ExprStmt { expr, .. }) if matches!(&**expr, Expr::Call(_)) => {
+                let (v, _) = self.expr(expr);
+                self.inits += 1;
+                self.line(&format!("var init{}: Any = {}", self.inits, v));
+            }
             other => self.unsupported(other.span(), "a top-level statement other than a declaration"),
         }
     }
@@ -730,9 +997,16 @@ impl Porter {
         if self.this_scope {
             params.push("this_: Any".to_string());
         }
-        let names: HashSet<String> = f.params.iter().filter_map(|p| p.pat.as_ident()).map(|i| i.id.sym.to_string()).collect();
+        let names: HashSet<String> = f.params.iter().filter_map(|p| param_name(&p.pat)).collect();
         for p in &f.params {
             match &p.pat {
+                // `source = 'default'`: what an `undefined` argument becomes.
+                Pat::Assign(a) if a.left.as_ident().is_some() => {
+                    let n = escape_name(&a.left.as_ident().expect("checked").id.sym);
+                    let (d, _) = self.expr(&a.right);
+                    params.push(format!("{}_: Any", n));
+                    copies.push(format!("var {}: Any = if {}_ == nil {{ {} }} else {{ {}_ }}", n, n, d, n));
+                }
                 Pat::Ident(i) => {
                     let n = escape_name(&i.id.sym);
                     // A parameter can't be changed in Elysium: change a copy.
@@ -745,6 +1019,9 @@ impl Porter {
                 }
                 other => self.unsupported(other.span(), "a parameter that isn't a plain name"),
             }
+        }
+        if self.variadic.contains(name) {
+            params.push("arguments_: Any".into());
         }
         if f.is_async || f.is_generator {
             self.unsupported(f.span, "an async or generator function");
@@ -814,6 +1091,26 @@ impl Porter {
 
     fn var_decl(&mut self, v: &VarDecl, top: bool) {
         for d in &v.decls {
+            // `const [type, subtype] = text.split('/')`: the list's items.
+            if let (Pat::Array(a), Some(init)) = (&d.name, &d.init) {
+                if a.elems.iter().all(|e| e.as_ref().is_none_or(|p| p.as_ident().is_some())) {
+                    let (value, _) = self.expr(init);
+                    self.fresh += 1;
+                    let list = format!("items{}", self.fresh);
+                    self.line(&format!("var {}: Any = {}", list, value));
+                    for (k, e) in a.elems.iter().enumerate() {
+                        let Some(p) = e else { continue };
+                        let n = &p.as_ident().expect("checked").id.sym;
+                        let item = format!("js.get({}, {})", list, k);
+                        if !top && self.scopes.last().is_some_and(|s| s.contains(&**n)) {
+                            self.line(&format!("{} = {}", escape_name(n), item));
+                        } else {
+                            self.line(&format!("var {}: Any = {}", escape_name(n), item));
+                        }
+                    }
+                    continue;
+                }
+            }
             let Pat::Ident(i) = &d.name else {
                 self.unsupported(d.span, "destructuring");
                 continue;
@@ -1065,6 +1362,11 @@ impl Porter {
                 self.line("}");
             }
         }
+        // Without `default`, another value does nothing (Elysium wants it said).
+        if sw.cases.iter().all(|c| c.test.is_some()) {
+            self.line("else {");
+            self.line("}");
+        }
         self.depth -= 1;
         self.line("}");
     }
@@ -1246,6 +1548,7 @@ impl Porter {
             }
             Expr::Ident(i) => match &*i.sym {
                 "undefined" => ("nil".into(), Kind::Any),
+                "arguments" => ("arguments_".into(), Kind::Any),
                 "NaN" => ("js.number(\"NaN\")".into(), Kind::Num),
                 "Infinity" => ("js.number(\"Infinity\")".into(), Kind::Num),
                 n if self.regexes.contains_key(n) => {
@@ -1275,6 +1578,19 @@ impl Porter {
                 (format!("if {} {{ {} }} else {{ {} }}", test, a, b), if ka == kb { ka } else { Kind::Any })
             }
             Expr::Call(c) => self.call(c),
+            // `a?.b`, `a?.m(x)`: nothing (undefined) when `a` is null or undefined.
+            Expr::OptChain(o) => {
+                let mut tests = Vec::new();
+                let plain = without_optional(o, &mut tests);
+                if !tests.iter().all(pure) {
+                    self.unsupported(o.span, "`?.` after something that calls a function");
+                }
+                self.branch += 1;
+                let guard: Vec<String> = tests.iter().map(|t| format!("js.nullish({})", self.expr(t).0)).collect();
+                let (v, _) = self.expr(&plain);
+                self.branch -= 1;
+                (format!("if {} {{ nil }} else {{ {} }}", guard.join(" || "), v), Kind::Any)
+            }
             Expr::New(n) => self.new_expr(n),
             Expr::Member(m) => self.member(m),
             Expr::Array(a) => {
@@ -1461,9 +1777,12 @@ impl Porter {
                 if self.class_of(n).is_some() {
                     args.insert(0, "nil".into());
                 }
+                if let Some(f) = self.builtins.get(n) {
+                    return (format!("{}({})", f, args.join(", ")), Kind::Any);
+                }
                 if let Some(i) = self.imports.get(n) {
                     let (alias, lib) = (i.alias.clone(), i.lib.clone());
-                    let args = self.pad_with(lib.arity.get(&lib.name).copied(), args, c.span);
+                    let args = self.pass(lib.variadic.contains(&lib.name), lib.arity.get(&lib.name).copied(), args, c.span);
                     return (format!("{}.{}({})", alias, lib.name, args.join(", ")), Kind::Any);
                 }
                 let f = escape_name(n);
@@ -1631,7 +1950,21 @@ impl Porter {
     /// The arguments for ported function `f`: missing ones are `nil`, as in JavaScript.
     fn pad(&mut self, f: &str, args: Vec<String>, span: Span) -> Vec<String> {
         let n = self.arity.get(f).copied();
-        self.pad_with(n, args, span)
+        let variadic = self.variadic.contains(f);
+        self.pass(variadic, n, args, span)
+    }
+
+    /// The arguments for a function taking `n`; one that reads `arguments`
+    /// gets them all as a list too, last.
+    fn pass(&mut self, variadic: bool, n: Option<usize>, mut args: Vec<String>, span: Span) -> Vec<String> {
+        if !variadic {
+            return self.pad_with(n, args, span);
+        }
+        let all = format!("[{}]", args.join(", "));
+        args.truncate(n.unwrap_or(args.len()));
+        let mut args = self.pad_with(n, args, span);
+        args.push(all);
+        args
     }
 
     fn pad_with(&mut self, n: Option<usize>, mut args: Vec<String>, span: Span) -> Vec<String> {
@@ -1668,6 +2001,21 @@ impl Porter {
                 }
             };
         }
+        // `Array.prototype.slice.call(arguments, 1)`.
+        if method == "call" && is_array_slice(&m.obj) && !args.is_empty() {
+            let mut a = self.args(args);
+            while a.len() < 3 {
+                a.push("nil".into());
+            }
+            return (format!("js.slice({})", a.join(", ")), Kind::Any);
+        }
+        // `exports.lookup(x)` inside the module: its own function.
+        if is_exports(&m.obj) && self.arity.contains_key(&escape_name(method)) {
+            let f = escape_name(method);
+            let a = self.args(args);
+            let a = self.pad(&f, a, span);
+            return (format!("{}({})", f, a.join(", ")), Kind::Any);
+        }
         // `bytes.format(x)`: a function another module exports.
         if let Expr::Ident(o) = &*m.obj {
             if let Some(i) = self.imports.get(&*o.sym) {
@@ -1677,7 +2025,7 @@ impl Porter {
                     self.unsupported(span, &format!("`{}`, which the module doesn't have", method));
                 }
                 let a = self.args(args);
-                let a = self.pad_with(lib.arity.get(&f).copied(), a, span);
+                let a = self.pass(lib.variadic.contains(&f), lib.arity.get(&f).copied(), a, span);
                 return (format!("{}.{}({})", alias, f, a.join(", ")), Kind::Any);
             }
         }
@@ -1706,6 +2054,7 @@ impl Porter {
                 ("Math", "round") => return (format!("js.round({})", a.join(", ")), Kind::Num),
                 ("Number", "isFinite") if a.len() == 1 => return (format!("js.numberIsFinite({})", a[0]), Kind::Bool),
                 ("Object", "keys") if a.len() == 1 => return (format!("js.keys({})", a[0]), Kind::Any),
+                ("Array", "isArray") if a.len() == 1 => return (format!("js.isArray({})", a[0]), Kind::Bool),
                 ("Object", "create") if a.len() == 1 && matches!(&*args[0].expr, Expr::Lit(Lit::Null(_))) => return ("{}".into(), Kind::Any),
                 ("JSON", "stringify") if a.len() == 1 => return (format!("json.stringify({})", a[0]), Kind::Str),
                 ("JSON", "parse") if a.len() == 1 => return (format!("json.parse({})", a[0]), Kind::Any),
@@ -1787,6 +2136,11 @@ impl Porter {
                 return (format!("exception.create(js.str({}))", message), Kind::Any);
             }
         }
+        // `new Array(n)`: a list of n empty places.
+        if matches!(&*n.callee, Expr::Ident(i) if &*i.sym == "Array") && n.args.as_ref().is_some_and(|a| a.len() == 1) {
+            let args = self.args(n.args.as_deref().unwrap_or(&[]));
+            return (format!("js.array({})", args[0]), Kind::Any);
+        }
         if let Expr::Ident(i) = &*n.callee {
             if let Some((prefix, class)) = self.class_of(&i.sym) {
                 let args = self.args(n.args.as_deref().unwrap_or(&[]));
@@ -1821,6 +2175,24 @@ impl Porter {
             if &*p.sym == "lastIndex" {
                 if let Some(state) = self.regex_state(&m.obj) {
                     return (format!("js.number(js.get({}, \"lastIndex\"))", state), Kind::Num);
+                }
+            }
+        }
+        if let MemberProp::Ident(p) = &m.prop {
+            let key = escape_name(&p.sym);
+            // `exports.types` inside the module: its variable.
+            if is_exports(&m.obj) && self.values.contains(&key) {
+                if self.scopes.iter().chain(&self.params).any(|s| s.contains(&*p.sym)) {
+                    self.unsupported(m.span, &format!("`exports.{}` where `{}` is also a local name", p.sym, p.sym));
+                }
+                return (key, Kind::Any);
+            }
+            // `mime.types`: a variable another module exports.
+            if let Expr::Ident(o) = &*m.obj {
+                if let Some(i) = self.imports.get(&*o.sym) {
+                    if i.lib.values.contains(&key) {
+                        return (format!("{}.{}", i.alias, key), Kind::Any);
+                    }
                 }
             }
         }
@@ -2560,6 +2932,30 @@ fn is_nullish_lit(e: &Expr) -> bool {
         Expr::Ident(i) => &*i.sym == "undefined",
         Expr::Paren(p) => is_nullish_lit(&p.expr),
         _ => false,
+    }
+}
+
+/// `a?.b?.m(x)` as `a.b.m(x)`, with what each `?.` tests (`a`, then `a.b`).
+fn without_optional(o: &OptChainExpr, tests: &mut Vec<Expr>) -> Expr {
+    let plain = |e: &Expr, tests: &mut Vec<Expr>| match e {
+        Expr::OptChain(inner) => without_optional(inner, tests),
+        other => other.clone(),
+    };
+    match &*o.base {
+        OptChainBase::Member(m) => {
+            let obj = plain(&m.obj, tests);
+            if o.optional {
+                tests.push(obj.clone());
+            }
+            Expr::Member(MemberExpr { span: m.span, obj: Box::new(obj), prop: m.prop.clone() })
+        }
+        OptChainBase::Call(c) => {
+            let callee = plain(&c.callee, tests);
+            if o.optional {
+                tests.push(callee.clone());
+            }
+            Expr::Call(CallExpr { span: c.span, ctxt: c.ctxt, callee: Callee::Expr(Box::new(callee)), args: c.args.clone(), type_args: None })
+        }
     }
 }
 

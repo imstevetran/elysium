@@ -704,6 +704,8 @@ const __ely = (() => {
       }
       return v;
     },
+    isArray: (x) => Array.isArray(x),
+    array: (n) => new Array(Math.max(0, jsNum(n))).fill(null),
     setLength: (xs, n) => {
       const len = Math.max(0, jsNum(n));
       while (xs.length < len) xs.push(null);
@@ -734,6 +736,12 @@ const __ely = (() => {
         return -1;
       }
       return jsStr(t).indexOf(jsStr(x), f);
+    },
+    extname: (p) => {
+      const s = jsStr(p).replace(/\/+$/, "");
+      const base = s.slice(s.lastIndexOf("/") + 1);
+      const i = base.lastIndexOf(".");
+      return i > 0 && base !== ".." ? base.slice(i) : "";
     },
     lastIndexOf: (t, x, from) => {
       if (Array.isArray(t)) {
