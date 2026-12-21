@@ -51,6 +51,17 @@ pub enum Commands {
         #[arg(long, value_name = "FILE")]
         record: Option<PathBuf>,
     },
+    /// Build, serve and rebuild on every save; the page reloads itself
+    Dev {
+        /// Path to the .ely or .elyx source file
+        file: PathBuf,
+        /// Target environment for stub resolution (default: local)
+        #[arg(long, default_value = "local")]
+        env: String,
+        /// What to run on: web (default)
+        #[arg(long, default_value = "web")]
+        target: String,
+    },
     /// Type-check an Elysium source file without compiling
     Check {
         /// Path to the .ely or .elyx source file

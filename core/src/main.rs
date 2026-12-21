@@ -25,6 +25,10 @@ fn main() {
                 Ok(false) => driver::compile_and_run(file, *debug, *emit_ir, &env),
             }
         }
+        cli::Commands::Dev { file, env, target } => {
+            let env = driver::resolve_env_alias(file, env);
+            driver::dev(file, &env, target)
+        }
         cli::Commands::Check { file, env } => {
             let env = driver::resolve_env_alias(file, env);
             driver::check_file(file, &env)
