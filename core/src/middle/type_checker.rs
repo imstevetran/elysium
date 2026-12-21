@@ -1313,6 +1313,12 @@ impl TypeChecker {
     }
 
     /// Every error from the last `check_program`, not just the first.
+    /// A top-level function's parameter and result types, as worked out.
+    pub fn signature_of(&self, name: &str) -> Option<(Vec<Type>, Type)> {
+        let sig = self.functions.get(name)?;
+        Some((sig.param_types.iter().map(|t| self.resolve(t)).collect(), self.resolve(&sig.return_type)))
+    }
+
     pub fn errors(&self) -> &[CompileError] {
         &self.errors
     }

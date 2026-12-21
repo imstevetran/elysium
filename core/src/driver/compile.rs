@@ -612,7 +612,9 @@ pub fn core_name(file: &std::path::Path) -> String {
 /// A core module's program, its Rust library code, and its exported functions.
 /// Only data crosses into a core module, so a signature that takes or gives
 /// a class, an enum or a function is an error here, before anything is built.
-pub fn core_library(file: &PathBuf, env: &str) -> error::Result<(String, Vec<(String, Vec<String>)>)> {
+/// A core module's Rust code, its exported functions (with their parameter
+/// names), and its `.d.ts` for the web.
+pub fn core_library(file: &PathBuf, env: &str) -> error::Result<(String, Vec<(String, Vec<String>)>, String)> {
     use crate::backend::rust;
     let (program, type_checker) = load_checked(file, env, "native")?;
     let own: HashSet<String> = {
@@ -648,6 +650,7 @@ pub fn core_library(file: &PathBuf, env: &str) -> error::Result<(String, Vec<(St
         }
     }
     let mut names = Vec::new();
+    let mut typed = Vec::new();
     for f in rust::exported_functions(&program) {
         if !own.contains(&f.name) {
             continue;
@@ -664,14 +667,22 @@ pub fn core_library(file: &PathBuf, env: &str) -> error::Result<(String, Vec<(St
             }
         }
         names.push((f.name.clone(), f.params.iter().map(|p| p.name.clone()).collect()));
+        let (ptys, ret) = type_checker.signature_of(&f.name).unwrap_or((Vec::new(), crate::middle::type_checker::Type::Unknown));
+        let ts = |t: Option<&crate::middle::type_checker::Type>| t.map(crate::backend::bindings::ts_type).unwrap_or_else(|| "unknown".into());
+        typed.push((
+            f.name.clone(),
+            f.params.iter().enumerate().map(|(i, p)| (p.name.clone(), ts(ptys.get(i)))).collect(),
+            ts(Some(&ret)),
+        ));
     }
-    Ok((rust::emit_library(&program, Some(&type_checker), &core_name(file)), names))
+    let dts = crate::backend::bindings::dts(&core_name(file), &typed);
+    Ok((rust::emit_library(&program, Some(&type_checker), &core_name(file)), names, dts))
 }
 
 /// `elysium build --target lib`: a core module as a library for this computer,
 /// with Dart bindings (`core_<m>.dart`) that open it.
 pub fn build_lib(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::Result<PathBuf> {
-    let (code, _) = core_library(file, env)?;
+    let (code, _, _) = core_library(file, env)?;
     let m = core_name(file);
     let name = format!("ely_core_{}", m);
     let dir = native_cache().join("apps").join(&name);
@@ -694,7 +705,7 @@ pub fn build_lib(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::R
 /// `elysium build --target wasm32`: a core module as WebAssembly for the
 /// browser, `<m>.wasm`, with `<m>.js` (an ES module) to load and call it.
 pub fn build_wasm(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::Result<PathBuf> {
-    let (code, functions) = core_library(file, env)?;
+    let (code, functions, dts) = core_library(file, env)?;
     let m = core_name(file);
     let name = format!("ely_core_{}", m);
     let dir = native_cache().join("apps").join(&name);
@@ -706,6 +717,7 @@ pub fn build_wasm(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::
     let wasm = out_dir.join(format!("{}.wasm", m));
     fs::copy(&built, &wasm).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", wasm.display(), e)))?;
     write_file(&out_dir.join(format!("{}.js", m)), &crate::backend::bindings::js(&m, &functions))?;
+    write_file(&out_dir.join(format!("{}.d.ts", m)), &dts)?;
     Ok(wasm)
 }
 
@@ -1001,7 +1013,7 @@ fn flutter_core(
         let wanted = core_file.canonicalize().map_err(|_| {
             error::CompileError::new(format!("elysium.json: the core module {} doesn't exist", core_file.display()))
         })?;
-        let (code, names) = core_library(&wanted, env)?;
+        let (code, names, _) = core_library(&wanted, env)?;
         let m = core_name(&wanted);
         write_crate(&dir.join("elysium_core").join(&m), &format!("ely_core_{}", m), &code, CrateKind::Lib)?;
         write_file(&dir.join(format!("lib/core_{}.dart", m)), &bindings::dart(&m, bindings::DartLoad::Asset { package }))?;
@@ -1178,7 +1190,7 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
             let wanted = root.join(rel).canonicalize().map_err(|_| {
                 error::CompileError::new(format!("elysium.json: the core module {} doesn't exist", root.join(rel).display()))
             })?;
-            let (_, names) = core_library(&wanted, env)?;
+            let (_, names, _) = core_library(&wanted, env)?;
             build_wasm(&wanted, Some(dir.to_path_buf()), env)?;
             let module = core_name(&wanted);
             for (local, there) in core_names(&entry, &here, &wanted, &names) {
