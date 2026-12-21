@@ -1036,11 +1036,13 @@ final Map<String, Map<String, Fn>> modules = {
   'js': {
     'typeof': (a) => _jsTypeof(_arg(a, 0)),
     'truthy': (a) => _jsTruthy(_arg(a, 0)),
+    'nullValue': (a) => <String, dynamic>{'__js': 'null'},
+    'nullish': (a) => _jsEmpty(_arg(a, 0)),
     'str': (a) => _jsStr(_arg(a, 0)),
     'number': (a) => _jsNum(_arg(a, 0)),
     'add': (a) {
       final (x, y) = (_arg(a, 0), _arg(a, 1));
-      bool texty(dynamic v) => v is String || v is List || v is Map;
+      bool texty(dynamic v) => v is String || v is List || (v is Map && !_isJsNull(v));
       if (texty(x) || texty(y)) return _jsStr(x) + _jsStr(y);
       if (x is int && y is int) return x + y;
       return _jsNum(x) + _jsNum(y);
@@ -1067,10 +1069,32 @@ final Map<String, Map<String, Fn>> modules = {
     },
     'parseInt': (a) => _jsParseInt(_jsStr(_arg(a, 0)), _arg(a, 1)),
     'numberIsFinite': (a) => _arg(a, 0) is num && (_arg(a, 0) as num).isFinite,
-    'join': (a) => (_arg(a, 0) as List).map((x) => x == null ? '' : _jsStr(x)).join(_arg(a, 1) == null ? ',' : _jsStr(_arg(a, 1))),
+    'join': (a) => (_arg(a, 0) as List).map((x) => _jsEmpty(x) ? '' : _jsStr(x)).join(_arg(a, 1) == null ? ',' : _jsStr(_arg(a, 1))),
     'split': (a) {
       final (t, sep) = (_jsStr(_arg(a, 0)), _jsStr(_arg(a, 1)));
       return <dynamic>[...(sep.isEmpty ? t.split('') : t.split(sep))];
+    },
+    'charCodeAt': (a) {
+      final t = _jsStr(_arg(a, 0));
+      final n = _jsNum(_arg(a, 1));
+      final i = n.isNaN ? 0 : n.truncate();
+      return i < 0 || i >= t.length ? double.nan : t.codeUnitAt(i).toDouble();
+    },
+    'substring': (a) {
+      final t = _jsStr(_arg(a, 0));
+      int clamp(dynamic x, int d) {
+        if (x == null) return d;
+        final n = _jsNum(x);
+        return n.isNaN ? 0 : n.truncate().clamp(0, t.length).toInt();
+      }
+      var (s, e) = (clamp(_arg(a, 1), 0), clamp(_arg(a, 2), t.length));
+      if (s > e) (s, e) = (e, s);
+      return t.substring(s, e);
+    },
+    'search': (a) {
+      final f = _jsStr(_arg(a, 2));
+      final re = RegExp(_jsStr(_arg(a, 1)), caseSensitive: !f.contains('i'), multiLine: f.contains('m'), dotAll: f.contains('s'));
+      return (re.firstMatch(_jsStr(_arg(a, 0)))?.start ?? -1).toDouble();
     },
     'map': (a) {
       final xs = _arg(a, 0) as List;
@@ -1628,6 +1652,10 @@ final Map<String, Fn> _worker = {
 
 // ---------- `js`: JavaScript's meaning for ported code ----------
 
+/// JavaScript's `null` is the record {"__js": "null"}; nil is `undefined`.
+bool _isJsNull(dynamic v) => v is Map && v.length == 1 && v['__js'] == 'null';
+bool _jsEmpty(dynamic v) => v == null || _isJsNull(v);
+
 String _jsTypeof(dynamic v) {
   if (v == null) return 'undefined';
   if (v is bool) return 'boolean';
@@ -1638,7 +1666,7 @@ String _jsTypeof(dynamic v) {
 }
 
 bool _jsTruthy(dynamic v) {
-  if (v == null) return false;
+  if (_jsEmpty(v)) return false;
   if (v is bool) return v;
   if (v is num) return v != 0 && !v.isNaN;
   if (v is String) return v.isNotEmpty;
@@ -1656,14 +1684,16 @@ String _jsNumber(num x) {
 }
 
 String _jsStr(dynamic v) {
+  if (_isJsNull(v)) return 'null';
   if (v == null) return 'undefined';
   if (v is num) return _jsNumber(v);
-  if (v is List) return v.map((x) => x == null ? '' : _jsStr(x)).join(',');
+  if (v is List) return v.map((x) => _jsEmpty(x) ? '' : _jsStr(x)).join(',');
   if (v is Map) return '[object Object]';
   return v.toString();
 }
 
 double _jsNum(dynamic v) {
+  if (_isJsNull(v)) return 0.0;
   if (v == null) return double.nan;
   if (v is num) return v.toDouble();
   if (v is bool) return v ? 1.0 : 0.0;

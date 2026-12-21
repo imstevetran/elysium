@@ -662,20 +662,26 @@ const __ely = (() => {
   };
   // `js`: JavaScript's own meaning, for code ported from JavaScript (the
   // native and Dart runtimes give the same results).
-  const jsNum = (v) => (v === null || v === undefined ? NaN : Number(v));
+  // JavaScript's `null` is the record {"__js": "null"}; nil is `undefined`.
+  const isJsNull = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 && v.__js === "null";
+  const jsEmpty = (v) => v === null || v === undefined || isJsNull(v);
+  const jsNum = (v) => (isJsNull(v) ? 0 : v === null || v === undefined ? NaN : Number(v));
   const jsStr = (v) => {
+    if (isJsNull(v)) return "null";
     if (v === null || v === undefined) return "undefined";
-    if (Array.isArray(v)) return v.map((x) => (x === null || x === undefined ? "" : jsStr(x))).join(",");
+    if (Array.isArray(v)) return v.map((x) => (jsEmpty(x) ? "" : jsStr(x))).join(",");
     if (typeof v === "object") return "[object Object]";
     return String(v);
   };
   const jsm = {
     typeof: (v) => (v === null || v === undefined ? "undefined" : typeof v === "object" ? "object" : typeof v),
-    truthy: (v) => !!v,
+    truthy: (v) => !!v && !isJsNull(v),
+    nullValue: () => ({ __js: "null" }),
+    nullish: (v) => jsEmpty(v),
     str: jsStr,
     number: jsNum,
     add: (a, b) => {
-      const texty = (v) => typeof v === "string" || (v !== null && typeof v === "object");
+      const texty = (v) => typeof v === "string" || (v !== null && typeof v === "object" && !isJsNull(v));
       return texty(a) || texty(b) ? jsStr(a) + jsStr(b) : jsNum(a) + jsNum(b);
     },
     div: (a, b) => jsNum(a) / jsNum(b),
@@ -693,9 +699,12 @@ const __ely = (() => {
     toFixed: (x, digits) => jsNum(x).toFixed(jsNum(digits) || 0),
     parseInt: (text, radix) => parseInt(jsStr(text), radix === null || radix === undefined ? undefined : jsNum(radix)),
     numberIsFinite: (v) => Number.isFinite(v),
-    join: (xs, sep) => xs.map((x) => (x === null || x === undefined ? "" : jsStr(x))).join(sep === null || sep === undefined ? "," : jsStr(sep)),
+    join: (xs, sep) => xs.map((x) => (jsEmpty(x) ? "" : jsStr(x))).join(sep === null || sep === undefined ? "," : jsStr(sep)),
     split: (text, sep) => jsStr(text).split(jsStr(sep)),
     map: (xs, f) => xs.map((x, i) => f(x, i, xs)),
+    charCodeAt: (text, i) => jsStr(text).charCodeAt(jsNum(i)),
+    substring: (text, a, b) => jsStr(text).substring(jsNum(a), b === null || b === undefined ? undefined : jsNum(b)),
+    search: (text, pattern, flags) => jsStr(text).search(new RegExp(jsStr(pattern), jsStr(flags).replace(/[gy]/g, ""))),
   };
   const jsreflect = {
     get: (o, k) => member(o, k), set: (o, k, v) => { o[k] = v; return true; }, has: (o, k) => k in o,

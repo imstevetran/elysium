@@ -48,3 +48,8 @@ fn ms_passes_its_own_tests() {
 fn bytes_passes_its_own_tests() {
     port_and_test("bytes", &[("bytes_byteFormat_test.ely", 14), ("bytes_byteParse_test.ely", 11), ("bytes_bytes_test.ely", 5)]);
 }
+
+#[test]
+fn escape_html_passes_its_own_tests() {
+    port_and_test("escape-html", &[("escapeHtml_test.ely", 30)]);
+}

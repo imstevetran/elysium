@@ -76,6 +76,16 @@ Ported and passing their own tests on every target:
 | --- | --- |
 | `ms` 2.1.3 | 49 / 49 |
 | `bytes` 3.1.2 | 30 / 30 (3 test files, 143 assertions) |
+| `escape-html` 1.0.3 | 30 / 30 (tests from its repository; the package ships none) |
 
-Not yet: `for` loops, classes and `this`, `try` in
+`for` loops port to `while` (a `continue` runs the update first), and
+`match.index` after `re.exec(text)` to `js.search`.
+
+`null` and `undefined` (decision 32): Elysium has one `nil`, JavaScript
+two. `undefined` (and a missing key) ports as `nil`; `null` as
+`js.nullValue()`, the record `{"__js": "null"}`, which `js.str` writes
+`null`, `js.number` reads as 0 and `js.truthy` finds false. `x == null`
+becomes `js.nullish(x)`, true for both.
+
+Not yet: classes and `this`, `try` in
 the library, template strings, more than one file, ES modules.

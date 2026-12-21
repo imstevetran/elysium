@@ -378,6 +378,10 @@ struct Porter {
     hoisted: HashSet<String>,
     /// Counter for names the port makes up (`threw1`, ...).
     fresh: usize,
+    /// The loops we're in: what a `continue` runs first (a `for`'s update).
+    loops: Vec<Vec<String>>,
+    /// `var m = re.exec(text)`: m's pattern, flags and text, for `m.index`.
+    matches: HashMap<String, (String, String, String)>,
 }
 
 impl Porter {
@@ -397,6 +401,8 @@ impl Porter {
             regexes: HashMap::new(),
             hoisted: HashSet::new(),
             fresh: 0,
+            loops: Vec::new(),
+            matches: HashMap::new(),
         }
     }
 
@@ -500,9 +506,24 @@ impl Porter {
                 Some(e) => self.expr(e).0,
                 None => "nil".into(),
             };
+            self.remember_match(&i.id.sym, d.init.as_deref());
             let keyword = if top && v.kind == VarDeclKind::Const { "let" } else { "var" };
             self.line(&format!("{} {}: Any = {}", keyword, escape_name(&i.id.sym), value));
         }
+    }
+
+    /// Remember `name = re.exec(text)` (text a name) so `name.index` can be found again.
+    fn remember_match(&mut self, name: &str, value: Option<&Expr>) {
+        // Assigning to either name makes what we knew about it stale.
+        self.matches.retain(|m, (_, _, text)| m != name && text != name);
+        let Some(Expr::Call(c)) = value else { return };
+        let Callee::Expr(callee) = &c.callee else { return };
+        let Expr::Member(m) = &**callee else { return };
+        if !matches!(&m.prop, MemberProp::Ident(p) if &*p.sym == "exec") || c.args.len() != 1 {
+            return;
+        }
+        let (Some((exp, flags)), Expr::Ident(text)) = (self.regex_of(&m.obj), &*c.args[0].expr) else { return };
+        self.matches.insert(name.to_string(), (exp, flags, escape_name(&text.sym)));
     }
 
     fn block(&mut self, s: &Stmt) {
@@ -553,11 +574,55 @@ impl Porter {
             Stmt::While(w) => {
                 let test = self.cond(&w.test);
                 self.line(&format!("while {} {{", test));
+                self.loops.push(Vec::new());
                 self.block(&w.body);
+                self.loops.pop();
+                self.line("}");
+            }
+            // `for (init; test; update) body`: init, then a `while` that runs
+            // the update at the end of the body and before each `continue`.
+            Stmt::For(f) => {
+                match &f.init {
+                    Some(VarDeclOrExpr::VarDecl(v)) => self.var_decl(v, false),
+                    Some(VarDeclOrExpr::Expr(e)) => self.expr_stmt(e),
+                    None => {}
+                }
+                let test = match &f.test {
+                    Some(t) => self.cond(t),
+                    None => "true".into(),
+                };
+                let update = match &f.update {
+                    Some(u) => {
+                        let saved = std::mem::take(&mut self.out);
+                        let depth = std::mem::replace(&mut self.depth, 0);
+                        self.expr_stmt(u);
+                        self.depth = depth;
+                        let code = std::mem::replace(&mut self.out, saved);
+                        code.lines().map(str::to_string).collect()
+                    }
+                    None => Vec::new(),
+                };
+                self.line(&format!("while {} {{", test));
+                self.loops.push(update.clone());
+                self.block(&f.body);
+                self.loops.pop();
+                self.depth += 1;
+                if !matches!(&*f.body, Stmt::Block(b) if b.stmts.last().is_some_and(|s| ends(s) || matches!(s, Stmt::Continue(_) | Stmt::Break(_)))) {
+                    for l in &update {
+                        self.line(l);
+                    }
+                }
+                self.depth -= 1;
                 self.line("}");
             }
             Stmt::Empty(_) => {}
             Stmt::Break(b) if b.label.is_none() => self.line("break"),
+            Stmt::Continue(c) if c.label.is_none() && !self.loops.is_empty() => {
+                for l in self.loops.last().cloned().unwrap_or_default() {
+                    self.line(&l);
+                }
+                self.line("continue");
+            }
             other => self.unsupported(other.span(), statement_name(other)),
         }
     }
@@ -565,7 +630,7 @@ impl Porter {
     /// `switch`: cases that share a body (no statements of their own) each
     /// get a copy of it; a body must end with `break`, `return` or `throw`.
     fn switch(&mut self, sw: &SwitchStmt) {
-        let subject = self.expr(&sw.discriminant).0;
+        let (subject, kind) = self.expr(&sw.discriminant);
         self.line(&format!("switch {} {{", subject));
         self.depth += 1;
         let mut waiting: Vec<Option<&Expr>> = Vec::new();
@@ -576,7 +641,7 @@ impl Porter {
             }
             let body: Vec<&Stmt> = c.cons.iter().collect();
             let last = n + 1 == sw.cases.len();
-            if !last && !body.last().is_some_and(|s| ends(s) || matches!(s, Stmt::Break(b) if b.label.is_none())) {
+            if !last && !body.last().is_some_and(|s| ends(s) || matches!(s, Stmt::Break(b) if b.label.is_none()) || matches!(s, Stmt::Continue(_))) {
                 self.unsupported(c.span, "a `case` that falls through into the next one");
             }
             let body: Vec<&Stmt> = match body.last() {
@@ -586,7 +651,11 @@ impl Porter {
             for test in waiting.drain(..) {
                 match test {
                     Some(t) => {
-                        let value = self.expr(t).0;
+                        // A number matches a number of the same kind: Float, as JavaScript's are.
+                        let value = match (kind, t) {
+                            (Kind::Num, Expr::Lit(Lit::Num(n))) if n.value.fract() == 0.0 && n.value.abs() < 1e15 => format!("{}.0", n.value as i64),
+                            _ => self.expr(t).0,
+                        };
                         self.line(&format!("case {} then {{", value));
                     }
                     None => self.line("else {"),
@@ -607,7 +676,11 @@ impl Porter {
         match e {
             Expr::Assign(a) => {
                 let target = match &a.left {
-                    AssignTarget::Simple(SimpleAssignTarget::Ident(i)) => escape_name(&i.id.sym),
+                    AssignTarget::Simple(SimpleAssignTarget::Ident(i)) => {
+                        let v = if a.op == AssignOp::Assign { Some(&*a.right) } else { None };
+                        self.remember_match(&i.id.sym, v);
+                        escape_name(&i.id.sym)
+                    }
                     AssignTarget::Simple(SimpleAssignTarget::Member(m)) => self.member(m).0,
                     other => {
                         self.unsupported(other.span(), "this assignment");
@@ -634,6 +707,7 @@ impl Porter {
                     return;
                 };
                 let n = escape_name(&i.sym);
+                self.remember_match(&i.sym, None);
                 let op = if u.op == UpdateOp::PlusPlus { "+" } else { "-" };
                 self.line(&format!("{} = {} {} 1", n, n, op));
             }
@@ -719,7 +793,8 @@ impl Porter {
             Lit::Num(n) => (number_text(n.value, n.raw.as_deref()), Kind::Num),
             Lit::Str(s) => (quote(&s.value.to_atom_lossy()), Kind::Str),
             Lit::Bool(b) => (b.value.to_string(), Kind::Bool),
-            Lit::Null(_) => ("nil".into(), Kind::Any),
+            // `null` and `undefined` are different values in JavaScript.
+            Lit::Null(_) => ("js.nullValue()".into(), Kind::Any),
             other => {
                 self.unsupported(other.span(), "this literal (a regular expression only works with `.exec` or `.test`)");
                 ("nil".into(), Kind::Any)
@@ -781,6 +856,12 @@ impl Porter {
         let (r, kr) = self.expr(&b.right);
         let (l, r) = (wrap(&l), wrap(&r));
         match b.op {
+            // `x == null`: undefined or null.
+            EqEq | NotEq if is_nullish_lit(&b.left) || is_nullish_lit(&b.right) => {
+                let other = if is_nullish_lit(&b.right) { &l } else { &r };
+                let not = if b.op == NotEq { "!" } else { "" };
+                (format!("{}js.nullish({})", not, other), Kind::Bool)
+            }
             EqEq | EqEqEq => (format!("{} == {}", l, r), Kind::Bool),
             NotEq | NotEqEq => (format!("{} != {}", l, r), Kind::Bool),
             Lt => (format!("{} < {}", l, r), Kind::Bool),
@@ -1026,6 +1107,10 @@ impl Porter {
             ("toFixed", 0) => (format!("js.toFixed({}, 0)", target), Kind::Str),
             ("toFixed", 1) => (format!("js.toFixed({}, {})", target, a[0]), Kind::Str),
             ("split", 1) => (format!("js.split({}, {})", target, a[0]), Kind::Any),
+            ("charCodeAt", 0) => (format!("js.charCodeAt({}, 0)", target), Kind::Num),
+            ("charCodeAt", 1) => (format!("js.charCodeAt({}, {})", target, a[0]), Kind::Num),
+            ("substring", 1) => (format!("js.substring({}, {}, nil)", target, a[0]), Kind::Str),
+            ("substring", 2) => (format!("js.substring({}, {}, {})", target, a[0], a[1]), Kind::Str),
             ("join", 0) => (format!("js.join({}, nil)", target), Kind::Str),
             ("join", 1) => (format!("js.join({}, {})", target, a[0]), Kind::Str),
             _ => {
@@ -1048,6 +1133,14 @@ impl Porter {
     }
 
     fn member(&mut self, m: &MemberExpr) -> (String, Kind) {
+        // `match.index`, where `match = re.exec(text)`.
+        if let (Expr::Ident(o), MemberProp::Ident(p)) = (&*m.obj, &m.prop) {
+            if &*p.sym == "index" {
+                if let Some((exp, flags, text)) = self.matches.get(&*o.sym).cloned() {
+                    return (format!("js.search({}, {}, {})", text, quote(&exp), quote(&flags)), Kind::Num);
+                }
+            }
+        }
         let (obj, _) = self.expr(&m.obj);
         match &m.prop {
             MemberProp::Ident(p) if &*p.sym == "length" => (format!("{}.length", wrap(&obj)), Kind::Num),
@@ -1389,6 +1482,16 @@ fn ends(s: &Stmt) -> bool {
         Stmt::Return(_) | Stmt::Throw(_) => true,
         Stmt::If(i) => ends(&i.cons) && i.alt.as_deref().is_some_and(ends),
         Stmt::Block(b) => b.stmts.last().is_some_and(ends),
+        _ => false,
+    }
+}
+
+/// `null` or `undefined` written out.
+fn is_nullish_lit(e: &Expr) -> bool {
+    match e {
+        Expr::Lit(Lit::Null(_)) => true,
+        Expr::Ident(i) => &*i.sym == "undefined",
+        Expr::Paren(p) => is_nullish_lit(&p.expr),
         _ => false,
     }
 }

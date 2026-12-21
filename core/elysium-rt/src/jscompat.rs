@@ -23,13 +23,47 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "round" => V::Float((number(&v(0)) + 0.5).floor()),
         "exec" => return Some(exec(&to_str(&v(0)), &to_str(&v(1)), &to_str(&v(2)))),
         "replace" => return Some(replace(&to_str(&v(0)), &to_str(&v(1)), &to_str(&v(2)), &to_str(&v(3)))),
+        "nullValue" => null(),
+        "nullish" => V::Bool(empty(&v(0))),
         "toFixed" => string(to_fixed(number(&v(0)), number(&v(1)))),
+        // Text is UTF-16 code units in JavaScript.
+        "charCodeAt" => {
+            let units: Vec<u16> = to_str(&v(0)).encode_utf16().collect();
+            let i = number(&v(1));
+            let i = if i.is_nan() { 0.0 } else { i.trunc() };
+            V::Float(if i < 0.0 || i >= units.len() as f64 { f64::NAN } else { units[i as usize] as f64 })
+        }
+        "substring" => {
+            let units: Vec<u16> = to_str(&v(0)).encode_utf16().collect();
+            let clamp = |x: &V, default: usize| -> usize {
+                if matches!(x, V::Nil) {
+                    return default;
+                }
+                let n = number(x);
+                if n.is_nan() { 0 } else { n.trunc().clamp(0.0, units.len() as f64) as usize }
+            };
+            let (a, b) = (clamp(&v(1), 0), clamp(&v(2), units.len()));
+            let (a, b) = if a > b { (b, a) } else { (a, b) };
+            string(String::from_utf16_lossy(&units[a..b]))
+        }
+        "search" => {
+            let text = to_str(&v(0));
+            let r = match regex(&to_str(&v(1)), &to_str(&v(2))) {
+                Ok(r) => r,
+                Err(e) => return Some(Err(e)),
+            };
+            V::Float(match r.find(&text) {
+                Ok(Some(m)) => text[..m.start()].encode_utf16().count() as f64,
+                Ok(None) => -1.0,
+                Err(e) => return Some(panic(format!("the regular expression failed: {}", e))),
+            })
+        }
         "parseInt" => V::Float(parse_int(&to_str(&v(0)), &v(1))),
         "numberIsFinite" => V::Bool(matches!(v(0), V::Int(_)) || matches!(v(0), V::Float(x) if x.is_finite())),
         "join" => match v(0) {
             V::List(items) => {
                 let sep = if matches!(v(1), V::Nil) { ",".to_string() } else { to_str(&v(1)) };
-                string(items.borrow().iter().map(|x| if matches!(x, V::Nil) { String::new() } else { to_str(x) }).collect::<Vec<_>>().join(&sep))
+                string(items.borrow().iter().map(|x| if empty(x) { String::new() } else { to_str(x) }).collect::<Vec<_>>().join(&sep))
             }
             other => return Some(panic(format!("join needs a list, got {}", type_of(&other)))),
         },
@@ -58,6 +92,26 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
 }
 
 /// `typeof v`.
+/// JavaScript's `null`: the record `{"__js": "null"}` (nil is `undefined`).
+pub fn null() -> V {
+    crate::value::rec(vec![("__js", s("null"))])
+}
+
+pub fn is_null(v: &V) -> bool {
+    match v {
+        V::Rec(r) => {
+            let r = r.borrow();
+            r.len() == 1 && &*r[0].0 == "__js" && matches!(&r[0].1, V::Str(t) if &**t == "null")
+        }
+        _ => false,
+    }
+}
+
+/// `undefined` or `null`, as `x == null` asks.
+fn empty(v: &V) -> bool {
+    matches!(v, V::Nil) || is_null(v)
+}
+
 pub fn type_of(v: &V) -> &'static str {
     match v {
         V::Nil => "undefined",
@@ -71,6 +125,9 @@ pub fn type_of(v: &V) -> &'static str {
 
 /// Is `v` true in an `if` (JavaScript's rule)?
 pub fn truthy(v: &V) -> bool {
+    if is_null(v) {
+        return false;
+    }
     match v {
         V::Nil => false,
         V::Bool(b) => *b,
@@ -83,6 +140,9 @@ pub fn truthy(v: &V) -> bool {
 
 /// `Number(v)`.
 pub fn number(v: &V) -> f64 {
+    if is_null(v) {
+        return 0.0;
+    }
     match v {
         V::Int(n) => *n as f64,
         V::Float(x) => *x,
@@ -136,6 +196,9 @@ pub fn show_number(x: f64) -> String {
 
 /// `String(v)`.
 pub fn to_str(v: &V) -> String {
+    if is_null(v) {
+        return "null".into();
+    }
     match v {
         V::Nil => "undefined".into(),
         V::Bool(b) => b.to_string(),
@@ -145,7 +208,7 @@ pub fn to_str(v: &V) -> String {
         V::List(items) => items
             .borrow()
             .iter()
-            .map(|x| if matches!(x, V::Nil) { String::new() } else { to_str(x) })
+            .map(|x| if empty(x) { String::new() } else { to_str(x) })
             .collect::<Vec<_>>()
             .join(","),
         V::Rec(_) | V::Obj(_) => "[object Object]".into(),
@@ -155,7 +218,7 @@ pub fn to_str(v: &V) -> String {
 
 /// `a + b`: text if either side is text (or a list or object), else a number.
 pub fn add(a: &V, b: &V) -> V {
-    let texty = |v: &V| matches!(v, V::Str(_) | V::List(_) | V::Rec(_) | V::Obj(_));
+    let texty = |v: &V| matches!(v, V::Str(_) | V::List(_) | V::Rec(_) | V::Obj(_)) && !is_null(v);
     if texty(a) || texty(b) {
         return string(to_str(a) + &to_str(b));
     }
