@@ -9,11 +9,10 @@ use crate::error::{CompileError, Result};
 
 /// Every target, with what it makes.
 pub const TARGETS: &[(&str, &str)] = &[
-    ("native", "a native program for this computer, through Rust and LLVM (also: macos); a UI app becomes a Flutter desktop app"),
+    ("native", "a native program for this computer, through Rust (also: macos); a UI app becomes a Flutter desktop app"),
     ("windows", "a Windows program (.exe), cross-built from any computer with MinGW; a UI app is built on Windows"),
     ("linux", "a Linux program, built on Linux"),
     ("lib", "a core module as a library for this computer, with Dart bindings"),
-    ("llvm", "the older native backend that writes LLVM directly (being replaced by native)"),
     ("js", "one JavaScript file for Node and browsers"),
     ("dart", "a Dart program for the command line"),
     ("flutter", "a Flutter app project (iOS and Android) from your components"),
@@ -76,7 +75,7 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
         t => t,
     };
     match target {
-        "llvm" => Ok(false),
+        "llvm" => Err(CompileError::new("the LLVM backend is gone: `--target native` builds the program through Rust".to_string())),
         // A UI app on the desktop is a Flutter desktop app (decision 27).
         "native" | "macos" | "windows" | "linux" if super::compile::has_components(file) => {
             let dir = flutter_dir(file, output);
@@ -235,7 +234,7 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str, record: Option<&PathBuf>
         ));
     }
     match target {
-        "llvm" => Ok(false),
+        "llvm" => Err(CompileError::new("the LLVM backend is gone: `--target native` builds the program through Rust".to_string())),
         "native" | "macos" | "windows" | "linux" if super::compile::has_components(file) => {
             let dir = flutter_dir(file, None);
             let platform = desktop(target)?;

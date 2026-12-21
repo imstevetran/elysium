@@ -13,7 +13,6 @@ path = "src/main.rs"
 
 [dependencies]
 logos = "0.15"
-inkwell = { version = "0.9", features = ["llvm18-1"] }
 clap = { version = "4", features = ["derive"] }
 codespan-reporting = "0.12"
 termcolor = "1.4"

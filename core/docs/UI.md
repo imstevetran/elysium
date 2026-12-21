@@ -216,7 +216,7 @@ A game (or any program without components) for Windows is cross-built from any c
 Non‑UI code (business logic, heavy computation) can go through either path:
 
 - **Transpiled** with the UI (to Dart or JavaScript): simplest, and fine for light logic.
-- **Compiled through LLVM** to a native library (or a `.wasm` module on the web), called from the UI through generated bindings (`dart:ffi` on Flutter, wasm imports on the web). Use this when speed or memory matters.
+- **Compiled through Rust** to a native library (or a `.wasm` module on the web), called from the UI through generated bindings (`dart:ffi` on Flutter, wasm imports on the web). Use this when speed or memory matters.
 
 #### The web
 
@@ -329,7 +329,7 @@ Not yet: recorded sounds and sprite sheets (parts of a picture).
 2. **Built‑in views map one to one.** `Text`, `Button`, `TextField`, `Image`, `Column`, `Row`, `ScrollView` and `ListView` each have a fixed counterpart per target. For example, `Column` → Flutter `Column`, a flex‑column `<div>` on the web, and a Taffy column node in the game renderer. `ListView` maps to the platform's lazy list, which lays out and draws only the rows on screen: `ListView.builder` on Flutter, `LazyVStack` on SwiftUI, `LazyColumn` on Jetpack Compose, and rows with `content-visibility: auto` on the web (the browser skips their layout and paint until they come near the screen). A list right inside a `Screen` scrolls with the screen and stays lazy; one inside a `ScrollView`, or a column with no height, has nothing to be lazy against, so on the phones it lays out every row there (the web stays lazy anywhere). A component still describes every row on each change: that's quick (5,000 rows are fine), and what's slow, laying out and drawing them, happens only for the few that show.
 3. **Platform code behind one API.** Bluetooth, files, camera and similar are declared once and implemented per target (see `expect` / `actual` in the design plan). Shared code never checks “which platform am I on” by hand.
 4. **Errors point to Elysium source.** Generated Dart and JavaScript carry source maps or line comments, so a crash or a stack trace points back to the `.ely` / `.elyx` line.
-5. **Memory and concurrency are adapted per target.** Reference counting and ownership checks apply in full on LLVM targets. On Dart and JavaScript the garbage collector manages memory, and ownership is checked at compile time only. `async` / `await` maps to Dart and JavaScript futures and promises. Channels and `parallel` map to isolates (Dart) and Web Workers (web).
+5. **Memory and concurrency are adapted per target.** Reference counting and ownership checks apply in full on native targets (compiled through Rust). On Dart and JavaScript the garbage collector manages memory, and ownership is checked at compile time only. `async` / `await` maps to Dart and JavaScript futures and promises. Channels and `parallel` map to isolates (Dart) and Web Workers (web).
 
 #### Choosing targets
 

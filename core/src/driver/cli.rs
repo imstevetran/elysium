@@ -17,16 +17,10 @@ pub enum Commands {
         /// Output file path (default: a.out)
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// Print LLVM IR instead of compiling
-        #[arg(long)]
-        emit_ir: bool,
-        /// Include DWARF debug info for debugging with lldb/gdb
-        #[arg(long)]
-        debug: bool,
         /// Target environment for stub resolution (default: local)
         #[arg(long, default_value = "local")]
         env: String,
-        /// What to build for: native (default), js, dart, flutter, ios, android (web and wasm32 are planned)
+        /// What to build for: native (default), web, js, dart, flutter, ios, android, xcode, compose, wasm32 (`elysium targets` lists them)
         #[arg(long, default_value = "native")]
         target: String,
         /// A build to ship: optimized, without symbols or debug info, obfuscated where the target can be
@@ -40,12 +34,6 @@ pub enum Commands {
     Run {
         /// Path to the .ely or .elyx source file
         file: PathBuf,
-        /// Include DWARF debug info
-        #[arg(long)]
-        debug: bool,
-        /// Generate an LLVM IR dump
-        #[arg(long)]
-        emit_ir: bool,
         /// Target environment for stub resolution (default: local)
         #[arg(long, default_value = "local")]
         env: String,

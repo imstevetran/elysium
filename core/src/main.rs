@@ -9,21 +9,21 @@ fn main() {
     let cli = cli::Cli::parse();
 
     let result = match &cli.command {
-        cli::Commands::Build { file, output, emit_ir, debug, env, target, release, source_maps } => {
+        cli::Commands::Build { file, output, env, target, release, source_maps } => {
             driver::options::set(driver::options::BuildOptions { release: *release, source_maps: *source_maps });
             let env = driver::resolve_env_alias(file, env);
             match driver::build_for(target, file, output.clone(), &env) {
                 Ok(true) => Ok(()),
                 Err(e) => Err(e),
-                Ok(false) => driver::compile_file(file, output.clone(), *emit_ir, *debug, &env),
+                Ok(false) => unreachable!("every target is built by build_for"),
             }
         }
-        cli::Commands::Run { file, debug, emit_ir, env, target, record } => {
+        cli::Commands::Run { file, env, target, record } => {
             let env = driver::resolve_env_alias(file, env);
             match driver::run_for(target, file, &env, record.as_ref()) {
                 Ok(true) => Ok(()),
                 Err(e) => Err(e),
-                Ok(false) => driver::compile_and_run(file, *debug, *emit_ir, &env),
+                Ok(false) => unreachable!("every target is run by run_for"),
             }
         }
         cli::Commands::Dev { file, env, target } => {

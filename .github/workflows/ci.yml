@@ -21,50 +21,14 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        include:
-          - os: ubuntu-latest
-            llvm-install: |
-              sudo apt-get update && sudo apt-get install -y llvm-18-dev libclang-18-dev libpolly-18-dev libasound2-dev pkg-config
-          - os: macos-latest
-            llvm-install: brew install llvm@18
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install LLVM 18
-        if: runner.os != 'Windows'
-        run: ${{ matrix.llvm-install }}
-
-      # LLVM's Windows installer has no llvm-config, which llvm-sys needs;
-      # conda-forge's llvmdev has it.
-      - name: Install LLVM 18 (Windows)
-        if: runner.os == 'Windows'
-        uses: conda-incubator/setup-miniconda@v3
-        with:
-          miniforge-version: latest
-          activate-environment: llvm
-      - name: Install llvmdev 18 (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          conda install -y -n llvm -c conda-forge "llvmdev=18.1" zlib zstd libxml2 libxml2-devel
-          $prefix = ((conda env list --json | ConvertFrom-Json).envs | Where-Object { (Split-Path $_ -Leaf) -eq 'llvm' } | Select-Object -First 1)
-          if (-not (Test-Path "$prefix\Library\bin\llvm-config.exe")) { throw "llvm-config.exe isn't in $prefix\Library\bin" }
-          "LLVM_SYS_181_PREFIX=$prefix\Library" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "$prefix\Library\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
-          # llvm-config names libraries the way LLVM's own build did
-          # (zstd.dll.lib, xml2.lib, z.lib); conda-forge spells them
-          # zstd.lib, libxml2.lib, zlib.lib. Give each missing one its name.
-          $lib = "$prefix\Library\lib"
-          Get-ChildItem $lib -Filter *.lib | Where-Object { $_.Name -match "xml|zstd|^z|zlib" } | ForEach-Object { Write-Host "conda has $($_.Name)" }
-          $wanted = (& "$prefix\Library\bin\llvm-config.exe" --system-libs --link-static) -split '\s+' | Where-Object { $_ -like '*.lib' }
-          foreach ($name in $wanted) {
-            if (Test-Path "$lib\$name") { continue }
-            $base = $name -replace '\.dll\.lib$', '' -replace '\.lib$', ''
-            $found = @("$base.lib", "lib$base.lib", "${base}lib.lib", "lib$base" + "_a.lib", "$base" + "_static.lib") + $(if ($base -eq 'z') { @('zlib.lib', 'zlibstatic.lib') } else { @() }) | Where-Object { Test-Path "$lib\$_" } | Select-Object -First 1
-            if ($found) { Copy-Item "$lib\$found" "$lib\$name"; Write-Host "made $name from $found" } else { Write-Host "$name isn't in $lib (a Windows library, or missing)" }
-          }
-          "LIB=$lib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append
+      # The game runtime's sound needs ALSA's headers on Linux.
+      - name: Install ALSA (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
 
       - uses: dtolnay/rust-toolchain@stable
 

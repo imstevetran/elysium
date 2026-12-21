@@ -135,9 +135,8 @@ elysium check app.ely <span class="hl-op">--</span>-env prod</code></pre>
         <li><strong>Environment Stub Filtering</strong> — Remove stubs not matching <code>--env</code></li>
         <li><strong>Type Checker</strong> — Full type inference and checking</li>
         <li><strong>Ownership Checker</strong> — Validate <code>only let</code> semantics</li>
-        <li><strong>HIR &amp; MIR</strong> — High and Mid-level IR lowering</li>
-        <li><strong>LLVM IR Codegen</strong> — Generate native code via <code>inkwell</code></li>
-        <li><strong>Native Binary</strong> — Output executable (or WASM for browser <code>target: "wasm"</code>)</li>
+        <li><strong>Code for the target</strong> — Rust for native programs and core modules, JavaScript for the web, Dart for Flutter, Swift and Kotlin for phone widgets</li>
+        <li><strong>Native Binary</strong> — Built by Cargo (or WASM for a core module on the web)</li>
       </ol>
     </section>
 

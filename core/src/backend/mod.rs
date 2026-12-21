@@ -1,4 +1,3 @@
-pub mod codegen;
 pub mod js;
 pub mod sourcemap;
 pub mod lazy;
@@ -9,4 +8,3 @@ pub mod native_ui;
 pub mod rust;
 pub mod bindings;
 pub mod codegen_tools;
-pub mod mir;

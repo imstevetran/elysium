@@ -201,4 +201,4 @@ func main() {
 
 ## Status
 
-Elysium 2.0 has a **working Rust compiler** with an LLVM backend (via `inkwell`), a complete JavaScript runtime, a package manager (EPM), and a declarative UI framework. The compiler compiles `.ely` and `.elyx` files to native binaries.
+Elysium 2.0 has a **working Rust compiler** that turns each target into the best code for it (Rust for native programs and core modules, JavaScript for the web, Dart for Flutter, Swift and Kotlin for phone widgets), a complete JavaScript runtime, a package manager (EPM), and a declarative UI framework. The compiler compiles `.ely` and `.elyx` files to native binaries.

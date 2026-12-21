@@ -11,10 +11,6 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 core="$root/core"
 play="$core/docs/play"
 
-# The compiler links LLVM 18 (Homebrew's, unless LLVM_SYS_181_PREFIX says).
-if [ -z "${LLVM_SYS_181_PREFIX:-}" ] && [ -d /opt/homebrew/opt/llvm@18 ]; then
-  export LLVM_SYS_181_PREFIX=/opt/homebrew/opt/llvm@18
-fi
 cargo build -q -p elysium --manifest-path "$root/Cargo.toml"
 elysium="$root/target/debug/elysium"
 

@@ -46,7 +46,7 @@ ely gen-test <file>        # Generate test stubs
 ely port <file>            # Port TypeScript/JS to Elysium
 ```
 
-Flags: `--debug` (DWARF), `--emit-ir` (LLVM IR), `--env <env>` (stub resolution: local/dev/test/prod)
+Flags: `--target <t>` (`elysium targets` lists them), `--release` (a build to ship), `--env <env>` (stub resolution: local/dev/test/prod)
 
 ## Project Configuration (elysium.json)
 

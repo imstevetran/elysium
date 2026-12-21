@@ -378,11 +378,8 @@ ely build myfile.ely -o myprogram
 # Compile and run
 ely run myfile.ely
 
-# With debug info (DWARF for lldb/gdb)
-ely run myfile.ely --debug
-
-# Generate LLVM IR
-ely build myfile.ely --emit-ir
+# A build to ship (optimized, no symbols)
+ely build myfile.ely --release
 
 # Syntax highlight (ANSI terminal)
 ely highlight myfile.ely
