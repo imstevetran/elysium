@@ -66,3 +66,18 @@ fn negotiator_passes_its_own_tests() {
         ],
     );
 }
+
+#[test]
+fn negotiator_1_passes_its_own_tests() {
+    // 1.0.0 passes a function chosen at run time as a callback
+    // (`.sort(comparator)`, `cond ? function ... : compareSpecs`).
+    port_and_test(
+        "negotiator-1",
+        &[
+            ("negotiator_charset_test.ely", 48),
+            ("negotiator_encoding_test.ely", 69),
+            ("negotiator_language_test.ely", 61),
+            ("negotiator_mediaType_test.ely", 71),
+        ],
+    );
+}

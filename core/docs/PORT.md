@@ -106,6 +106,7 @@ Ported and passing their own tests on every target:
 | `bytes` 3.1.2 | 30 / 30 (3 test files, 143 assertions) |
 | `escape-html` 1.0.3 | 30 / 30 (tests from its repository; the package ships none) |
 | `negotiator` 0.6.3 | 245 / 245 (5 modules, a class; 4 test files, 3 pending left out) |
+| `negotiator` 1.0.0 | 249 / 249 (a function chosen at run time passed as a callback) |
 
 `for` loops port to `while` (a `continue` runs the update first), and
 `match.index` after `re.exec(text)` to `js.search`.
@@ -116,6 +117,8 @@ two. `undefined` (and a missing key) ports as `nil`; `null` as
 `null`, `js.number` reads as 0 and `js.truthy` finds false. `x == null`
 becomes `js.nullish(x)`, true for both.
 
+A function of the package used as a value (`cond ? function ... : compareSpecs`)
+becomes a lambda that calls it; any other callback is passed as it is.
+
 Not yet: `try` in the library, template strings, ES modules, `class`
-syntax, requiring other npm packages (negotiator 1.x needs
-`content-type`), and changes inside an `else if` or `for` test.
+syntax, requiring other npm packages, and changes inside an `else if` or `for` test.

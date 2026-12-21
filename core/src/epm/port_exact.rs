@@ -222,6 +222,8 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
     let mut funcs: Vec<(String, &Function)> = Vec::new();
     let mut rest: Vec<&Stmt> = Vec::new();
     let mut export = name.to_string();
+    // `exports.parse = parse`: a module of functions (with or without a main one).
+    let mut named = false;
     let mut classes: HashMap<String, HashMap<String, String>> = HashMap::new();
     let mut aliases: Vec<(String, String, String)> = Vec::new();
     for stmt in &script.body {
@@ -267,8 +269,11 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
                 (Some(Expr::Ident(i)), _) => export = escape_name(&i.sym),
                 (Some(other), _) => p.unsupported(other.span(), "an export that isn't a function"),
                 // `module.exports.parse = parse`: every function is the module's.
-                (None, Some((_, Expr::Ident(_)))) => {}
-                (None, Some((key, Expr::Fn(f)))) => funcs.push((escape_name(&key), &f.function)),
+                (None, Some((_, Expr::Ident(_)))) => named = true,
+                (None, Some((key, Expr::Fn(f)))) => {
+                    named = true;
+                    funcs.push((escape_name(&key), &f.function))
+                }
                 (None, Some((_, other))) => p.unsupported(other.span(), "an export that isn't a function"),
                 (None, None) => rest.push(stmt),
             },
@@ -284,8 +289,11 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
             None => p.unsupported(script.span, &format!("the method `{}` named after `{}`, which comes later", method, other)),
         }
     }
+    if !funcs.iter().any(|(n, _)| *n == export) && named {
+        export = String::new();
+    }
     let name = export.as_str();
-    if !funcs.iter().any(|(n, _)| n == name) {
+    if !name.is_empty() && !funcs.iter().any(|(n, _)| n == name) {
         return Err(CompileError::new(format!("{}: the module doesn't export a function (`module.exports = function ...`)", label)));
     }
     // Constructors and methods take `this` first.
@@ -561,6 +569,8 @@ struct Porter {
     this_scope: bool,
     /// The function's `var`s, declared at its top (JavaScript's scope).
     scopes: Vec<HashSet<String>>,
+    /// The parameters of the functions we're in.
+    params: Vec<HashSet<String>>,
     /// What `x++` inside the statement being ported does after it.
     post: Vec<String>,
     /// Inside a branch of `?:`, `||` or `&&`, where a change can't move out.
@@ -600,6 +610,7 @@ impl Porter {
             classes: HashMap::new(),
             this_scope: false,
             scopes: Vec::new(),
+            params: Vec::new(),
             post: Vec::new(),
             branch: 0,
             frames: Vec::new(),
@@ -695,6 +706,7 @@ impl Porter {
         // A `var` belongs to the whole function, as in JavaScript.
         let hoisted = self.hoist(&scan.declared, &names);
         self.scopes.push(hoisted);
+        self.params.push(names.clone());
         let saved = (std::mem::take(&mut self.post), std::mem::replace(&mut self.branch, 0));
         let stmts = f.body.as_ref().map(|b| b.stmts.as_slice()).unwrap_or(&[]);
         self.stmts(stmts);
@@ -703,6 +715,7 @@ impl Porter {
         }
         (self.post, self.branch) = saved;
         self.scopes.pop();
+        self.params.pop();
         self.depth -= 1;
         self.line("}");
         self.out.push('\n');
@@ -1143,6 +1156,8 @@ impl Porter {
                     let i = &self.imports[n];
                     (format!("{}.{}", i.alias, i.lib.name), Kind::Any)
                 }
+                // A function of the package used as a value: a lambda that calls it.
+                n if self.arity.contains_key(&escape_name(n)) && !self.scopes.iter().chain(&self.params).any(|s| s.contains(n)) => (self.callback(e, 0), Kind::Any),
                 n => (escape_name(n), Kind::Any),
             },
             Expr::Paren(p) => {
@@ -1442,10 +1457,9 @@ impl Porter {
                 let typed: Vec<String> = names.iter().map(|n| format!("{}: Any", n)).collect();
                 return format!("({}) -> {{\n{}    return {}({})\n{}}}", typed.join(", "), "    ".repeat(self.depth), f, names[..n].join(", "), "    ".repeat(self.depth));
             }
-            other => {
-                self.unsupported(other.span(), "a callback that isn't a function");
-                return "nil".into();
-            }
+            // Any other value (`cond ? function () {...} : compare`): passed
+            // as it is, and called as JavaScript would call it.
+            other => return self.expr(other).0,
         };
         let stmts: &[Stmt] = match (e, body) {
             (Expr::Fn(f), _) => f.function.body.as_ref().map(|b| b.stmts.as_slice()).unwrap_or(&[]),
@@ -1476,6 +1490,7 @@ impl Porter {
         let params: HashSet<String> = params.iter().filter_map(|p| p.as_ident()).map(|i| i.id.sym.to_string()).collect();
         let hoisted = self.hoist(&scan.declared, &params);
         self.scopes.push(hoisted);
+        self.params.push(params);
         let saved_state = (std::mem::take(&mut self.post), std::mem::replace(&mut self.branch, 0));
         // A `function` has a `this` of its own; an arrow function uses the one outside.
         let saved_this = self.this_scope;
@@ -1497,6 +1512,7 @@ impl Porter {
         self.this_scope = saved_this;
         (self.post, self.branch) = saved_state;
         self.scopes.pop();
+        self.params.pop();
         self.depth -= 1;
         let inner = std::mem::replace(&mut self.out, saved);
         format!("({}) -> {{\n{}{}}}", names.join(", "), inner, "    ".repeat(self.depth))
