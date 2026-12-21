@@ -199,9 +199,9 @@ The UI layer is part of the language, not a framework bolted on: `component`, `s
 | Mobile (iOS, Android) | Dart | **Flutter** widgets (`StatefulWidget` / `setState`) | First UI target |
 | Web | JavaScript (an ES module) | The DOM, through a small runtime that patches the page after each change | Done (`--target web`) |
 | Games (desktop, web, mobile) | The target's own backend | The `game` module: wgpu + winit natively, a `<canvas>` on the web, a Flutter `CustomPaint` on phones | Done (2D) |
+| Native widgets (iOS, macOS, Android) | Rust (the native build), drawn by a fixed host | **SwiftUI**, **Jetpack Compose** | Done (`--target swiftui`, `compose`) |
 
 A game (or any program without components) for Windows is cross-built from any computer: `elysium build --target windows game.ely` writes `game.exe` with its `assets` folder beside it. It's linked with MinGW (`brew install mingw-w64` on a Mac, plus `rustup target add x86_64-pc-windows-gnu`), and MinGW's own libraries go inside the program, so the `.exe` needs only what Windows has. Copy the `.exe` and `assets` to a Windows PC to run it. A Linux program is built on Linux, and a UI app is built on the desktop it's for (Flutter's rule).
-| Native widgets (optional, later) | Swift / Kotlin | SwiftUI, Jetpack Compose | Later |
 
 Non‑UI code (business logic, heavy computation) can go through either path:
 
@@ -218,6 +218,25 @@ Non‑UI code (business logic, heavy computation) can go through either path:
 - **Time travel** works as on Flutter: each change is recorded with its state before and after, and a bar at the bottom steps back and forward. You can also use it from the browser's console: `elysium.history.back()`.
 
 Why not React? A component already says what it shows from its state, so the page needs only the patching step. React would add 40+ KB and a second idea of state for the same work. The runtime is small enough to read, and the `port_js` work is still how JavaScript libraries are brought into Elysium.
+
+#### Native widgets: SwiftUI and Jetpack Compose
+
+Flutter draws its own widgets. For an app that should use each phone's own (an iOS toggle, a Material 3 text field), build it with SwiftUI or Jetpack Compose instead:
+
+```
+elysium run --target swiftui todo_app.elyx    # the iOS Simulator
+elysium build --target swiftui-macos todo_app.elyx
+elysium run --target compose todo_app.elyx    # a phone or emulator (adb)
+```
+
+Or set `"ui": {"mobile": {"target": "native"}}` in `elysium.json`, and `--target ios` / `--target android` build these instead of Flutter.
+
+How it works (decision 33): the app's logic and components are compiled to native code, the same Rust build as any native program. A component becomes a class whose `render` returns its views as plain values. The phone side is a **host**, written once in Swift and once in Kotlin, the same for every app. It asks the core for the tree, draws it with SwiftUI or Compose, and sends back what the user does (`onClick`, typed text, a toggled switch). The core runs the handler and gives the new tree, and SwiftUI and Compose change only what differs, keeping a text field's focus.
+
+- No Swift or Kotlin is generated for an app: the logic exists once, in Rust, and runs the same on every phone.
+- Built-in views map to each toolkit's own: `Screen` is a `NavigationStack` with a large title on iOS and a `Scaffold` with a `TopAppBar` on Android. `TextField`, `Button`, `Checkbox`, `Switch`, `Slider`, `Card`, `Row`, `Column`, `Stack`, `ScrollView` and `Image` work the same way. `examples/gallery.elyx` shows each one.
+- The bridge is three C functions with JSON (`ely_ui_start`, `ely_ui_event`, `ely_ui_free`), called from Swift directly and from Kotlin through JNI. `--target screen` builds the core without a host, answering the same calls on standard input; `tests/native_screens.rs` drives apps that way.
+- iOS builds need Xcode (the app is compiled with `swiftc`, no Xcode project). Android builds need the Android SDK with an NDK, and Gradle; the project (AGP 9, Compose with Material 3) is written beside the source and can be opened in Android Studio.
 
 #### Games
 

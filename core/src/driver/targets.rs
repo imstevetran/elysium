@@ -17,8 +17,8 @@ pub const TARGETS: &[(&str, &str)] = &[
     ("js", "one JavaScript file for Node and browsers"),
     ("dart", "a Dart program for the command line"),
     ("flutter", "a Flutter app project (iOS and Android) from your components"),
-    ("ios", "a Flutter app, built for the iOS Simulator"),
-    ("android", "a Flutter app, built as an Android debug APK (arm64)"),
+    ("ios", "a Flutter app, built for the iOS Simulator (SwiftUI with \"ui.mobile.target\": \"native\")"),
+    ("android", "a Flutter app, built as an Android debug APK (arm64) (Compose with \"ui.mobile.target\": \"native\")"),
     ("web", "a web page (index.html + app.js) from your components; run serves it"),
     ("wasm32", "a core module as WebAssembly, with a .js module to call it from a page"),
     ("swiftui", "a UI app with SwiftUI's own widgets, for the iOS Simulator (an .app); run installs and opens it"),
@@ -54,6 +54,12 @@ fn flutter(dir: &PathBuf, args: &[&str]) -> Result<()> {
 
 /// `elysium build --target <target>`. Returns false for llvm, which the caller builds.
 pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &str) -> Result<bool> {
+    // A project that asks for the phones' own widgets (decision 33).
+    let target = match target {
+        "ios" if super::native_ui::wants_native(file) => "swiftui",
+        "android" if super::native_ui::wants_native(file) => "compose",
+        t => t,
+    };
     match target {
         "llvm" => Ok(false),
         // A UI app on the desktop is a Flutter desktop app (decision 27).
@@ -172,6 +178,11 @@ fn web_dir(file: &PathBuf, output: Option<PathBuf>) -> PathBuf {
 
 /// `elysium run --target <target>`. Returns false for llvm, which the caller runs.
 pub fn run_for(target: &str, file: &PathBuf, env: &str) -> Result<bool> {
+    let target = match target {
+        "ios" if super::native_ui::wants_native(file) => "swiftui",
+        "android" if super::native_ui::wants_native(file) => "compose",
+        t => t,
+    };
     match target {
         "llvm" => Ok(false),
         "native" | "macos" | "windows" | "linux" if super::compile::has_components(file) => {

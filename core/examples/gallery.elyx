@@ -1,0 +1,45 @@
+/// Summary: Every built-in view once, for checking a host draws them all
+/// (SwiftUI, Jetpack Compose, Flutter, the web).
+
+/// A card that counts its taps.
+component Tile(title: String, taps: Int, onTap: () -> Nil) {
+    render {
+        <Card onClick={onTap()}>
+            <Text bold={true}>{title}</Text>
+            <Text color="grey">{"Tapped " + taps + " times"}</Text>
+        </Card>
+    }
+}
+
+component App {
+    state wifi = true
+    state volume = 3.0
+    state name = ""
+    state agree = false
+    state taps = 0
+
+    render {
+        <Screen title="Gallery">
+            <Text size={20} bold={true}>{if name == "" then "Hello!" else "Hello, " + name + "!"}</Text>
+            <TextField value=name placeholder="Your name" />
+            <Switch on=wifi label="Wi-Fi" />
+            <Text>{if wifi then "Wi-Fi is on" else "Wi-Fi is off"}</Text>
+            <Slider value=volume min={0} max={10} />
+            <Text>{"Volume " + math.round(volume)}</Text>
+            <Checkbox checked=agree label="I agree" />
+            <Row spacing={12}>
+                <Button label="Send" enabled={agree} onClick={taps = taps + 1} />
+                <Button label="Reset" onClick={
+                    taps = 0
+                    name = ""
+                } />
+            </Row>
+            <Tile title="A card" taps={taps} onTap={() -> { taps = taps + 1 }} />
+            <Stack>
+                <Text color="teal" bold={true}>On top of each other</Text>
+            </Stack>
+            <Spacer size={8} />
+            <Text color="#8e24aa">{"Sent " + taps + " times"}</Text>
+        </Screen>
+    }
+}

@@ -774,9 +774,9 @@ pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error:
         .and_then(|d| crate::epm::manifest::find_project_root(&d))
         .and_then(|root| crate::epm::manifest::load_manifest(&root).ok().map(|m| (root, m)));
     let mobile = project.as_ref().map(|(_, m)| m.ui.mobile.clone()).unwrap_or_default();
-    if !mobile.target.is_empty() && mobile.target != "flutter" {
+    if !mobile.target.is_empty() && mobile.target != "flutter" && mobile.target != "native" {
         return Err(error::CompileError::new(format!(
-            "elysium.json: `ui.mobile.target` is \"{}\", but phone apps are built with \"flutter\" (native widgets are planned for Phase 11)",
+            "elysium.json: `ui.mobile.target` is \"{}\": use \"flutter\" (Flutter's widgets) or \"native\" (SwiftUI and Jetpack Compose)",
             mobile.target
         )));
     }

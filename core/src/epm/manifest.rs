@@ -62,7 +62,9 @@ impl Default for UiConfig {
 /// `ui.mobile`: how phone apps are built.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct MobileTarget {
-    /// "flutter" (the default, and today the only one).
+    /// "flutter" (the default): Flutter's widgets on both phones. "native":
+    /// each phone's own, SwiftUI on iOS and Jetpack Compose on Android
+    /// (decision 33).
     #[serde(default = "default_mobile_target")]
     pub target: String,
     /// The app's name on the phone, and its Flutter project name.

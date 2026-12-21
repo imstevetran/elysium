@@ -62,6 +62,17 @@ fn identity(file: &PathBuf) -> (String, String) {
     (name, id)
 }
 
+/// `"ui": {"mobile": {"target": "native"}}` in elysium.json: the phones'
+/// own widgets for `--target ios` and `--target android`.
+pub fn wants_native(file: &PathBuf) -> bool {
+    file.canonicalize()
+        .ok()
+        .and_then(|f| f.parent().map(|d| d.to_path_buf()))
+        .and_then(|d| crate::epm::manifest::find_project_root(&d))
+        .and_then(|root| crate::epm::manifest::load_manifest(&root).ok())
+        .is_some_and(|m| m.ui.mobile.target == "native")
+}
+
 /// The app's display name: `todo_app` → `Todo App`.
 fn display(name: &str) -> String {
     name.split('_')

@@ -170,7 +170,7 @@ fun NodeView(node: Node, screen: Screen) {
             "TextField" -> OutlinedTextField(
                 value = node.text("value") ?: "",
                 onValueChange = { screen.sendText(node, "onChange", it) },
-                modifier = m,
+                modifier = m.fillMaxWidth(),
                 placeholder = { Text(node.text("placeholder") ?: "") },
                 singleLine = true,
             )
@@ -202,7 +202,18 @@ fun NodeView(node: Node, screen: Screen) {
                 picture?.let { Image(it, contentDescription = null, modifier = m) }
             }
             "Spacer" -> Spacer(node.number("size")?.let { m.size(it.dp) } ?: m.height(8.dp))
-            "Row" -> Row(m, horizontalArrangement = spacing, verticalAlignment = Alignment.CenterVertically) { Kids(node, screen) }
+            // A text field or slider in a row takes the room the rest leave.
+            "Row" -> Row(m, horizontalArrangement = spacing, verticalAlignment = Alignment.CenterVertically) {
+                node.children.forEach { child ->
+                    key(child.key) {
+                        if (child.type == "TextField" || child.type == "Slider") {
+                            Box(Modifier.weight(1f)) { NodeView(child, screen) }
+                        } else {
+                            NodeView(child, screen)
+                        }
+                    }
+                }
+            }
             "Stack" -> Box(m) { Kids(node, screen) }
             "ScrollView", "ListView" -> {
                 val scroll = if (Scrolling.current) m else m.verticalScroll(rememberScrollState())
