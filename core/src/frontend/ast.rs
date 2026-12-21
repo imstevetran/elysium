@@ -532,7 +532,8 @@ pub enum TypeExpr {
     Option(Box<TypeExpr>),
     Result(Box<TypeExpr>, Box<TypeExpr>),
     Union(Vec<TypeExpr>),
-    Function(Vec<TypeExpr>, Box<TypeExpr>),
+    /// Parameters, result, and whether it can throw: `(Int) throws -> Int`.
+    Function(Vec<TypeExpr>, Box<TypeExpr>, bool),
     Tuple(Vec<TypeExpr>),
     Record(Vec<(String, TypeExpr)>),
     Infer,

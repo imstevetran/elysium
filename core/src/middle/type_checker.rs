@@ -160,6 +160,9 @@ pub struct TypeChecker {
     can_throw: bool,
     /// How many `try` blocks we're inside.
     try_depth: u32,
+    /// Inside a lambda: something in it throws and isn't caught there, so
+    /// the lambda's type is a throwing function.
+    lambda_throws: Option<bool>,
     /// `only` values that have been moved, and where to (decision 17).
     moved: HashMap<String, String>,
     /// Moved values already reported, so each is reported once.
@@ -199,7 +202,8 @@ pub enum Type {
     Array(Box<Type>),
     Option(Box<Type>),
     Result(Box<Type>, Box<Type>),
-    Function(Vec<Type>, Box<Type>),
+    /// Parameters, result, and whether calling it can throw.
+    Function(Vec<Type>, Box<Type>, bool),
     Tuple(Vec<Type>),
     Named(String, Vec<Type>),
     Future(Box<Type>),
@@ -263,6 +267,7 @@ impl TypeChecker {
             throwing: std::collections::HashSet::new(),
             can_throw: false,
             try_depth: 0,
+            lambda_throws: None,
             moved: HashMap::new(),
             reported_moves: std::collections::HashSet::new(),
             parallel_base: None,
@@ -1473,9 +1478,10 @@ impl TypeChecker {
             Type::Option(i) => Type::Option(Box::new(self.resolve(&i))),
             Type::Future(i) => Type::Future(Box::new(self.resolve(&i))),
             Type::Result(o, e) => Type::Result(Box::new(self.resolve(&o)), Box::new(self.resolve(&e))),
-            Type::Function(ps, r) => Type::Function(
+            Type::Function(ps, r, t) => Type::Function(
                 ps.iter().map(|p| self.resolve(p)).collect(),
                 Box::new(self.resolve(&r)),
+                t,
             ),
             Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| self.resolve(t)).collect()),
             Type::Union(ts) => Type::Union(ts.iter().map(|t| self.resolve(t)).collect()),
@@ -1490,7 +1496,7 @@ impl TypeChecker {
             Type::Var(other) => other == id,
             Type::Array(i) | Type::Option(i) | Type::Future(i) => self.occurs(id, &i),
             Type::Result(o, e) => self.occurs(id, &o) || self.occurs(id, &e),
-            Type::Function(ps, r) => ps.iter().any(|p| self.occurs(id, p)) || self.occurs(id, &r),
+            Type::Function(ps, r, _) => ps.iter().any(|p| self.occurs(id, p)) || self.occurs(id, &r),
             Type::Tuple(ts) | Type::Union(ts) | Type::Named(_, ts) => ts.iter().any(|t| self.occurs(id, t)),
             Type::Record(fs) => fs.values().any(|t| self.occurs(id, t)),
             _ => false,
@@ -1531,10 +1537,10 @@ impl TypeChecker {
                 let e = self.instantiate(&e, map);
                 Type::Result(Box::new(o), Box::new(e))
             }
-            Type::Function(ps, r) => {
+            Type::Function(ps, r, t) => {
                 let ps = ps.iter().map(|p| self.instantiate(p, map)).collect();
                 let r = self.instantiate(&r, map);
-                Type::Function(ps, Box::new(r))
+                Type::Function(ps, Box::new(r), t)
             }
             Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| self.instantiate(t, map)).collect()),
             Type::Union(ts) => Type::Union(ts.iter().map(|t| self.instantiate(t, map)).collect()),
@@ -1580,9 +1586,9 @@ impl TypeChecker {
             Type::Array(inner) => format!("[{}]", self.type_display(&inner)),
             Type::Option(inner) => format!("{}?", self.type_display(&inner)),
             Type::Result(ok, err) => format!("Result<{}, {}>", self.type_display(&ok), self.type_display(&err)),
-            Type::Function(params, ret) => {
+            Type::Function(params, ret, throws) => {
                 let p: Vec<String> = params.iter().map(|p| self.type_display(p)).collect();
-                format!("({}) -> {}", p.join(", "), self.type_display(&ret))
+                format!("({}){} -> {}", p.join(", "), if throws { " throws" } else { "" }, self.type_display(&ret))
             }
             Type::Tuple(ts) => {
                 let p: Vec<String> = ts.iter().map(|t| self.type_display(t)).collect();
@@ -1718,7 +1724,7 @@ impl TypeChecker {
                 self.check_type_equality(a_err, b_err)
             }
             // Function
-            (Type::Function(a_params, a_ret), Type::Function(b_params, b_ret)) => {
+            (Type::Function(a_params, a_ret, _), Type::Function(b_params, b_ret, _)) => {
                 if a_params.len() != b_params.len() {
                     return Err(format!(
                         "parameter count mismatch: {} vs {}",
@@ -1834,10 +1840,10 @@ impl TypeChecker {
                     }
                 }
             }
-            TypeExpr::Function(params, ret) => {
+            TypeExpr::Function(params, ret, throws) => {
                 let params = params.iter().map(|p| self.resolve_type_expr(p)).collect();
                 let ret = self.resolve_type_expr(ret);
-                Type::Function(params, Box::new(ret))
+                Type::Function(params, Box::new(ret), *throws)
             }
             TypeExpr::Tuple(ts) => {
                 Type::Tuple(ts.iter().map(|t| self.resolve_type_expr(t)).collect())
@@ -2343,12 +2349,10 @@ impl TypeChecker {
             }
             Stmt::Throw(boxed) => {
                 let _ = self.check_expr(&boxed.value.value.value);
-                if !self.can_throw && self.try_depth == 0 {
-                    self.errors.push(CompileError::new(format!(
-                        "`throw` in '{}' isn't handled. Mark the function with `throws` (func {}(...) throws), or put the throw inside try/catch",
-                        self.current_fn, self.current_fn
-                    )));
-                }
+                self.throws_here(|this| format!(
+                    "`throw` in '{}' isn't handled. Mark the function with `throws` (func {}(...) throws), or put the throw inside try/catch",
+                    this.current_fn, this.current_fn
+                ));
                 // throw never returns — mark as diverging
                 Type::Never
             }
@@ -2443,7 +2447,7 @@ impl TypeChecker {
             }
             // A field holding a function: `button.onTap()`.
             if let Some((_, t, _, _)) = info.fields.iter().find(|f| f.0 == method) {
-                if let Type::Function(_, ret) = self.shallow(t) {
+                if let Type::Function(_, ret, _) = self.shallow(t) {
                     return *ret;
                 }
                 return Type::Unknown;
@@ -2464,11 +2468,11 @@ impl TypeChecker {
                 method, class
             )));
         }
-        if self.throwing.contains(&key) && !self.can_throw && self.try_depth == 0 {
-            self.errors.push(CompileError::new(format!(
+        if self.throwing.contains(&key) {
+            self.throws_here(|this| format!(
                 "'{}.{}' can throw, so '{}' must handle it: call it inside try/catch, or mark '{}' with `throws`",
-                class, method, self.current_fn, self.current_fn
-            )));
+                class, method, this.current_fn, this.current_fn
+            ));
         }
         let sig = self.functions.get(&key).cloned();
         let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
@@ -2831,9 +2835,45 @@ impl TypeChecker {
         }
     }
 
+    /// Something here can throw. Caught by a `try` around it: fine. In a
+    /// lambda: the lambda's type says it throws. In a `throws` function:
+    /// fine. Otherwise it's an error, with `message`.
+    fn throws_here(&mut self, message: impl FnOnce(&Self) -> String) {
+        if self.try_depth > 0 {
+            return;
+        }
+        if let Some(t) = self.lambda_throws.as_mut() {
+            *t = true;
+            return;
+        }
+        if !self.can_throw {
+            let m = message(self);
+            self.errors.push(CompileError::new(m));
+        }
+    }
+
+    /// A function passed where `param` is wanted: one that can throw can't
+    /// go where the receiver doesn't expect it to (it would call it outside
+    /// any `try`).
+    fn check_throwing_arg(&mut self, arg: &Type, param: &Type, what: &str) {
+        if let (Type::Function(_, _, true), Type::Function(_, _, false)) = (self.shallow(arg), self.shallow(param)) {
+            self.errors.push(CompileError::new(format!(
+                "{} is a function that can throw, but it's passed where one that can't is expected; handle the error inside it (try/catch), or declare the parameter `(...) throws -> ...`",
+                what
+            )));
+        }
+    }
+
     fn check_array_method(&mut self, elem: &Type, method: &str, args: &[Node<Expr>]) -> Type {
         let elem = *Box::new(elem.clone());
         let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
+        // Like Swift's `rethrows`: `xs.map(f)` throws when `f` does.
+        if arg_tys.iter().any(|t| matches!(self.shallow(t), Type::Function(_, _, true))) {
+            self.throws_here(|this| format!(
+                "the function given to `{}` can throw, so '{}' must handle it: call it inside try/catch, or mark '{}' with `throws`",
+                method, this.current_fn, this.current_fn
+            ));
+        }
         let arity = |this: &mut Self, n: std::ops::RangeInclusive<usize>| {
             if !n.contains(&arg_tys.len()) {
                 this.errors.push(CompileError::new(format!(
@@ -2866,41 +2906,41 @@ impl TypeChecker {
             "map" => {
                 arity(self, 1..=1);
                 let out = self.fresh();
-                fits(self, 0, &Type::Function(vec![elem], Box::new(out.clone())));
+                fits(self, 0, &Type::Function(vec![elem], Box::new(out.clone()), true));
                 Type::Array(Box::new(out))
             }
             "filter" => {
                 arity(self, 1..=1);
-                fits(self, 0, &Type::Function(vec![elem], Box::new(Type::Bool)));
+                fits(self, 0, &Type::Function(vec![elem], Box::new(Type::Bool), true));
                 arr
             }
             "find" => {
                 arity(self, 1..=1);
-                fits(self, 0, &Type::Function(vec![elem.clone()], Box::new(Type::Bool)));
+                fits(self, 0, &Type::Function(vec![elem.clone()], Box::new(Type::Bool), true));
                 Type::Option(Box::new(elem))
             }
             "any" | "all" => {
                 arity(self, 1..=1);
-                fits(self, 0, &Type::Function(vec![elem], Box::new(Type::Bool)));
+                fits(self, 0, &Type::Function(vec![elem], Box::new(Type::Bool), true));
                 Type::Bool
             }
             "forEach" => {
                 arity(self, 1..=1);
                 let out = self.fresh();
-                fits(self, 0, &Type::Function(vec![elem], Box::new(out)));
+                fits(self, 0, &Type::Function(vec![elem], Box::new(out), true));
                 Type::Nil
             }
             "reduce" => {
                 arity(self, 2..=2);
                 let acc = arg_tys.get(1).cloned().unwrap_or(Type::Unknown);
-                fits(self, 0, &Type::Function(vec![acc.clone(), elem], Box::new(acc.clone())));
+                fits(self, 0, &Type::Function(vec![acc.clone(), elem], Box::new(acc.clone()), true));
                 acc
             }
             "join" => { arity(self, 0..=1); fits(self, 0, &Type::String); Type::String }
             "reversed" | "reverse" => { arity(self, 0..=0); arr }
             "sorted" | "sort" => {
                 arity(self, 0..=1);
-                fits(self, 0, &Type::Function(vec![elem.clone(), elem], Box::new(Type::Int)));
+                fits(self, 0, &Type::Function(vec![elem.clone(), elem], Box::new(Type::Int), true));
                 arr
             }
             "slice" => { arity(self, 1..=2); fits(self, 0, &Type::Int); fits(self, 1, &Type::Int); arr }
@@ -3289,7 +3329,8 @@ impl TypeChecker {
                 }
                 if let Some(sig) = self.functions.get(name).cloned() {
                     let (params, ret) = self.instantiate_sig(&sig);
-                    return Type::Function(params, Box::new(ret));
+                    let throws = self.throwing.contains(name);
+                    return Type::Function(params, Box::new(ret), throws);
                 }
                 if let Some((en, fields)) = self.variants.get(name) {
                     if fields.is_empty() {
@@ -3429,16 +3470,17 @@ impl TypeChecker {
                 if let Some(sig) = known_sig {
                     let (params, ret) = self.instantiate_sig(&sig);
                     let fname = self.identifier_name(&callee.value).unwrap_or_else(|| "?".to_string());
-                    if self.throwing.contains(&fname) && !self.can_throw && self.try_depth == 0 {
-                        self.errors.push(CompileError::new(format!(
+                    if self.throwing.contains(&fname) {
+                        self.throws_here(|this| format!(
                             "'{}' can throw, so '{}' must handle it: call it inside try/catch, or mark '{}' with `throws`",
-                            fname, self.current_fn, self.current_fn
-                        )));
+                            fname, this.current_fn, this.current_fn
+                        ));
                     }
                     let contracts = self.refinements.get(&fname).cloned();
                     for (i, arg) in args.iter().enumerate() {
                         let arg_ty = self.check_expr(&arg.value);
                         if let Some(param_ty) = params.get(i) {
+                            self.check_throwing_arg(&arg_ty, param_ty, &format!("argument {} of '{}'", i, fname));
                             if let Err(msg) = self.check_type_equality(&arg_ty, param_ty) {
                                 self.errors.push(CompileError::new(format!(
                                     "argument {} of call to '{}': {}",
@@ -3457,9 +3499,17 @@ impl TypeChecker {
                 let callee_ty = self.check_expr(&callee.value);
                 let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
                 match self.shallow(&callee_ty) {
-                    Type::Function(params, ret) => {
+                    Type::Function(params, ret, throws) => {
+                        if throws {
+                            let name = self.identifier_name(&callee.value).map(|n| format!("'{}'", n)).unwrap_or_else(|| "this function".to_string());
+                            self.throws_here(|this| format!(
+                                "{} can throw, so '{}' must handle it: call it inside try/catch, or mark '{}' with `throws`",
+                                name, this.current_fn, this.current_fn
+                            ));
+                        }
                         if params.len() == arg_tys.len() {
                             for (i, (arg_ty, param_ty)) in arg_tys.iter().zip(params.iter()).enumerate() {
+                                self.check_throwing_arg(arg_ty, param_ty, &format!("argument {}", i));
                                 if let Err(msg) = self.check_type_equality(arg_ty, param_ty) {
                                     self.errors.push(CompileError::new(format!(
                                         "argument {} of call to {}: {}",
@@ -3477,7 +3527,7 @@ impl TypeChecker {
                     Type::Var(id) => {
                         // A parameter used as a function: it must be one.
                         let ret = self.fresh();
-                        let fn_ty = Type::Function(arg_tys, Box::new(ret.clone()));
+                        let fn_ty = Type::Function(arg_tys, Box::new(ret.clone()), false);
                         let _ = self.bind(id, &fn_ty);
                         ret
                     }
@@ -3533,15 +3583,22 @@ impl TypeChecker {
                 // A lambda has its own scope and its own `return`s.
                 let prev_expected = self.expected_return.take();
                 let prev_saw = self.saw_return;
+                // It may run later, outside the `try` it's written in: what
+                // it throws and doesn't catch itself goes in its type.
+                let prev_lambda = self.lambda_throws.replace(false);
+                let prev_try = std::mem::replace(&mut self.try_depth, 0);
                 self.push_scope();
                 for (p, t) in params.iter().zip(param_types.iter()) {
                     self.declare(&p.name, t.clone(), BindKind::Param);
                 }
                 let ret_ty = self.check_expr(&body.value);
                 self.pop_scope();
+                let throws = self.lambda_throws.unwrap_or(false);
+                self.lambda_throws = prev_lambda;
+                self.try_depth = prev_try;
                 self.expected_return = prev_expected;
                 self.saw_return = prev_saw;
-                Type::Function(param_types, Box::new(ret_ty))
+                Type::Function(param_types, Box::new(ret_ty), throws)
             }
             Expr::Block(block) => {
                 self.want_block = self.this_want();
@@ -4075,6 +4132,27 @@ mod tests {
         assert_err("func g() throws { throw 1 } func f() { g() }", "'g' can throw, so 'f' must handle it");
         assert_ok("func g() throws { throw 1 } func f() throws { g() }");
         assert_ok("func g() throws { throw 1 } func f() { try { g() } catch { print(1) } }");
+    }
+
+    #[test]
+    fn lambdas_carry_throws() {
+        // A lambda that throws is a throwing function: calling it must be handled.
+        assert_err("func f() { let g = () -> { throw 1 }\n g() }", "'g' can throw, so 'f' must handle it");
+        assert_ok("func f() throws { let g = () -> { throw 1 }\n g() }");
+        assert_ok("func f() { let g = () -> { throw 1 }\n try { g() } catch { print(1) } }");
+        // Written inside a try, it may still run after the try is over.
+        assert_err("func run(f: () -> Nil) { f() } func h() { try { run(() -> { throw 1 }) } catch { print(1) } }", "argument 0 of 'run' is a function that can throw");
+        // A parameter can say it takes a throwing function; then calling it is what throws.
+        assert_ok("func run(f: () throws -> Nil) throws { f() } func h() { try { run(() -> { throw 1 }) } catch { print(1) } }");
+        assert_err("func run(f: () throws -> Nil) { f() }", "'f' can throw, so 'run' must handle it");
+        // A lambda that catches its own error doesn't throw.
+        assert_ok("func run(f: () -> Nil) { f() } func h() { run(() -> { try { throw 1 } catch { print(1) } }) }");
+        // A named throwing function passed as a value throws too.
+        assert_err("func g() throws { throw 1 } func run(f: () -> Nil) { f() } func h() { run(g) }", "argument 0 of 'run' is a function that can throw");
+        // map/filter rethrow: the call throws when the function given to it does.
+        assert_err("func p(s: String) throws -> Int { throw 1 } func h() { let xs = [\"a\"]\n xs.map((s) -> p(s)) }", "the function given to `map` can throw");
+        assert_ok("func p(s: String) throws -> Int { throw 1 } func h() throws { let xs = [\"a\"]\n xs.map((s) -> p(s)) }");
+        assert_ok("func p(s: String) -> Int { 1 } func h() { let xs = [\"a\"]\n xs.map((s) -> p(s)) }");
         // Inside catch, a throw needs its own handling.
         assert_err("func f() { try { print(1) } catch { throw 2 } }", "isn't handled");
     }

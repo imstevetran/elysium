@@ -330,6 +330,16 @@ throw <expr>
   `throw`, and every call to a `throws` function, must be inside a `throws`
   function or a `try` block. `main` may be `throws`: an uncaught throw ends
   the program.
+- A lambda can throw too, and its type says so: a lambda whose `throw` (or
+  call to a `throws` function) isn't caught inside it is a *throwing
+  function*, and calling it must be handled like any `throws` call. It may
+  run later than where it's written, so a `try` around the place it's written
+  doesn't cover it. A parameter that takes one says so:
+  `func retry(times: Int, work: () throws -> Nil) throws`; a throwing
+  function passed to a parameter without `throws` is an error.
+- `map`, `filter`, `reduce` and the other list methods that take a function
+  throw when that function does (like Swift's `rethrows`): `names.map((n) ->
+  parse(n))` needs handling only if `parse` throws.
 - In the C backend, it prints `"Uncaught: <value>"` and calls `abort()`.
 - In the JS runtime, it propagates to the nearest `catch` block with full stack unwinding.
 

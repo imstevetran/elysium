@@ -547,11 +547,15 @@ impl Parser {
                 }
             }
             self.expect(&Token::RParen)?;
-            // A function type: `(Todo) -> Nil`, `() -> Int`.
+            // A function type: `(Todo) -> Nil`, `() -> Int`, `(String) throws -> Int`.
+            let throws = self.peek_is(&Token::Throws) && matches!(self.tok_at(1), Some(Token::Arrow));
+            if throws {
+                self.advance();
+            }
             if self.peek_is(&Token::Arrow) {
                 self.advance();
                 let ret = self.parse_type_expr()?;
-                return Ok(TypeExpr::Function(types, Box::new(ret)));
+                return Ok(TypeExpr::Function(types, Box::new(ret), throws));
             }
             if types.is_empty() {
                 return Err(self.error("`()` needs `-> Type` after it, for a function type"));

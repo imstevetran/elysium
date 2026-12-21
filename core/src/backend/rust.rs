@@ -108,7 +108,7 @@ pub fn type_text(t: &TypeExpr) -> String {
         TypeExpr::Option(t) => format!("{}?", type_text(t)),
         TypeExpr::Result(a, b) => format!("Result<{}, {}>", type_text(a), type_text(b)),
         TypeExpr::Union(ts) => ts.iter().map(type_text).collect::<Vec<_>>().join(" | "),
-        TypeExpr::Function(ps, r) => format!("({}) -> {}", ps.iter().map(type_text).collect::<Vec<_>>().join(", "), type_text(r)),
+        TypeExpr::Function(ps, r, _) => format!("({}) -> {}", ps.iter().map(type_text).collect::<Vec<_>>().join(", "), type_text(r)),
         TypeExpr::Tuple(ts) => format!("({})", ts.iter().map(type_text).collect::<Vec<_>>().join(", ")),
         TypeExpr::Record(fs) => format!("{{{}}}", fs.iter().map(|(n, t)| format!("{}: {}", n, type_text(t))).collect::<Vec<_>>().join(", ")),
         TypeExpr::Infer => "_".into(),

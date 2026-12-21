@@ -362,7 +362,7 @@ fn push_type(ty: &TypeExpr, out: &mut String) {
                 push_type(t, out);
             }
         }
-        TypeExpr::Function(params, ret) => {
+        TypeExpr::Function(params, ret, _) => {
             out.push('(');
             for (i, p) in params.iter().enumerate() {
                 if i > 0 { out.push_str(", "); }

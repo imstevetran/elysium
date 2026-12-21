@@ -262,7 +262,7 @@ impl<'a> Lowerer<'a> {
                 Box::new(self.lower_type_expr(err)),
             ),
             A::TypeExpr::Union(_) => HirType::Named("union".into()),
-            A::TypeExpr::Function(params, ret) => HirType::Function(
+            A::TypeExpr::Function(params, ret, _) => HirType::Function(
                 params.iter().map(|p| self.lower_type_expr(p)).collect(),
                 Box::new(self.lower_type_expr(ret)),
             ),
