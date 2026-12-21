@@ -163,6 +163,14 @@ pub struct TypeChecker {
     /// Inside a lambda: something in it throws and isn't caught there, so
     /// the lambda's type is a throwing function.
     lambda_throws: Option<bool>,
+    /// The scope holding the current function's parameters, and their names.
+    param_scope: Option<usize>,
+    fn_params: Vec<String>,
+    /// Function -> its parameters it keeps beyond the call (returns, stores,
+    /// captures), with how: an `only` value lent to one would have two owners.
+    escapes: HashMap<String, HashMap<usize, String>>,
+    /// `only` values lent to functions: (function, parameter, value, caller).
+    lends: Vec<(String, usize, String, String)>,
     /// `only` values that have been moved, and where to (decision 17).
     moved: HashMap<String, String>,
     /// Moved values already reported, so each is reported once.
@@ -268,6 +276,10 @@ impl TypeChecker {
             can_throw: false,
             try_depth: 0,
             lambda_throws: None,
+            param_scope: None,
+            fn_params: Vec::new(),
+            escapes: HashMap::new(),
+            lends: Vec::new(),
             moved: HashMap::new(),
             reported_moves: std::collections::HashSet::new(),
             parallel_base: None,
@@ -1280,6 +1292,16 @@ impl TypeChecker {
             }
         }
 
+        // An `only` value lent to a function that keeps that parameter.
+        for (f, i, value, caller) in std::mem::take(&mut self.lends) {
+            if let Some(how) = self.escapes.get(&f).and_then(|m| m.get(&i)) {
+                self.errors.push(CompileError::new(format!(
+                    "`{}` is an `only` value, but '{}' keeps what it's given there (it {}), so `{}` would have two owners in '{}'. Give '{}' a copy, or don't make `{}` `only`",
+                    value, f, how, value, caller, f, value
+                )));
+            }
+        }
+
         if self.errors.is_empty() {
             Ok(())
         } else {
@@ -1340,6 +1362,13 @@ impl TypeChecker {
         for (param, ty) in f.params.iter().zip(param_types) {
             self.declare(&param.name, ty, BindKind::Param);
         }
+        // Which parameters escape is tracked for plain functions (the ones an
+        // `only` value can be lent to by name).
+        let prev_param_scope = std::mem::replace(
+            &mut self.param_scope,
+            if self.current_class.is_none() { Some(self.kinds.len() - 1) } else { None },
+        );
+        let prev_fn_params = std::mem::replace(&mut self.fn_params, f.params.iter().map(|p| p.name.clone()).collect());
 
         self.expected_return = Some(ret_ty.clone());
         self.saw_return = false;
@@ -1360,6 +1389,15 @@ impl TypeChecker {
         // `main`'s (or a file's top level), so a Result there is lost.
         self.want_block = !crate::frontend::ast::is_module_main(&f.name);
         let inferred_ret = self.check_block(&f.body).unwrap_or(Type::Nil);
+        // A parameter that's the function's last value is given back.
+        if let Some(Stmt::Expr(e)) = f.body.statements.last().map(|s| &s.value) {
+            if let Expr::Identifier(name) = &e.value {
+                let name = name.clone();
+                self.note_escape(&name, "gives it back");
+            }
+        }
+        self.param_scope = prev_param_scope;
+        self.fn_params = prev_fn_params;
         if crate::frontend::ast::is_module_main(&f.name) {
             self.collect_globals(&f.body);
         }
@@ -1955,8 +1993,22 @@ impl TypeChecker {
 
     /// Using an `only` value as a whole value (not borrowing it for a call)
     /// moves it.
+    /// `name`, if it's one of the current function's parameters, outlives
+    /// the call (`how` says why).
+    fn note_escape(&mut self, name: &str, how: &str) {
+        let Some(at) = self.param_scope else { return };
+        if let Some((BindKind::Param, i)) = self.lookup_kind(name) {
+            if i == at {
+                if let Some(idx) = self.fn_params.iter().position(|p| p == name) {
+                    self.escapes.entry(self.current_fn.clone()).or_default().entry(idx).or_insert_with(|| how.to_string());
+                }
+            }
+        }
+    }
+
     fn note_move(&mut self, e: &Expr, into: &str) {
         if let Expr::Identifier(name) = e {
+            self.note_escape(name, into);
             if let Some((BindKind::Only { loop_depth }, _)) = self.lookup_kind(name) {
                 if self.loop_depth > loop_depth {
                     self.errors.push(CompileError::new(format!(
@@ -2898,6 +2950,7 @@ impl TypeChecker {
             "push" | "append" => {
                 arity(self, 1..=usize::MAX);
                 for i in 0..arg_tys.len() { fits(self, i, &elem); }
+                for a in args { self.note_move(&a.value, "added to a list"); }
                 Type::Nil
             }
             "pop" | "first" | "last" => { arity(self, 0..=0); Type::Option(Box::new(elem)) }
@@ -3322,6 +3375,9 @@ impl TypeChecker {
             }
             Expr::Identifier(name) => {
                 self.check_use(name);
+                if self.lambda_throws.is_some() {
+                    self.note_escape(name, "captures it in a lambda");
+                }
                 for scope in self.scopes.iter().rev() {
                     if let Some(ty) = scope.get(name) {
                         return ty.clone();
@@ -3479,6 +3535,11 @@ impl TypeChecker {
                     let contracts = self.refinements.get(&fname).cloned();
                     for (i, arg) in args.iter().enumerate() {
                         let arg_ty = self.check_expr(&arg.value);
+                        if let Expr::Identifier(a) = &arg.value {
+                            if let Some((BindKind::Only { .. }, _)) = self.lookup_kind(a) {
+                                self.lends.push((fname.clone(), i, a.clone(), self.current_fn.clone()));
+                            }
+                        }
                         if let Some(param_ty) = params.get(i) {
                             self.check_throwing_arg(&arg_ty, param_ty, &format!("argument {} of '{}'", i, fname));
                             if let Err(msg) = self.check_type_equality(&arg_ty, param_ty) {
@@ -4200,6 +4261,27 @@ mod tests {
         // A new binding with the same name is fine.
         assert_ok("func f() { only let a = [1]  let b = a  only let a = [2]  print(a) }");
         assert_err("func f() -> [Int] { only let a = [1]  let xs = [a]  return a }", "put into an array");
+    }
+
+    #[test]
+    fn a_lent_only_value_cant_be_kept() {
+        let kept = "would have two owners";
+        // Reading what it's lent is fine, as often as you like.
+        assert_ok("func size(xs: [Int]) -> Int { xs.length } func f() { only let a = [1]  print(size(a))  print(size(a)) }");
+        // Keeping it, any way, isn't.
+        assert_err("func keep(xs: [Int]) -> [Int] { return xs } func f() { only let a = [1]  let b = keep(a) }", kept);
+        assert_err("func keep(xs: [Int]) -> [Int] { xs } func f() { only let a = [1]  let b = keep(a) }", "it gives it back");
+        assert_err("var saved = [[0]] func keep(xs: [Int]) { saved.push(xs) } func f() { only let a = [1]  keep(a) }", "added to a list");
+        assert_err("func keep(xs: [Int]) -> () -> Int { () -> xs.length } func f() { only let a = [1]  let g = keep(a) }", "captures it in a lambda");
+        assert_err("func keep(xs: [Int]) -> [[Int]] { [xs] } func f() { only let a = [1]  let b = keep(a) }", kept);
+        // The function can be checked after its caller.
+        assert_err("func f() { only let a = [1]  let b = keep(a) } func keep(xs: [Int]) -> [Int] { return xs }", kept);
+        // A plain value can be kept: only `only` values have one owner.
+        assert_ok("func keep(xs: [Int]) -> [Int] { return xs } func f() { let a = [1]  let b = keep(a)  print(a) }");
+        // A lambda's own parameter with the same name isn't the function's.
+        assert_ok("func use(xs: [Int]) -> Int { let g = (xs) -> xs.length\n g([2]) } func f() { only let a = [1]  print(use(a)) }");
+        // Adding an `only` value to a list moves it.
+        assert_err("func f() { only let a = [1]  var all = [[0]]  all.push(a)  print(a) }", "was added to a list");
     }
 
     #[test]

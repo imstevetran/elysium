@@ -696,6 +696,14 @@ match value {
 only let data = readFile("data.txt")
 ```
 
+An `only` value has one owner. Using it as a whole value (`let b = data`,
+returning it, putting it in a list or record, `list.push(data)`) moves it,
+and it can't be used after that. Passing it to a function lends it: the
+caller still owns it afterwards. So a function can't keep what it's lent: if
+`keep(xs)` returns `xs`, stores it, adds it to a list or captures it in a
+lambda, then `keep(data)` with an `only` `data` is an error (it would have two
+owners). Give that function a copy instead. Plain values can be kept freely.
+
 ### 10.4 `seal` — Object Sealing
 
 **Syntax**:
