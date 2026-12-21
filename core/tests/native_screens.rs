@@ -178,6 +178,12 @@ fn compose_host_builds_an_apk() {
         eprintln!("no Android SDK, NDK or Gradle here: skipped");
         return;
     }
+    // Rust's Android target too (CI machines have the SDK but not this).
+    let targets = Command::new("rustup").args(["target", "list", "--installed"]).output();
+    if targets.map_or(false, |o| !String::from_utf8_lossy(&o.stdout).contains("aarch64-linux-android")) {
+        eprintln!("Rust's aarch64-linux-android target isn't installed: skipped");
+        return;
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = std::env::temp_dir().join(format!("ely-compose-{}", std::process::id()));
     let build = Command::new(env!("CARGO_BIN_EXE_elysium"))

@@ -24,7 +24,7 @@ jobs:
         include:
           - os: ubuntu-latest
             llvm-install: |
-              sudo apt-get update && sudo apt-get install -y llvm-18-dev libclang-18-dev libpolly-18-dev
+              sudo apt-get update && sudo apt-get install -y llvm-18-dev libclang-18-dev libpolly-18-dev libasound2-dev pkg-config
           - os: macos-latest
             llvm-install: brew install llvm@18
     runs-on: ${{ matrix.os }}
@@ -48,7 +48,8 @@ jobs:
         shell: pwsh
         run: |
           conda install -y -n llvm -c conda-forge "llvmdev=18.1" zlib zstd libxml2
-          $prefix = (conda run -n llvm python -c "import sys; print(sys.prefix)").Trim()
+          $prefix = ((conda env list --json | ConvertFrom-Json).envs | Where-Object { (Split-Path $_ -Leaf) -eq 'llvm' } | Select-Object -First 1)
+          if (-not (Test-Path "$prefix\Library\bin\llvm-config.exe")) { throw "llvm-config.exe isn't in $prefix\Library\bin" }
           "LLVM_SYS_181_PREFIX=$prefix\Library" | Out-File -FilePath $env:GITHUB_ENV -Append
           "$prefix\Library\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
 
