@@ -246,19 +246,162 @@ fn video_clock(a: &[V]) -> (f64, bool) {
     })
 }
 
-#[cfg(not(feature = "game"))]
+#[cfg(not(feature = "gpu"))]
 fn video(_: &[V]) -> R {
     Ok(V::Nil)
 }
 
-#[cfg(not(feature = "game"))]
+/// In a browser a video is a `<video>` (the browser's own decoder): its
+/// image has no pixels of its own (`rgba` is empty) and the painter copies
+/// the element's current picture to the GPU when it changes.
+#[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+mod web_video {
+    use super::*;
+    use wasm_bindgen::JsCast;
+
+    pub(crate) struct Playing {
+        pub element: web_sys::HtmlVideoElement,
+        /// Its image, once the browser knows its size.
+        pub id: Option<usize>,
+        /// The time of the picture on the GPU.
+        pub shown: f64,
+        /// Started without sound (the browser wanted a key press first).
+        pub muted: bool,
+    }
+
+    thread_local! {
+        pub(crate) static PLAYING: RefCell<std::collections::HashMap<String, std::rc::Rc<RefCell<Playing>>>> = RefCell::new(Default::default());
+    }
+
+    fn open(name: &str) -> Result<std::rc::Rc<RefCell<Playing>>, Ctl> {
+        if let Some(p) = PLAYING.with(|v| v.borrow().get(name).cloned()) {
+            return Ok(p);
+        }
+        let fail = |e: wasm_bindgen::JsValue| Ctl::Panic(format!("can't play the video {}: {:?}", name, e));
+        let doc = web_sys::window().and_then(|w| w.document()).ok_or_else(|| Ctl::Panic("no page to play a video on".into()))?;
+        let element: web_sys::HtmlVideoElement = doc.create_element("video").map_err(fail)?.unchecked_into();
+        element.set_src(&format!("assets/{}", name));
+        element.set_preload("auto");
+        let _ = element.set_attribute("playsinline", "");
+        let playing = std::rc::Rc::new(RefCell::new(Playing { element: element.clone(), id: None, shown: -1.0, muted: false }));
+        // With sound if the browser lets it, else muted until a key press.
+        if let Ok(started) = element.play() {
+            let p = playing.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if wasm_bindgen_futures::JsFuture::from(started).await.is_err() {
+                    let mut p = p.borrow_mut();
+                    p.muted = true;
+                    p.element.set_muted(true);
+                    let _ = p.element.play();
+                }
+            });
+        }
+        PLAYING.with(|v| v.borrow_mut().insert(name.to_string(), playing.clone()));
+        Ok(playing)
+    }
+
+    pub fn video(a: &[V]) -> R {
+        let name = show(a.first().unwrap_or(&V::Nil));
+        let playing = open(&name)?;
+        let mut p = playing.borrow_mut();
+        let (w, h) = (p.element.video_width(), p.element.video_height());
+        // Nothing to show until the first picture is in.
+        if w == 0 || p.element.ready_state() < 2 {
+            return Ok(V::Nil);
+        }
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let id = *p.id.get_or_insert_with(|| {
+                s.images.push(Image { width: w, height: h, rgba: Vec::new(), version: 0 });
+                s.images.len() - 1
+            });
+            let now = p.element.current_time();
+            if now != p.shown {
+                p.shown = now;
+                s.images[id].version += 1;
+            }
+            let given = |i: usize, own: f32| if a.len() > i && !matches!(a[i], V::Nil) { num_at(a, i) } else { own };
+            let (x, y, dw, dh) = (num_at(a, 1), num_at(a, 2), given(3, w as f32), given(4, h as f32));
+            picture(&mut s, id, x, y, dw, dh);
+        });
+        Ok(V::Nil)
+    }
+
+    pub fn video_clock(a: &[V]) -> (f64, bool) {
+        let name = show(a.first().unwrap_or(&V::Nil));
+        PLAYING.with(|v| match v.borrow().get(&name) {
+            Some(p) => {
+                let p = p.borrow();
+                (p.element.current_time(), p.element.ended())
+            }
+            None => (0.0, false),
+        })
+    }
+
+    /// The element showing image `id`, if it's a video's.
+    pub(crate) fn element(id: usize) -> Option<web_sys::HtmlVideoElement> {
+        PLAYING.with(|v| v.borrow().values().find(|p| p.borrow().id == Some(id)).map(|p| p.borrow().element.clone()))
+    }
+
+    /// The player pressed something: videos that started muted get their sound.
+    pub(crate) fn unmute() {
+        PLAYING.with(|v| {
+            for p in v.borrow().values() {
+                let mut p = p.borrow_mut();
+                if p.muted {
+                    p.muted = false;
+                    p.element.set_muted(false);
+                }
+            }
+        });
+    }
+}
+
+#[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+pub(crate) use web_video::{element as video_element, unmute as unmute_videos};
+
+#[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+fn video(a: &[V]) -> R {
+    web_video::video(a)
+}
+
+#[cfg(not(feature = "gpu"))]
 fn video_clock(_: &[V]) -> (f64, bool) {
     (0.0, false)
 }
 
+#[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+fn video_clock(a: &[V]) -> (f64, bool) {
+    web_video::video_clock(a)
+}
+
+/// The bytes of `assets/<name>`.
+#[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+fn read_asset(name: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(assets().join(name)).map_err(|e| e.to_string())
+}
+
+#[cfg(all(feature = "gpu", target_arch = "wasm32"))]
+thread_local! {
+    /// The assets the page fetched before the game started.
+    static ASSETS: RefCell<std::collections::HashMap<String, Vec<u8>>> = RefCell::new(Default::default());
+}
+
+/// The page hands over each file of the assets folder before `main` runs.
+#[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn ely_asset(name: String, bytes: Vec<u8>) {
+    ASSETS.with(|a| a.borrow_mut().insert(name, bytes));
+}
+
+#[cfg(all(feature = "gpu", target_arch = "wasm32"))]
+fn read_asset(name: &str) -> Result<Vec<u8>, String> {
+    ASSETS.with(|a| a.borrow().get(name).cloned()).ok_or_else(|| "it isn't in the assets folder".to_string())
+}
+
 /// Where the game's pictures are: `ELYSIUM_ASSETS` (set by `elysium run`),
 /// else the `assets` folder beside the program.
-#[cfg(feature = "game")]
+#[cfg(feature = "gpu")]
 fn assets() -> std::path::PathBuf {
     match std::env::var("ELYSIUM_ASSETS") {
         Ok(dir) => dir.into(),
@@ -267,13 +410,15 @@ fn assets() -> std::path::PathBuf {
 }
 
 /// The id of image `name`, loading it the first time. None without a window.
-#[cfg(feature = "game")]
+#[cfg(feature = "gpu")]
 fn load(name: &str) -> Result<Option<usize>, Ctl> {
     if let Some(id) = STATE.with(|s| s.borrow().image_ids.get(name).copied()) {
         return Ok(Some(id));
     }
     let path = assets().join(name);
-    let image = decode(&path).map_err(|e| Ctl::Panic(format!("can't load the image {}: {}", path.display(), e)))?;
+    let image = read_asset(name)
+        .and_then(|b| decode(&b))
+        .map_err(|e| Ctl::Panic(format!("can't load the image {}: {}", path.display(), e)))?;
     Ok(Some(STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.images.push(image);
@@ -283,16 +428,15 @@ fn load(name: &str) -> Result<Option<usize>, Ctl> {
     })))
 }
 
-#[cfg(not(feature = "game"))]
+#[cfg(not(feature = "gpu"))]
 fn load(_: &str) -> Result<Option<usize>, Ctl> {
     Ok(None)
 }
 
 /// A PNG file as RGBA bytes.
-#[cfg(feature = "game")]
-fn decode(path: &std::path::Path) -> Result<Image, String> {
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+#[cfg(feature = "gpu")]
+fn decode(bytes: &[u8]) -> Result<Image, String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
     let mut buf = vec![0; reader.output_buffer_size().ok_or("the image is too big")?];
@@ -403,7 +547,7 @@ pub fn square(freq: f32, secs: f32, volume: f32, rate: u32) -> Vec<f32> {
         .collect()
 }
 
-#[cfg(feature = "game")]
+#[cfg(feature = "gpu")]
 fn tone(freq: f32, secs: f32, volume: f32) {
     if std::env::var("ELYSIUM_GAME_CAPTURE").is_err() {
         let clip = crate::game_window::Clip { samples: std::sync::Arc::new(square(freq, secs, 1.0, 48000)), rate: 48000 };
@@ -411,12 +555,12 @@ fn tone(freq: f32, secs: f32, volume: f32) {
     }
 }
 
-#[cfg(not(feature = "game"))]
+#[cfg(not(feature = "gpu"))]
 fn tone(_: f32, _: f32, _: f32) {}
 
 /// `game.sound(name, volume?)`: play the WAV file `assets/<name>` once.
 /// It's read the first time; a missing or unreadable file stops the game.
-#[cfg(feature = "game")]
+#[cfg(feature = "gpu")]
 fn sound(name: &str, volume: f32) -> R {
     thread_local! {
         static CLIPS: RefCell<std::collections::HashMap<String, crate::game_window::Clip>> = RefCell::new(Default::default());
@@ -426,7 +570,7 @@ fn sound(name: &str, volume: f32) -> R {
         None => {
             let path = assets().join(name);
             let fail = |e: String| Ctl::Panic(format!("can't play the sound {}: {}", path.display(), e));
-            let bytes = std::fs::read(&path).map_err(|e| fail(e.to_string()))?;
+            let bytes = read_asset(name).map_err(fail)?;
             let (samples, rate) = wav(&bytes).map_err(fail)?;
             let clip = crate::game_window::Clip { samples: std::sync::Arc::new(samples), rate };
             CLIPS.with(|c| c.borrow_mut().insert(name.to_string(), clip.clone()));
@@ -439,7 +583,7 @@ fn sound(name: &str, volume: f32) -> R {
     Ok(V::Nil)
 }
 
-#[cfg(not(feature = "game"))]
+#[cfg(not(feature = "gpu"))]
 fn sound(_: &str, _: f32) -> R {
     Ok(V::Nil)
 }
@@ -498,12 +642,12 @@ pub fn wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
     Err("the file has no sound data".into())
 }
 
-#[cfg(not(feature = "game"))]
+#[cfg(not(feature = "gpu"))]
 fn run(_: &[V]) -> R {
     panic("this program was built without a window (the runtime's `game` feature); build it with `elysium run`")
 }
 
-#[cfg(feature = "game")]
+#[cfg(feature = "gpu")]
 fn run(a: &[V]) -> R {
     let title = show(a.first().unwrap_or(&V::Nil));
     let (w, h) = (num_at(a, 1) as f64, num_at(a, 2) as f64);

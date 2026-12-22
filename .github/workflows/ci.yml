@@ -38,6 +38,13 @@ jobs:
       - name: Run tests
         run: cargo test
 
+      # The WebGPU build of a game: the game runtime compiles for browsers.
+      - name: Check the game runtime for WebGPU (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo check -p elysium-rt --features webgpu --target wasm32-unknown-unknown
+
   validate-npm:
     name: Validate npm package
     runs-on: ubuntu-latest

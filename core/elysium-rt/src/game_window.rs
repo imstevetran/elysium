@@ -1,10 +1,11 @@
-//! The window and the GPU for `game.run` (the `game` feature): winit opens
-//! the window and delivers input; wgpu draws each frame's triangles.
+//! The window and the GPU for `game.run` (the `gpu` feature): winit opens
+//! the window and delivers input; wgpu draws each frame's triangles. On
+//! this computer that's a window and Metal, Vulkan or DirectX; in a browser
+//! (the `webgpu` feature) a canvas on the page and WebGPU.
 
 use crate::game::{STATE, STRIDE};
 use crate::value::*;
 use std::sync::Arc;
-use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
@@ -82,6 +83,8 @@ impl Painter {
 
     fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue, w: u32, h: u32, rgba: &[u8]) -> (wgpu::BindGroup, wgpu::Texture) {
         let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+        // A browser video's picture is copied in by the GPU (`fill`).
+        let external = rgba.is_empty();
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("elysium image"),
             size,
@@ -89,11 +92,17 @@ impl Painter {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: if self.srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: if external {
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT
+            } else {
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST
+            },
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        write(queue, &texture, w, h, rgba);
+        if !external {
+            write(queue, &texture, w, h, rgba);
+        }
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         (group(device, &self.layout, &view, &self.sampler), texture)
     }
@@ -102,14 +111,18 @@ impl Painter {
     fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         STATE.with(|s| {
             let s = s.borrow();
-            for (on_gpu, image) in self.images.iter_mut().zip(s.images.iter()) {
+            for (id, (on_gpu, image)) in self.images.iter_mut().zip(s.images.iter()).enumerate() {
                 if on_gpu.2 != image.version {
-                    write(queue, &on_gpu.1, image.width, image.height, &image.rgba);
+                    fill(queue, &on_gpu.1, id, image);
                     on_gpu.2 = image.version;
                 }
             }
-            for image in &s.images[self.images.len()..] {
+            for id in self.images.len()..s.images.len() {
+                let image = &s.images[id];
                 let (g, t) = self.upload(device, queue, image.width, image.height, &image.rgba);
+                if image.rgba.is_empty() {
+                    fill(queue, &t, id, image);
+                }
                 self.images.push((g, t, image.version));
             }
         });
@@ -139,6 +152,35 @@ impl Painter {
             pass.draw(start as u32..end as u32, 0..1);
         }
     }
+}
+
+/// Image `id`'s pixels into its texture: its bytes, or in a browser the
+/// current picture of its video.
+fn fill(queue: &wgpu::Queue, texture: &wgpu::Texture, id: usize, image: &crate::game::Image) {
+    if !image.rgba.is_empty() {
+        write(queue, texture, image.width, image.height, &image.rgba);
+        return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(element) = crate::game::video_element(id) {
+        queue.copy_external_image_to_texture(
+            &wgpu::CopyExternalImageSourceInfo {
+                source: wgpu::ExternalImageSource::HTMLVideoElement(element),
+                origin: wgpu::Origin2d::ZERO,
+                flip_y: false,
+            },
+            wgpu::CopyExternalImageDestInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+                color_space: wgpu::PredefinedColorSpace::Srgb,
+                premultiplied_alpha: false,
+            },
+            wgpu::Extent3d { width: image.width, height: image.height, depth_or_array_layers: 1 },
+        );
+    }
+    let _ = id;
 }
 
 fn group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &wgpu::TextureView, sampler: &wgpu::Sampler) -> wgpu::BindGroup {
@@ -185,12 +227,46 @@ struct App {
     size: (f64, f64),
     frame: V,
     gpu: Option<Gpu>,
-    start: Instant,
-    last: Instant,
+    /// In a browser the GPU answers later: it lands here, then in `gpu`.
+    #[cfg(target_arch = "wasm32")]
+    pending: std::rc::Rc<std::cell::RefCell<Option<Result<Gpu, String>>>>,
+    start: f64,
+    last: f64,
     error: Option<Ctl>,
 }
 
+/// Seconds on a steady clock.
+fn seconds() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now()) / 1000.0
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        thread_local! { static START: std::time::Instant = std::time::Instant::now(); }
+        START.with(|s| s.elapsed().as_secs_f64())
+    }
+}
+
+impl App {
+    fn new(title: String, size: (f64, f64), frame: V) -> App {
+        let now = seconds();
+        App {
+            title,
+            size,
+            frame,
+            gpu: None,
+            #[cfg(target_arch = "wasm32")]
+            pending: Default::default(),
+            start: now,
+            last: now,
+            error: None,
+        }
+    }
+}
+
 /// Open the window and run frames until it's closed (or the frame fails).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run(title: String, w: f64, h: f64, frame: V) -> R {
     if let Ok(path) = std::env::var("ELYSIUM_GAME_CAPTURE") {
         let frames = std::env::var("ELYSIUM_GAME_FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(60);
@@ -198,13 +274,26 @@ pub fn run(title: String, w: f64, h: f64, frame: V) -> R {
     }
     let event_loop = EventLoop::new().map_err(|e| Ctl::Panic(format!("can't open a window: {}", e)))?;
     event_loop.set_control_flow(ControlFlow::Poll);
-    let now = Instant::now();
-    let mut app = App { title, size: (w, h), frame, gpu: None, start: now, last: now, error: None };
+    let mut app = App::new(title, (w, h), frame);
     event_loop.run_app(&mut app).map_err(|e| Ctl::Panic(format!("the window failed: {}", e)))?;
     match app.error.take() {
         Some(e) => Err(e),
         None => Ok(V::Nil),
     }
+}
+
+/// In a browser: put a canvas on the page and run frames on its clock.
+/// `main` returns at once; the frames go on until the page closes.
+#[cfg(target_arch = "wasm32")]
+pub fn run(title: String, w: f64, h: f64, frame: V) -> R {
+    use winit::platform::web::EventLoopExtWebSys;
+    let event_loop = EventLoop::new().map_err(|e| Ctl::Panic(format!("can't make a canvas: {}", e)))?;
+    event_loop.set_control_flow(ControlFlow::Poll);
+    if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+        doc.set_title(&title);
+    }
+    event_loop.spawn_app(App::new(title, (w, h), frame));
+    Ok(V::Nil)
 }
 
 fn linear(c: f32) -> f32 {
@@ -216,17 +305,19 @@ fn linear(c: f32) -> f32 {
 }
 
 impl Gpu {
-    fn new(window: Arc<Window>) -> Result<Gpu, String> {
+    async fn new(window: Arc<Window>) -> Result<Gpu, String> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }))
-        .map_err(|e| e.to_string())?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).map_err(|e| e.to_string())?;
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            })
+            .await
+            .map_err(|_| "this browser or computer has no GPU that WebGPU can use".to_string())?;
+        let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor::default()).await.map_err(|e| e.to_string())?;
         let size = window.inner_size();
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
@@ -287,17 +378,19 @@ impl Gpu {
 impl App {
     /// Run one frame of the game and draw it.
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
-        let now = Instant::now();
-        let dt = (now - self.last).as_secs_f64().min(0.1);
+        if self.error.is_some() {
+            return;
+        }
+        let now = seconds();
+        let dt = (now - self.last).min(0.1);
         self.last = now;
         STATE.with(|s| {
             let mut s = s.borrow_mut();
-            s.time = (now - self.start).as_secs_f64();
+            s.time = now - self.start;
             s.reset();
         });
         if let Err(e) = call(&self.frame, vec![V::Float(dt)]) {
-            self.error = Some(e);
-            event_loop.exit();
+            self.fail(event_loop, e);
             return;
         }
         let (verts, runs, clear) = STATE.with(|s| {
@@ -313,6 +406,36 @@ impl App {
     }
 }
 
+impl App {
+    /// The game stopped: on this computer `run` returns the error; in a
+    /// browser it goes to the console and the picture stays.
+    fn fail(&mut self, event_loop: &ActiveEventLoop, e: Ctl) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            report(e);
+            let _ = event_loop;
+            // No more frames.
+            self.error = Some(Ctl::Panic("stopped".into()));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.error = Some(e);
+            event_loop.exit();
+        }
+    }
+
+    /// In a browser: take the GPU once it has answered.
+    #[cfg(target_arch = "wasm32")]
+    fn arrived(&mut self, event_loop: &ActiveEventLoop) {
+        let answer = self.pending.borrow_mut().take();
+        match answer {
+            Some(Ok(gpu)) => self.gpu = Some(gpu),
+            Some(Err(e)) => self.fail(event_loop, Ctl::Panic(format!("can't draw with the GPU: {}", e))),
+            None => {}
+        }
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gpu.is_some() {
@@ -321,27 +444,46 @@ impl ApplicationHandler for App {
         let attrs = Window::default_attributes()
             .with_title(self.title.clone())
             .with_inner_size(LogicalSize::new(self.size.0, self.size.1));
+        // A canvas added to the page, the game's size, taking the keys.
+        #[cfg(target_arch = "wasm32")]
+        let attrs = {
+            use winit::platform::web::WindowAttributesExtWebSys;
+            attrs.with_append(true).with_focusable(true)
+        };
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {
-                self.error = Some(Ctl::Panic(format!("can't open a window: {}", e)));
-                event_loop.exit();
+                self.fail(event_loop, Ctl::Panic(format!("can't open a window: {}", e)));
                 return;
             }
         };
-        match Gpu::new(window) {
+        #[cfg(not(target_arch = "wasm32"))]
+        match pollster::block_on(Gpu::new(window)) {
             Ok(gpu) => {
                 gpu.window.request_redraw();
                 self.gpu = Some(gpu);
             }
-            Err(e) => {
-                self.error = Some(Ctl::Panic(format!("can't draw with the GPU: {}", e)));
-                event_loop.exit();
-            }
+            Err(e) => self.fail(event_loop, Ctl::Panic(format!("can't draw with the GPU: {}", e))),
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let pending = self.pending.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let redraw = window.clone();
+                *pending.borrow_mut() = Some(Gpu::new(window).await);
+                redraw.request_redraw();
+            });
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        #[cfg(target_arch = "wasm32")]
+        self.arrived(event_loop);
+        // A browser plays sound only after the player presses something.
+        #[cfg(target_arch = "wasm32")]
+        if matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::Touch(_)) {
+            wake_audio();
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -486,8 +628,9 @@ fn as_bytes(data: &[f32]) -> &[u8] {
 /// `ELYSIUM_GAME_CAPTURE=shot.bmp`: run `frames` frames of 1/60 s with no
 /// window and no input, draw the last one on the GPU, and save it. For
 /// tests, and to see a game on a machine without a screen.
+#[cfg(not(target_arch = "wasm32"))]
 fn capture(path: &str, frames: u32, w: f64, h: f64, frame: &V) -> R {
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     for i in 0..frames.max(1) {
         STATE.with(|s| {
             let mut s = s.borrow_mut();
@@ -636,6 +779,23 @@ fn open_audio() -> Option<(cpal::Stream, Voices, f32)> {
         .ok()?;
     stream.play().ok()?;
     Some((stream, voices, rate))
+}
+
+/// In a browser the sound starts paused until the player presses something:
+/// open it then (or start it again).
+#[cfg(target_arch = "wasm32")]
+fn wake_audio() {
+    use cpal::traits::StreamTrait;
+    crate::game::unmute_videos();
+    AUDIO.with(|a| {
+        let mut a = a.borrow_mut();
+        match a.as_ref() {
+            Some((stream, _, _)) => {
+                let _ = stream.play();
+            }
+            None => *a = open_audio(),
+        }
+    });
 }
 
 /// Play `clip` once (the device opens on the first sound). Without a sound

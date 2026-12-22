@@ -19,6 +19,7 @@ pub const TARGETS: &[(&str, &str)] = &[
     ("ios", "a Flutter app, built for the iOS Simulator (SwiftUI with \"ui.mobile.target\": \"native\")"),
     ("android", "a Flutter app, built as an Android debug APK (arm64) (Compose with \"ui.mobile.target\": \"native\")"),
     ("web", "a web page (index.html + app.js) from your components; run serves it"),
+    ("webgpu", "a game as a web page drawn with WebGPU: the native game runtime in WebAssembly; run serves it"),
     ("wasm32", "a core module as WebAssembly, with a .js module to call it from a page"),
     ("swiftui", "a UI app with SwiftUI's own widgets, for the iOS Simulator (an .app); run installs and opens it"),
     ("swiftui-macos", "a UI app with SwiftUI's own widgets, for this Mac (an .app)"),
@@ -172,6 +173,15 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
             println!("Wrote {} (open it in Xcode, choose your team under Signing, and run it on a device)", project.display());
             Ok(true)
         }
+        "webgpu" => {
+            let dir = output.unwrap_or_else(|| {
+                let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "game".into());
+                file.with_file_name(format!("{}_webgpu", stem))
+            });
+            let index = super::compile::build_webgpu(file, &dir, env)?;
+            println!("Wrote {} (serve the folder to play it: `elysium run --target webgpu`)", index.display());
+            Ok(true)
+        }
         "web" => {
             let dir = web_dir(file, output);
             let index = super::compile::build_web(file, &dir, env, false)?;
@@ -273,6 +283,13 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str, record: Option<&PathBuf>
             let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
             let dir = super::compile::native_cache().with_file_name("web").join(stem);
             super::compile::build_web(file, &dir, env, true)?;
+            super::compile::serve_dir(&dir)?;
+            Ok(true)
+        }
+        "webgpu" => {
+            let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "game".into());
+            let dir = super::compile::native_cache().with_file_name("webgpu").join(stem);
+            super::compile::build_webgpu(file, &dir, env)?;
             super::compile::serve_dir(&dir)?;
             Ok(true)
         }

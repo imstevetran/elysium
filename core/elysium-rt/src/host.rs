@@ -3,12 +3,30 @@
 //! (wasm32-unknown-unknown) the page's JavaScript provides these four
 //! imports from the module `env`; the generated `.js` glue does that.
 
-#[cfg(target_arch = "wasm32")]
+// A core module's imports. The WebGPU build of a game asks the browser
+// through wasm-bindgen instead, so its glue needs no `env`.
+#[cfg(all(target_arch = "wasm32", not(feature = "webgpu")))]
 #[link(wasm_import_module = "env")]
 extern "C" {
     fn ely_host_now_ms() -> f64;
     fn ely_host_random() -> f64;
     fn ely_host_tz_offset_min(ms: f64) -> f64;
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
+unsafe fn ely_host_now_ms() -> f64 {
+    js_sys::Date::now()
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
+unsafe fn ely_host_random() -> f64 {
+    js_sys::Math::random()
+}
+
+/// JavaScript's offset is UTC minus local; this is local minus UTC.
+#[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
+unsafe fn ely_host_tz_offset_min(ms: f64) -> f64 {
+    -js_sys::Date::new(&ms.into()).get_timezone_offset()
 }
 
 /// Milliseconds since 1970 (UTC).

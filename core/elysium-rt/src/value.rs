@@ -296,12 +296,49 @@ pub fn write_out(text: &str) {
         None => false,
     });
     if !used {
-        let mut out = std::io::stdout().lock();
-        let _ = out.write_all(text.as_bytes());
+        #[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
+        CONSOLE.with(|c| {
+            // The browser console shows whole lines.
+            let mut c = c.borrow_mut();
+            c.push_str(text);
+            while let Some(i) = c.find('\n') {
+                web_sys::console::log_1(&c[..i].into());
+                c.drain(..=i);
+            }
+        });
+        #[cfg(not(all(target_arch = "wasm32", feature = "webgpu")))]
+        {
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(text.as_bytes());
+        }
     }
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
+thread_local! {
+    static CONSOLE: RefCell<String> = RefCell::new(String::new());
+}
+
+/// Show what's left of a printed line in the browser console.
+#[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
+pub fn flush_console() {
+    CONSOLE.with(|c| {
+        let mut c = c.borrow_mut();
+        if !c.is_empty() {
+            web_sys::console::log_1(&c.as_str().into());
+            c.clear();
+        }
+    });
+}
+
 pub fn write_err(text: &str) {
+    #[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
+    {
+        flush_console();
+        web_sys::console::error_1(&text.trim_end().into());
+        return;
+    }
+    #[allow(unreachable_code)]
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().write_all(text.as_bytes());
 }
@@ -1466,7 +1503,18 @@ pub fn report(e: Ctl) {
     FAILED.with(|f| f.set(true));
 }
 
+/// In a browser (the WebGPU build of a game): run the top level and `main`
+/// on the page's thread; a game's frames go on after it returns.
+#[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
+pub fn run_main(main: fn() -> R) {
+    if let Err(e) = finish(main()) {
+        report(e);
+    }
+    flush_console();
+}
+
 /// Run the program's top level and `main`, report what went wrong, exit.
+#[cfg(not(all(target_arch = "wasm32", feature = "webgpu")))]
 pub fn run_main(main: fn() -> R) -> ! {
     // A game's window must be opened on the first thread (macOS asks for it).
     #[cfg(feature = "game")]

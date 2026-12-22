@@ -217,6 +217,155 @@ fn build_native_with(file: &PathBuf, output: Option<PathBuf>, env: &str, test: b
     Ok(dest)
 }
 
+/// The wasm-bindgen this runtime is built with: its command-line tool must
+/// be the same version.
+const WASM_BINDGEN: &str = "0.2.129";
+
+/// `--target webgpu`: a game as a web page that draws with WebGPU. The
+/// program and the native game runtime are built for wasm32 (the same
+/// drawing, input and sound as on this computer); wasm-bindgen writes the
+/// glue, and the page fetches the assets before the game starts.
+pub fn build_webgpu(file: &PathBuf, dir: &Path, env: &str) -> error::Result<PathBuf> {
+    use crate::backend::rust;
+    let (program, type_checker) = load_checked(file, env, "native")?;
+    let code = rust::emit_program(&program, Some(&type_checker), rust::RustMode::Run);
+    if !code.contains("call_mod(\"game\"") {
+        return Err(error::CompileError::new(
+            "--target webgpu builds a game (a program that calls `game.run`); a page of components is `--target web`".to_string(),
+        ));
+    }
+    let tool = which("wasm-bindgen").ok_or_else(|| {
+        error::CompileError::new(format!(
+            "the WebGPU build needs wasm-bindgen's tool: `cargo install wasm-bindgen-cli --version {WASM_BINDGEN}`"
+        ))
+    })?;
+    let version = Command::new(&tool).arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    if !version.contains(WASM_BINDGEN) {
+        return Err(error::CompileError::new(format!(
+            "the WebGPU build needs wasm-bindgen {WASM_BINDGEN}, and this computer has {}: `cargo install wasm-bindgen-cli --version {WASM_BINDGEN} --force`",
+            version.trim()
+        )));
+    }
+    let name = format!("ely_{}_webgpu", cache_name(file));
+    let app = native_cache().join("apps").join(&name);
+    let rt = native_cache().join("elysium-rt");
+    write_runtime(&rt)?;
+    // The page starts the program once its assets are in (`ely_start`).
+    let code = format!(
+        "{code}\n#[wasm_bindgen::prelude::wasm_bindgen]\npub fn ely_start() {{\n    main()\n}}\n"
+    );
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\nelysium-rt = {{ path = \"../../elysium-rt\", features = [\"webgpu\"] }}\nwasm-bindgen = \"={WASM_BINDGEN}\"\n\n[profile.dev]\nopt-level = 1\n\n[profile.dev.package.\"*\"]\ndebug = false\nopt-level = 2\n\n[profile.release]\nopt-level = \"s\"\nlto = true\ncodegen-units = 1\ndebug = false\nstrip = true\n\n[workspace]\n"
+    );
+    write_if_changed(&app.join("Cargo.toml"), &manifest)?;
+    write_if_changed(&app.join("src/lib.rs"), &code)?;
+    let release = super::options::get().release;
+    cargo_build(&app, Some("wasm32-unknown-unknown"), release, &[])?;
+    let wasm = native_cache()
+        .join("target")
+        .join("wasm32-unknown-unknown")
+        .join(if release { "release" } else { "debug" })
+        .join(format!("{name}.wasm"));
+    fs::create_dir_all(dir).map_err(|e| error::CompileError::new(format!("couldn't create {}: {}", dir.display(), e)))?;
+    let out = Command::new(&tool)
+        .args(["--target", "web", "--no-typescript", "--out-name", "game", "--out-dir"])
+        .arg(dir)
+        .arg(&wasm)
+        .output()
+        .map_err(|e| error::CompileError::new(format!("couldn't run wasm-bindgen: {}", e)))?;
+    if !out.status.success() {
+        return Err(error::CompileError::new(format!("wasm-bindgen failed: {}", String::from_utf8_lossy(&out.stderr).trim())));
+    }
+    // A background task (`spawn`) is a worker with its own copy of the module.
+    let task = dir.join("task.js");
+    let worker = r#"// A background task of the game: the same module, run in a Web Worker.
+import init, { ely_task, ely_task_message } from "./game.js";
+const ready = init();
+self.onmessage = async (e) => {
+  await ready;
+  const m = String(e.data);
+  if (m.startsWith("t:")) self.postMessage(ely_task(m));
+  else ely_task_message(m);
+};
+"#;
+    fs::write(&task, worker).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", task.display(), e)))?;
+    // The assets, and the list the page fetches.
+    let _ = fs::remove_dir_all(dir.join("assets"));
+    copy_assets(file, dir)?;
+    let mut files = Vec::new();
+    if let Some(from) = assets_of(file) {
+        list_files(&from, "", &mut files);
+    }
+    let title = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "game".into());
+    // Videos aren't fetched first: a <video> streams them as they play.
+    let list = files
+        .iter()
+        .filter(|f| ![".mp4", ".webm", ".mov", ".m4v"].iter().any(|e| f.to_lowercase().ends_with(e)))
+        .map(|f| format!("{:?}", f))
+        .collect::<Vec<_>>()
+        .join(",");
+    let index = dir.join("index.html");
+    let page = format!(
+        r#"<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+  html, body {{ margin: 0; height: 100%; background: #000; display: flex; align-items: center; justify-content: center; }}
+  canvas {{ display: block; outline: none; touch-action: none; }}
+  #why {{ color: #ccc; font: 16px system-ui, sans-serif; max-width: 32em; padding: 1em; text-align: center; }}
+</style>
+</head>
+<body>
+<script type="module">
+import init, {{ ely_asset, ely_start }} from "./game.js";
+const why = (text) => {{
+  const p = document.createElement("p");
+  p.id = "why";
+  p.textContent = text;
+  document.body.append(p);
+}};
+if (!navigator.gpu) {{
+  why("This game draws with WebGPU, which this browser doesn't have. Try a recent Chrome, Edge or Safari.");
+}} else {{
+  await init();
+  // The assets folder, fetched before the game starts.
+  for (const name of [{list}]) {{
+    const res = await fetch("assets/" + name);
+    if (res.ok) ely_asset(name, new Uint8Array(await res.arrayBuffer()));
+  }}
+  ely_start();
+  // The canvas takes the keys.
+  document.querySelector("canvas")?.focus();
+}}
+</script>
+</body>
+</html>
+"#
+    );
+    fs::write(&index, page).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", index.display(), e)))?;
+    Ok(index)
+}
+
+/// The files under `dir`, as paths relative to it with `/`.
+fn list_files(dir: &Path, rel: &str, into: &mut Vec<String>) {
+    let mut entries: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        if e.path().is_dir() {
+            list_files(&e.path(), &format!("{rel}{name}/"), into);
+        } else {
+            into.push(format!("{rel}{name}"));
+        }
+    }
+}
+
 /// The `assets` folder beside a program (pictures for `game.image`), if it has one.
 pub(crate) fn assets_of(file: &Path) -> Option<PathBuf> {
     let dir = file.parent().unwrap_or(Path::new(".")).join("assets");

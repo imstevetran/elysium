@@ -102,3 +102,60 @@ fn example_apps_work_in_the_browser() {
     let _ = std::fs::remove_dir_all(&work);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+/// `--target webgpu`: a game built with the native game runtime in
+/// WebAssembly draws with WebGPU in Chrome: shapes, a picture from its
+/// assets (with its transparent pixels), and a background task's answer
+/// (a Web Worker). Skipped where Chrome, Node, the wasm32 target or
+/// wasm-bindgen's tool isn't installed, or Chrome has no WebGPU adapter.
+#[test]
+fn games_draw_with_webgpu_in_the_browser() {
+    let Some(chrome) = chrome() else {
+        eprintln!("Chrome isn't installed; skipping the WebGPU test");
+        return;
+    };
+    let targets = Command::new("rustup").args(["target", "list", "--installed"]).output();
+    let has_wasm = targets.map(|o| String::from_utf8_lossy(&o.stdout).contains("wasm32-unknown-unknown")).unwrap_or(false);
+    let has = |p: &str| Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success());
+    if !has_wasm || !has("node") || !has("wasm-bindgen") {
+        eprintln!("wasm32-unknown-unknown, node or wasm-bindgen isn't installed; skipping the WebGPU test");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-webgpu-test-{}", std::process::id()));
+    let dir = work.join("game");
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "webgpu"])
+        .arg(root.join("tests/webgpu/game.ely"))
+        .arg("-o")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&build.stderr).to_string();
+    if err.contains("needs wasm-bindgen") {
+        eprintln!("{}; skipping the WebGPU test", err.trim());
+        return;
+    }
+    assert!(build.status.success(), "{}", err);
+    for file in ["index.html", "game.js", "game_bg.wasm", "task.js", "assets/walker.png"] {
+        assert!(dir.join(file).exists(), "the build has no {}", file);
+    }
+    let port = serve(dir);
+    let out = Command::new("node")
+        .arg(root.join("tests/web/webgpu.mjs"))
+        .arg(&chrome)
+        .arg(format!("http://127.0.0.1:{}/index.html", port))
+        .arg(work.join("profile"))
+        // The square, the picture's middle and its transparent corner, the background.
+        .arg("[[25,25],[134,26],[106,6],[280,90]]")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&work);
+    let report = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if report.contains("\"adapter\":false") {
+        eprintln!("Chrome has no WebGPU adapter here; skipping the WebGPU test ({})", report);
+        return;
+    }
+    assert!(report.contains("\"errors\":[]"), "{}", report);
+    assert!(report.contains("\"pixels\":[[0,255,0],[231,76,60],[16,32,48],[16,32,48]]"), "{}", report);
+}

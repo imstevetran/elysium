@@ -315,3 +315,17 @@ fn windows_programs_are_cross_built_and_need_only_windows() {
     assert!(!dlls.iter().any(|d| d.starts_with("libstdc++") || d.starts_with("libgcc") || d.starts_with("libwinpthread")), "{:?}", dlls);
     let _ = std::fs::remove_dir_all(&work);
 }
+
+/// `--target webgpu` is for games: a page of components says to use `web`.
+#[test]
+fn webgpu_builds_games_only() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "webgpu"])
+        .arg(root.join("examples/hello.ely"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--target webgpu builds a game") && err.contains("--target web"), "{}", err);
+}

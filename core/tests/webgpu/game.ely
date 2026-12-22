@@ -1,0 +1,22 @@
+/// The WebGPU build's test (tests/native_backend.rs): shapes, a picture from
+/// the assets folder (transparent around its middle), and a background task
+/// whose answer turns the square green.
+
+func double(n: Int) -> Int {
+    n * 2
+}
+
+var job = spawn double(21)
+var answer = 0
+
+func main() {
+    game.run("WebGPU test", 300, 100, (dt) -> {
+        if answer == 0 && job.done() {
+            answer = job.result()
+        }
+        game.clear("#102030")
+        game.rect(0, 0, 50, 50, if answer == 42 { "#00ff00" } else { "#ff0000" })
+        // walker.png's first 16 x 16 frame, four times its size.
+        game.image("walker.png", 100, 0, 256, 64)
+    })
+}
