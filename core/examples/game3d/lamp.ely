@@ -1,0 +1,23 @@
+// Lamps: lights at a point (game.lamp), like a street lamp, rather than
+// from a direction like the sun. A lamp lights what's near it, fading to
+// nothing at its reach. Here a dim moon (game.light), a warm lamp by the
+// cube and a blue one over on the right: the ground is bright under each
+// lamp and dark between them. Lamps cast no shadows.
+// `elysium run examples/game3d/lamp.ely` opens a window.
+
+var t = 0.0
+
+func main() {
+    game.run("Lamps", 640, 400, (dt) -> {
+        t = t + dt
+        game.clear("#0b0d14")
+        game.camera(0.0, 4.0, 8.0, 0.0, 0.0, 0.0)
+        game.light(-0.3, 1.0, 0.2, 0.05, "#303a58")
+        game.lamp(-1.5, 1.2, 0.5, 6.0, "#ffc070")
+        game.lamp(3.0, 1.0, -0.5, 4.5, "#5080ff")
+        game.plane(0.0, 0.0, 0.0, 12.0, 10.0, "#9a9a9a")
+        game.cube(-2.2, 0.5, -0.3, 1.0, "#d8d8d8")
+        game.sphere(1.0, 0.6, 0.6, 0.6, "#e8e8e8")
+        game.text("game.lamp: lights at a point", 12.0, 12.0, 20.0, "white")
+    })
+}

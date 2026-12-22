@@ -301,6 +301,22 @@ fn added_lights_light_the_faces_they_reach() {
     assert!(sr < 60, "the shadow {:?}", px(400, 240));
 }
 
+/// game.lamp: lights at a point. The ground is bright, in the lamp's
+/// colour, near each lamp, and stays dark (the dim moon) away from both.
+#[test]
+fn lamps_light_what_is_near_them() {
+    if !have_cargo() {
+        return;
+    }
+    let Some(px) = capture("game3d/lamp", 1, 640, 400) else { return };
+    let (r, g, b) = px(250, 215);
+    assert!(r > 90 && r > b + 15 && g > b, "under the warm lamp {:?}", (r, g, b));
+    let (r, _, b) = px(430, 190);
+    assert!(b > 110 && b > r + 50, "under the blue lamp {:?}", (r, b));
+    let (r, g, b) = px(320, 340);
+    assert!(r < 60 && g < 60 && b < 75, "away from both {:?}", (r, g, b));
+}
+
 /// An animated glTF model (assets/arm.glb, on three bones): game.pose
 /// bends it as the animation runs, and each arm follows its own.
 #[test]

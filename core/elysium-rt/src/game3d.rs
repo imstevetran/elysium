@@ -53,6 +53,8 @@ pub struct Tri {
 
 /// How many pieces a textured face is cut into, each way.
 const GRID: usize = 4;
+/// Pieces a side for a plane while a lamp is on.
+const LAMP_GRID: usize = 16;
 
 struct Scene {
     eye: V3,
@@ -65,6 +67,9 @@ struct Scene {
     lights: Vec<(V3, f32, [f32; 3])>,
     /// The main light's colour (white unless game.light gives one).
     tint: [f32; 3],
+    /// Lamps (`game.lamp`): lights at a point, each with how far it reaches
+    /// and its colour. No shadows.
+    lamps: Vec<(V3, f32, [f32; 3])>,
     /// Models loaded so far: at rest, in parts (an OBJ file is one), and a
     /// glTF model as read, to pose.
     models: HashMap<String, Option<Loaded>>,
@@ -99,6 +104,7 @@ thread_local! {
         ambient: 0.35,
         lights: Vec::new(),
         tint: [1.0; 3],
+        lamps: Vec::new(),
         models: HashMap::new(),
         poses: HashMap::new(),
         shadows: false,
@@ -305,21 +311,33 @@ pub fn finish_frame() {
 
 /// `emit`, or with `shade` every corner gets that light (a shadow's).
 fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, shade: Option<f32>) {
-    let (m, light, ambient, eye, lights, tint) = SCENE.with(|s| {
+    let (m, light, ambient, eye, lights, tint, lamps) = SCENE.with(|s| {
         let s = s.borrow();
         let size = STATE.with(|st| st.borrow().size);
         let aspect = if size.1 > 0.0 { (size.0 / size.1) as f32 } else { 1.0 };
-        (camera_matrix(s.eye, s.look, s.fov, aspect), s.light, s.ambient, s.eye, s.lights.clone(), s.tint)
+        (camera_matrix(s.eye, s.look, s.fov, aspect), s.light, s.ambient, s.eye, s.lights.clone(), s.tint, s.lamps.clone())
     });
     // The light a face (or a corner) facing `d` gets, in red, green and
     // blue: the ambient (white), and each light in its colour by how
     // squarely it falls, up to full. A flat face is lit from either side.
-    let shine = |d: V3, flat: bool| -> [f32; 3] {
+    // A lamp's light at `at`: from the lamp's direction, fading with the
+    // square of the way to the edge of its reach.
+    let shine = |d: V3, flat: bool, at: V3| -> [f32; 3] {
         let by = |l: V3| if flat { dot(d, l).abs() } else { dot(d, l).max(0.0) };
         let main = by(light);
+        let near: Vec<(f32, [f32; 3])> = lamps
+            .iter()
+            .map(|(p, reach, c)| {
+                let to = sub(*p, at);
+                let fade = (1.0 - dot(to, to).sqrt() / reach).max(0.0);
+                (fade * fade * by(norm(to)), *c)
+            })
+            .collect();
         let mut out = [0.0; 3];
         for (ch, o) in out.iter_mut().enumerate() {
-            let sum = main * tint[ch] + lights.iter().map(|(l, s, c)| s * c[ch] * by(*l)).sum::<f32>();
+            let sum = main * tint[ch]
+                + lights.iter().map(|(l, s, c)| s * c[ch] * by(*l)).sum::<f32>()
+                + near.iter().map(|(k, c)| k * c[ch]).sum::<f32>();
             *o = ambient + (1.0 - ambient) * sum.min(1.0);
         }
         out
@@ -340,10 +358,12 @@ fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, shade: Op
             }
             // Flat faces are lit from either side, so a shape's winding
             // doesn't matter; a rounded one by its corners' directions.
-            let flat = shade.map(|s| [s; 3]).unwrap_or_else(|| shine(n, true));
-            let lit = |k: usize| match &tri.n {
-                Some(ns) if shade.is_none() => shine(ns[k], false),
-                _ => flat,
+            // Each corner is lit where it is (it matters for lamps), a flat
+            // face by its own direction and a rounded one by its corner's.
+            let lit = |k: usize| match (shade, &tri.n) {
+                (Some(s), _) => [s; 3],
+                (None, Some(ns)) => shine(ns[k], false, t[k]),
+                (None, None) => shine(n, true, t[k]),
             };
             for (k, (p, uv)) in t.iter().zip(&tri.uv).enumerate() {
                 let l = lit(k);
@@ -577,6 +597,18 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
                 s.ambient = n(a, 3, 0.35).clamp(0.0, 1.0);
                 s.tint = tint(a.get(4));
                 s.lights.clear();
+                s.lamps.clear();
+            });
+            Ok(V::Nil)
+        }
+        "lamp" => {
+            SCENE.with(|s| {
+                let mut s = s.borrow_mut();
+                let at = [n(a, 0, 0.0), n(a, 1, 1.0), n(a, 2, 0.0)];
+                let reach = n(a, 3, 5.0).max(0.01);
+                if s.lamps.len() < 8 {
+                    s.lamps.push((at, reach, tint(a.get(4))));
+                }
             });
             Ok(V::Nil)
         }
@@ -624,7 +656,9 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             let (c, image) = match paint(a, 5) { Ok(p) => p, Err(e) => return Some(Err(e)) };
             // The picture's top is the far side (towards -z).
             let mut tris = Vec::new();
-            let g = if image >= 0 { GRID } else { 1 };
+            // A lamp's pool of light needs the plane in small pieces to show.
+            let lamps = SCENE.with(|s| !s.borrow().lamps.is_empty());
+            let g = if lamps { LAMP_GRID } else if image >= 0 { GRID } else { 1 };
             quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g, &mut tris);
             emit_lit(&tris, c, image, None, None);
             SCENE.with(|s| {

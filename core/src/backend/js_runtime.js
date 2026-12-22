@@ -1655,7 +1655,7 @@ const __ely = (() => {
     // The same sums as the native runtime (elysium-rt/src/game3d.rs): each
     // shape is lit flat and put through the camera here. A canvas has no
     // depth buffer, so a frame's triangles are drawn far to near.
-    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, tint: [1, 1, 1], lights: [], shadows: false, planes: [], casters: [] };
+    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, tint: [1, 1, 1], lights: [], lamps: [], shadows: false, planes: [], casters: [] };
     let tris3 = [];
     const models = new Map();
     function norm3(a) { const l = Math.hypot(a[0], a[1], a[2]); return l === 0 ? [0, 1, 0] : [a[0] / l, a[1] / l, a[2] / l]; }
@@ -1704,18 +1704,24 @@ const __ely = (() => {
         // triangle with one colour, so it takes their average.
         // Each light by how squarely it falls, up to full (game3d.rs's sums).
         // In red, green and blue: each light in its colour.
-        const shine = (d, flat) => {
+        // A lamp's light at `at` fades with the square of the way to its reach.
+        const shine = (d, flat, at) => {
           const by = (l) => (flat ? Math.abs(dot3(d, l)) : Math.max(0, dot3(d, l)));
           const main = by(scene.light);
+          const near = scene.lamps.map(([p, reach, c]) => {
+            const to = sub3(p, at), fade = Math.max(0, 1 - Math.hypot(to[0], to[1], to[2]) / reach);
+            return [fade * fade * by(norm3(to)), c];
+          });
           return [0, 1, 2].map((ch) => {
             let sum = main * scene.tint[ch];
             for (const [l, s, c] of scene.lights) sum += s * c[ch] * by(l);
+            for (const [k, c] of near) sum += k * c[ch];
             return scene.ambient + (1 - scene.ambient) * Math.min(1, sum);
           });
         };
         const lit = opts ? [opts.shade, opts.shade, opts.shade] : tri.n
-          ? [0, 1, 2].map((ch) => tri.n.reduce((sum, d) => sum + shine(d, false)[ch], 0) / 3)
-          : shine(n, true);
+          ? (() => { const each = tri.n.map((d, k) => shine(d, false, t[k])); return [0, 1, 2].map((ch) => (each[0][ch] + each[1][ch] + each[2][ch]) / 3); })()
+          : (() => { const each = t.map((p) => shine(n, true, p)); return [0, 1, 2].map((ch) => (each[0][ch] + each[1][ch] + each[2][ch]) / 3); })();
         const clip = t.map((p) => m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]));
         // Corners behind the eye: leave the triangle out.
         if (clip.some((q) => q[3] < 0.1)) continue;
@@ -1847,7 +1853,8 @@ const __ely = (() => {
       return out;
     }
     // How many pieces a textured face is cut into, each way (as natively).
-    const grid = (c) => (isPicture(c) ? 4 : 1);
+    // A lamp's pool of light needs a plane in small pieces to show.
+    const grid = (c) => (scene.lamps.length ? 16 : isPicture(c) ? 4 : 1);
     function boxTris(at, size, spin, g) {
       const [hx, hy, hz] = size.map((v) => v / 2), sn = Math.sin(spin), cs = Math.cos(spin);
       const p = (x, y, z) => [at[0] + x * cs + z * sn, at[1] + y, at[2] - x * sn + z * cs];
@@ -2106,7 +2113,11 @@ const __ely = (() => {
     const num = (x, d) => (x == null ? d : Number(x));
     const three = {
       camera: (x, y, z, lx, ly, lz, fov) => { scene.eye = [x, y, z]; scene.look = [lx, ly, lz]; scene.fov = Math.min(170, Math.max(1, num(fov, 60))); return null; },
-      light: (x, y, z, ambient, color) => { scene.light = norm3([x, y, z]); scene.ambient = Math.min(1, Math.max(0, num(ambient, 0.35))); scene.tint = tint(color); scene.lights = []; return null; },
+      light: (x, y, z, ambient, color) => { scene.light = norm3([x, y, z]); scene.ambient = Math.min(1, Math.max(0, num(ambient, 0.35))); scene.tint = tint(color); scene.lights = []; scene.lamps = []; return null; },
+      lamp: (x, y, z, reach, color) => {
+        if (scene.lamps.length < 8) scene.lamps.push([[num(x, 0), num(y, 1), num(z, 0)], Math.max(0.01, num(reach, 5)), tint(color)]);
+        return null;
+      },
       addLight: (x, y, z, strength, color) => {
         if (scene.lights.length < 8) scene.lights.push([norm3([num(x, 0), num(y, 1), num(z, 0)]), Math.min(1, Math.max(0, num(strength, 0.5))), tint(color)]);
         return null;

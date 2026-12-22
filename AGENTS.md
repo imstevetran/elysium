@@ -160,7 +160,7 @@ func main() {
 }
 ```
 
-In 3D, a frame sets `game.camera(x, y, z, lookX, lookY, lookZ)` and `game.light(x, y, z)` (plus `game.addLight(x, y, z, strength)` for more lights), then draws `game.cube`, `game.box`, `game.sphere`, `game.plane` or `game.model("ship.obj", x, y, z)`; its 2D drawing goes on top. `game.shadows(true)` casts the shapes' shadows on the planes, and `game.pose("hero.glb", "Run", game.time())` plays a glTF model's animation on its next draws.
+In 3D, a frame sets `game.camera(x, y, z, lookX, lookY, lookZ)` and `game.light(x, y, z)` (plus `game.addLight(x, y, z, strength)` for more lights and `game.lamp(x, y, z, reach)` for a light at a point; each takes a colour last), then draws `game.cube`, `game.box`, `game.sphere`, `game.plane` or `game.model("ship.obj", x, y, z)`; its 2D drawing goes on top. `game.shadows(true)` casts the shapes' shadows on the planes, and `game.pose("hero.glb", "Run", game.time())` plays a glTF model's animation on its next draws.
 
 A web service (`elysium new server my-api`):
 

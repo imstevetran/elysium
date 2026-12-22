@@ -1533,7 +1533,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['camera', 'light', 'addLight', 'shadows', 'pose', 'animations', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['camera', 'light', 'addLight', 'lamp', 'shadows', 'pose', 'animations', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -1804,6 +1804,8 @@ class Scene3D {
   List<(P3, double, P3)> lights = [];
   // The main light's colour (white unless game.light gives one).
   P3 tint = [1, 1, 1];
+  // Lamps (game.lamp): a point, how far it reaches, a colour; no shadows.
+  List<(P3, double, P3)> lamps = [];
   List<Tri3> pending = [];
   // Shadows (game.shadows), the same sums as game3d.rs: this frame's planes
   // and the triangles that face the light, cast at the end of the frame.
@@ -1862,22 +1864,36 @@ class Scene3D {
       }
       // Each light in its colour by how squarely it falls, up to full, in
       // red, green and blue (game3d.rs's sums).
-      List<double> shine(P3 d, bool flat) {
+      // A lamp's light at `at` fades with the square of the way to its reach.
+      List<double> shine(P3 d, bool flat, P3 at) {
         double by(P3 l) => flat ? _dot(d, l).abs() : math_.max(0.0, _dot(d, l));
         final main = by(light);
+        final near = [
+          for (final (p, reach, c) in lamps)
+            (() {
+              final to = _sub(p, at);
+              final fade = math_.max(0.0, 1 - math_.sqrt(_dot(to, to)) / reach);
+              return (fade * fade * by(_norm(to)), c);
+            })()
+        ];
         return [
           for (var ch = 0; ch < 3; ch++)
-            ambient + (1 - ambient) * math_.min(1.0, main * tint[ch] + lights.fold(0.0, (sum, x) => sum + x.$2 * x.$3[ch] * by(x.$1)))
+            ambient +
+                (1 - ambient) *
+                    math_.min(1.0, main * tint[ch] + lights.fold(0.0, (sum, x) => sum + x.$2 * x.$3[ch] * by(x.$1)) + near.fold(0.0, (sum, x) => sum + x.$1 * x.$2[ch]))
         ];
       }
-      final flat = shade != null ? [shade, shade, shade] : shine(n, true);
-      List<double> lit(int k) => face.n == null || shade != null ? flat : shine(face.n![k], false);
+      // Each corner is lit where it is (it matters for lamps), a flat face by
+      // its own direction and a rounded one by its corner's.
+      final middle = [for (var k = 0; k < 3; k++) (t[0][k] + t[1][k] + t[2][k]) / 3];
+      final flat = shade != null ? [shade, shade, shade] : shine(n, true, middle);
+      List<double> lit(int k) => shade != null ? flat : face.n == null ? shine(n, true, t[k]) : shine(face.n![k], false, t[k]);
       final clip = [for (final p in t) [for (final row in m) row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]]];
       // Corners behind the eye: leave the triangle out.
       if (clip.any((q) => q[3] < 0.1)) continue;
       final pts = <double>[for (final q in clip) ...[(q[0] / q[3] + 1) / 2 * w, (1 - q[1] / q[3]) / 2 * h]];
       final depth = key ?? clip.map((q) => q[2] / q[3]).reduce(math_.max);
-      final rgba = face.n == null || shade != null ? [c[0] * flat[0], c[1] * flat[1], c[2] * flat[2], c[3]] : [for (var k = 0; k < 3; k++) ...[c[0] * lit(k)[0], c[1] * lit(k)[1], c[2] * lit(k)[2], c[3]]];
+      final rgba = (face.n == null && lamps.isEmpty) || shade != null ? [c[0] * flat[0], c[1] * flat[1], c[2] * flat[2], c[3]] : [for (var k = 0; k < 3; k++) ...[c[0] * lit(k)[0], c[1] * lit(k)[1], c[2] * lit(k)[2], c[3]]];
       pending.add(Tri3(pts, depth, rgba, image, [for (final q in face.uv) ...q]));
     }
   }
@@ -2234,7 +2250,8 @@ class Scene3D {
     P3 lightColor(int i) => i < a.length && a[i] is String ? rgba(a[i]).sublist(0, 3) : [1.0, 1.0, 1.0];
     List<double> col(int i) => i < a.length && a[i] != null && !isPicture(a[i]) ? rgba(a[i]) : (i < a.length && isPicture(a[i]) ? const [1.0, 1.0, 1.0, 1.0] : const [0.8, 0.8, 0.8, 1.0]);
     String? pic(int i) => i < a.length && isPicture(a[i]) ? '${a[i]}' : null;
-    int g(int i) => pic(i) != null ? 4 : 1;
+    // A lamp's pool of light needs a plane in small pieces to show.
+    int g(int i) => lamps.isNotEmpty ? 16 : pic(i) != null ? 4 : 1;
     switch (name) {
       case 'camera':
         eye = [n(0, 0), n(1, 2), n(2, 6)];
@@ -2245,6 +2262,9 @@ class Scene3D {
         ambient = n(3, 0.35).clamp(0, 1).toDouble();
         tint = lightColor(4);
         lights = [];
+        lamps = [];
+      case 'lamp':
+        if (lamps.length < 8) lamps.add(([n(0, 0), n(1, 1), n(2, 0)], math_.max(0.01, n(3, 5)).toDouble(), lightColor(4)));
       case 'addLight':
         if (lights.length < 8) lights.add((_norm([n(0, 0), n(1, 1), n(2, 0)]), n(3, 0.5).clamp(0, 1).toDouble(), lightColor(4)));
       case 'shadows':
