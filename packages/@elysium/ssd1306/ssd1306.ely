@@ -1,0 +1,200 @@
+/// Summary: An SSD1306 OLED display on the I2C bus, 128 pixels wide and 64
+/// (or 32) tall. Its address is 0x3c (0x3d on some boards). Drawing goes
+/// into the screen's memory here; show() sends it to the display.
+///
+///     import "#/@elysium/ssd1306" as oled
+///     let screen = oled.start(0x3c, 64)
+///     screen.text("Hello", 0, 0)
+///     screen.show()
+
+/// Summary: The 5 by 7 font, for the characters from " " (32) to "~" (126):
+/// five columns each, the lowest bit at the top.
+let font = [0, 0, 0, 0, 0, 0, 0, 95, 0, 0, 0, 7, 0, 7, 0, 20, 127, 20, 127, 20, 36, 42, 127, 42, 18, 35, 19, 8, 100, 98, 54, 73, 85, 34, 80, 0, 4, 3, 0, 0, 0, 28, 34, 65, 0, 0, 65, 34, 28, 0, 20, 8, 62, 8, 20, 8, 8, 62, 8, 8, 0, 80, 48, 0, 0, 8, 8, 8, 8, 8, 0, 96, 96, 0, 0, 32, 16, 8, 4, 2, 62, 81, 73, 69, 62, 0, 66, 127, 64, 0, 66, 97, 81, 73, 70, 33, 65, 69, 75, 49, 24, 20, 18, 127, 16, 39, 69, 69, 69, 57, 60, 74, 73, 73, 48, 1, 113, 9, 5, 3, 54, 73, 73, 73, 54, 6, 73, 73, 41, 30, 0, 54, 54, 0, 0, 0, 86, 54, 0, 0, 8, 20, 34, 65, 0, 20, 20, 20, 20, 20, 0, 65, 34, 20, 8, 2, 1, 81, 9, 6, 50, 73, 121, 65, 62, 126, 9, 9, 9, 126, 127, 73, 73, 73, 54, 62, 65, 65, 65, 34, 127, 65, 65, 34, 28, 127, 73, 73, 73, 65, 127, 9, 9, 9, 1, 62, 65, 73, 73, 122, 127, 8, 8, 8, 127, 0, 65, 127, 65, 0, 32, 64, 65, 63, 1, 127, 8, 20, 34, 65, 127, 64, 64, 64, 64, 127, 2, 12, 2, 127, 127, 4, 8, 16, 127, 62, 65, 65, 65, 62, 127, 9, 9, 9, 6, 62, 65, 81, 33, 94, 127, 9, 25, 41, 70, 70, 73, 73, 73, 49, 1, 1, 127, 1, 1, 63, 64, 64, 64, 63, 31, 32, 64, 32, 31, 63, 64, 56, 64, 63, 99, 20, 8, 20, 99, 3, 4, 120, 4, 3, 97, 81, 73, 69, 67, 0, 127, 65, 65, 0, 2, 4, 8, 16, 32, 0, 65, 65, 127, 0, 4, 2, 1, 2, 4, 64, 64, 64, 64, 64, 0, 1, 2, 4, 0, 32, 84, 84, 84, 120, 127, 72, 68, 68, 56, 56, 68, 68, 68, 32, 56, 68, 68, 72, 127, 56, 84, 84, 84, 24, 8, 126, 9, 1, 2, 12, 82, 82, 82, 62, 127, 8, 4, 4, 120, 0, 68, 125, 64, 0, 32, 64, 68, 61, 0, 127, 16, 40, 68, 0, 0, 65, 127, 64, 0, 124, 4, 24, 4, 120, 124, 8, 4, 4, 120, 56, 68, 68, 68, 56, 124, 20, 20, 20, 8, 8, 20, 20, 24, 124, 124, 8, 4, 4, 8, 72, 84, 84, 84, 32, 4, 63, 68, 64, 32, 60, 64, 64, 32, 124, 28, 32, 64, 32, 28, 60, 64, 48, 64, 60, 68, 40, 16, 40, 68, 12, 80, 80, 80, 60, 68, 100, 84, 76, 68, 0, 8, 54, 65, 0, 0, 0, 127, 0, 0, 0, 65, 54, 8, 0, 8, 4, 8, 16, 8]
+
+/// Summary: A display and the picture being drawn for it, a byte for each
+/// column of 8 pixels (a "page"), page by page from the top.
+class Screen {
+    let address: Int
+    let width: Int
+    let height: Int
+    var bytes: [Int]
+
+    init(address: Int, height: Int) {
+        self.address = address
+        self.width = 128
+        self.height = height
+        bytes = []
+        for i in 0..(128 * height / 8) { bytes.push(0) }
+    }
+
+    /// Summary: Turn every pixel off (on the display at the next show()).
+    func clear() {
+        for i in 0..bytes.length { bytes[i] = 0 }
+    }
+
+    /// Summary: Turn the pixel at x, y on or off; one outside the screen is left alone.
+    func pixel(x: Int, y: Int, on: Bool) {
+        if x < 0 || y < 0 || x >= width || y >= height {
+            return
+        }
+        let i = (y / 8) * width + x
+        let bit = bits.shiftLeft(1, y % 8)
+        bytes[i] = if on { bits.or(bytes[i], bit) } else { bits.and(bytes[i], bits.not(bit)) }
+    }
+
+    /// Summary: Whether the pixel at x, y is on.
+    func isOn(x: Int, y: Int) -> Bool {
+        if x < 0 || y < 0 || x >= width || y >= height {
+            return false
+        }
+        bits.and(bytes[(y / 8) * width + x], bits.shiftLeft(1, y % 8)) != 0
+    }
+
+    /// Summary: Write text with its top left corner at x, y: 6 pixels a
+    /// character (21 across the screen), 8 a line. A character the font
+    /// hasn't got shows as "?".
+    func text(s: String, x: Int, y: Int) {
+        var left = x
+        for k in 0..s.length {
+            var code = s.charCodeAt(k)
+            if code < 32 || code > 126 {
+                code = 63
+            }
+            for col in 0..5 {
+                let column = font[(code - 32) * 5 + col]
+                for row in 0..7 {
+                    if bits.and(column, bits.shiftLeft(1, row)) != 0 {
+                        pixel(left + col, y + row, true)
+                    }
+                }
+            }
+            left = left + 6
+        }
+    }
+
+    /// Summary: A straight line from x0, y0 to x1, y1.
+    func line(x0: Int, y0: Int, x1: Int, y1: Int) {
+        // Bresenham's: step along, and move across when the error says so.
+        let dx = (x1 - x0).abs()
+        let dy = -(y1 - y0).abs()
+        let sx = if x0 < x1 { 1 } else { -1 }
+        let sy = if y0 < y1 { 1 } else { -1 }
+        var err = dx + dy
+        var x = x0
+        var y = y0
+        while true {
+            pixel(x, y, true)
+            if x == x1 && y == y1 {
+                break
+            }
+            let e2 = 2 * err
+            if e2 >= dy {
+                err = err + dy
+                x = x + sx
+            }
+            if e2 <= dx {
+                err = err + dx
+                y = y + sy
+            }
+        }
+    }
+
+    /// Summary: A box w wide and h tall from x, y: its outline, or filled.
+    func box(x: Int, y: Int, w: Int, h: Int, filled: Bool) {
+        for j in y..(y + h) {
+            for i in x..(x + w) {
+                if filled || i == x || i == x + w - 1 || j == y || j == y + h - 1 {
+                    pixel(i, j, true)
+                }
+            }
+        }
+    }
+
+    /// Summary: The picture as text, a line of "#" and "." for each row of
+    /// pixels: for tests, and to see the screen without the display.
+    func picture() -> String {
+        var out = ""
+        for y in 0..height {
+            // Up to the row's last pixel that's on.
+            var last = -1
+            for x in 0..width {
+                if isOn(x, y) {
+                    last = x
+                }
+            }
+            for x in 0..(last + 1) {
+                out = out + (if isOn(x, y) { "#" } else { "." })
+            }
+            out = out + "\n"
+        }
+        out
+    }
+
+    /// Summary: Send the picture to the display.
+    func show() {
+        command([0x21, 0, width - 1, 0x22, 0, height / 8 - 1])
+        // 16 bytes a message: an ESP32's I2C buffer holds 128.
+        var i = 0
+        while i < bytes.length {
+            i2c.write(address, [0x40].concat(bytes.slice(i, i + 16)))
+            i = i + 16
+        }
+    }
+
+    /// Summary: How bright the display is, 0 to 255.
+    func brightness(level: Int) {
+        command([0x81, bits.and(level, 255)])
+    }
+
+    /// Summary: Show light pixels as dark and dark as light, or not.
+    func invert(on: Bool) {
+        command([if on { 0xA7 } else { 0xA6 }])
+    }
+
+    /// Summary: Send commands (not pixels) to the display.
+    func command(codes: [Int]) {
+        i2c.write(address, [0x00].concat(codes))
+    }
+}
+
+/// Summary: Set up the display at address (64 or 32 pixels tall) and turn
+/// it on, blank.
+func start(address: Int, height: Int) -> Screen {
+    let screen = Screen(address, height)
+    let pins = if height == 32 { 0x02 } else { 0x12 }
+    // Off; clock; height; no offset; first line 0; charge pump on;
+    // left to right, top to bottom; pin layout; brightness; precharge;
+    // VCOMH; show the memory, not all on; normal (not inverted); on.
+    screen.command([0xAE, 0xD5, 0x80, 0xA8, height - 1, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8])
+    screen.command([0xDA, pins, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF])
+    screen.show()
+    screen
+}
+
+spec "SSD1306" {
+    it "draws text in the 5 by 7 font" {
+        let s = Screen(0x3c, 32)
+        s.text("Hi!", 0, 0)
+        expect s.picture().startsWith("#...#...#.....#\n#...#.........#\n#...#..##.....#\n#####...#.....#\n#...#...#.....#\n#...#...#\n#...#..###....#\n\n")
+    }
+    it "keeps pixels on the screen" {
+        let s = Screen(0x3c, 32)
+        s.pixel(-1, 0, true)
+        s.pixel(128, 0, true)
+        s.pixel(0, 32, true)
+        expect s.bytes.all((b) -> b == 0)
+        s.pixel(3, 9, true)
+        expect s.bytes[128 + 3] == 2
+        expect s.isOn(3, 9)
+        s.pixel(3, 9, false)
+        expect !s.isOn(3, 9)
+    }
+    it "draws lines and boxes" {
+        let s = Screen(0x3c, 32)
+        s.line(0, 0, 3, 3)
+        expect s.picture().startsWith("#\n.#\n..#\n...#\n\n")
+        s.clear()
+        s.box(0, 0, 4, 3, false)
+        expect s.picture().startsWith("####\n#..#\n####\n\n")
+    }
+}

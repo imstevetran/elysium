@@ -212,7 +212,7 @@ fn an_spi_device_is_the_same_everywhere() {
 fn sensor_drivers_are_the_same_everywhere() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let packages = root.parent().unwrap().join("packages/@elysium");
-    for name in ["bh1750", "bme280", "sht31", "mcp3008"] {
+    for name in ["bh1750", "bme280", "sht31", "mcp3008", "ssd1306"] {
         let file = packages.join(name).join(format!("{}.ely", name));
         let mut targets = vec!["js"];
         if have("dart") {
@@ -224,10 +224,10 @@ fn sensor_drivers_are_the_same_everywhere() {
             assert!(out.status.success() && said.contains("ALL TESTS PASSED"), "{} on {}: {}", name, target, said);
         }
     }
-    let run = |target: &str| {
+    let run_example = |target: &str, example: &str| {
         let out = Command::new("sh")
             .arg("-c")
-            .arg(format!("\"{}\" run --target {} \"{}\" 2>&1", env!("CARGO_BIN_EXE_elysium"), target, root.join("examples/iot/weather.ely").display()))
+            .arg(format!("\"{}\" run --target {} \"{}\" 2>&1", env!("CARGO_BIN_EXE_elysium"), target, root.join("examples/iot").join(example).display()))
             .env("ELYSIUM_GPIO", "sim")
             .output()
             .unwrap();
@@ -235,6 +235,7 @@ fn sensor_drivers_are_the_same_everywhere() {
         assert!(out.status.success(), "{}: {}", target, text);
         text
     };
+    let run = |target: &str| run_example(target, "weather.ely");
     let native = run("native");
     assert!(
         native.contains("i2c: 0x76 read 26 from register 136\ni2c: 0x76 read 7 from register 225")
@@ -250,6 +251,20 @@ fn sensor_drivers_are_the_same_everywhere() {
     }
     if have("dart") {
         assert_eq!(run("dart"), native);
+    }
+    // The display: what it sends, and the picture it ends with. (Its
+    // `screen` variable is named like a module, and hides it.)
+    let native = run_example("native", "display.ely");
+    assert!(native.starts_with("i2c: 0x3c write [0, 174, 213, 128, 168, 63,") && native.contains("\n#...#####.#....") && native.contains("\n#...##..#..###........#.##"), "{}", native);
+    for target in ["js", "arduino --board host", "dart"] {
+        let tool = match target {
+            "js" => "node",
+            "dart" => "dart",
+            _ => "c++",
+        };
+        if have(tool) {
+            assert_eq!(run_example(target, "display.ely"), native, "{}", target);
+        }
     }
 }
 
@@ -315,7 +330,7 @@ fn examples_as_arduino_sketches() {
     let (passed, failed) = results.into_inner().unwrap();
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
     // The language itself works on a board: these must keep passing.
-    for name in ["classes", "switch", "record_returns", "for_loop", "numbers", "math", "destructure", "generic", "seal", "discount"] {
+    for name in ["classes", "switch", "record_returns", "for_loop", "numbers", "math", "destructure", "generic", "seal", "discount", "list_methods", "bits", "evaluation_order"] {
         assert!(passed.iter().any(|p| p == name), "{} no longer runs on --target arduino", name);
     }
 }
@@ -699,6 +714,15 @@ fn esp32_firmware() {
         .output()
         .unwrap();
     assert!(out.status.success() && weather.join("build/weather.ino.bin").exists(), "{}", String::from_utf8_lossy(&out.stderr));
+    // A display, drawn by a class from a package.
+    let display = dir.with_file_name("display");
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "arduino", "-o"])
+        .arg(&display)
+        .arg(root.join("examples/iot/display.ely"))
+        .output()
+        .unwrap();
+    assert!(out.status.success() && display.join("build/display.ino.bin").exists(), "{}", String::from_utf8_lossy(&out.stderr));
     // With MQTT (over the board's WiFiClient).
     let mqtt = dir.with_file_name("mqtt");
     let out = Command::new(env!("CARGO_BIN_EXE_elysium"))

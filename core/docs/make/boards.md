@@ -21,7 +21,7 @@ description: "Elysium's gpio module drives a Raspberry Pi's pins natively and an
 > on a Raspberry Pi and an ESP32 alike (`i2c.readRegister`), and so do SPI
 > devices (`spi.transfer`); both talk to an MQTT broker (`mqtt.publish`,
 > `mqtt.receive`), over TLS too. Drivers for a few common sensors (BME280,
-> SHT31, BH1750, MCP3008) are Elysium packages. Not there yet: drivers for
+> SHT31, BH1750, MCP3008) and the SSD1306 display are Elysium packages. Not there yet: drivers for
 > most other parts, and boards with 2 KB of memory (the Arduino Uno R3). For
 > those, MicroPython, ESPHome or the Arduino language itself are the safer
 > choice today.
@@ -331,6 +331,7 @@ datasheet's worked example:
 | `@elysium/sht31` | Sensirion SHT31 (I2C, 0x44 or 0x45) | `read` → temperature and humidity, or `nil` if a checksum is wrong |
 | `@elysium/bh1750` | BH1750 light sensor (I2C, 0x23 or 0x5c) | `start`, `lux` |
 | `@elysium/mcp3008` | MCP3008 converter (SPI) | `read(chip, channel)` → 0 to 1023, `volts` |
+| `@elysium/ssd1306` | SSD1306 OLED display, 128x64 or 128x32 (I2C, 0x3c or 0x3d) | `start(address, height)` → a `Screen`: `text`, `pixel`, `line`, `box`, `clear`, `show`, `brightness`, `invert`, and `picture()` to see it as text |
 
 To use one in a project, copy its folder into the project's
 `packages/@elysium/` and import it:
@@ -349,8 +350,11 @@ func main() {
 }
 ```
 
-`examples/iot/weather.ely` uses three of them together, and runs the same
-on every target. Writing a driver of your own takes the `i2c` or `spi`
+`examples/iot/weather.ely` uses three of them together, and
+`examples/iot/display.ely` shows an SHT31's readings on a display; both run
+the same on every target. Without a board (`ELYSIUM_GPIO=sim`), the display
+example prints the screen's picture as `#` and `.`, so you can see what it
+would show. Writing a driver of your own takes the `i2c` or `spi`
 calls and the `bits` module, which handles the bit work datasheets ask for:
 `bits.and`, `or`, `xor`, `not`, `shiftLeft`, `shiftRight`, and
 `bits.signed(value, width)` for a register that holds a signed number
