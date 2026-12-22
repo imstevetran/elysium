@@ -1116,6 +1116,54 @@ const __ely = (() => {
   };
   const http = { request: (m, u, b, h) => httpSync(String(m).toUpperCase(), u, b, h), get: transport.get, post: transport.post };
 
+  // gpio: a board's pins. Real pins are the native target's (a Raspberry
+  // Pi) or the Arduino target's; here ELYSIUM_GPIO=sim runs a program
+  // without a board, writing each change as the other targets do
+  // (elysium-rt/src/gpio.rs).
+  const gpioPins = new Map();
+  const gpioSim = () => typeof process !== "undefined" && process.env && process.env.ELYSIUM_GPIO === "sim";
+  const gpioNote = (line) => writeErr("gpio: " + line + "\n");
+  const gpioPin = (p) => {
+    if (typeof p !== "number" || p < 0 || !Number.isInteger(p)) panic("a pin is a number from 0 up, not " + show(p));
+    return p;
+  };
+  const gpioReal = () => panic("real pins need the native target on a Raspberry Pi, or --target arduino for an Arduino or ESP32; ELYSIUM_GPIO=sim runs the program without them");
+  const gpio = {
+    output(p) { gpioPin(p); gpioPins.set(p, ["out", false]); if (!gpioSim()) gpioReal(); gpioNote("pin " + p + " output"); return null; },
+    input(p, pull) {
+      gpioPin(p);
+      const k = pull == null || pull === "" ? "none" : String(pull);
+      if (!["up", "down", "none"].includes(k)) panic('a pull is "up", "down" or "none", not "' + k + '"');
+      gpioPins.set(p, ["in", k === "up"]);
+      if (!gpioSim()) gpioReal();
+      gpioNote("pin " + p + " input" + (k === "up" ? " (pull up)" : k === "down" ? " (pull down)" : ""));
+      return null;
+    },
+    write(p, on) {
+      gpioPin(p);
+      const m = gpioPins.get(p);
+      if (!m || m[0] !== "out") panic("pin " + p + " isn't an output: call gpio.output(" + p + ") first");
+      m[1] = !!on;
+      if (!gpioSim()) gpioReal();
+      gpioNote("pin " + p + " " + (on ? "on" : "off"));
+      return null;
+    },
+    read(p) {
+      gpioPin(p);
+      const m = gpioPins.get(p);
+      if (!m) panic("pin " + p + " isn't set up: call gpio.input(" + p + ") first");
+      if (!gpioSim()) gpioReal();
+      return m[1];
+    },
+    analogRead(p) { gpioPin(p); if (!gpioSim()) gpioReal(); return 0; },
+    pwm(p, duty) {
+      gpioPin(p);
+      if (!gpioSim()) gpioReal();
+      gpioNote("pin " + p + " pwm " + Math.round(Math.min(1, Math.max(0, Number(duty) || 0)) * 100) + "%");
+      return null;
+    },
+  };
+
   // server: answer HTTP requests with node:http. The rules match the native
   // runtime (elysium-rt/src/server.rs): the handler gets {method, path,
   // query, headers, body} and gives text, a reply record, nil (404) or a
@@ -2005,7 +2053,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen,
-    transport, http, server, worker, webworker: worker, game, parent,
+    transport, http, server, gpio, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();

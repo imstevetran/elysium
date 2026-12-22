@@ -307,6 +307,13 @@ const TABLE: &[(&str, &str, &str)] = &[
     // kept open: it gets {kind: "open"|"message"|"close", id, path, text}
     // the port, or {"port", "cert", "key"} for HTTPS
     ("server", "listen", "(Any, Any, Any=) -> Nil"),
+    // a board's pins: a Raspberry Pi natively, an Arduino or ESP32 with --target arduino
+    ("gpio", "output", "(Int) -> Nil"),
+    ("gpio", "input", "(Int, String=) -> Nil"),
+    ("gpio", "write", "(Int, Bool) -> Nil"),
+    ("gpio", "read", "(Int) -> Bool"),
+    ("gpio", "analogRead", "(Int) -> Int"),
+    ("gpio", "pwm", "(Int, Float) -> Nil"),
     ("server", "send", "(Int, Any) -> Bool"),
     ("server", "broadcast", "(Any) -> Int"),
     ("server", "close", "(Int) -> Bool"),

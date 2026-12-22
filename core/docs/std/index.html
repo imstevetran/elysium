@@ -48,6 +48,7 @@
         <li><a href="#fs">fs — Filesystem</a></li>
         <li><a href="#transport">transport — Networking</a></li>
         <li><a href="#server">server — Answering HTTP</a></li>
+        <li><a href="#gpio">gpio — A Board's Pins</a></li>
         <li><a href="#string">string — String Utilities</a></li>
         <li><a href="#regex">regex — Regular Expressions</a></li>
         <li><a href="#datetime">datetime — Date &amp; Time</a></li>
@@ -283,6 +284,24 @@ transport.mqttDisconnect(client)</code></pre>
       <div class="api-item">
         <div class="signature">server.close(id: Int) -> Bool</div>
         <p>End one socket (its <code>"close"</code> event follows).</p>
+      </div>
+    </section>
+
+    <!-- GPIO -->
+    <section id="gpio" class="content-section animate-on-scroll">
+      <h2><code>gpio</code> — A Board's Pins</h2>
+      <p>The pins of a Raspberry Pi (the native target, through Linux's GPIO device; no library to install), and of an Arduino or ESP32. <code>ELYSIUM_GPIO=sim</code> runs a program without a board: each pin change is written to stderr (<code>gpio: pin 2 on</code>), an input reads as its pull, and analog inputs read 0, the same on every target.</p>
+      <div class="api-item">
+        <div class="signature">gpio.output(pin: Int) / gpio.input(pin: Int, pull?: String)</div>
+        <p>Set a pin up to drive, or to read. <code>pull</code> is <code>"up"</code>, <code>"down"</code> or <code>"none"</code> (the default): a button to ground reads <code>true</code> until it's pressed with <code>"up"</code>.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">gpio.write(pin: Int, on: Bool) / gpio.read(pin: Int) -> Bool</div>
+        <p>Drive an output pin high or low; read whether a pin is high.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">gpio.analogRead(pin: Int) -> Int / gpio.pwm(pin: Int, duty: Float)</div>
+        <p>An analog input's reading (Arduino and ESP32; a Raspberry Pi has no analog inputs), and a pulse-width output from 0 to 1 (dimming an LED, a motor's speed; Arduino and ESP32).</p>
       </div>
     </section>
 

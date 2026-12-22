@@ -50,6 +50,10 @@ game = ["gpu", "dep:pollster", "dep:mp4", "dep:openh264", "dep:symphonia"]
 webgpu = ["gpu", "cpal/wasm-bindgen", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:js-sys"]
 
 # The OS clock and time zone; in a browser the page provides them (host.rs).
+# The GPIO character device's ioctls (a Raspberry Pi's pins).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 corosensei = "0.3"

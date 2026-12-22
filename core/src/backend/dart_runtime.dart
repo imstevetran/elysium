@@ -1488,6 +1488,7 @@ final Map<String, Map<String, Fn>> modules = {
     'post': (a) => _httpSync('POST', a[0], _arg(a, 1), _arg(a, 2)),
   },
   'server': _server,
+  'gpio': _gpio,
   'worker': _worker,
   'webworker': _worker,
   'game': _headlessGame,
@@ -3162,6 +3163,69 @@ Map<String, dynamic> envFlags(List<String> args, List<String> switches) {
   }
   return out;
 }
+
+// gpio: a board's pins. Real pins are the native target's (a Raspberry Pi)
+// or the Arduino target's; here ELYSIUM_GPIO=sim runs a program without a
+// board, writing each change as the other targets do (elysium-rt/src/gpio.rs).
+final Map<int, (String, bool)> _gpioPins = {};
+bool _gpioSim() => io.Platform.environment['ELYSIUM_GPIO'] == 'sim';
+void _gpioNote(String line) => writeErr('gpio: $line\n');
+int _gpioPin(dynamic p) {
+  if (p is int && p >= 0) return p;
+  if (p is double && p >= 0 && p == p.roundToDouble()) return p.toInt();
+  panic('a pin is a number from 0 up, not ${show(p)}');
+}
+
+Never _gpioReal() => panic('real pins need the native target on a Raspberry Pi, or --target arduino for an Arduino or ESP32; ELYSIUM_GPIO=sim runs the program without them');
+
+final Map<String, dynamic Function(List<dynamic>)> _gpio = {
+  'output': (a) {
+    final p = _gpioPin(a[0]);
+    _gpioPins[p] = ('out', false);
+    if (!_gpioSim()) _gpioReal();
+    _gpioNote('pin $p output');
+    return null;
+  },
+  'input': (a) {
+    final p = _gpioPin(a[0]);
+    final given = _arg(a, 1);
+    final k = given == null || '$given' == '' ? 'none' : '$given';
+    if (!['up', 'down', 'none'].contains(k)) panic('a pull is "up", "down" or "none", not "$k"');
+    _gpioPins[p] = ('in', k == 'up');
+    if (!_gpioSim()) _gpioReal();
+    _gpioNote('pin $p input${k == 'up' ? ' (pull up)' : k == 'down' ? ' (pull down)' : ''}');
+    return null;
+  },
+  'write': (a) {
+    final p = _gpioPin(a[0]);
+    final m = _gpioPins[p];
+    if (m == null || m.$1 != 'out') panic("pin $p isn't an output: call gpio.output($p) first");
+    final on = a[1] == true || (a[1] is num && a[1] != 0);
+    _gpioPins[p] = ('out', on);
+    if (!_gpioSim()) _gpioReal();
+    _gpioNote('pin $p ${on ? 'on' : 'off'}');
+    return null;
+  },
+  'read': (a) {
+    final p = _gpioPin(a[0]);
+    final m = _gpioPins[p];
+    if (m == null) panic("pin $p isn't set up: call gpio.input($p) first");
+    if (!_gpioSim()) _gpioReal();
+    return m.$2;
+  },
+  'analogRead': (a) {
+    _gpioPin(a[0]);
+    if (!_gpioSim()) _gpioReal();
+    return 0;
+  },
+  'pwm': (a) {
+    final p = _gpioPin(a[0]);
+    if (!_gpioSim()) _gpioReal();
+    final d = ((_arg(a, 1) as num?) ?? 0).toDouble().clamp(0.0, 1.0);
+    _gpioNote('pin $p pwm ${(d * 100).round()}%');
+    return null;
+  },
+};
 
 final Map<String, dynamic Function(List<dynamic>)> _server = {
   'listen': (a) {

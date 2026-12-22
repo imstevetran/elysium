@@ -1,0 +1,36 @@
+// Blink an LED, read a button, then dim the LED: on a Raspberry Pi, an
+// Arduino or an ESP32, from this one file.
+// Wiring: an LED (with a resistor) on pin 2, a button from pin 4 to ground.
+//   ELYSIUM_GPIO=sim elysium run examples/iot/blink.ely    (no board: pin changes are printed)
+//   elysium run examples/iot/blink.ely                      (on a Raspberry Pi)
+//   elysium build --target arduino --board esp32 examples/iot/blink.ely -o blink/
+//                                                           (an ESP32: then upload it)
+
+let led = 2
+let button = 4
+
+/// Summary: Turn the LED on, then off, `times` times.
+func blink(times: Int) {
+    var n = 0
+    while n < times {
+        gpio.write(led, true)
+        wait 100
+        gpio.write(led, false)
+        wait 100
+        n = n + 1
+    }
+}
+
+func main() {
+    gpio.output(led)
+    gpio.input(button, "up")
+    blink(3)
+    // The pull-up keeps the pin high; a press connects it to ground.
+    if gpio.read(button) {
+        print("the button isn't pressed")
+    } else {
+        print("the button is pressed")
+    }
+    gpio.pwm(led, 0.25)
+    print("done")
+}
