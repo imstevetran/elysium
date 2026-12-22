@@ -26,6 +26,8 @@ pub(crate) struct State {
     /// 3D triangles (game3d): x, y, z, w in clip space and r, g, b, a for
     /// each corner, drawn with a depth buffer before the 2D ones.
     pub verts3: Vec<f32>,
+    /// Where each image's 3D triangles start in `verts3` (corners), as `runs`.
+    pub runs3: Vec<(usize, i32)>,
     /// The images loaded so far, by id; `image_ids` finds them by name.
     pub images: Vec<Image>,
     pub image_ids: std::collections::HashMap<String, usize>,
@@ -52,6 +54,8 @@ pub(crate) struct Image {
 
 /// Floats per corner.
 pub(crate) const STRIDE: usize = 8;
+/// A 3D corner: clip-space x, y, z, w, the picture's u, v, and rgba.
+pub(crate) const STRIDE3: usize = 10;
 
 impl State {
     /// Start a frame: nothing drawn yet.
@@ -59,6 +63,14 @@ impl State {
         self.verts.clear();
         self.runs.clear();
         self.verts3.clear();
+        self.runs3.clear();
+    }
+
+    /// The 3D triangles that follow are drawn with image `id` (-1: none).
+    pub(crate) fn using3(&mut self, id: i32) {
+        if self.runs3.last().map(|r| r.1) != Some(id) {
+            self.runs3.push((self.verts3.len() / STRIDE3, id));
+        }
     }
 
     /// The triangles that follow are drawn with image `id` (-1: none).
@@ -453,7 +465,7 @@ fn assets() -> std::path::PathBuf {
 
 /// The id of image `name`, loading it the first time. None without a window.
 #[cfg(feature = "gpu")]
-fn load(name: &str) -> Result<Option<usize>, Ctl> {
+pub(crate) fn load(name: &str) -> Result<Option<usize>, Ctl> {
     if let Some(id) = STATE.with(|s| s.borrow().image_ids.get(name).copied()) {
         return Ok(Some(id));
     }
@@ -471,7 +483,7 @@ fn load(name: &str) -> Result<Option<usize>, Ctl> {
 }
 
 #[cfg(not(feature = "gpu"))]
-fn load(_: &str) -> Result<Option<usize>, Ctl> {
+pub(crate) fn load(_: &str) -> Result<Option<usize>, Ctl> {
     Ok(None)
 }
 

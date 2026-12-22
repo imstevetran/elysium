@@ -11,17 +11,33 @@
 //!   w, d, color)` (flat, facing up), and `game.model(name, x, y, z,
 //!   scale?, spin?, color?)` for `assets/<name>` (Wavefront OBJ). `spin` turns a
 //!   shape around its up axis, in radians.
+//! - In place of a colour, an image in the assets (`"crate.png"`) covers
+//!   the shape: each face of a cube or box, the plane, the sphere around,
+//!   or a model by its own texture coordinates (`vt`).
 //!
 //! Each shape is lit and put through the camera here, on the CPU: the GPU
-//! gets triangles in clip space (x, y, z, w) with a colour at each corner,
-//! and draws them with a depth buffer. The other targets do the same sums.
+//! gets triangles in clip space (x, y, z, w) with a picture position and a
+//! colour at each corner, and draws them with a depth buffer. The other
+//! targets do the same sums. A textured face is cut into a grid, so targets
+//! that map pictures without perspective (the canvas, Flutter) bend little.
 
-use crate::game::{color, STATE};
+use crate::game::{color, STATE, STRIDE3};
 use crate::value::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 type V3 = [f32; 3];
+type UV = [f32; 2];
+
+/// A triangle: its corners, and where each is on the picture.
+#[derive(Clone)]
+pub struct Tri {
+    pub p: [V3; 3],
+    pub uv: [UV; 3],
+}
+
+/// How many pieces a textured face is cut into, each way.
+const GRID: usize = 4;
 
 struct Scene {
     eye: V3,
@@ -29,8 +45,8 @@ struct Scene {
     fov: f32,
     light: V3,
     ambient: f32,
-    /// Models loaded so far: triangles as corners and a normal per face.
-    models: HashMap<String, Option<Vec<[V3; 3]>>>,
+    /// Models loaded so far.
+    models: HashMap<String, Option<Vec<Tri>>>,
 }
 
 thread_local! {
@@ -88,10 +104,11 @@ fn camera_matrix(eye: V3, look: V3, fov: f32, aspect: f32) -> [[f32; 4]; 4] {
     m
 }
 
-/// Draw `tris` (world space): lit flat, a face at a time, through the
-/// camera. A closed shape gives its middle: faces turned away from the eye
-/// are left out (targets without a depth buffer would show them).
-fn emit(tris: &[[V3; 3]], c: [f32; 4], closed: Option<V3>) {
+/// Draw `tris` (world space) with colour `c` and image `image` (-1: none):
+/// lit flat, a face at a time, through the camera. A closed shape gives its
+/// middle: faces turned away from the eye are left out (targets without a
+/// depth buffer would show them).
+fn emit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>) {
     let (m, light, ambient, eye) = SCENE.with(|s| {
         let s = s.borrow();
         let size = STATE.with(|st| st.borrow().size);
@@ -100,8 +117,10 @@ fn emit(tris: &[[V3; 3]], c: [f32; 4], closed: Option<V3>) {
     });
     STATE.with(|st| {
         let mut st = st.borrow_mut();
+        st.using3(image);
         let out = &mut st.verts3;
-        for t in tris {
+        for tri in tris {
+            let t = &tri.p;
             let n = norm(cross(sub(t[1], t[0]), sub(t[2], t[0])));
             if let Some(mid) = closed {
                 let centre = [(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0, (t[0][2] + t[1][2] + t[2][2]) / 3.0];
@@ -113,18 +132,43 @@ fn emit(tris: &[[V3; 3]], c: [f32; 4], closed: Option<V3>) {
             // Faces lit from either side, so a shape's winding doesn't matter.
             let lit = ambient + (1.0 - ambient) * dot(n, light).abs();
             let col = [c[0] * lit, c[1] * lit, c[2] * lit, c[3]];
-            for p in t {
+            for (p, uv) in t.iter().zip(&tri.uv) {
                 for row in &m {
                     out.push(row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]);
                 }
+                out.extend_from_slice(uv);
                 out.extend_from_slice(&col);
             }
         }
+        debug_assert!(out.len() % STRIDE3 == 0);
     });
 }
 
-/// A box's triangles: w by h by d around (x, y, z), turned `spin` around y.
-fn box_tris(at: V3, size: V3, spin: f32) -> Vec<[V3; 3]> {
+/// A four-cornered face (a, b along the bottom, then c, d along the top),
+/// cut into `g` by `g` pieces; the picture's top is along d to c.
+fn quad(a: V3, b: V3, c: V3, d: V3, g: usize, out: &mut Vec<Tri>) {
+    let at = |u: f32, v: f32| -> V3 {
+        let mut p = [0.0; 3];
+        for k in 0..3 {
+            p[k] = a[k] * (1.0 - u) * (1.0 - v) + b[k] * u * (1.0 - v) + c[k] * u * v + d[k] * (1.0 - u) * v;
+        }
+        p
+    };
+    let g = g.max(1);
+    for i in 0..g {
+        for j in 0..g {
+            let (u0, u1, v0, v1) = (i as f32 / g as f32, (i + 1) as f32 / g as f32, j as f32 / g as f32, (j + 1) as f32 / g as f32);
+            let (p00, p10, p11, p01) = (at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1));
+            let (t00, t10, t11, t01) = ([u0, 1.0 - v0], [u1, 1.0 - v0], [u1, 1.0 - v1], [u0, 1.0 - v1]);
+            out.push(Tri { p: [p00, p10, p11], uv: [t00, t10, t11] });
+            out.push(Tri { p: [p00, p11, p01], uv: [t00, t11, t01] });
+        }
+    }
+}
+
+/// A box's triangles: w by h by d around (x, y, z), turned `spin` around
+/// y, each face cut `g` by `g`.
+fn box_tris(at: V3, size: V3, spin: f32, g: usize) -> Vec<Tri> {
     let (hx, hy, hz) = (size[0] / 2.0, size[1] / 2.0, size[2] / 2.0);
     let (sn, cs) = spin.sin_cos();
     let p = |x: f32, y: f32, z: f32| -> V3 { [at[0] + x * cs + z * sn, at[1] + y, at[2] - x * sn + z * cs] };
@@ -133,15 +177,14 @@ fn box_tris(at: V3, size: V3, spin: f32) -> Vec<[V3; 3]> {
         p(-hx, -hy, hz), p(hx, -hy, hz), p(hx, hy, hz), p(-hx, hy, hz),
     ];
     let faces = [[4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6], [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]];
-    let mut out = Vec::with_capacity(12);
+    let mut out = Vec::with_capacity(12 * g * g);
     for f in faces {
-        out.push([c[f[0]], c[f[1]], c[f[2]]]);
-        out.push([c[f[0]], c[f[2]], c[f[3]]]);
+        quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], g, &mut out);
     }
     out
 }
 
-fn sphere_tris(at: V3, r: f32) -> Vec<[V3; 3]> {
+fn sphere_tris(at: V3, r: f32) -> Vec<Tri> {
     let (rings, segs) = (12, 24);
     let p = |i: usize, j: usize| -> V3 {
         let th = i as f32 / rings as f32 * std::f32::consts::PI;
@@ -152,21 +195,31 @@ fn sphere_tris(at: V3, r: f32) -> Vec<[V3; 3]> {
     for i in 0..rings {
         for j in 0..segs {
             let (a, b, c, d) = (p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1));
+            // Around the sphere left to right, top to bottom on the picture.
+            let uv = |i: usize, j: usize| -> UV { [1.0 - j as f32 / segs as f32, i as f32 / rings as f32] };
+            let (ta, tb, tc, td) = (uv(i, j), uv(i + 1, j), uv(i + 1, j + 1), uv(i, j + 1));
             if i > 0 {
-                out.push([a, b, d]);
+                out.push(Tri { p: [a, b, d], uv: [ta, tb, td] });
             }
             if i < rings - 1 {
-                out.push([b, c, d]);
+                out.push(Tri { p: [b, c, d], uv: [tb, tc, td] });
             }
         }
     }
     out
 }
 
-/// A Wavefront OBJ file's faces, as triangles (fans for bigger faces).
-pub fn parse_obj(text: &str) -> Vec<[V3; 3]> {
+/// A Wavefront OBJ file's faces, as triangles (fans for bigger faces), with
+/// their texture coordinates (`vt`, the picture's bottom at 0) where given.
+pub fn parse_obj(text: &str) -> Vec<Tri> {
     let mut vs: Vec<V3> = Vec::new();
+    let mut ts: Vec<UV> = Vec::new();
     let mut out = Vec::new();
+    let index = |x: &str, len: usize| -> Option<usize> {
+        let i = x.parse::<i64>().ok()?;
+        let i = if i < 0 { len.checked_sub((-i) as usize)? } else { (i as usize).checked_sub(1)? };
+        (i < len).then_some(i)
+    };
     for line in text.lines() {
         let mut it = line.split_whitespace();
         match it.next() {
@@ -176,14 +229,22 @@ pub fn parse_obj(text: &str) -> Vec<[V3; 3]> {
                     vs.push([n[0], n[1], n[2]]);
                 }
             }
+            Some("vt") => {
+                let n: Vec<f32> = it.take(2).map(|x| x.parse().unwrap_or(0.0)).collect();
+                ts.push([n.first().copied().unwrap_or(0.0), 1.0 - n.get(1).copied().unwrap_or(0.0)]);
+            }
             Some("f") => {
-                let idx: Vec<usize> = it
-                    .filter_map(|x| x.split('/').next()?.parse::<i64>().ok())
-                    .filter_map(|i| if i < 0 { vs.len().checked_sub((-i) as usize) } else { (i as usize).checked_sub(1) })
-                    .filter(|&i| i < vs.len())
+                let corners: Vec<(V3, UV)> = it
+                    .filter_map(|x| {
+                        let mut parts = x.split('/');
+                        let v = index(parts.next()?, vs.len())?;
+                        let t = parts.next().and_then(|t| index(t, ts.len())).map(|t| ts[t]).unwrap_or([0.0, 0.0]);
+                        Some((vs[v], t))
+                    })
                     .collect();
-                for k in 1..idx.len().saturating_sub(1) {
-                    out.push([vs[idx[0]], vs[idx[k]], vs[idx[k + 1]]]);
+                for k in 1..corners.len().saturating_sub(1) {
+                    let (a, b, c) = (corners[0], corners[k], corners[k + 1]);
+                    out.push(Tri { p: [a.0, b.0, c.0], uv: [a.1, b.1, c.1] });
                 }
             }
             _ => {}
@@ -200,11 +261,22 @@ fn n(a: &[V], i: usize, default: f32) -> f32 {
     }
 }
 
-fn col(a: &[V], i: usize) -> [f32; 4] {
-    match a.get(i) {
-        None | Some(V::Nil) => [0.8, 0.8, 0.8, 1.0],
-        Some(v) => color(v),
-    }
+/// Whether a colour argument names a picture (`"crate.png"`).
+pub fn is_image(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"].iter().any(|e| l.ends_with(e))
+}
+
+/// The colour and the image (-1: none) argument `i` asks for.
+fn paint(a: &[V], i: usize) -> Result<([f32; 4], i32), Ctl> {
+    Ok(match a.get(i) {
+        None | Some(V::Nil) => ([0.8, 0.8, 0.8, 1.0], -1),
+        Some(V::Str(name)) if is_image(name) => match crate::game::load(name)? {
+            Some(id) => ([1.0, 1.0, 1.0, 1.0], id as i32),
+            None => ([0.8, 0.8, 0.8, 1.0], -1),
+        },
+        Some(v) => (color(v), -1),
+    })
 }
 
 pub fn call(name: &str, a: &[V]) -> Option<R> {
@@ -229,23 +301,29 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "cube" => {
             let s = n(a, 3, 1.0);
             let at = [n(a, 0, 0.0), n(a, 1, 0.0), n(a, 2, 0.0)];
-            emit(&box_tris(at, [s, s, s], n(a, 5, 0.0)), col(a, 4), Some(at));
+            let (c, image) = match paint(a, 4) { Ok(p) => p, Err(e) => return Some(Err(e)) };
+            emit(&box_tris(at, [s, s, s], n(a, 5, 0.0), if image >= 0 { GRID } else { 1 }), c, image, Some(at));
             Ok(V::Nil)
         }
         "box" => {
             let at = [n(a, 0, 0.0), n(a, 1, 0.0), n(a, 2, 0.0)];
-            emit(&box_tris(at, [n(a, 3, 1.0), n(a, 4, 1.0), n(a, 5, 1.0)], n(a, 7, 0.0)), col(a, 6), Some(at));
+            let (c, image) = match paint(a, 6) { Ok(p) => p, Err(e) => return Some(Err(e)) };
+            emit(&box_tris(at, [n(a, 3, 1.0), n(a, 4, 1.0), n(a, 5, 1.0)], n(a, 7, 0.0), if image >= 0 { GRID } else { 1 }), c, image, Some(at));
             Ok(V::Nil)
         }
         "sphere" => {
             let at = [n(a, 0, 0.0), n(a, 1, 0.0), n(a, 2, 0.0)];
-            emit(&sphere_tris(at, n(a, 3, 1.0)), col(a, 4), Some(at));
+            let (c, image) = match paint(a, 4) { Ok(p) => p, Err(e) => return Some(Err(e)) };
+            emit(&sphere_tris(at, n(a, 3, 1.0)), c, image, Some(at));
             Ok(V::Nil)
         }
         "plane" => {
             let (x, y, z, hw, hd) = (n(a, 0, 0.0), n(a, 1, 0.0), n(a, 2, 0.0), n(a, 3, 10.0) / 2.0, n(a, 4, 10.0) / 2.0);
-            let c = [[x - hw, y, z - hd], [x + hw, y, z - hd], [x + hw, y, z + hd], [x - hw, y, z + hd]];
-            emit(&[[c[0], c[1], c[2]], [c[0], c[2], c[3]]], col(a, 5), None);
+            let (c, image) = match paint(a, 5) { Ok(p) => p, Err(e) => return Some(Err(e)) };
+            // The picture's top is the far side (towards -z).
+            let mut tris = Vec::new();
+            quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], if image >= 0 { GRID } else { 1 }, &mut tris);
+            emit(&tris, c, image, None);
             Ok(V::Nil)
         }
         "model" => {
@@ -261,8 +339,9 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
                     let (x, y, z) = (p[0] * scale, p[1] * scale, p[2] * scale);
                     [at[0] + x * cs + z * sn, at[1] + y, at[2] - x * sn + z * cs]
                 };
-                let moved: Vec<[V3; 3]> = tris.iter().map(|t| [place(t[0]), place(t[1]), place(t[2])]).collect();
-                emit(&moved, col(a, 6), None);
+                let moved: Vec<Tri> = tris.iter().map(|t| Tri { p: [place(t.p[0]), place(t.p[1]), place(t.p[2])], uv: t.uv }).collect();
+                let (c, image) = match paint(a, 6) { Ok(p) => p, Err(e) => return Some(Err(e)) };
+                emit(&moved, c, image, None);
             }
             Ok(V::Nil)
         }
@@ -288,9 +367,13 @@ mod tests {
 
     #[test]
     fn obj_faces_become_triangles() {
-        let t = parse_obj("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\nf 1/1/1 -3/2 -2\n");
+        let t = parse_obj("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 1\nf 1 2 3 4\nf 1/1/1 -3/2 -2\n");
         assert_eq!(t.len(), 3);
-        assert_eq!(t[0][2], [1.0, 1.0, 0.0]);
-        assert_eq!(box_tris([0.0; 3], [1.0; 3], 0.0).len(), 12);
+        assert_eq!(t[0].p[2], [1.0, 1.0, 0.0]);
+        // vt 1 1 is the picture's top right.
+        assert_eq!(t[2].uv, [[0.0, 1.0], [1.0, 0.0], [0.0, 0.0]]);
+        assert_eq!(box_tris([0.0; 3], [1.0; 3], 0.0, 1).len(), 12);
+        assert_eq!(box_tris([0.0; 3], [1.0; 3], 0.0, 4).len(), 192);
+        assert!(is_image("Crate.PNG") && !is_image("#fff") && !is_image("red"));
     }
 }

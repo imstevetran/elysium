@@ -252,6 +252,11 @@ fn a_3d_scene_draws_with_depth_and_a_hud() {
     assert!(r < 100 && g < 110 && b < 130, "the bar on top {:?}", (r, g, b));
     // The lit top of the cube is brighter than its side.
     assert!(px(320, 145).0 > px(320, 200).0, "{:?} {:?}", px(320, 145), px(320, 200));
+    // The crate wears assets/crate.png: light wood inside a dark border.
+    let (r, g, b) = px(228, 190);
+    assert!(r > 130 && g > 95 && b < 100 && r > b + 50, "the crate's wood {:?}", (r, g, b));
+    let (r, g, b) = px(258, 195);
+    assert!(r < 90 && g < 70 && b < 60, "the crate's border {:?}", (r, g, b));
 }
 
 /// Build `examples/<name>.ely`, run `frames` frames offscreen, and

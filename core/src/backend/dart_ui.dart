@@ -229,16 +229,45 @@ class _Game {
   void flush3() {
     final tris = three.take();
     if (tris.isEmpty) return;
-    final pos = Float32List(tris.length * 6);
-    final colors = Int32List(tris.length * 3);
-    for (var i = 0; i < tris.length; i++) {
-      final t = tris[i];
-      pos.setRange(i * 6, i * 6 + 6, t.pts);
-      final argb = Color.from(alpha: t.rgba[3], red: t.rgba[0].clamp(0, 1), green: t.rgba[1].clamp(0, 1), blue: t.rgba[2].clamp(0, 1)).toARGB32();
-      colors.fillRange(i * 3, i * 3 + 3, argb);
+    // Far to near, a run at a time: plain triangles with their colours,
+    // and those with a picture through it, darkened by their light.
+    var start = 0;
+    while (start < tris.length) {
+      final image = tris[start].image;
+      var end = start;
+      while (end < tris.length && tris[end].image == image) {
+        end++;
+      }
+      final run = tris.sublist(start, end);
+      start = end;
+      final pos = Float32List(run.length * 6);
+      final colors = Int32List(run.length * 3);
+      for (var i = 0; i < run.length; i++) {
+        final t = run[i];
+        pos.setRange(i * 6, i * 6 + 6, t.pts);
+        final argb = Color.from(alpha: t.rgba[3], red: t.rgba[0].clamp(0, 1), green: t.rgba[1].clamp(0, 1), blue: t.rgba[2].clamp(0, 1)).toARGB32();
+        colors.fillRange(i * 3, i * 3 + 3, argb);
+      }
+      if (image == null) {
+        final vertices = ui.Vertices.raw(ui.VertexMode.triangles, pos, colors: colors);
+        drawing.add((cv) => cv.drawVertices(vertices, BlendMode.dst, Paint()));
+        continue;
+      }
+      if (!images.containsKey(image)) _load(image);
+      final uv = [for (final t in run) ...t.uv];
+      drawing.add((cv) {
+        final img = images[image];
+        if (img == null) return;
+        final coords = Float32List(uv.length);
+        for (var i = 0; i < uv.length; i += 2) {
+          coords[i] = uv[i] * img.width;
+          coords[i + 1] = uv[i + 1] * img.height;
+        }
+        final vertices = ui.Vertices.raw(ui.VertexMode.triangles, pos, textureCoordinates: coords, colors: colors);
+        final paint = Paint()..shader = ImageShader(img, TileMode.clamp, TileMode.clamp, Float64List.fromList(const [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), filterQuality: FilterQuality.none);
+        cv.drawVertices(vertices, BlendMode.modulate, paint);
+      });
     }
-    final vertices = ui.Vertices.raw(ui.VertexMode.triangles, pos, colors: colors);
-    drawing.add((cv) => cv.drawVertices(vertices, BlendMode.dst, Paint()));
     drawn.add('3d ${tris.length} triangles');
   }
 

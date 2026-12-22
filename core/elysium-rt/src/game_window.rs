@@ -3,7 +3,7 @@
 //! this computer that's a window and Metal, Vulkan or DirectX; in a browser
 //! (the `webgpu` feature) a canvas on the page and WebGPU.
 
-use crate::game::{STATE, STRIDE};
+use crate::game::{STATE, STRIDE, STRIDE3};
 use crate::value::*;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
@@ -27,16 +27,20 @@ struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @loc
 @fragment fn fs(i: Out) -> @location(0) vec4<f32> { return textureSample(pic, pick, i.uv) * i.color; }
 "#;
 
-/// 3D corners come already in clip space (game3d), with their colour.
+/// 3D corners come already in clip space (game3d), with a place on their
+/// picture (white for a plain colour) and their lit colour.
 const SHADER3: &str = r#"
-struct Out { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32> };
-@vertex fn vs(@location(0) pos: vec4<f32>, @location(1) color: vec4<f32>) -> Out {
+@group(0) @binding(0) var pic: texture_2d<f32>;
+@group(0) @binding(1) var pick: sampler;
+struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) color: vec4<f32> };
+@vertex fn vs(@location(0) pos: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>) -> Out {
     var o: Out;
     o.pos = pos;
+    o.uv = uv;
     o.color = color;
     return o;
 }
-@fragment fn fs(i: Out) -> @location(0) vec4<f32> { return i.color; }
+@fragment fn fs(i: Out) -> @location(0) vec4<f32> { return textureSample(pic, pick, i.uv) * i.color; }
 "#;
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -94,7 +98,7 @@ impl Painter {
         });
         // Nearest: pixel art stays crisp when scaled, on every target.
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format), depth: None, white: dummy(device, &layout, &sampler), layout, sampler, images: Vec::new(), srgb };
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout), depth: None, white: dummy(device, &layout, &sampler), layout, sampler, images: Vec::new(), srgb };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p
     }
@@ -147,9 +151,10 @@ impl Painter {
     }
 
     /// One frame into `encoder` (a `size` picture): clear to `clear`, the 3D
-    /// triangles (`count3` corners after the 2D ones), then each 2D run.
+    /// triangles (`count3` corners after the 2D ones, in `runs3` by image),
+    /// then each 2D run.
     #[allow(clippy::too_many_arguments)]
-    fn encode(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, size: (u32, u32), buffer: &wgpu::Buffer, runs: &[(usize, i32)], count: usize, count3: usize, clear: wgpu::Color) {
+    fn encode(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, size: (u32, u32), buffer: &wgpu::Buffer, runs: &[(usize, i32)], runs3: &[(usize, i32)], count: usize, count3: usize, clear: wgpu::Color) {
         if self.depth.as_ref().map(|d| d.0) != Some(size) {
             let t = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("elysium depth"),
@@ -182,11 +187,18 @@ impl Painter {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_vertex_buffer(0, buffer.slice(..));
         if count3 > 0 {
+            // The 3D corners follow the 2D ones, with their own size.
+            pass.set_vertex_buffer(0, buffer.slice((count * STRIDE * 4) as u64..));
             pass.set_pipeline(&self.pipeline3);
-            pass.draw(count as u32..(count + count3) as u32, 0..1);
+            for (i, &(start, id)) in runs3.iter().enumerate() {
+                let end = runs3.get(i + 1).map_or(count3, |r| r.0);
+                let g = if id < 0 { &self.white } else { &self.images[id as usize].0 };
+                pass.set_bind_group(0, g, &[]);
+                pass.draw(start as u32..end as u32, 0..1);
+            }
         }
+        pass.set_vertex_buffer(0, buffer.slice(..));
         pass.set_pipeline(&self.pipeline);
         for (i, &(start, id)) in runs.iter().enumerate() {
             let end = runs.get(i + 1).map_or(count, |r| r.0);
@@ -382,7 +394,7 @@ impl Gpu {
     }
 
     /// Draw the triangles (in game pixels, `size` across) over `clear`.
-    fn draw(&mut self, verts: &[f32], verts3: &[f32], runs: &[(usize, i32)], clear: [f32; 4], size: (f64, f64)) {
+    fn draw(&mut self, verts: &[f32], verts3: &[f32], runs: &[(usize, i32)], runs3: &[(usize, i32)], clear: [f32; 4], size: (f64, f64)) {
         let texture = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -412,7 +424,7 @@ impl Gpu {
         let fix = |c: f32| if self.srgb { linear(c) } else { c };
         let clear = wgpu::Color { r: fix(clear[0]) as f64, g: fix(clear[1]) as f64, b: fix(clear[2]) as f64, a: clear[3] as f64 };
         let picture = (self.config.width, self.config.height);
-        self.painter.encode(&self.device, &mut encoder, &view, picture, buffer, runs, verts.len() / STRIDE, verts3.len() / STRIDE, clear);
+        self.painter.encode(&self.device, &mut encoder, &view, picture, buffer, runs, runs3, verts.len() / STRIDE, verts3.len() / STRIDE3, clear);
         self.queue.submit([encoder.finish()]);
         self.window.pre_present_notify();
         self.queue.present(texture);
@@ -437,14 +449,14 @@ impl App {
             self.fail(event_loop, e);
             return;
         }
-        let (verts, verts3, runs, clear) = STATE.with(|s| {
+        let (verts, verts3, runs, runs3, clear) = STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.pressed.clear();
             s.mouse_pressed = false;
-            (std::mem::take(&mut s.verts), std::mem::take(&mut s.verts3), std::mem::take(&mut s.runs), s.clear)
+            (std::mem::take(&mut s.verts), std::mem::take(&mut s.verts3), std::mem::take(&mut s.runs), std::mem::take(&mut s.runs3), s.clear)
         });
         if let Some(gpu) = self.gpu.as_mut() {
-            gpu.draw(&verts, &verts3, &runs, clear, self.size);
+            gpu.draw(&verts, &verts3, &runs, &runs3, clear, self.size);
             gpu.window.request_redraw();
         }
     }
@@ -659,9 +671,9 @@ fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat, group: &wgpu::Bi
         })
 }
 
-fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat, images: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium 3d"), source: wgpu::ShaderSource::Wgsl(SHADER3.into()) });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d"), bind_group_layouts: &[], immediate_size: 0 });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d"), bind_group_layouts: &[Some(images)], immediate_size: 0 });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("elysium 3d"),
         layout: Some(&layout),
@@ -670,9 +682,9 @@ fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::Render
             entry_point: Some("vs"),
             compilation_options: Default::default(),
             buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: (STRIDE * 4) as u64,
+                array_stride: (STRIDE3 * 4) as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4],
             })],
         },
         primitive: wgpu::PrimitiveState::default(),
@@ -705,8 +717,8 @@ fn vertex_data(verts: &[f32], verts3: &[f32], size: (f64, f64), srgb: bool) -> V
         data.push(1.0 - v[1] / size.1 as f32 * 2.0);
         data.extend_from_slice(&[v[2], v[3], fix(v[4]), fix(v[5]), fix(v[6]), v[7]]);
     }
-    for v in verts3.chunks_exact(STRIDE) {
-        data.extend_from_slice(&[v[0], v[1], v[2], v[3], fix(v[4]), fix(v[5]), fix(v[6]), v[7]]);
+    for v in verts3.chunks_exact(STRIDE3) {
+        data.extend_from_slice(&[v[0], v[1], v[2], v[3], v[4], v[5], fix(v[6]), fix(v[7]), fix(v[8]), v[9]]);
     }
     data
 }
@@ -730,9 +742,9 @@ fn capture(path: &str, frames: u32, w: f64, h: f64, frame: &V) -> R {
         });
         call(frame, vec![V::Float(1.0 / 60.0)])?;
     }
-    let (verts, verts3, runs, clear) = STATE.with(|s| {
+    let (verts, verts3, runs, runs3, clear) = STATE.with(|s| {
         let s = s.borrow();
-        (s.verts.clone(), s.verts3.clone(), s.runs.clone(), s.clear)
+        (s.verts.clone(), s.verts3.clone(), s.runs.clone(), s.runs3.clone(), s.clear)
     });
     let fail = |what: &str, e: String| Ctl::Panic(format!("can't draw the game without a window ({}): {}", what, e));
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
@@ -772,7 +784,7 @@ fn capture(path: &str, frames: u32, w: f64, h: f64, frame: &V) -> R {
     let clear = wgpu::Color { r: clear[0] as f64, g: clear[1] as f64, b: clear[2] as f64, a: clear[3] as f64 };
     let mut painter = Painter::new(&device, &queue, format, false);
     painter.sync(&device, &queue);
-    painter.encode(&device, &mut encoder, &view, (pw, ph), &buffer, &runs, verts.len() / STRIDE, verts3.len() / STRIDE, clear);
+    painter.encode(&device, &mut encoder, &view, (pw, ph), &buffer, &runs, &runs3, verts.len() / STRIDE, verts3.len() / STRIDE3, clear);
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
         wgpu::TexelCopyBufferInfo { buffer: &read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(ph) } },

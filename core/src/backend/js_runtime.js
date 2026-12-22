@@ -1378,12 +1378,17 @@ const __ely = (() => {
       if (h.length === 3) h = [...h].map((x) => x + x).join("");
       return [0, 2, 4, 6].map((i) => (i < h.length ? parseInt(h.slice(i, i + 2), 16) : 255));
     };
+    // A colour argument that names a picture covers the shape with it.
+    const isPicture = (c) => typeof c === "string" && /\.(png|jpe?g|bmp|gif|webp)$/i.test(c);
+    // Triangles are {p: three corners, uv: where each is on the picture}.
     // A closed shape gives its middle: faces turned away from the eye are left out.
     function emit(tris, c, mid) {
       if (!ctx) return;
       const m = cameraMatrix();
-      const [r, g, b, a] = rgb(c);
-      for (const t of tris) {
+      const img = isPicture(c) ? picture(c) : null;
+      const [r, g, b, a] = isPicture(c) ? [204, 204, 204, 255] : rgb(c);
+      for (const tri of tris) {
+        const t = tri.p;
         const n = norm3(cross3(sub3(t[1], t[0]), sub3(t[2], t[0])));
         if (mid) {
           const centre = [0, 1, 2].map((k) => (t[0][k] + t[1][k] + t[2][k]) / 3);
@@ -1397,45 +1402,94 @@ const __ely = (() => {
         const pts = clip.map((q) => [((q[0] / q[3] + 1) / 2) * W, ((1 - q[1] / q[3]) / 2) * H]);
         const depth = Math.max(...clip.map((q) => q[2] / q[3]));
         const fill = `rgba(${Math.round(r * lit)},${Math.round(g * lit)},${Math.round(b * lit)},${a / 255})`;
-        tris3.push({ pts, depth, fill });
+        tris3.push(img ? { pts, depth, img, uv: tri.uv, shade: 1 - lit } : { pts, depth, fill });
       }
+    }
+    function path3(pts) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); ctx.lineTo(pts[1][0], pts[1][1]); ctx.lineTo(pts[2][0], pts[2][1]); ctx.closePath(); }
+    // A piece of the picture on a triangle: the transform that takes its
+    // corners on the picture to its corners on the screen.
+    function textured(t) {
+      const iw = t.img.naturalWidth, ih = t.img.naturalHeight;
+      const [s0, s1, s2] = t.uv.map((q) => [q[0] * iw, q[1] * ih]), [d0, d1, d2] = t.pts;
+      const den = (s1[0] - s0[0]) * (s2[1] - s0[1]) - (s2[0] - s0[0]) * (s1[1] - s0[1]);
+      if (Math.abs(den) < 1e-9) return;
+      const ma = ((d1[0] - d0[0]) * (s2[1] - s0[1]) - (d2[0] - d0[0]) * (s1[1] - s0[1])) / den;
+      const mc = ((d2[0] - d0[0]) * (s1[0] - s0[0]) - (d1[0] - d0[0]) * (s2[0] - s0[0])) / den;
+      const mb = ((d1[1] - d0[1]) * (s2[1] - s0[1]) - (d2[1] - d0[1]) * (s1[1] - s0[1])) / den;
+      const md = ((d2[1] - d0[1]) * (s1[0] - s0[0]) - (d1[1] - d0[1]) * (s2[0] - s0[0])) / den;
+      const me = d0[0] - ma * s0[0] - mc * s0[1], mf = d0[1] - mb * s0[0] - md * s0[1];
+      // Clip a little wider than the triangle, so pieces meet without a seam.
+      const cx = (d0[0] + d1[0] + d2[0]) / 3, cy = (d0[1] + d1[1] + d2[1]) / 3;
+      const wide = t.pts.map(([x, y]) => { const l = Math.hypot(x - cx, y - cy) || 1; return [x + ((x - cx) / l) * 0.6, y + ((y - cy) / l) * 0.6]; });
+      ctx.save();
+      path3(wide);
+      ctx.clip();
+      ctx.transform(ma, mb, mc, md, me, mf);
+      ctx.drawImage(t.img, 0, 0);
+      ctx.restore();
+      // The light: darker where the face turns away.
+      if (t.shade > 0.002) { ctx.save(); path3(wide); ctx.clip(); ctx.fillStyle = `rgba(0,0,0,${t.shade})`; path3(t.pts); ctx.fill(); ctx.restore(); }
     }
     function flush3() {
       if (!ctx || !tris3.length) return;
       tris3.sort((p, q) => q.depth - p.depth);
       for (const t of tris3) {
+        if (t.img) { textured(t); continue; }
         ctx.fillStyle = t.fill; ctx.strokeStyle = t.fill; ctx.lineWidth = 0.75;
-        ctx.beginPath(); ctx.moveTo(t.pts[0][0], t.pts[0][1]); ctx.lineTo(t.pts[1][0], t.pts[1][1]); ctx.lineTo(t.pts[2][0], t.pts[2][1]); ctx.closePath();
+        path3(t.pts);
         ctx.fill(); ctx.stroke();
       }
       tris3 = [];
     }
-    function boxTris(at, size, spin) {
+    // A four-cornered face (a, b along the bottom, then c, d along the top),
+    // cut into g by g pieces; the picture's top is along d to c.
+    function quad(a, b, c, d, g, out) {
+      const at = (u, v) => [0, 1, 2].map((k) => a[k] * (1 - u) * (1 - v) + b[k] * u * (1 - v) + c[k] * u * v + d[k] * (1 - u) * v);
+      for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
+        const u0 = i / g, u1 = (i + 1) / g, v0 = j / g, v1 = (j + 1) / g;
+        const p00 = at(u0, v0), p10 = at(u1, v0), p11 = at(u1, v1), p01 = at(u0, v1);
+        const t00 = [u0, 1 - v0], t10 = [u1, 1 - v0], t11 = [u1, 1 - v1], t01 = [u0, 1 - v1];
+        out.push({ p: [p00, p10, p11], uv: [t00, t10, t11] }, { p: [p00, p11, p01], uv: [t00, t11, t01] });
+      }
+      return out;
+    }
+    // How many pieces a textured face is cut into, each way (as natively).
+    const grid = (c) => (isPicture(c) ? 4 : 1);
+    function boxTris(at, size, spin, g) {
       const [hx, hy, hz] = size.map((v) => v / 2), sn = Math.sin(spin), cs = Math.cos(spin);
       const p = (x, y, z) => [at[0] + x * cs + z * sn, at[1] + y, at[2] - x * sn + z * cs];
       const c = [p(-hx, -hy, -hz), p(hx, -hy, -hz), p(hx, hy, -hz), p(-hx, hy, -hz), p(-hx, -hy, hz), p(hx, -hy, hz), p(hx, hy, hz), p(-hx, hy, hz)];
       const out = [];
-      for (const f of [[4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6], [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]]) { out.push([c[f[0]], c[f[1]], c[f[2]]], [c[f[0]], c[f[2]], c[f[3]]]); }
+      for (const f of [[4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6], [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]]) quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], g, out);
       return out;
     }
     function sphereTris(at, r) {
       const rings = 12, segs = 24, out = [];
       const p = (i, j) => { const th = (i / rings) * Math.PI, ph = (j / segs) * Math.PI * 2; return [at[0] + r * Math.sin(th) * Math.cos(ph), at[1] + r * Math.cos(th), at[2] + r * Math.sin(th) * Math.sin(ph)]; };
+      const uv = (i, j) => [1 - j / segs, i / rings];
       for (let i = 0; i < rings; i++) for (let j = 0; j < segs; j++) {
         const a = p(i, j), b = p(i + 1, j), c = p(i + 1, j + 1), d = p(i, j + 1);
-        if (i > 0) out.push([a, b, d]);
-        if (i < rings - 1) out.push([b, c, d]);
+        if (i > 0) out.push({ p: [a, b, d], uv: [uv(i, j), uv(i + 1, j), uv(i, j + 1)] });
+        if (i < rings - 1) out.push({ p: [b, c, d], uv: [uv(i + 1, j), uv(i + 1, j + 1), uv(i, j + 1)] });
       }
       return out;
     }
     function parseObj(text) {
-      const vs = [], out = [];
+      const vs = [], ts = [], out = [];
+      const index = (x, len) => { const i = parseInt(x, 10); if (isNaN(i)) return -1; const k = i < 0 ? len + i : i - 1; return k >= 0 && k < len ? k : -1; };
       for (const line of String(text).split("\n")) {
         const w = line.trim().split(/\s+/);
         if (w[0] === "v" && w.length >= 4) vs.push([+w[1] || 0, +w[2] || 0, +w[3] || 0]);
+        else if (w[0] === "vt") ts.push([+w[1] || 0, 1 - (+w[2] || 0)]);
         else if (w[0] === "f") {
-          const idx = w.slice(1).map((x) => parseInt(x.split("/")[0], 10)).filter((i) => !isNaN(i)).map((i) => (i < 0 ? vs.length + i : i - 1)).filter((i) => i >= 0 && i < vs.length);
-          for (let k = 1; k + 1 < idx.length; k++) out.push([vs[idx[0]], vs[idx[k]], vs[idx[k + 1]]]);
+          const corners = [];
+          for (const x of w.slice(1)) {
+            const parts = x.split("/"), v = index(parts[0], vs.length);
+            if (v < 0) continue;
+            const t = parts.length > 1 ? index(parts[1], ts.length) : -1;
+            corners.push([vs[v], t >= 0 ? ts[t] : [0, 0]]);
+          }
+          for (let k = 1; k + 1 < corners.length; k++) out.push({ p: [corners[0][0], corners[k][0], corners[k + 1][0]], uv: [corners[0][1], corners[k][1], corners[k + 1][1]] });
         }
       }
       return out;
@@ -1444,12 +1498,13 @@ const __ely = (() => {
     const three = {
       camera: (x, y, z, lx, ly, lz, fov) => { scene.eye = [x, y, z]; scene.look = [lx, ly, lz]; scene.fov = Math.min(170, Math.max(1, num(fov, 60))); return null; },
       light: (x, y, z, ambient) => { scene.light = norm3([x, y, z]); scene.ambient = Math.min(1, Math.max(0, num(ambient, 0.35))); return null; },
-      cube: (x, y, z, s, c, spin) => { emit(boxTris([x, y, z], [s, s, s], num(spin, 0)), c, [x, y, z]); return null; },
-      box: (x, y, z, w, h, d, c, spin) => { emit(boxTris([x, y, z], [w, h, d], num(spin, 0)), c, [x, y, z]); return null; },
+      cube: (x, y, z, s, c, spin) => { emit(boxTris([x, y, z], [s, s, s], num(spin, 0), grid(c)), c, [x, y, z]); return null; },
+      box: (x, y, z, w, h, d, c, spin) => { emit(boxTris([x, y, z], [w, h, d], num(spin, 0), grid(c)), c, [x, y, z]); return null; },
       sphere: (x, y, z, r, c) => { emit(sphereTris([x, y, z], r), c, [x, y, z]); return null; },
       plane: (x, y, z, w, d, c) => {
-        const hw = w / 2, hd = d / 2, q = [[x - hw, y, z - hd], [x + hw, y, z - hd], [x + hw, y, z + hd], [x - hw, y, z + hd]];
-        emit([[q[0], q[1], q[2]], [q[0], q[2], q[3]]], c);
+        const hw = w / 2, hd = d / 2;
+        // The picture's top is the far side (towards -z).
+        emit(quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], grid(c), []), c);
         return null;
       },
       // A model from the assets (Wavefront OBJ); drawn once it has loaded.
@@ -1463,7 +1518,7 @@ const __ely = (() => {
         if (!tris) return null;
         const k = num(scale, 1), sn = Math.sin(num(spin, 0)), cs = Math.cos(num(spin, 0));
         const place = (p) => { const px = p[0] * k, py = p[1] * k, pz = p[2] * k; return [x + px * cs + pz * sn, y + py, z - px * sn + pz * cs]; };
-        emit(tris.map((t) => t.map(place)), c);
+        emit(tris.map((t) => ({ p: t.p.map(place), uv: t.uv })), c);
         return null;
       },
     };

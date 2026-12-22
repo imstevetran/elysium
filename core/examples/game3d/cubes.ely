@@ -1,5 +1,5 @@
-// A small 3D scene: a ground, a spinning cube, a ball, a crate and a pyramid
-// (a model from assets/pyramid.obj), with the
+// A small 3D scene: a ground, a spinning cube, a ball, a crate (its picture
+// is assets/crate.png) and a pyramid (a model from assets/pyramid.obj), with the
 // camera circling them and a 2D bar on top. Arrow keys move the ball.
 // `elysium run examples/game3d/cubes.ely` opens a window;
 // `elysium build --target webgpu examples/game3d/cubes.ely -o out/` makes a page.
@@ -31,7 +31,7 @@ func main() {
         game.plane(0.0, 0.0, 0.0, 10.0, 10.0, "#5c9e46")
         game.cube(0.0, 1.0, 0.0, 1.5, "#e53935", t)
         game.sphere(ballX, 0.6, ballZ, 0.6, "#fdd835")
-        game.box(-2.2, 0.5, -1.0, 1.0, 1.0, 1.6, "#8d6e63", 0.4)
+        game.box(-2.2, 0.5, -1.0, 1.0, 1.0, 1.6, "crate.png", 0.4)
         game.model("pyramid.obj", 2.4, 0.0, -2.2, 1.4, 0.3, "#7e57c2")
         game.rect(0.0, 0.0, 640.0, 36.0, "#00000088")
         game.text("3D in Elysium: arrow keys move the ball", 12.0, 9.0, 18.0, "white")

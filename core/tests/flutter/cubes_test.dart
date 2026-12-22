@@ -18,6 +18,8 @@ void main() {
     expect(drawn, anyElement(startsWith('cube 0 1 0 1.5 #e53935')));
     expect(drawn, contains('sphere 1.6 0.6 0 0.6 #fdd835'));
     expect(drawn, contains('model pyramid.obj 2.4 0 -2.2 1.4 0.3 #7e57c2'));
+    // The crate wears a picture from the assets.
+    expect(drawn, anyElement(allOf(startsWith('box '), contains('crate.png'))));
     // The ground (2 triangles) and the faces of the cube, ball and crate
     // that turn toward the camera, drawn before the bar on top.
     final tris = drawn.indexWhere((d) => d.startsWith('3d '));
