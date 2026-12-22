@@ -143,6 +143,27 @@ func main() {
 }
 ```
 
+A web service (`elysium new server my-api`):
+
+```elysium
+/// Summary: The reply to one request: text, a record (sent as JSON), or nil (404).
+func handle(req: Any) -> Any {
+    let path: String = req.path
+    let user = server.route("/users/:id", path)
+    if user != nil {
+        return {"id": user.id}
+    }
+    if path == "/" {
+        return server.html("<h1>Hello</h1>")
+    }
+    nil
+}
+
+func main() {
+    server.listen(8080, handle)
+}
+```
+
 ## Things models often get wrong
 
 - There's no `?:` ternary. Write `if c { a } else { b }`.

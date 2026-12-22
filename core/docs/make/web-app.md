@@ -12,8 +12,8 @@ description: "Write a web app in Elysium: components with state, live reload, sm
 > `elysium dev src/app.elyx` for live reload. Builds are plain HTML and
 > JavaScript for any static host, with unused code removed, minified, and
 > parts loaded lazily. The same components build as a Flutter, SwiftUI or
-> Compose app. Elysium has **no server module yet**, so pair it with any
-> backend or API. For a content site that lives on SEO, a static site
+> Compose app. Its API can be Elysium too (`elysium new server my-api`), or
+> any backend. For a content site that lives on SEO, a static site
 > generator or Next.js is the better fit.
 >
 > **Missing a library?** `elysium add <npm package>` ports it to Elysium on
@@ -59,7 +59,7 @@ component App {
 | The same code as native iOS/Android apps | Yes | Through React Native (a separate UI) | No | Yes |
 | Output | DOM + small JS | DOM + JS | DOM + small JS | Canvas (large) |
 | Server rendering, SEO pages | No | Yes (Next) | Yes (SvelteKit) | No |
-| Server/API code | Not yet | Yes (Next, Node) | Yes | No |
+| Server/API code | Yes (`server`, native or Node) | Yes (Next, Node) | Yes | No |
 | Ecosystem | Small, but `elysium add` ports npm packages on the spot | Huge | Large | Large |
 
 **Choose Elysium** for an interactive app whose code should also become the

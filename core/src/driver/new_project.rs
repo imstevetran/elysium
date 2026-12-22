@@ -18,6 +18,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("web", "a web app (JavaScript and the DOM), with live reload"),
     ("game", "a 2D game for desktop, the web and phones, with a menu"),
     ("cli", "a program for the terminal, built native"),
+    ("server", "a web service or JSON API (native, or on Node)"),
 ];
 
 struct Kind {
@@ -33,6 +34,7 @@ fn kind(name: &str) -> Option<Kind> {
         "web" => Kind { entry: "src/app.elyx", source: APP, readme: WEB_README, extra: &[] },
         "game" => Kind { entry: "src/game.elyx", source: GAME, readme: GAME_README, extra: &[("assets/README.md", ASSETS)] },
         "cli" => Kind { entry: "src/main.ely", source: CLI, readme: CLI_README, extra: &[("notes.txt", NOTES)] },
+        "server" | "api" => Kind { entry: "src/main.ely", source: SERVER, readme: SERVER_README, extra: &[("public/index.html", PAGE)] },
         _ => return None,
     })
 }
@@ -40,7 +42,7 @@ fn kind(name: &str) -> Option<Kind> {
 /// `elysium new <kind> <name>`: the folder `name`, ready to run.
 pub fn new_project(kind_name: &str, name: &str, into: Option<&Path>) -> Result<PathBuf> {
     let Some(k) = kind(kind_name) else {
-        let kinds: Vec<String> = KINDS.iter().map(|(k, what)| format!("  {:<5} {}", k, what)).collect();
+        let kinds: Vec<String> = KINDS.iter().map(|(k, what)| format!("  {:<6} {}", k, what)).collect();
         return Err(CompileError::new(format!("there's no kind of project `{}`. Choose one of:\n{}", kind_name, kinds.join("\n"))));
     };
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || name.starts_with('-') {
@@ -91,6 +93,7 @@ fn project_note(project: Option<(&str, &str)>) -> String {
                 "app" => format!("`elysium dev {e}` (in the browser), `elysium run --target swiftui {e}` (the iOS Simulator), `elysium build --target flutter {e} -o build/app` (iOS and Android)", e = entry),
                 "web" => format!("`elysium dev {e}` (serves it and reloads on save), `elysium build --target web --release {e} -o build/site` (to ship)", e = entry),
                 "game" => format!("`elysium run {e}` (a window), `elysium dev {e}` (the browser), `elysium build --target flutter {e} -o build/app` (phones)", e = entry),
+                "server" | "api" => format!("`elysium run {e}` (serves http://localhost:8080; `PORT` changes the port), `elysium run --target js {e}` (on Node), `elysium build --release {e}` (to ship)", e = entry),
                 _ => format!("`elysium run {e}`, `elysium build --release {e}` (to ship)", e = entry),
             };
             format!("## This project\n\nAn Elysium {} project. The code starts in `{}`. Run it with {}. Test it with `elysium test {}` (the `spec` blocks).\n\n", kind, entry, run, entry)
@@ -350,6 +353,109 @@ elysium test {entry}                                  # the spec blocks
 ```
 
 Pictures, sounds and videos go in `assets/`.
+"##;
+
+const SERVER: &str = r##"// A web service: a page, and a small JSON API for notes.
+// `elysium run src/main.ely` serves it on http://localhost:8080.
+// `handle` is a plain function: the specs below test it without a server.
+
+var notes = [{"id": 1, "text": "Try Elysium"}]
+
+/// Summary: The reply to one request.
+func handle(req: Any) -> Any {
+    let path: String = req.path
+    let method: String = req.method
+    if path == "/" {
+        return server.file("public/index.html")
+    }
+    if path == "/api/notes" && method == "GET" {
+        return notes
+    }
+    if path == "/api/notes" && method == "POST" {
+        let text: String = req.body
+        if text == "" {
+            return server.text("Send the note as the body", 400)
+        }
+        let note = {"id": notes.length + 1, "text": text}
+        notes = notes + [note]
+        return server.json(note, 201)
+    }
+    let one = server.route("/api/notes/:id", path)
+    if one != nil {
+        let id = string.toInt(one.id) ?? 0
+        for n in notes {
+            if n.id == id {
+                return n
+            }
+        }
+        return server.text("No note " + id, 404)
+    }
+    nil
+}
+
+func main() {
+    let port = string.toInt(env.get("PORT") ?? "") ?? 8080
+    server.listen(port, handle)
+}
+
+/// Summary: A request, as the server gives it to `handle`.
+func request(method: String, path: String, body: String) -> Any {
+    {"method": method, "path": path, "query": {}, "headers": {}, "body": body}
+}
+
+spec "the notes API" {
+    it "lists the notes" {
+        expect handle(request("GET", "/api/notes", "")).length == 1
+    }
+    it "adds a note" {
+        let r = handle(request("POST", "/api/notes", "Buy milk"))
+        expect r.status == 201
+        expect handle(request("GET", "/api/notes/2", "")).text == "Buy milk"
+    }
+    it "says when a note isn't there" {
+        expect handle(request("GET", "/api/notes/99", "")).status == 404
+    }
+    it "has no other pages" {
+        expect handle(request("GET", "/nope", "")) == nil
+    }
+}
+"##;
+
+const PAGE: &str = r##"<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Notes</title>
+<h1>Notes</h1>
+<ul id="notes"></ul>
+<script>
+  fetch("/api/notes").then((r) => r.json()).then((notes) => {
+    for (const n of notes) {
+      const li = document.createElement("li");
+      li.textContent = n.text;
+      document.getElementById("notes").append(li);
+    }
+  });
+</script>
+"##;
+
+const SERVER_README: &str = r##"# {Title}
+
+A web service written in [Elysium](https://elysiumlang.github.io): a page
+and a JSON API. It runs natively, or on Node.
+
+```sh
+elysium run {entry}                  # http://localhost:8080
+PORT=3000 elysium run {entry}        # another port
+elysium run --target js {entry}      # on Node
+elysium test {entry}                 # the spec blocks (no server needed)
+elysium build --release {entry}      # a small native program to ship
+```
+
+```sh
+curl localhost:8080/api/notes
+curl -d "Buy milk" localhost:8080/api/notes
+curl localhost:8080/api/notes/2
+```
 "##;
 
 const CLI_README: &str = r##"# {Title}

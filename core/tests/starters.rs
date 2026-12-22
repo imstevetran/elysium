@@ -16,7 +16,7 @@ fn every_starter_checks_and_passes_its_specs() {
     let work = std::env::temp_dir().join(format!("ely-starters-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).unwrap();
-    for (kind, entry) in [("app", "src/app.elyx"), ("web", "src/app.elyx"), ("game", "src/game.elyx"), ("cli", "src/main.ely")] {
+    for (kind, entry) in [("app", "src/app.elyx"), ("web", "src/app.elyx"), ("game", "src/game.elyx"), ("cli", "src/main.ely"), ("server", "src/main.ely")] {
         let name = format!("my-{}", kind);
         let (ok, text) = elysium(&["new", kind, &name], &work);
         assert!(ok, "elysium new {}: {}", kind, text);

@@ -1020,6 +1020,82 @@ const __ely = (() => {
   };
   const http = { request: (m, u, b, h) => httpSync(String(m).toUpperCase(), u, b, h), get: transport.get, post: transport.post };
 
+  // server: answer HTTP requests with node:http. The rules match the native
+  // runtime (elysium-rt/src/server.rs): the handler gets {method, path,
+  // query, headers, body} and gives text, a reply record, nil (404) or a
+  // value sent as JSON; an error it throws is a 500 and the server goes on.
+  const serverTypes = { html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8", mjs: "text/javascript; charset=utf-8", json: "application/json", txt: "text/plain; charset=utf-8", md: "text/plain; charset=utf-8", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", ico: "image/x-icon", wasm: "application/wasm", mp4: "video/mp4", wav: "audio/wav", mp3: "audio/mpeg", woff2: "font/woff2" };
+  const serverDecode = (t) => { try { return decodeURIComponent(String(t).replace(/\+/g, " ")); } catch (_) { return String(t).replace(/\+/g, " "); } };
+  const serverReply = (status, body, type) => ({ status, headers: { "content-type": type }, body });
+  function serverToReply(v) {
+    const plain = "text/plain; charset=utf-8";
+    if (v == null) return [404, { "content-type": plain }, "Not found"];
+    if (typeof v === "string") return [200, { "content-type": plain }, v];
+    if (typeof v === "object" && !Array.isArray(v) && v.status != null) {
+      const headers = {};
+      for (const [k, x] of Object.entries(v.headers || {})) headers[k.toLowerCase()] = String(x);
+      let body = v.body;
+      if (body == null) body = "";
+      else if (Array.isArray(body)) body = Buffer.from(body);
+      else if (typeof body !== "string") { if (!headers["content-type"]) headers["content-type"] = "application/json"; body = JSON.stringify(body); }
+      return [Number(v.status), headers, body];
+    }
+    return [200, { "content-type": "application/json" }, JSON.stringify(v)];
+  }
+  function serverRoute(pattern, path) {
+    const ps = String(pattern).replace(/^\/+|\/+$/g, "").split("/");
+    const xs = String(path).split("?")[0].replace(/^\/+|\/+$/g, "").split("/");
+    const out = {};
+    for (let i = 0; i < ps.length; i++) {
+      if (ps[i] === "*" && i === ps.length - 1) { out["*"] = xs.slice(i).join("/"); return out; }
+      if (i >= xs.length) return null;
+      if (ps[i].startsWith(":")) { if (xs[i] === "") return null; out[ps[i].slice(1)] = serverDecode(xs[i]); }
+      else if (ps[i] !== xs[i]) return null;
+    }
+    return ps.length === xs.length ? out : null;
+  }
+  const server = {
+    listen(port, handler) {
+      needNode("server.listen");
+      const srv = nodeRequire("http").createServer((req, res) => {
+        const chunks = [];
+        req.on("data", (c) => chunks.push(c));
+        req.on("end", () => {
+          const [path, q = ""] = String(req.url).split(/\?(.*)/s);
+          const query = {};
+          for (const p of q.split("&")) if (p) { const i = p.indexOf("="); query[serverDecode(i < 0 ? p : p.slice(0, i))] = i < 0 ? "" : serverDecode(p.slice(i + 1)); }
+          const headers = {};
+          for (const [k, x] of Object.entries(req.headers)) headers[k] = Array.isArray(x) ? x.join(", ") : String(x);
+          const record = { method: req.method, path: serverDecode(path), query, headers, body: Buffer.concat(chunks).toString("utf8") };
+          let out;
+          try { out = serverToReply(handler(record)); }
+          catch (e) {
+            const msg = e instanceof Thrown ? messageOf(e.value) : e.message;
+            writeErr("error in the handler: " + msg + "\n");
+            out = [500, { "content-type": "text/plain; charset=utf-8" }, "Server error: " + msg];
+          }
+          const [status, h, body] = out;
+          res.writeHead(status, Object.assign(h, { "content-length": Buffer.byteLength(body), connection: "close" }));
+          res.end(req.method === "HEAD" ? undefined : body);
+        });
+      });
+      srv.on("error", (e) => { writeErr("can't listen on port " + port + ": " + e.message + "\n"); process.exitCode = 1; });
+      srv.listen(Number(port), "0.0.0.0", () => write("Listening on http://localhost:" + srv.address().port + "\n"));
+      return null;
+    },
+    text: (body, status) => serverReply(status ?? 200, typeof body === "string" ? body : show(body), "text/plain; charset=utf-8"),
+    html: (body, status) => serverReply(status ?? 200, String(body), "text/html; charset=utf-8"),
+    json: (v, status) => serverReply(status ?? 200, JSON.stringify(v), "application/json"),
+    response: (status, body, headers) => { const h = {}; for (const [k, x] of Object.entries(headers || {})) h[k] = String(x); return { status, headers: h, body: body ?? null }; },
+    file(path) {
+      needNode("server.file");
+      if (String(path).split("/").includes("..")) return null;
+      try { return { status: 200, headers: { "content-type": serverTypes[String(path).split(".").pop().toLowerCase()] || "application/octet-stream" }, body: Array.from(nodeFs.readFileSync(String(path))) }; }
+      catch (_) { return null; }
+    },
+    route: serverRoute,
+  };
+
   // worker: the portable worker API. Each worker echoes what it's sent.
   const workers = new Map();
   let workerCount = 0;
@@ -1434,7 +1510,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen,
-    transport, http, worker, webworker: worker, game, parent,
+    transport, http, server, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();

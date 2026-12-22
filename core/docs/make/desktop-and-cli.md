@@ -51,7 +51,7 @@ func main() {
 ## What you get
 
 - Native speed: Elysium becomes Rust, then machine code.
-- `fs`, `http`, `json`, `regex`, `datetime`, `string`, `math` and `env` in the standard library.
+- `fs`, `http`, `json`, `regex`, `datetime`, `string`, `math` and `env` in the standard library, and `server` for a web service ([Make a web service](web-service.html)).
 - `async`/`await` and background tasks (`spawn`) on threads.
 - Specs beside the code (`elysium test`), run on every target.
 - The same code also runs on Node (`--target js`) and Dart.

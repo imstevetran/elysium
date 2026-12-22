@@ -287,6 +287,14 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "time", "() -> Float"),
     ("game", "ui", "(String, Num=, Num=, Num=, Num=, Any=) -> Nil"),
     ("game", "uiLayout", "(String, Num=, Num=, Any=) -> [{view: String, x: Float, y: Float, w: Float, h: Float}]"),
+    // server: answer HTTP requests (the handler gets {method, path, query, headers, body})
+    ("server", "listen", "(Int, Any) -> Nil"),
+    ("server", "text", "(Any, Int=) -> Any"),
+    ("server", "html", "(String, Int=) -> Any"),
+    ("server", "json", "(Any, Int=) -> Any"),
+    ("server", "response", "(Int, Any, Any=) -> Any"),
+    ("server", "file", "(String) -> Any"),
+    ("server", "route", "(String, String) -> Any"),
     // http / transport: a failed request gives nil
     ("http", "request", "(String, String, Any=, Any=) -> String?"),
     ("http", "get", "(String, Any=) -> String?"),

@@ -61,7 +61,7 @@ pub enum Commands {
         /// The package's name in elysium_modules/
         name: String,
     },
-    /// Start a project: app, web, game or cli (`elysium new game my-game`)
+    /// Start a project: app, web, game, cli or server (`elysium new game my-game`)
     New {
         /// What to make: app (iOS, Android, desktop, web), web, game, or cli
         kind: String,

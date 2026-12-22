@@ -71,6 +71,7 @@ pub fn try_call(module: &str, name: &str, a: Vec<V>) -> Option<R> {
         "unique" => unique(name, &a),
         "auth" => auth(name, &a),
         "game" => crate::game::call(name, &a),
+        "server" => crate::server::call_module(name, &a),
         "parent" => crate::spawn::parent(name, &a),
         "transport" => match name {
             "get" | "delete" => Some(http_sync(&name.to_uppercase(), &text(&a, 0), None, opt(&a, 1))),

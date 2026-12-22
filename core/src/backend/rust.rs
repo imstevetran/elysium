@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js", "math", "env", "http",
-    "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "screen", "parent",
+    "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "screen", "parent", "server",
 ];
 
 /// The runtime crate, written next to each generated program.
@@ -35,6 +35,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("src/channel.rs", include_str!("../../elysium-rt/src/channel.rs")),
     ("src/ui.rs", include_str!("../../elysium-rt/src/ui.rs")),
     ("src/screen.rs", include_str!("../../elysium-rt/src/screen.rs")),
+    ("src/server.rs", include_str!("../../elysium-rt/src/server.rs")),
 ];
 
 #[derive(Clone, Copy, PartialEq)]

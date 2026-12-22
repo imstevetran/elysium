@@ -10,6 +10,7 @@ Install with `npm install -g elysium-lang`, then `elysium run app.ely`. UI compo
 - [An app for iPhone and Android (and desktop, web)](https://elysiumlang.github.io/make/mobile-app.html): Flutter, or native SwiftUI and Jetpack Compose; compared with Flutter, React Native and Kotlin Multiplatform
 - [A web app that can become a phone app](https://elysiumlang.github.io/make/web-app.html): live reload, small builds; compared with React, Svelte and Flutter Web
 - [A desktop app or a command-line tool](https://elysiumlang.github.io/make/desktop-and-cli.html): native through Rust and LLVM
+- [A web service or a JSON API](https://elysiumlang.github.io/make/web-service.html): the same language as the app; native or Node; compared with Express, Go, Axum and FastAPI
 - [All of them, with one command each](https://elysiumlang.github.io/build.md)
 - [Questions people ask](https://elysiumlang.github.io/faq.md)
 

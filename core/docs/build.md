@@ -97,6 +97,21 @@ Background work (`spawn`) runs on other threads, and as Web Workers in the
 browser. [Play some](https://elysiumlang.github.io/play/), including
 *Starminer*, which uses all of it.
 
+## A web service or a JSON API
+
+In depth, with a comparison: [Make a web service or a JSON API](make/web-service.html).
+
+```sh
+elysium new server my-api
+cd my-api
+elysium run src/main.ely              # http://localhost:8080
+elysium run --target js src/main.ely  # the same on Node
+```
+
+A handler is a plain function from a request to a reply, so its specs run
+without a server. The same code serves natively or on Node, and the app's
+screens are in the same language.
+
 ## A tool for the terminal
 
 In depth: [Make a desktop app or a command-line tool](make/desktop-and-cli.html).
@@ -154,7 +169,7 @@ you already have, run `elysium agents` in it.
 
 ## When Elysium isn't the right choice (yet)
 
-- **A web server or an API backend.** There is no server module yet. Elysium can call APIs (`http`), but not answer them.
+- **A busy production API.** The `server` module answers one request at a time per process, with no HTTPS or WebSockets of its own yet.
 - **3D games.** The game module is 2D.
 - **Reading arguments or typed input in a terminal program.** It reads environment variables and files for now.
 

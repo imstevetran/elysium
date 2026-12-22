@@ -47,6 +47,7 @@
         <li><a href="#console">console — Unified Logging</a></li>
         <li><a href="#fs">fs — Filesystem</a></li>
         <li><a href="#transport">transport — Networking</a></li>
+        <li><a href="#server">server — Answering HTTP</a></li>
         <li><a href="#string">string — String Utilities</a></li>
         <li><a href="#regex">regex — Regular Expressions</a></li>
         <li><a href="#datetime">datetime — Date &amp; Time</a></li>
@@ -229,6 +230,40 @@ transport.wsClose(ws)
 <span class="hl-kw">let</span> client = transport.mqttConnect(<span class="hl-str">"mqtt://broker.example.com"</span>, <span class="hl-str">"elysium-client"</span>)
 transport.mqttPublish(client, <span class="hl-str">"topic/hello"</span>, <span class="hl-str">"world"</span>)
 transport.mqttDisconnect(client)</code></pre>
+    </section>
+
+    <!-- Server -->
+    <section id="server" class="content-section animate-on-scroll">
+      <h2><code>server</code> — Answering HTTP</h2>
+      <p>A web service or a JSON API. The handler is a plain function from a request <code>{method, path, query, headers, body}</code> to a reply, so specs test it without a server. The same requests get the same replies natively (Rust <code>std::net</code>), on Node (<code>node:http</code>) and on Dart (<code>HttpServer</code>). Start one with <code>elysium new server my-api</code>; more in <a href="../make/web-service.html">Make a web service</a>.</p>
+      <div class="api-item">
+        <div class="signature">server.listen(port: Int, handler: (Request) -> Any) -> Nil</div>
+        <p>Serve until the program is stopped. Port <code>0</code> takes a free one; it prints <code>Listening on http://localhost:&lt;port&gt;</code>. A handler gives text (200, <code>text/plain</code>), <code>nil</code> (404), a record or list (sent as JSON), or one of the replies below. An error it throws is a 500 with its message, and the server goes on.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">server.text(body: Any, status: Int = 200) -> Reply</div>
+        <p>Plain text.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">server.html(body: String, status: Int = 200) -> Reply</div>
+        <p>An HTML page.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">server.json(value: Any, status: Int = 200) -> Reply</div>
+        <p>A value as JSON.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">server.response(status: Int, body: Any, headers: Record = {}) -> Reply</div>
+        <p>Any status, body and headers.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">server.file(path: String) -> Reply?</div>
+        <p>A file, with its type from the extension; <code>nil</code> (so a 404) when it isn&#8217;t there or the path has <code>..</code>.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">server.route(pattern: String, path: String) -> Record?</div>
+        <p><code>server.route("/users/:id", "/users/42")</code> gives <code>{"id": "42"}</code>; <code>nil</code> when the path doesn&#8217;t match. A last <code>*</code> takes the rest of the path.</p>
+      </div>
     </section>
 
     <!-- String -->

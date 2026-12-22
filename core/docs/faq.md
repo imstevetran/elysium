@@ -74,6 +74,7 @@ builds can be locked to your own domains (`ui.browser.domains` in
 
 ## What can't it do yet?
 
-It has no web server or API backend module, and the game module is 2D.
+The game module is 2D. The `server` module answers one request at a time
+per process and has no HTTPS or WebSockets of its own yet.
 Terminal programs read files and environment variables, but not
 command-line arguments or typed input yet.

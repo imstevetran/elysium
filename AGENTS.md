@@ -53,7 +53,7 @@ What it has:
 
 - The port is then shared for review: a pull request that adds only that package to the Elysium registry, so the next project gets it ready-made. The project's own code is never sent. `elysium add --private`, or `"share": false` in `elysium.json`, keeps it local.
 - When a package can't be ported (no license, or a proprietary one), the message says so. Add another package that does the same job.
-- The same goes when a compile error says `there's no package`: run the `elysium add` it suggests.
+- The same goes when a compile error says `there's no package` or that a library name `isn't defined`: run the `elysium add` it suggests.
 - For something that differs per platform (a device API), declare it once with `expect func` and give each target an `actual(js)` / `actual(native)` body. Keep that part small.
 
 ## For coding agents: write Elysium first

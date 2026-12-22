@@ -466,6 +466,7 @@ The complete list of functions and their types is in
 | `dict` | `create → Dict`, `set`, `get`, `has → Bool`, `delete → Bool`, `keys → [String]`, `values`, `length → Int`, `clear` |
 | `json` | `parse(text)`, `stringify(value) → String`, `get(value, "a.0.b")` (a path; `nil` when missing), `buildObject(k, v, …)`, `buildArray(…)`, `buildMessage(role, content)` |
 | `http`, `transport` | `request(method, url, headers?, body?) → String?`, `get`, `post`, …; `nil` when the request fails |
+| `server` | `listen(port, handler)`, `text(t, status?)`, `html`, `json(v, status?)`, `response(status, body, headers?)`, `file(path)`, `route(pattern, path)` (see 7.7) |
 
 Values from outside the program (parsed JSON, a `dict` entry) have the type
 `Any`: the compiler doesn't check what's inside, so give them a type when you
@@ -520,6 +521,42 @@ actual(native) func storageDir() -> String {
 - The targets today are `native` and `js`.
 
 ---
+
+### 7.7 Serving HTTP: `server`
+
+`server.listen(port, handler)` answers HTTP requests until the program is
+stopped. The handler is a plain function from a request to a reply, so its
+specs call it directly, with no server running.
+
+```elysium
+/// Summary: The reply to one request.
+func handle(req: Any) -> Any {
+    let path: String = req.path
+    if path == "/" {
+        return server.html("<h1>Hello</h1>")
+    }
+    let user = server.route("/users/:id", path)
+    if user != nil {
+        return {"id": user.id}
+    }
+    nil
+}
+
+func main() {
+    server.listen(8080, handle)
+}
+```
+
+- The request is `{method, path, query, headers, body}`. `path` is decoded, `query` and `headers` are records of text, and header names are lower case.
+- The reply is what the handler gives:
+  - text is a `200` in `text/plain`;
+  - `nil` is a `404`;
+  - a record or a list is sent as JSON;
+  - `server.text`, `server.html` and `server.json` take a status after the body; `server.response(status, body, headers)` sets everything; `server.file(path)` sends a file with its type, or gives `nil` (so a `404`) when it isn't there.
+- `server.route("/users/:id", path)` gives `{"id": "42"}` for `/users/42` and `nil` for any other path. A last `*` takes the rest: `/files/*` gives `{"*": "a/b.txt"}`.
+- An error the handler throws is a `500` with its message; the server keeps going.
+- Port `0` takes a free port. The program prints `Listening on http://localhost:<port>`.
+- Natively and on Node and Dart, the same requests get the same replies. A process answers one request at a time; put it behind a host or proxy for HTTPS.
 
 ## 8. Memory Model
 

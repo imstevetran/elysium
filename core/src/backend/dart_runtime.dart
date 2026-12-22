@@ -1468,6 +1468,7 @@ final Map<String, Map<String, Fn>> modules = {
     'get': (a) => _httpSync('GET', a[0], null, _arg(a, 1)),
     'post': (a) => _httpSync('POST', a[0], _arg(a, 1), _arg(a, 2)),
   },
+  'server': _server,
   'worker': _worker,
   'webworker': _worker,
   'game': _headlessGame,
@@ -2440,3 +2441,155 @@ int _compareUnits(String a, String b) {
   }
   return a.length - b.length;
 }
+
+// ---------- server ----------
+// Answer HTTP requests with dart:io's HttpServer. The rules match the native
+// runtime (elysium-rt/src/server.rs): the handler gets {method, path, query,
+// headers, body} and gives text, a reply record, nil (404) or a value sent
+// as JSON; an error it throws is a 500 and the server goes on.
+
+const _serverTypes = {
+  'html': 'text/html; charset=utf-8', 'htm': 'text/html; charset=utf-8', 'css': 'text/css; charset=utf-8',
+  'js': 'text/javascript; charset=utf-8', 'mjs': 'text/javascript; charset=utf-8', 'json': 'application/json',
+  'txt': 'text/plain; charset=utf-8', 'md': 'text/plain; charset=utf-8', 'svg': 'image/svg+xml', 'png': 'image/png',
+  'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'gif': 'image/gif', 'webp': 'image/webp', 'ico': 'image/x-icon',
+  'wasm': 'application/wasm', 'mp4': 'video/mp4', 'wav': 'audio/wav', 'mp3': 'audio/mpeg', 'woff2': 'font/woff2',
+};
+const _plain = 'text/plain; charset=utf-8';
+
+String _serverDecode(String t) {
+  try {
+    return Uri.decodeComponent(t.replaceAll('+', ' '));
+  } catch (_) {
+    return t.replaceAll('+', ' ');
+  }
+}
+
+Map<String, dynamic> _serverReply(dynamic status, String body, String type) =>
+    <String, dynamic>{'status': status ?? 200, 'headers': <String, dynamic>{'content-type': type}, 'body': body};
+
+int _status(dynamic v) => v is num ? v.toInt() : 200;
+
+/// (status, headers, body bytes) for what a handler gave.
+(int, Map<String, String>, List<int>) _serverToReply(dynamic v) {
+  if (v == null) return (404, {'content-type': _plain}, cv.utf8.encode('Not found'));
+  if (v is String) return (200, {'content-type': _plain}, cv.utf8.encode(v));
+  if (v is Map && v['status'] != null) {
+    final headers = <String, String>{};
+    final h = v['headers'];
+    if (h is Map) h.forEach((k, x) => headers['$k'.toLowerCase()] = x is String ? x : show(x));
+    final b = v['body'];
+    List<int> body;
+    if (b == null) {
+      body = const [];
+    } else if (b is String) {
+      body = cv.utf8.encode(b);
+    } else if (b is List && b.every((x) => x is int)) {
+      body = b.cast<int>();
+    } else {
+      headers.putIfAbsent('content-type', () => 'application/json');
+      body = cv.utf8.encode(jsonStringify(b));
+    }
+    return (_status(v['status']), headers, body);
+  }
+  return (200, {'content-type': 'application/json'}, cv.utf8.encode(jsonStringify(v)));
+}
+
+dynamic _serverRoute(String pattern, String path) {
+  String trim(String s) => s.replaceAll(RegExp(r'^/+|/+$'), '');
+  final ps = trim(pattern).split('/');
+  final xs = trim(path.split('?').first).split('/');
+  final out = <String, dynamic>{};
+  for (var i = 0; i < ps.length; i++) {
+    if (ps[i] == '*' && i == ps.length - 1) {
+      out['*'] = xs.skip(i).join('/');
+      return out;
+    }
+    if (i >= xs.length) return null;
+    if (ps[i].startsWith(':')) {
+      if (xs[i].isEmpty) return null;
+      out[ps[i].substring(1)] = _serverDecode(xs[i]);
+    } else if (ps[i] != xs[i]) {
+      return null;
+    }
+  }
+  return ps.length == xs.length ? out : null;
+}
+
+Future<void> _serverListen(dynamic port, Function handler) async {
+  final io.HttpServer srv;
+  try {
+    srv = await io.HttpServer.bind(io.InternetAddress.anyIPv4, (port as num).toInt());
+  } catch (e) {
+    io.stderr.writeln("can't listen on port $port: $e");
+    io.exitCode = 1;
+    return;
+  }
+  io.stdout.writeln('Listening on http://localhost:${srv.port}');
+  await for (final req in srv) {
+    final bytes = await req.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
+    final raw = req.uri.query;
+    final query = <String, dynamic>{};
+    for (final p in raw.split('&')) {
+      if (p.isEmpty) continue;
+      final i = p.indexOf('=');
+      query[_serverDecode(i < 0 ? p : p.substring(0, i))] = i < 0 ? '' : _serverDecode(p.substring(i + 1));
+    }
+    final headers = <String, dynamic>{};
+    req.headers.forEach((k, xs) => headers[k.toLowerCase()] = xs.join(', '));
+    final record = <String, dynamic>{
+      'method': req.method,
+      'path': _serverDecode(req.uri.path),
+      'query': query,
+      'headers': headers,
+      'body': cv.utf8.decode(bytes, allowMalformed: true),
+    };
+    (int, Map<String, String>, List<int>) out;
+    try {
+      out = _serverToReply(handler(record));
+    } catch (e) {
+      final msg = messageOf(e);
+      io.stderr.writeln('error in the handler: $msg');
+      out = (500, {'content-type': _plain}, cv.utf8.encode('Server error: $msg'));
+    }
+    final (status, h, body) = out;
+    final res = req.response;
+    res.statusCode = status;
+    res.headers.clear();
+    h.forEach((k, x) => res.headers.set(k, x));
+    res.headers.set('connection', 'close');
+    res.contentLength = body.length;
+    if (req.method != 'HEAD') res.add(body);
+    await res.close();
+  }
+}
+
+final Map<String, dynamic Function(List<dynamic>)> _server = {
+  'listen': (a) {
+    // A server keeps the program running: don't exit when main returns.
+    exitWhenDone = false;
+    _serverListen(a[0], a[1] as Function);
+    return null;
+  },
+  'text': (a) => _serverReply(_arg(a, 1), a[0] is String ? a[0] : show(a[0]), _plain),
+  'html': (a) => _serverReply(_arg(a, 1), '${a[0]}', 'text/html; charset=utf-8'),
+  'json': (a) => _serverReply(_arg(a, 1), jsonStringify(a[0]), 'application/json'),
+  'response': (a) {
+    final h = <String, dynamic>{};
+    final given = _arg(a, 2);
+    if (given is Map) given.forEach((k, x) => h['$k'] = x is String ? x : show(x));
+    return <String, dynamic>{'status': a[0], 'headers': h, 'body': _arg(a, 1)};
+  },
+  'file': (a) {
+    final path = '${a[0]}';
+    if (path.split('/').contains('..')) return null;
+    final f = io.File(path);
+    if (!f.existsSync()) return null;
+    return <String, dynamic>{
+      'status': 200,
+      'headers': <String, dynamic>{'content-type': _serverTypes[path.split('.').last.toLowerCase()] ?? 'application/octet-stream'},
+      'body': f.readAsBytesSync().toList(),
+    };
+  },
+  'route': (a) => _serverRoute('${a[0]}', '${a[1]}'),
+};

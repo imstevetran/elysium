@@ -1,0 +1,69 @@
+// A small web service: a to-do list as JSON, a page, and a greeting.
+// `elysium run examples/server/api.ely` serves it on http://localhost:8080.
+// The handler is a plain function, so the specs below test it with no
+// server running, on every target.
+
+var todos = ["Buy milk", "Write the report"]
+
+/// Summary: The reply to one request.
+func handle(req: Any) -> Any {
+    let path: String = req.path
+    let method: String = req.method
+    if path == "/" {
+        return server.html("<h1>To do</h1><p>" + todos.length + " things</p>")
+    }
+    if path == "/todos" && method == "GET" {
+        return {"todos": todos, "count": todos.length}
+    }
+    if path == "/todos" && method == "POST" {
+        let item: String = req.body
+        if item == "" {
+            return server.text("Send the to-do as the body", 400)
+        }
+        todos = todos + [item]
+        return server.json({"added": item, "count": todos.length}, 201)
+    }
+    let hello = server.route("/hello/:name", path)
+    if hello != nil {
+        let name: String = hello.name
+        let loud: String = req.query.loud ?? ""
+        if loud == "yes" {
+            return "HELLO, " + string.toUpper(name) + "!"
+        }
+        return "Hello, " + name + "!"
+    }
+    nil
+}
+
+func main() {
+    let port = string.toInt(env.get("PORT") ?? "") ?? 8080
+    server.listen(port, handle)
+}
+
+/// Summary: A request record, as the server makes them.
+func request(method: String, path: String, body: String) -> Any {
+    {"method": method, "path": path, "query": {}, "headers": {}, "body": body}
+}
+
+spec "the to-do service" {
+    it "lists the to-dos as JSON" {
+        let r = handle(request("GET", "/todos", ""))
+        expect r.count == 2
+    }
+    it "adds one" {
+        let r = handle(request("POST", "/todos", "Call Ann"))
+        expect r.status == 201
+        expect string.contains(r.body, "Call Ann")
+    }
+    it "refuses an empty one" {
+        expect handle(request("POST", "/todos", "")).status == 400
+    }
+    it "greets by name" {
+        expect handle(request("GET", "/hello/Ann", "")) == "Hello, Ann!"
+        let loud = {"method": "GET", "path": "/hello/ann", "query": {"loud": "yes"}, "headers": {}, "body": ""}
+        expect handle(loud) == "HELLO, ANN!"
+    }
+    it "has no other pages" {
+        expect handle(request("GET", "/nope", "")) == nil
+    }
+}
