@@ -10,7 +10,7 @@
 //! `broker` is `host`, `host:port` or `mqtt://user:password@host:port`
 //! (1883 by default), or `mqtts://...` for TLS (8883 by default), checked
 //! against Mozilla's root certificates and the one in ELYSIUM_CA_FILE (a
-//! home broker's own). MQTT 3.1.1, QoS 0; the connection to each broker is
+//! home broker's own). MQTT 3.1.1, QoS 0 (1 and 2 for publish); the connection to each broker is
 //! kept between calls (and made again if it drops). The other targets
 //! speak the same protocol (Node connects for each call).
 
@@ -284,33 +284,50 @@ pub fn publish_packet(topic: &str, message: &[u8], retain: bool) -> Vec<u8> {
     packet(0x30 | retain as u8, &body)
 }
 
-/// A PUBLISH at QoS 1: it carries a packet number, which the broker's
-/// PUBACK gives back. `again` marks it as sent before (DUP).
-pub fn publish_packet_qos1(topic: &str, message: &[u8], retain: bool, id: u16, again: bool) -> Vec<u8> {
+/// A PUBLISH at QoS 1 or 2: it carries a packet number, which the
+/// broker's PUBACK (QoS 1) or PUBREC (QoS 2) gives back. `again` marks it
+/// as sent before (DUP).
+pub fn publish_packet_qos(topic: &str, message: &[u8], retain: bool, qos: u8, id: u16, again: bool) -> Vec<u8> {
     let mut body = Vec::new();
     put_str(&mut body, topic.as_bytes());
     body.extend_from_slice(&id.to_be_bytes());
     body.extend_from_slice(message);
-    packet(0x32 | retain as u8 | if again { 0x08 } else { 0 }, &body)
+    packet(0x30 | (qos << 1) | retain as u8 | if again { 0x08 } else { 0 }, &body)
 }
 
 /// How long a QoS 1 message waits for the broker's PUBACK, each time it's sent.
 const CONFIRM_WAIT: Duration = Duration::from_secs(3);
 
-/// Send a QoS 1 message and wait for the broker to confirm it, sending it
-/// once more (marked DUP) if no PUBACK comes. Ok(false): not confirmed.
-fn publish_confirmed(s: &mut Conn, topic: &str, message: &[u8], retain: bool) -> Result<bool, String> {
-    let id = next_id();
-    for again in [false, true] {
-        s.write_all(&publish_packet_qos1(topic, message, retain, id, again)).map_err(|e| e.to_string())?;
+/// Send a packet and wait for the broker's answer of kind `reply` with
+/// packet number `id`, sending it once more (`again`, the DUP form for a
+/// PUBLISH) if none comes. Ok(false): no answer.
+fn confirmed(s: &mut Conn, first: &[u8], again: &[u8], reply: u8, id: u16) -> Result<bool, String> {
+    for p in [first, again] {
+        s.write_all(p).map_err(|e| e.to_string())?;
         let until = Instant::now() + CONFIRM_WAIT;
-        while let Some((first, body)) = read_packet(s, until)? {
-            if first & 0xF0 == 0x40 && body.len() >= 2 && u16::from_be_bytes([body[0], body[1]]) == id {
+        while let Some((kind, body)) = read_packet(s, until)? {
+            if kind & 0xF0 == reply && body.len() >= 2 && u16::from_be_bytes([body[0], body[1]]) == id {
                 return Ok(true);
             }
         }
     }
     Ok(false)
+}
+
+/// Send a QoS 1 message and wait for the broker's PUBACK; or a QoS 2
+/// one: its PUBREC, then PUBREL from here and the broker's PUBCOMP, so the
+/// message arrives exactly once. Each is sent once more if no answer comes.
+fn publish_confirmed(s: &mut Conn, topic: &str, message: &[u8], retain: bool, qos: u8) -> Result<bool, String> {
+    let id = next_id();
+    let (p, dup) = (publish_packet_qos(topic, message, retain, qos, id, false), publish_packet_qos(topic, message, retain, qos, id, true));
+    if qos == 1 {
+        return confirmed(s, &p, &dup, 0x40, id);
+    }
+    if !confirmed(s, &p, &dup, 0x50, id)? {
+        return Ok(false);
+    }
+    let release = packet(0x62, &id.to_be_bytes());
+    confirmed(s, &release, &release, 0x70, id)
 }
 
 fn next_id() -> u16 {
@@ -372,13 +389,13 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
                 Some(V::Float(f)) => *f as i64,
                 _ => 0,
             };
-            if qos != 0 && qos != 1 {
-                write_err(&format!("mqtt publish to {} failed: QoS {} isn't supported (0 or 1)\n", broker, qos));
+            if !(0..=2).contains(&qos) {
+                write_err(&format!("mqtt publish to {} failed: QoS {} isn't one (0, 1 or 2)\n", broker, qos));
                 return Some(Ok(V::Bool(false)));
             }
             let sent = with(&broker, &|s| {
-                if qos == 1 {
-                    publish_confirmed(s, &topic, message.as_bytes(), retain)
+                if qos > 0 {
+                    publish_confirmed(s, &topic, message.as_bytes(), retain, qos as u8)
                 } else {
                     s.write_all(&publish_packet(&topic, message.as_bytes(), retain)).map(|_| true).map_err(|e| e.to_string())
                 }
@@ -386,7 +403,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             match sent {
                 Ok(true) => Ok(V::Bool(true)),
                 Ok(false) => {
-                    write_err(&format!("mqtt publish to {} failed: the broker didn't confirm the message (QoS 1)\n", broker));
+                    write_err(&format!("mqtt publish to {} failed: the broker didn't confirm the message (QoS {})\n", broker, qos));
                     Ok(V::Bool(false))
                 }
                 Err(e) => {
@@ -421,8 +438,9 @@ mod tests {
 
     #[test]
     fn a_qos_1_message_carries_its_number() {
-        let p = publish_packet_qos1("a/b", b"hi", true, 0x1234, true);
+        let p = publish_packet_qos("a/b", b"hi", true, 1, 0x1234, true);
         assert_eq!(p, vec![0x3B, 9, 0, 3, b'a', b'/', b'b', 0x12, 0x34, b'h', b'i']);
+        assert_eq!(publish_packet_qos("a", b"", false, 2, 7, false), vec![0x34, 5, 0, 1, b'a', 0, 7]);
     }
 
     #[test]

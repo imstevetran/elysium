@@ -315,7 +315,11 @@ func main() {
 }
 ```
 
-QoS 2 (exactly once) isn't there.
+QoS 2 is exactly once: the broker answers that it has the message, this
+side says it can pass it on, and the broker says it's done, each step sent
+once more if no answer comes. A message sent again on the way isn't passed
+on twice, so use it for a count or an order that mustn't happen twice:
+`mqtt.publish(broker, "home/door/opened", "1", false, 2)`.
 
 A broker on the internet takes TLS: write `mqtts://host` (port 8883 unless
 given). Its certificate is checked against the usual certificate

@@ -398,8 +398,8 @@ fn reports_over_http() {
     }
 }
 
-/// A small MQTT 3.1.1 broker for the tests: CONNECT, PUBLISH at QoS 0 or 1
-/// (a PUBACK for QoS 1; subscribers get it at QoS 0), (kept
+/// A small MQTT 3.1.1 broker for the tests: CONNECT, PUBLISH at QoS 0, 1 or 2
+/// (a PUBACK for QoS 1, PUBREC and PUBCOMP for 2; subscribers get it at QoS 0), (kept
 /// when retained, passed on to subscribers), SUBSCRIBE (with the retained
 /// messages that match), UNSUBSCRIBE, PINGREQ, DISCONNECT.
 fn mqtt_broker() -> u16 {
@@ -447,10 +447,12 @@ fn mqtt_broker() -> u16 {
     let port = listener.local_addr().unwrap().port();
     let retained: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
     let subs: Subs = Arc::default();
+    // QoS 2 messages a client has sent and not yet released, by number.
+    let held: Arc<Mutex<std::collections::HashSet<(usize, [u8; 2])>>> = Arc::default();
     std::thread::spawn(move || {
         for (client, stream) in listener.incoming().enumerate() {
             let Ok(mut s) = stream else { continue };
-            let (retained, subs) = (retained.clone(), subs.clone());
+            let (retained, subs, held) = (retained.clone(), subs.clone(), held.clone());
             std::thread::spawn(move || loop {
                 let mut first = [0u8];
                 if s.read_exact(&mut first).is_err() {
@@ -485,6 +487,15 @@ fn mqtt_broker() -> u16 {
                         if first[0] & 0x06 == 0x02 {
                             let _ = s.write_all(&[0x40, 2, body[at], body[at + 1]]);
                             at += 2;
+                        } else if first[0] & 0x06 == 0x04 {
+                            // QoS 2: PUBREC now, PUBCOMP on the PUBREL; a
+                            // number already held isn't delivered again.
+                            let id = [body[at], body[at + 1]];
+                            let _ = s.write_all(&[0x50, 2, id[0], id[1]]);
+                            at += 2;
+                            if !held.lock().unwrap().insert((client, id)) {
+                                continue;
+                            }
                         }
                         let msg = body[at..].to_vec();
                         if first[0] & 1 == 1 {
@@ -495,6 +506,10 @@ fn mqtt_broker() -> u16 {
                                 let _ = out.write_all(&publish(&topic, &msg, false));
                             }
                         }
+                    }
+                    0x60 => {
+                        held.lock().unwrap().remove(&(client, [body[0], body[1]]));
+                        let _ = s.write_all(&[0x70, 2, body[0], body[1]]);
                     }
                     0x80 => {
                         let id = [body[0], body[1]];
@@ -683,7 +698,7 @@ fn mqtt_through_a_broker() {
         text
     };
     let native = run("native");
-    assert!(native.contains("the broker has the lamp's setting: true\n") && native.contains("reading 3: sent true, lamp on") && native.contains("gpio: pin 17 on") && native.contains("nothing new on home/sensor: true"), "{}", native);
+    assert!(native.contains("the broker has the lamp's setting: true\n") && native.contains("reading 3: sent true, lamp on") && native.contains("gpio: pin 17 on") && native.contains("the door count went once: true\n") && native.contains("nothing new on home/sensor: true"), "{}", native);
     if have("node") {
         assert_eq!(run("js"), native);
     }
@@ -701,8 +716,8 @@ fn mqtt_through_a_broker() {
     let out = Command::new(env!("CARGO_BIN_EXE_elysium")).arg("run").arg(&off).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "false\nnil\n");
     assert!(String::from_utf8_lossy(&out.stderr).contains("mqtt publish to 127.0.0.1:1 failed"));
-    // A broker that takes the connection but never confirms: QoS 1 says
-    // so (after sending twice); QoS 2 isn't there.
+    // A broker that takes the connection but never confirms: QoS 1 and 2
+    // say so (after sending twice each); QoS 3 isn't one.
     let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let quiet_port = quiet.local_addr().unwrap().port();
     let publishes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -724,7 +739,7 @@ fn mqtt_through_a_broker() {
                         let _ = s.write_all(&[0x20, 2, 0, 0]);
                     }
                     // Each PUBLISH here is short and starts a read of its own.
-                    if buf[0] == 0x32 || buf[0] == 0x3A {
+                    if [0x32, 0x3A, 0x34, 0x3C].contains(&buf[0]) {
                         counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     }
                 }
@@ -732,7 +747,7 @@ fn mqtt_through_a_broker() {
         }
     });
     let unconfirmed = dir.join("unconfirmed.ely");
-    std::fs::write(&unconfirmed, format!("func main() {{\n    print(mqtt.publish(\"127.0.0.1:{p}\", \"a\", \"b\", false, 1))\n    print(mqtt.publish(\"127.0.0.1:{p}\", \"a\", \"b\", false, 2))\n}}\n", p = quiet_port)).unwrap();
+    std::fs::write(&unconfirmed, format!("func main() {{\n    print(mqtt.publish(\"127.0.0.1:{p}\", \"a\", \"b\", false, 1))\n    print(mqtt.publish(\"127.0.0.1:{p}\", \"a\", \"b\", false, 2))\n    print(mqtt.publish(\"127.0.0.1:{p}\", \"a\", \"b\", false, 3))\n}}\n", p = quiet_port)).unwrap();
     for target in ["native", "js"] {
         if target == "js" && !have("node") {
             continue;
@@ -740,9 +755,9 @@ fn mqtt_through_a_broker() {
         let before = publishes.load(std::sync::atomic::Ordering::SeqCst);
         let out = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["run", "--target", target]).arg(&unconfirmed).output().unwrap();
         let said = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "false\nfalse\n", "{}: {}", target, said);
-        assert!(said.contains("the broker didn't confirm the message (QoS 1)") && said.contains("QoS 2 isn't supported (0 or 1)"), "{}: {}", target, said);
-        assert_eq!(publishes.load(std::sync::atomic::Ordering::SeqCst) - before, 2, "{}: sent once, then once more", target);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "false\nfalse\nfalse\n", "{}: {}", target, said);
+        assert!(said.contains("the broker didn't confirm the message (QoS 1)") && said.contains("the broker didn't confirm the message (QoS 2)") && said.contains("QoS 3 isn't one (0, 1 or 2)"), "{}: {}", target, said);
+        assert_eq!(publishes.load(std::sync::atomic::Ordering::SeqCst) - before, 4, "{}: each sent once, then once more", target);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

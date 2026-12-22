@@ -2008,8 +2008,8 @@ inline V mqtt(const std::string& name, std::vector<V> a) {
         bool retain = arg(a, 3).t == T::Bool && arg(a, 3).b;
         V q = arg(a, 4);
         int64_t qos = q.t == T::Int ? q.i : q.t == T::Float ? static_cast<int64_t>(q.f) : 0;
-        if (qos != 0 && qos != 1) {
-            write_err("mqtt publish to " + broker + " failed: QoS " + std::to_string(qos) + " isn't supported (0 or 1)\n");
+        if (qos < 0 || qos > 2) {
+            write_err("mqtt publish to " + broker + " failed: QoS " + std::to_string(qos) + " isn't one (0, 1 or 2)\n");
             return b(false);
         }
         try {
@@ -2018,20 +2018,29 @@ inline V mqtt(const std::string& name, std::vector<V> a) {
                     mqtt_send(c, mqtt_packet(0x30 | (retain ? 1 : 0), mqtt_str(topic) + message));
                     return b(true);
                 }
-                // QoS 1: wait for the PUBACK with the packet's number; without
-                // one in 3 seconds, send it once more, marked DUP.
+                // QoS 1: wait for the PUBACK with the packet's number. QoS 2:
+                // for its PUBREC, then send PUBREL and wait for the PUBCOMP.
+                // Without an answer in 3 seconds, a packet is sent once more
+                // (a PUBLISH, marked DUP).
                 std::string id = mqtt_id();
-                for (int again = 0; again < 2; again++) {
-                    mqtt_send(c, mqtt_packet(0x32 | (retain ? 1 : 0) | (again ? 8 : 0), mqtt_str(topic) + id + message));
-                    int64_t until = now_ms() + 3000;
-                    uint8_t first;
-                    std::string body;
-                    while (mqtt_read(c, until, first, body))
-                        if ((first & 0xF0) == 0x40 && body.size() >= 2 && body.substr(0, 2) == id) return b(true);
-                }
-                return b(false);
+                auto answered = [&](const std::string& p, const std::string& again, uint8_t reply) {
+                    for (int n = 0; n < 2; n++) {
+                        mqtt_send(c, n == 0 ? p : again);
+                        int64_t until = now_ms() + 3000;
+                        uint8_t first;
+                        std::string body;
+                        while (mqtt_read(c, until, first, body))
+                            if ((first & 0xF0) == reply && body.size() >= 2 && body.substr(0, 2) == id) return true;
+                    }
+                    return false;
+                };
+                auto pub = [&](bool again) { return mqtt_packet(0x30 | (qos << 1) | (retain ? 1 : 0) | (again ? 8 : 0), mqtt_str(topic) + id + message); };
+                if (qos == 1) return b(answered(pub(false), pub(true), 0x40));
+                if (!answered(pub(false), pub(true), 0x50)) return b(false);
+                std::string release = mqtt_packet(0x62, id);
+                return b(answered(release, release, 0x70));
             });
-            if (!sent.b) write_err("mqtt publish to " + broker + " failed: the broker didn't confirm the message (QoS 1)\n");
+            if (!sent.b) write_err("mqtt publish to " + broker + " failed: the broker didn't confirm the message (QoS " + std::to_string(qos) + ")\n");
             return sent;
         } catch (MqttError& e) {
             write_err("mqtt publish to " + broker + " failed: " + e.why + "\n");

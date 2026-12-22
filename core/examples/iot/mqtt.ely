@@ -31,6 +31,8 @@ func main() {
         }
         print("reading " + reading + ": sent " + sent + ", lamp " + (command ?? "unchanged"))
     }
+    // QoS 2: exactly once, for a count that mustn't go up twice.
+    print("the door count went once: " + mqtt.publish(broker, "home/door/opened", "1", false, 2))
     let last = mqtt.receive(broker, "home/sensor/+", 200)
     print("nothing new on home/sensor: " + (last == nil))
 }

@@ -3986,8 +3986,8 @@ final Map<String, dynamic Function(List<dynamic>)> _mqtt = {
     final retain = _arg(a, 3) == true;
     final q = _arg(a, 4);
     final qos = q == null ? 0 : (q as num).toInt();
-    if (qos != 0 && qos != 1) {
-      writeErr('mqtt publish to $broker failed: QoS $qos isn\'t supported (0 or 1)\n');
+    if (qos < 0 || qos > 2) {
+      writeErr('mqtt publish to $broker failed: QoS $qos isn\'t one (0, 1 or 2)\n');
       return false;
     }
     try {
@@ -3996,20 +3996,29 @@ final Map<String, dynamic Function(List<dynamic>)> _mqtt = {
           _mqttSend(s, _mqttPacket(0x30 | (retain ? 1 : 0), [..._mqttStr(topic), ...cv.utf8.encode(message)]));
           return true;
         }
-        // QoS 1: wait for the PUBACK with the packet's number; without one
-        // in 3 seconds, send it once more, marked DUP.
+        // QoS 1: wait for the PUBACK with the packet's number. QoS 2: for
+        // its PUBREC, then send PUBREL and wait for the PUBCOMP. Without an
+        // answer in 3 seconds, a packet is sent once more (a PUBLISH, DUP).
         final id = _mqttNextId();
-        for (final again in [false, true]) {
-          _mqttSend(s, _mqttPacket(0x32 | (retain ? 1 : 0) | (again ? 8 : 0), [..._mqttStr(topic), ...id, ...cv.utf8.encode(message)]));
-          final until = DateTime.now().add(const Duration(seconds: 3));
-          for (var p = _mqttRead(s, until); p != null; p = _mqttRead(s, until)) {
-            final (first, body) = p;
-            if (first & 0xf0 == 0x40 && body.length >= 2 && body[0] == id[0] && body[1] == id[1]) return true;
+        bool answered(List<int> first, List<int> again, int reply) {
+          for (final p in [first, again]) {
+            _mqttSend(s, p);
+            final until = DateTime.now().add(const Duration(seconds: 3));
+            for (var r = _mqttRead(s, until); r != null; r = _mqttRead(s, until)) {
+              final (kind, body) = r;
+              if (kind & 0xf0 == reply && body.length >= 2 && body[0] == id[0] && body[1] == id[1]) return true;
+            }
           }
+          return false;
         }
-        return false;
+
+        List<int> pub(bool again) => _mqttPacket(0x30 | (qos << 1) | (retain ? 1 : 0) | (again ? 8 : 0), [..._mqttStr(topic), ...id, ...cv.utf8.encode(message)]);
+        if (qos == 1) return answered(pub(false), pub(true), 0x40);
+        if (!answered(pub(false), pub(true), 0x50)) return false;
+        final release = _mqttPacket(0x62, id);
+        return answered(release, release, 0x70);
       });
-      if (!confirmed) writeErr('mqtt publish to $broker failed: the broker didn\'t confirm the message (QoS 1)\n');
+      if (!confirmed) writeErr('mqtt publish to $broker failed: the broker didn\'t confirm the message (QoS $qos)\n');
       return confirmed;
     } on _MqttError catch (e) {
       writeErr('mqtt publish to $broker failed: ${e.why}\n');
