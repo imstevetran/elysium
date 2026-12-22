@@ -607,7 +607,8 @@ fn tls_front_with(broker: u16, cert: &Path, key: &Path) -> u16 {
     port
 }
 
-/// mqtts://: the same example over TLS, natively, on Node and on Dart, trusting the
+/// mqtts://: the same example over TLS, natively, on Node, from the board's
+/// sketch and on Dart, trusting the
 /// broker's own certificate through ELYSIUM_CA_FILE; without it, refused.
 #[cfg(unix)]
 #[test]
@@ -634,6 +635,13 @@ fn mqtt_over_tls() {
     assert!(native.contains("the broker has the lamp's setting: true\n") && native.contains("reading 3: sent true, lamp on") && native.contains("nothing new on home/sensor: true"), "{}", native);
     if have("node") {
         assert_eq!(run("js", true), native);
+    }
+    // The board's sketch on this computer: TLS through the openssl command.
+    let openssl = Command::new("openssl").arg("version").output().is_ok_and(|o| o.status.success());
+    if have("c++") && openssl {
+        assert_eq!(run("arduino --board host", true), native);
+        let refused = run("arduino --board host", false);
+        assert!(refused.contains("mqtt publish to mqtts://localhost") && refused.contains("TLS connection closed") && refused.contains("reading 1: sent false"), "{}", refused);
     }
     // Dart: a helper isolate makes the TLS connection (Dart has no synchronous
     // TLS), with certificates that macOS accepts (see short_lived_certs).

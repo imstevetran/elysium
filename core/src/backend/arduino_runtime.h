@@ -1691,18 +1691,29 @@ inline V http(const std::string& name, std::vector<V> a) {
 
 #ifdef ELYSIUM_HOST
 }  // namespace ely
+#include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
+#include <signal.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 namespace ely {
 #endif
 
 struct MqttConn {
 #ifdef ELYSIUM_HOST
-    int fd = -1;
+    // A socket (fd for both ways), or for mqtts:// the pipes to and from an
+    // `openssl s_client` that makes the TLS connection (pid).
+    int fd = -1, wfd = -1;
+    pid_t pid = -1;
     ~MqttConn() {
+        if (wfd >= 0 && wfd != fd) close(wfd);
         if (fd >= 0) close(fd);
+        if (pid > 0) {
+            kill(pid, SIGTERM);
+            waitpid(pid, nullptr, 0);
+        }
     }
 #else
     WiFiClient plain;
@@ -1725,8 +1736,8 @@ inline void mqtt_send(MqttConn& c, const std::string& bytes) {
 #ifdef ELYSIUM_HOST
     size_t sent = 0;
     while (sent < bytes.size()) {
-        ssize_t n = ::send(c.fd, bytes.data() + sent, bytes.size() - sent, 0);
-        if (n <= 0) throw MqttError{strerror(errno)};
+        ssize_t n = ::write(c.wfd, bytes.data() + sent, bytes.size() - sent);
+        if (n <= 0) throw MqttError{c.pid > 0 ? "the TLS connection closed (is the broker's certificate trusted? ELYSIUM_CA_FILE names one)" : strerror(errno)};
         sent += static_cast<size_t>(n);
     }
 #else
@@ -1745,8 +1756,8 @@ inline int mqtt_byte(MqttConn& c, int64_t until) {
         if (r == 0) return -1;
         if (r < 0) throw MqttError{strerror(errno)};
         unsigned char ch;
-        ssize_t n = ::recv(c.fd, &ch, 1, 0);
-        if (n <= 0) throw MqttError{"the broker closed the connection"};
+        ssize_t n = ::read(c.fd, &ch, 1);
+        if (n <= 0) throw MqttError{c.pid > 0 ? "the TLS connection closed (is the broker's certificate trusted? ELYSIUM_CA_FILE names one)" : "the broker closed the connection"};
         return ch;
 #else
         if (c.io().available() > 0) return c.io().read();
@@ -1847,10 +1858,72 @@ inline MqttBroker mqtt_broker(std::string b) {
     return out;
 }
 
+#ifdef ELYSIUM_HOST
+/// mqtts:// on the computer: `openssl s_client` makes the TLS connection
+/// and checks the broker's certificate (against ELYSIUM_CA, the one named
+/// when the sketch was built, or else the computer's own), and the sketch
+/// talks MQTT through its input and output. (Linking a TLS library into the
+/// sketch would differ on every computer; the openssl command doesn't.)
+inline void mqtt_tls(MqttConn& c, const MqttBroker& br) {
+    signal(SIGPIPE, SIG_IGN);
+    std::string ca;
+#ifdef ELYSIUM_CA
+    char path[] = "/tmp/elysium-ca-XXXXXX";
+    int cafd = mkstemp(path);
+    if (cafd < 0) throw MqttError{strerror(errno)};
+    const char* pem = ELYSIUM_CA;
+    if (::write(cafd, pem, strlen(pem)) < 0) throw MqttError{strerror(errno)};
+    close(cafd);
+    ca = path;
+#endif
+    int to[2], from[2];
+    if (pipe(to) != 0 || pipe(from) != 0) throw MqttError{strerror(errno)};
+    std::string at = br.host + ":" + std::to_string(br.port);
+    pid_t pid = fork();
+    if (pid < 0) throw MqttError{strerror(errno)};
+    if (pid == 0) {
+        dup2(to[0], 0);
+        dup2(from[1], 1);
+        int null = open("/dev/null", O_WRONLY);
+        if (null >= 0) dup2(null, 2);
+        close(to[1]);
+        close(from[0]);
+        std::vector<const char*> args = {"openssl", "s_client", "-quiet", "-no_ign_eof", "-verify_return_error", "-connect", at.c_str(), "-servername", br.host.c_str(), "-verify_hostname", br.host.c_str()};
+        if (!ca.empty()) {
+            args.push_back("-CAfile");
+            args.push_back(ca.c_str());
+        }
+        args.push_back(nullptr);
+        execvp("openssl", const_cast<char* const*>(args.data()));
+        _exit(127);
+    }
+    close(to[0]);
+    close(from[1]);
+    c.pid = pid;
+    c.wfd = to[1];
+    c.fd = from[0];
+    if (!ca.empty()) {
+        // openssl has read it once the broker's first bytes come; it's gone
+        // when the sketch ends either way.
+        static std::vector<std::string> made;
+        made.push_back(ca);
+        static bool registered = false;
+        if (!registered) {
+            registered = true;
+            atexit([] {
+                for (auto& f : made) unlink(f.c_str());
+            });
+        }
+    }
+}
+#endif
+
 inline std::shared_ptr<MqttConn> mqtt_open(const MqttBroker& br) {
     auto c = std::make_shared<MqttConn>();
 #ifdef ELYSIUM_HOST
-    if (br.secure) throw MqttError{"--board host doesn't simulate mqtts:// (the ESP32's own build has it)"};
+    if (br.secure) {
+        mqtt_tls(*c, br);
+    } else {
     struct addrinfo hints = {}, *res = nullptr;
     hints.ai_socktype = SOCK_STREAM;
     if (getaddrinfo(br.host.c_str(), std::to_string(br.port).c_str(), &hints, &res) != 0 || !res) throw MqttError{"can't find " + br.host};
@@ -1858,6 +1931,8 @@ inline std::shared_ptr<MqttConn> mqtt_open(const MqttBroker& br) {
     int ok = c->fd >= 0 ? ::connect(c->fd, res->ai_addr, res->ai_addrlen) : -1;
     freeaddrinfo(res);
     if (ok != 0) throw MqttError{strerror(errno)};
+    c->wfd = c->fd;
+    }
 #else
     if (WiFi.status() != WL_CONNECTED) throw MqttError{"not connected to Wi-Fi (call wifi.connect first)"};
     c->tls = br.secure;

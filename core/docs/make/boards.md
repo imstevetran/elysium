@@ -331,8 +331,9 @@ ELYSIUM_CA_FILE=ca.crt elysium run --target arduino --port /dev/ttyUSB0 sensor.e
 
 TLS works natively (a Pi, a computer), on Node, on Dart and Flutter
 (phones too) and on an ESP32, and the tests run the example over it.
-`--board host` (the sketch run on a computer) doesn't have it yet, and says
-so. On a Mac or an iPhone the system checks the certificate, and refuses
+`--board host` (the sketch run on a computer) makes the TLS connection with
+the `openssl` command, so it needs one installed (macOS and most Linux
+systems have it). On a Mac or an iPhone the system checks the certificate, and refuses
 one that lasts more than 825 days: a public broker's lasts a year, but make
 a home broker's (and not just its CA's) with `-days 825` or less.
 
