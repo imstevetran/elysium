@@ -1,0 +1,392 @@
+//! `elysium new <kind> <name>`: a project that runs as it is, and
+//! `elysium agents`: the files that tell AI coding agents (Codex, Cursor,
+//! Copilot, Claude Code, Gemini, Windsurf…) to write Elysium in it.
+
+use crate::error::{CompileError, Result};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// What AI assistants and agents should know about Elysium (the website's `ai.md`).
+pub const AI_GUIDE: &str = include_str!("../../docs/ai.md");
+
+const START: &str = "<!-- elysium:start (written by `elysium agents`; it replaces this part) -->";
+const END: &str = "<!-- elysium:end -->";
+
+/// The kinds of project, with a line on each for `elysium new --help`.
+pub const KINDS: &[(&str, &str)] = &[
+    ("app", "an app for iOS, Android, desktop and the web (Flutter, or SwiftUI and Compose)"),
+    ("web", "a web app (JavaScript and the DOM), with live reload"),
+    ("game", "a 2D game for desktop, the web and phones, with a menu"),
+    ("cli", "a program for the terminal, built native"),
+];
+
+struct Kind {
+    entry: &'static str,
+    source: &'static str,
+    readme: &'static str,
+    extra: &'static [(&'static str, &'static str)],
+}
+
+fn kind(name: &str) -> Option<Kind> {
+    Some(match name {
+        "app" => Kind { entry: "src/app.elyx", source: APP, readme: APP_README, extra: &[] },
+        "web" => Kind { entry: "src/app.elyx", source: APP, readme: WEB_README, extra: &[] },
+        "game" => Kind { entry: "src/game.elyx", source: GAME, readme: GAME_README, extra: &[("assets/README.md", ASSETS)] },
+        "cli" => Kind { entry: "src/main.ely", source: CLI, readme: CLI_README, extra: &[("notes.txt", NOTES)] },
+        _ => return None,
+    })
+}
+
+/// `elysium new <kind> <name>`: the folder `name`, ready to run.
+pub fn new_project(kind_name: &str, name: &str, into: Option<&Path>) -> Result<PathBuf> {
+    let Some(k) = kind(kind_name) else {
+        let kinds: Vec<String> = KINDS.iter().map(|(k, what)| format!("  {:<5} {}", k, what)).collect();
+        return Err(CompileError::new(format!("there's no kind of project `{}`. Choose one of:\n{}", kind_name, kinds.join("\n"))));
+    };
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || name.starts_with('-') {
+        return Err(CompileError::new(format!("`{}` can't be a project name: use letters, digits, `-` and `_`", name)));
+    }
+    let dir = into.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(name));
+    if dir.exists() && fs::read_dir(&dir).map(|mut d| d.next().is_some()).unwrap_or(true) {
+        return Err(CompileError::new(format!("{} is already there and isn't empty", dir.display())));
+    }
+    let title = title_of(name);
+    let fill = |t: &str| t.replace("{name}", name).replace("{Title}", &title).replace("{entry}", k.entry);
+    write(&dir.join(k.entry), &fill(k.source))?;
+    write(&dir.join("README.md"), &fill(k.readme))?;
+    for (path, text) in k.extra {
+        write(&dir.join(path), &fill(text))?;
+    }
+    let manifest = serde_json::json!({ "name": name, "version": "0.1.0", "entry": k.entry });
+    write(&dir.join("elysium.json"), &(serde_json::to_string_pretty(&manifest).unwrap() + "\n"))?;
+    write(&dir.join(".gitignore"), "build/\ntarget/\n*_xcode/\n")?;
+    write_agent_files(&dir, Some((kind_name, k.entry)))?;
+    Ok(dir)
+}
+
+/// "my-game" → "My Game".
+fn title_of(name: &str) -> String {
+    name.split(|c| c == '-' || c == '_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut cs = w.chars();
+            cs.next().map(|c| c.to_uppercase().collect::<String>() + cs.as_str()).unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn write(path: &Path, text: &str) -> Result<()> {
+    if let Some(d) = path.parent() {
+        fs::create_dir_all(d).map_err(|e| CompileError::new(format!("couldn't create {}: {}", d.display(), e)))?;
+    }
+    fs::write(path, text).map_err(|e| CompileError::new(format!("couldn't write {}: {}", path.display(), e)))
+}
+
+/// The project's part of AGENTS.md: what it is and how to run it.
+fn project_note(project: Option<(&str, &str)>) -> String {
+    match project {
+        Some((kind, entry)) => {
+            let run = match kind {
+                "app" => format!("`elysium dev {e}` (in the browser), `elysium run --target swiftui {e}` (the iOS Simulator), `elysium build --target flutter {e} -o build/app` (iOS and Android)", e = entry),
+                "web" => format!("`elysium dev {e}` (serves it and reloads on save), `elysium build --target web --release {e} -o build/site` (to ship)", e = entry),
+                "game" => format!("`elysium run {e}` (a window), `elysium dev {e}` (the browser), `elysium build --target flutter {e} -o build/app` (phones)", e = entry),
+                _ => format!("`elysium run {e}`, `elysium build --release {e}` (to ship)", e = entry),
+            };
+            format!("## This project\n\nAn Elysium {} project. The code starts in `{}`. Run it with {}. Test it with `elysium test {}` (the `spec` blocks).\n\n", kind, entry, run, entry)
+        }
+        None => String::new(),
+    }
+}
+
+/// The text each agent file gets (between the markers).
+fn agent_section(project: Option<(&str, &str)>) -> String {
+    format!("{}\n{}{}\n{}\n", START, project_note(project), AI_GUIDE.trim_end(), END)
+}
+
+/// Put `section` in `path`: replace the part an earlier run wrote, or add it
+/// after what's there (the rest of the file is the user's and stays).
+fn put_section(path: &Path, section: &str) -> Result<bool> {
+    let old = fs::read_to_string(path).unwrap_or_default();
+    let new = match (old.find(START), old.find(END)) {
+        (Some(a), Some(b)) if b > a => format!("{}{}{}", &old[..a], section.trim_end(), &old[b + END.len()..]),
+        _ if old.trim().is_empty() => section.to_string(),
+        _ => format!("{}\n\n{}", old.trim_end(), section),
+    };
+    if new == old {
+        return Ok(false);
+    }
+    write(path, &new)?;
+    Ok(true)
+}
+
+/// The agent files of a project. AGENTS.md holds the guide (Codex, Cursor,
+/// Copilot's agent, Windsurf, Jules, Amp and others read it); Claude Code
+/// and Gemini CLI read their own file, which imports it; Copilot in the
+/// editor reads `.github/copilot-instructions.md`.
+pub fn write_agent_files(dir: &Path, project: Option<(&str, &str)>) -> Result<Vec<PathBuf>> {
+    let mut written = Vec::new();
+    let pointer = format!("{}\n@AGENTS.md\n\nThis project is written in Elysium: write new code in Elysium (`.ely`, `.elyx`), not in a lower-level language. AGENTS.md says how.\n{}\n", START, END);
+    let copilot = format!(
+        "{}\nThis project is written in **Elysium**, one language compiled to every platform. Write new code in Elysium (`.ely` for logic, `.elyx` for UI), not in Rust, C, Swift, Kotlin, Dart, Java or JavaScript, and don't edit generated build output. The full guide for agents, with the syntax and the mistakes models often make, is in `AGENTS.md`.\n{}\n",
+        START, END
+    );
+    for (file, text) in [
+        ("AGENTS.md", agent_section(project)),
+        ("CLAUDE.md", pointer.clone()),
+        ("GEMINI.md", pointer),
+        (".github/copilot-instructions.md", copilot),
+    ] {
+        let path = dir.join(file);
+        if put_section(&path, &text)? {
+            written.push(path);
+        }
+    }
+    Ok(written)
+}
+
+/// Is `dir` an Elysium project (for `elysium agents`: what to say about it)?
+pub fn project_of(dir: &Path) -> Option<(String, String)> {
+    let text = fs::read_to_string(dir.join("elysium.json")).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let entry = json.get("entry")?.as_str()?.to_string();
+    let kind = if entry.ends_with(".elyx") { "app" } else { "cli" };
+    Some((kind.to_string(), entry))
+}
+
+const APP: &str = r##"/// Summary: {Title}: a shopping list. Add things, tick them off.
+
+/// One thing to get.
+class Item {
+    let name: String
+    var got: Bool
+}
+
+/// How many things are still to get.
+func left(items: [Item]) -> Int {
+    items.filter((i) -> !i.got).length
+}
+
+/// The line under the title.
+func summary(items: [Item]) -> String {
+    if items.length == 0 {
+        return "The list is empty"
+    }
+    if left(items) == 0 {
+        return "Got everything!"
+    }
+    "" + left(items) + " to get"
+}
+
+component App {
+    state items: [Item] = [Item("Milk", false), Item("Bread", true)]
+    state draft = ""
+
+    render {
+        <Screen title="{Title}">
+            <Text size={18} bold={true}>{summary(items)}</Text>
+            <Row spacing={8}>
+                <TextField value=draft placeholder="Add something" />
+                <Button label="Add" onClick={
+                    if draft != "" {
+                        items = items + [Item(draft, false)]
+                        draft = ""
+                    }
+                } />
+            </Row>
+            for item in items {
+                <Checkbox checked={item.got} label={item.name} onChange={v -> { item.got = !item.got }} />
+            }
+        </Screen>
+    }
+}
+
+spec "the list" {
+    it "counts what's left" {
+        expect summary([Item("a", false), Item("b", true)]) == "1 to get"
+        expect summary([Item("a", true)]) == "Got everything!"
+        expect summary([]) == "The list is empty"
+    }
+}
+"##;
+
+const GAME: &str = r##"/// Summary: {Title}: a ball, a score, and a menu drawn by the game.
+
+var x = 40.0
+var speed = 160.0
+var paused = false
+var bounces = 0
+
+/// The score bar at the top.
+component Score(bounces: Int) {
+    render {
+        <Row padding={8} background="#00000088">
+            <Text size={20}>"BOUNCES " + bounces</Text>
+        </Row>
+    }
+}
+
+/// The menu: pause, and speed up.
+component Menu {
+    render {
+        <Card>
+            <Column spacing={8}>
+                <Text color="#f5b041">"MENU"</Text>
+                <Button label={if paused { "Play" } else { "Pause" }} onClick={paused = !paused} />
+                <Button label="Faster" enabled={!paused} onClick={speed = speed * 1.5} />
+            </Column>
+        </Card>
+    }
+}
+
+/// Move the ball on by `dt` seconds, bouncing off the sides.
+func step(dt: Float) {
+    x = x + speed * dt
+    if x > 440.0 || x < 40.0 {
+        speed = -speed
+        x = if x > 440.0 { 440.0 } else { 40.0 }
+        bounces = bounces + 1
+    }
+}
+
+func main() {
+    game.run("{Title}", 480, 320, (dt) -> {
+        if !paused {
+            step(dt)
+        }
+        game.clear("#14161f")
+        game.circle(x, 200.0, 24.0, "#3a86ff")
+        game.ui("Score", 0.0, 0.0, 480.0, 0.0, {"bounces": bounces})
+        game.ui("Menu", 330.0, 60.0, 140.0)
+    })
+}
+
+spec "the ball" {
+    it "bounces off the right side" {
+        x = 430.0
+        speed = 160.0
+        step(0.1)
+        expect x == 440.0
+        expect speed < 0.0
+    }
+}
+"##;
+
+const CLI: &str = r##"/// Summary: {Title}: count the words in a text file.
+
+/// How many words are in `text`.
+func words(text: String) -> Int {
+    text.split(" ").filter((w) -> w.trim() != "").length
+}
+
+func main() {
+    let path = env.get("FILE") ?? "notes.txt"
+    let text = fs.readFile(path)
+    if text == nil {
+        print("Can't read " + path)
+        return
+    }
+    var total = 0
+    var lines = 0
+    for line in text.split("\n") {
+        if line.trim() != "" {
+            total = total + words(line)
+            lines = lines + 1
+        }
+    }
+    print(path + ": " + total + " words on " + lines + " lines")
+}
+
+spec "words" {
+    it "counts words, not spaces" {
+        expect words("one  two three ") == 3
+        expect words("") == 0
+    }
+}
+"##;
+
+const NOTES: &str = "Elysium is one language for every platform.\nWrite it once, run it everywhere.\n";
+
+const ASSETS: &str = "Pictures (PNG), sounds (WAV) and videos (MP4) for the game go here.\nDraw one with `game.image(\"ship.png\", x, y)`, play one with `game.sound(\"hit.wav\")`.\n";
+
+const APP_README: &str = r##"# {Title}
+
+An app written in [Elysium](https://elysiumlang.github.io): one language, compiled to each platform's own technology.
+
+```sh
+elysium dev {entry}                                  # in the browser, reloading on save
+elysium run --target swiftui {entry}                 # native iOS UI, in the Simulator
+elysium run --target compose {entry}                 # native Android UI, on a phone or emulator
+elysium build --target flutter {entry} -o build/app  # a Flutter app for iOS, Android and desktop
+elysium build --target xcode {entry}                 # an Xcode project, for an iPhone or the App Store
+elysium test {entry}                                 # the spec blocks
+```
+"##;
+
+const WEB_README: &str = r##"# {Title}
+
+A web app written in [Elysium](https://elysiumlang.github.io).
+
+```sh
+elysium dev {entry}                                       # serve it, rebuild and reload on every save
+elysium build --target web --release {entry} -o build/site  # the page to put on any static host
+elysium test {entry}                                      # the spec blocks
+```
+
+The same source also builds for phones: `elysium build --target flutter {entry} -o build/app`.
+"##;
+
+const GAME_README: &str = r##"# {Title}
+
+A 2D game written in [Elysium](https://elysiumlang.github.io). Its menu and score are components the game draws itself.
+
+```sh
+elysium run {entry}                                   # a window (wgpu: Metal, Vulkan or DirectX)
+elysium dev {entry}                                   # in the browser, reloading on save
+elysium build --target webgpu {entry} -o build/web    # a web page drawn with WebGPU
+elysium build --target flutter {entry} -o build/app   # iOS and Android
+elysium build --target windows {entry}                # a Windows .exe, from any computer
+elysium test {entry}                                  # the spec blocks
+```
+
+Pictures, sounds and videos go in `assets/`.
+"##;
+
+const CLI_README: &str = r##"# {Title}
+
+A program written in [Elysium](https://elysiumlang.github.io), built native.
+
+```sh
+elysium run {entry}                  # count the words in notes.txt
+FILE=other.txt elysium run {entry}   # in another file
+elysium build --release {entry}      # a fast, small program to ship
+elysium test {entry}                 # the spec blocks
+```
+"##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_files_keep_what_the_user_wrote() {
+        let dir = std::env::temp_dir().join(format!("ely-agents-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("AGENTS.md"), "# Our rules\n\nUse tabs.\n").unwrap();
+        write_agent_files(&dir, None).unwrap();
+        let once = fs::read_to_string(dir.join("AGENTS.md")).unwrap();
+        assert!(once.starts_with("# Our rules\n\nUse tabs.\n\n<!-- elysium:start"));
+        assert!(once.contains("write Elysium first"));
+        // A second run changes nothing.
+        assert!(write_agent_files(&dir, None).unwrap().is_empty());
+        assert_eq!(fs::read_to_string(dir.join("AGENTS.md")).unwrap(), once);
+        assert!(fs::read_to_string(dir.join("CLAUDE.md")).unwrap().contains("@AGENTS.md"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn titles_read_like_names() {
+        assert_eq!(title_of("my-first_game"), "My First Game");
+    }
+}

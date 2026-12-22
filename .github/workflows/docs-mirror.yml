@@ -25,6 +25,7 @@ jobs:
           set -euo pipefail
           workdir="$(mktemp -d)"
           cp -a core/docs/. "$workdir/"
+          scripts/site-extras.sh "$workdir"
           cd "$workdir"
           git init -b main
           git config user.name "github-actions[bot]"

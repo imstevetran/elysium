@@ -15,7 +15,8 @@ WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
 git clone --depth=1 "$DOCS_REPO" "$WORKDIR"
-rsync -a --delete "$SOURCE/" "$WORKDIR/"
+rsync -a --delete --exclude .git "$SOURCE/" "$WORKDIR/"
+"$ROOT/scripts/site-extras.sh" "$WORKDIR"
 
 cd "$WORKDIR"
 git add -A

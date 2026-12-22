@@ -76,6 +76,21 @@ fn main() {
             author.as_deref(),
             repository.as_deref(),
         ),
+        cli::Commands::New { kind, name, dir } => elysium::driver::new_project::new_project(kind, name, dir.as_deref()).map(|d| {
+            println!("Made {} ({}). Next:\n  cd {}\n  cat README.md", d.display(), kind, d.display());
+        }),
+        cli::Commands::Agents { dir } => {
+            let dir = dir.clone().unwrap_or_else(|| PathBuf::from("."));
+            let project = elysium::driver::new_project::project_of(&dir);
+            elysium::driver::new_project::write_agent_files(&dir, project.as_ref().map(|(k, e)| (k.as_str(), e.as_str()))).map(|files| {
+                if files.is_empty() {
+                    println!("The agent files are up to date.");
+                }
+                for f in files {
+                    println!("Wrote {}", f.display());
+                }
+            })
+        }
         cli::Commands::Install { package } => install::cmd_install(package.as_deref()),
         cli::Commands::Publish { path } => publish::cmd_publish(path.as_deref()),
         cli::Commands::PortJs { file, output, lang } => driver::port_js_file(file, output, lang),

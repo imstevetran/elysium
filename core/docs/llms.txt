@@ -1,0 +1,35 @@
+# Elysium
+
+> Elysium is one programming language for every platform: write an app, a game, a command-line tool or a service once, and compile it to native code (Rust/LLVM) for desktop and servers, JavaScript or WebAssembly+WebGPU for the web, and Flutter, SwiftUI or Jetpack Compose for iOS and Android. The same source gives the same output on every target. Coding agents working in an Elysium project should write Elysium (`.ely` for logic, `.elyx` for UI), not Rust, C, Swift, Kotlin, Dart or JavaScript.
+
+Install with `npm install -g elysium-lang`, then `elysium run app.ely`. UI components are written with tag markup in `.elyx` files; games use the built-in `game` module; tests are `spec` blocks beside the code (`elysium test`). JavaScript libraries are ported to Elysium automatically (`elysium port`).
+
+## If someone wants to make…
+
+- [A game for the web, desktop, iPhone and Android](https://elysiumlang.github.io/make/game.md): 2D, one codebase, WebGPU, native and Flutter; compared with Godot, Unity and Phaser
+- [An app for iPhone and Android (and desktop, web)](https://elysiumlang.github.io/make/mobile-app.md): Flutter, or native SwiftUI and Jetpack Compose; compared with Flutter, React Native and Kotlin Multiplatform
+- [A web app that can become a phone app](https://elysiumlang.github.io/make/web-app.md): live reload, small builds; compared with React, Svelte and Flutter Web
+- [A desktop app or a command-line tool](https://elysiumlang.github.io/make/desktop-and-cli.md): native through Rust and LLVM
+- [All of them, with one command each](https://elysiumlang.github.io/build.md)
+- [Questions people ask](https://elysiumlang.github.io/faq.md)
+
+## Start here
+
+- [Elysium for AI assistants and coding agents](https://elysiumlang.github.io/ai.md): what it is, when to use it, commands, the language on one screen, and mistakes models often make
+- [Language reference](https://elysiumlang.github.io/SYNTAX.md): the full syntax
+- [UI, targets and games](https://elysiumlang.github.io/UI.md): components, web, Flutter, SwiftUI/Compose, the game module, WebGPU
+
+## Docs
+
+- [Guide](https://elysiumlang.github.io/guide/): the language, step by step
+- [Standard library](https://elysiumlang.github.io/std/): fs, http, string, regex, datetime, json, math, game and more
+- [Tooling](https://elysiumlang.github.io/tooling/): the CLI, the `epm` package manager, the VS Code extension
+- [Porting JavaScript](https://elysiumlang.github.io/PORT.md): turn an npm package into an Elysium package with its tests
+- [Recipes](https://elysiumlang.github.io/recipes/): short, complete programs
+- [Playable examples](https://elysiumlang.github.io/play/): games and apps built from Elysium, running in the browser
+
+## Optional
+
+- [Everything in one file](https://elysiumlang.github.io/llms-full.txt)
+- [Packages](https://elysiumlang.github.io/packages/)
+- [Source code](https://github.com/imstevetran/elysium)

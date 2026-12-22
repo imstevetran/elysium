@@ -1,14 +1,29 @@
 {
   "name": "elysium-lang",
   "version": "0.3.0",
-  "description": "Elysium 2.0 — a human-friendly, AI-compatible programming language compiler and runtime",
+  "description": "Elysium: one programming language for every platform. Write an app, a game or a tool once; compile it to native code, the web (JS, WebGPU), Flutter, SwiftUI and Jetpack Compose. Start with: elysium new app my-app",
   "keywords": [
     "elysium",
-    "language",
+    "programming-language",
     "compiler",
-    "runtime"
+    "cross-platform",
+    "mobile-app",
+    "ios",
+    "android",
+    "flutter",
+    "swiftui",
+    "jetpack-compose",
+    "web-app",
+    "game-development",
+    "gamedev",
+    "2d-game",
+    "webgpu",
+    "webassembly",
+    "one-codebase",
+    "react-native-alternative",
+    "flutter-alternative"
   ],
-  "homepage": "https://github.com/imstevetran/elysium",
+  "homepage": "https://elysiumlang.github.io",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/imstevetran/elysium.git"

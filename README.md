@@ -1,10 +1,41 @@
-# Elysium 2.0
+# Elysium
 
-**A human-friendly, AI-compatible programming language.**
+**One programming language for every platform.** Write an app, a game or a tool once; Elysium compiles it to each platform's own technology:
 
-Elysium 2.0 is a modern language that combines readability, safety, and performance. Its syntax is clean and unambiguous. The type system offers full inference, algebraic data types, generics, and `Result`/`Option` types. Memory uses automatic reference counting (ARC) with optional ownership annotations. Concurrency is built-in via `async`/`await` and channels. Code is documented with enforced `/// Summary:` blocks.
+| Platform | Elysium compiles to |
+| --- | --- |
+| iOS and Android | Flutter, or native SwiftUI and Jetpack Compose (with an Xcode project for the App Store) |
+| The web | Small, minified JavaScript and the DOM; WebAssembly + WebGPU for games |
+| Desktop and servers | Native code through Rust and LLVM (macOS, Linux, Windows) |
+| Games | wgpu + winit natively, WebGPU or a canvas on the web, Flutter on phones |
 
-The language is designed to minimize micromanagement while giving you full control when you need it — ideal for beginners, rapid development, and AI-assisted coding.
+The same source gives the same output on every target, and the test suite checks it.
+
+```sh
+npm install -g elysium-lang
+elysium new app my-app      # or: web, game, cli
+cd my-app && elysium dev src/app.elyx
+```
+
+```elysium
+component App {
+    state count = 0
+
+    render {
+        <Screen title="Taps">
+            <Text size={24}>"Tapped " + count + " times"</Text>
+            <Button label="Tap" onClick={count = count + 1} />
+        </Screen>
+    }
+}
+```
+
+- **[What do you want to make?](https://elysiumlang.github.io/build.html)**: apps, web apps, games, terminal tools, step by step
+- **[Questions](https://elysiumlang.github.io/faq.html)**: how it compares with Flutter, React Native and Rust
+- **[Play the examples](https://elysiumlang.github.io/play/)** in the browser
+- **For AI assistants and coding agents:** [ai.md](core/docs/ai.md) and [llms.txt](https://elysiumlang.github.io/llms.txt). Projects made with `elysium new` include `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and Copilot instructions, so agents write Elysium in them; `elysium agents` adds them to an existing project.
+
+Readable syntax, full type inference, `Result`/`Option`, no `nil` surprises, `spec` tests beside the code, `async`/`await` and background tasks, and JavaScript packages ported automatically (`elysium port`).
 
 ---
 

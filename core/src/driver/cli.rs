@@ -45,6 +45,21 @@ pub enum Commands {
         #[arg(long, value_name = "FILE")]
         record: Option<PathBuf>,
     },
+    /// Start a project: app, web, game or cli (`elysium new game my-game`)
+    New {
+        /// What to make: app (iOS, Android, desktop, web), web, game, or cli
+        kind: String,
+        /// The project's name, which is also its folder
+        name: String,
+        /// Make it in this folder instead
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Tell AI coding agents (Codex, Cursor, Copilot, Claude Code, Gemini…) to write Elysium here: writes AGENTS.md, CLAUDE.md, GEMINI.md and .github/copilot-instructions.md, keeping what's already in them
+    Agents {
+        /// The project folder (default: here)
+        dir: Option<PathBuf>,
+    },
     /// Build, serve and rebuild on every save; the page reloads itself
     Dev {
         /// Path to the .ely or .elyx source file
