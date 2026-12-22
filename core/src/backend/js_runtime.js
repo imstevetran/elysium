@@ -1211,6 +1211,7 @@ const __ely = (() => {
         last = now;
         try {
           frame(dt);
+          flush3();
         } catch (e) {
           if (e instanceof Panic) { writeErr("panic: " + e.message + "\n"); return; }
           throw e;
@@ -1222,9 +1223,125 @@ const __ely = (() => {
       requestAnimationFrame(tick);
       return null;
     }
-    return {
+    // ---------- 3D (decision 35) ----------
+    // The same sums as the native runtime (elysium-rt/src/game3d.rs): each
+    // shape is lit flat and put through the camera here. A canvas has no
+    // depth buffer, so a frame's triangles are drawn far to near.
+    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35 };
+    let tris3 = [];
+    const models = new Map();
+    function norm3(a) { const l = Math.hypot(a[0], a[1], a[2]); return l === 0 ? [0, 1, 0] : [a[0] / l, a[1] / l, a[2] / l]; }
+    const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    function cameraMatrix() {
+      const { eye, look, fov } = scene;
+      const f = norm3(sub3(look, eye));
+      const up = Math.abs(f[0]) < 1e-4 && Math.abs(f[2]) < 1e-4 ? [0, 0, -1] : [0, 1, 0];
+      const s = norm3(cross3(f, up)), u = cross3(s, f);
+      const view = [[s[0], s[1], s[2], -dot3(s, eye)], [u[0], u[1], u[2], -dot3(u, eye)], [-f[0], -f[1], -f[2], dot3(f, eye)], [0, 0, 0, 1]];
+      const near = 0.1, far = 1000, t = 1 / Math.tan((fov * Math.PI / 180) / 2), aspect = H > 0 ? W / H : 1;
+      const proj = [[t / aspect, 0, 0, 0], [0, t, 0, 0], [0, 0, far / (near - far), (near * far) / (near - far)], [0, 0, -1, 0]];
+      return proj.map((row) => [0, 1, 2, 3].map((c) => row.reduce((sum, x, k) => sum + x * view[k][c], 0)));
+    }
+    const rgb = (c) => {
+      let h = col(c ?? "#cccccc").slice(1);
+      if (h.length === 3) h = [...h].map((x) => x + x).join("");
+      return [0, 2, 4, 6].map((i) => (i < h.length ? parseInt(h.slice(i, i + 2), 16) : 255));
+    };
+    // A closed shape gives its middle: faces turned away from the eye are left out.
+    function emit(tris, c, mid) {
+      if (!ctx) return;
+      const m = cameraMatrix();
+      const [r, g, b, a] = rgb(c);
+      for (const t of tris) {
+        const n = norm3(cross3(sub3(t[1], t[0]), sub3(t[2], t[0])));
+        if (mid) {
+          const centre = [0, 1, 2].map((k) => (t[0][k] + t[1][k] + t[2][k]) / 3);
+          const out = dot3(n, sub3(centre, mid)) < 0 ? n.map((x) => -x) : n;
+          if (dot3(out, sub3(scene.eye, centre)) <= 0) continue;
+        }
+        const lit = scene.ambient + (1 - scene.ambient) * Math.abs(dot3(n, scene.light));
+        const clip = t.map((p) => m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]));
+        // Corners behind the eye: leave the triangle out.
+        if (clip.some((q) => q[3] < 0.1)) continue;
+        const pts = clip.map((q) => [((q[0] / q[3] + 1) / 2) * W, ((1 - q[1] / q[3]) / 2) * H]);
+        const depth = Math.max(...clip.map((q) => q[2] / q[3]));
+        const fill = `rgba(${Math.round(r * lit)},${Math.round(g * lit)},${Math.round(b * lit)},${a / 255})`;
+        tris3.push({ pts, depth, fill });
+      }
+    }
+    function flush3() {
+      if (!ctx || !tris3.length) return;
+      tris3.sort((p, q) => q.depth - p.depth);
+      for (const t of tris3) {
+        ctx.fillStyle = t.fill; ctx.strokeStyle = t.fill; ctx.lineWidth = 0.75;
+        ctx.beginPath(); ctx.moveTo(t.pts[0][0], t.pts[0][1]); ctx.lineTo(t.pts[1][0], t.pts[1][1]); ctx.lineTo(t.pts[2][0], t.pts[2][1]); ctx.closePath();
+        ctx.fill(); ctx.stroke();
+      }
+      tris3 = [];
+    }
+    function boxTris(at, size, spin) {
+      const [hx, hy, hz] = size.map((v) => v / 2), sn = Math.sin(spin), cs = Math.cos(spin);
+      const p = (x, y, z) => [at[0] + x * cs + z * sn, at[1] + y, at[2] - x * sn + z * cs];
+      const c = [p(-hx, -hy, -hz), p(hx, -hy, -hz), p(hx, hy, -hz), p(-hx, hy, -hz), p(-hx, -hy, hz), p(hx, -hy, hz), p(hx, hy, hz), p(-hx, hy, hz)];
+      const out = [];
+      for (const f of [[4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6], [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]]) { out.push([c[f[0]], c[f[1]], c[f[2]]], [c[f[0]], c[f[2]], c[f[3]]]); }
+      return out;
+    }
+    function sphereTris(at, r) {
+      const rings = 12, segs = 24, out = [];
+      const p = (i, j) => { const th = (i / rings) * Math.PI, ph = (j / segs) * Math.PI * 2; return [at[0] + r * Math.sin(th) * Math.cos(ph), at[1] + r * Math.cos(th), at[2] + r * Math.sin(th) * Math.sin(ph)]; };
+      for (let i = 0; i < rings; i++) for (let j = 0; j < segs; j++) {
+        const a = p(i, j), b = p(i + 1, j), c = p(i + 1, j + 1), d = p(i, j + 1);
+        if (i > 0) out.push([a, b, d]);
+        if (i < rings - 1) out.push([b, c, d]);
+      }
+      return out;
+    }
+    function parseObj(text) {
+      const vs = [], out = [];
+      for (const line of String(text).split("\n")) {
+        const w = line.trim().split(/\s+/);
+        if (w[0] === "v" && w.length >= 4) vs.push([+w[1] || 0, +w[2] || 0, +w[3] || 0]);
+        else if (w[0] === "f") {
+          const idx = w.slice(1).map((x) => parseInt(x.split("/")[0], 10)).filter((i) => !isNaN(i)).map((i) => (i < 0 ? vs.length + i : i - 1)).filter((i) => i >= 0 && i < vs.length);
+          for (let k = 1; k + 1 < idx.length; k++) out.push([vs[idx[0]], vs[idx[k]], vs[idx[k + 1]]]);
+        }
+      }
+      return out;
+    }
+    const num = (x, d) => (x == null ? d : Number(x));
+    const three = {
+      camera: (x, y, z, lx, ly, lz, fov) => { scene.eye = [x, y, z]; scene.look = [lx, ly, lz]; scene.fov = Math.min(170, Math.max(1, num(fov, 60))); return null; },
+      light: (x, y, z, ambient) => { scene.light = norm3([x, y, z]); scene.ambient = Math.min(1, Math.max(0, num(ambient, 0.35))); return null; },
+      cube: (x, y, z, s, c, spin) => { emit(boxTris([x, y, z], [s, s, s], num(spin, 0)), c, [x, y, z]); return null; },
+      box: (x, y, z, w, h, d, c, spin) => { emit(boxTris([x, y, z], [w, h, d], num(spin, 0)), c, [x, y, z]); return null; },
+      sphere: (x, y, z, r, c) => { emit(sphereTris([x, y, z], r), c, [x, y, z]); return null; },
+      plane: (x, y, z, w, d, c) => {
+        const hw = w / 2, hd = d / 2, q = [[x - hw, y, z - hd], [x + hw, y, z - hd], [x + hw, y, z + hd], [x - hw, y, z + hd]];
+        emit([[q[0], q[1], q[2]], [q[0], q[2], q[3]]], c);
+        return null;
+      },
+      // A model from the assets (Wavefront OBJ); drawn once it has loaded.
+      model: (name, x, y, z, scale, spin, c) => {
+        if (!ctx) return null;
+        if (!models.has(name)) {
+          models.set(name, null);
+          fetch("assets/" + name).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => models.set(name, parseObj(t)), () => writeErr(`can't load the model assets/${name}\n`));
+        }
+        const tris = models.get(name);
+        if (!tris) return null;
+        const k = num(scale, 1), sn = Math.sin(num(spin, 0)), cs = Math.cos(num(spin, 0));
+        const place = (p) => { const px = p[0] * k, py = p[1] * k, pz = p[2] * k; return [x + px * cs + pz * sn, y + py, z - px * sn + pz * cs]; };
+        emit(tris.map((t) => t.map(place)), c);
+        return null;
+      },
+    };
+
+    const api = {
       run,
-      clear: (c) => { if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(0, 0, W, H); } return null; },
+      clear: (c) => { tris3 = []; if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(0, 0, W, H); } return null; },
       rect: (x, y, w, h, c) => { if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(x, y, w, h); } return null; },
       circle: (x, y, r, c) => {
         if (ctx) { ctx.fillStyle = col(c); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
@@ -1330,7 +1447,16 @@ const __ely = (() => {
       component: (name, make) => gameUi.component(name, make),
       // For game.ui: what it draws with, and the press it answers.
       _draw: () => ({ ctx, picture, mouse: () => [mx, my, mpressed], used: () => { mpressed = false; } }),
+      ...three,
     };
+    // 3D goes under 2D: the triangles so far are drawn before any 2D drawing.
+    const queries = new Set(["run", "clear", "keyDown", "keyPressed", "mouseX", "mouseY", "mouseDown", "mousePressed", "touches", "touchX", "touchY", "width", "height", "time", "videoTime", "videoDone", "uiLayout", "component", "sound", "tone", "_draw", ...Object.keys(three)]);
+    for (const k of Object.keys(api)) {
+      if (queries.has(k)) continue;
+      const f = api[k];
+      api[k] = (...a) => { flush3(); return f(...a); };
+    }
+    return api;
   })();
 
   // ---------- a game's components (game.ui) ----------

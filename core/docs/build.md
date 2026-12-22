@@ -170,7 +170,7 @@ you already have, run `elysium agents` in it.
 ## When Elysium isn't the right choice (yet)
 
 - **A busy production API.** The `server` module answers one request at a time per process, with no HTTPS or WebSockets of its own yet.
-- **3D games.** The game module is 2D.
+- **Rich 3D games.** The game module's 3D is simple: flat-shaded shapes and OBJ models with one light, no textures or shadows yet.
 - **Reading arguments or typed input in a terminal program.** It reads environment variables and files for now.
 
 For anything else on this page, one Elysium project covers every platform.

@@ -16,7 +16,7 @@ const END: &str = "<!-- elysium:end -->";
 pub const KINDS: &[(&str, &str)] = &[
     ("app", "an app for iOS, Android, desktop and the web (Flutter, or SwiftUI and Compose)"),
     ("web", "a web app (JavaScript and the DOM), with live reload"),
-    ("game", "a 2D game for desktop, the web and phones, with a menu"),
+    ("game", "a game for desktop, the web and phones (2D, or simple 3D), with a menu"),
     ("cli", "a program for the terminal, built native"),
     ("server", "a web service or JSON API (native, or on Node)"),
 ];

@@ -23,6 +23,9 @@ pub(crate) struct State {
     /// Where each run of triangles starts (a corner index) and the image
     /// it's drawn with (-1: none, for shapes).
     pub runs: Vec<(usize, i32)>,
+    /// 3D triangles (game3d): x, y, z, w in clip space and r, g, b, a for
+    /// each corner, drawn with a depth buffer before the 2D ones.
+    pub verts3: Vec<f32>,
     /// The images loaded so far, by id; `image_ids` finds them by name.
     pub images: Vec<Image>,
     pub image_ids: std::collections::HashMap<String, usize>,
@@ -55,6 +58,7 @@ impl State {
     pub fn reset(&mut self) {
         self.verts.clear();
         self.runs.clear();
+        self.verts3.clear();
     }
 
     /// The triangles that follow are drawn with image `id` (-1: none).
@@ -400,6 +404,19 @@ fn video_clock(a: &[V]) -> (f64, bool) {
     web_video::video_clock(a)
 }
 
+/// The text of `assets/<name>` (a model), None without a window or if it can't be read.
+pub(crate) fn asset_text(name: &str) -> Option<String> {
+    #[cfg(feature = "gpu")]
+    {
+        return read_asset(name).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = name;
+        None
+    }
+}
+
 /// The bytes of `assets/<name>`.
 #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
 fn read_asset(name: &str) -> Result<Vec<u8>, String> {
@@ -552,6 +569,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "height" => Ok(V::Float(STATE.with(|s| s.borrow().size.1))),
         "time" => Ok(V::Float(STATE.with(|s| s.borrow().time))),
         "video" => video(a),
+        "camera" | "light" | "cube" | "box" | "sphere" | "plane" | "model" => return crate::game3d::call(name, a),
         "ui" => crate::game_ui::ui(a),
         "uiLayout" => crate::game_ui::ui_layout(a),
         "videoTime" => Ok(V::Float(video_clock(a).0)),

@@ -200,8 +200,46 @@ class _Game {
   String _t(double v) => v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(1);
 
   void _draw(String what, void Function(Canvas) f) {
+    flush3();
     drawing.add(f);
     drawn.add(what);
+  }
+
+  // 3D: the frame's triangles, drawn far to near under the 2D that follows.
+  final three = ely.Scene3D();
+  final Map<String, String?> models = {};
+
+  String? _model(String name) {
+    if (!models.containsKey(name)) {
+      models[name] = null;
+      rootBundle.loadString('assets/$name').then<void>((t) {
+        models[name] = t;
+      }).catchError((Object e) {
+        debugPrint("can't load the model assets/$name: $e");
+      });
+    }
+    return models[name];
+  }
+
+  List<double> _rgba(dynamic v) {
+    final c = _gameColor(v);
+    return [c.r, c.g, c.b, c.a];
+  }
+
+  void flush3() {
+    final tris = three.take();
+    if (tris.isEmpty) return;
+    final pos = Float32List(tris.length * 6);
+    final colors = Int32List(tris.length * 3);
+    for (var i = 0; i < tris.length; i++) {
+      final t = tris[i];
+      pos.setRange(i * 6, i * 6 + 6, t.pts);
+      final argb = Color.from(alpha: t.rgba[3], red: t.rgba[0].clamp(0, 1), green: t.rgba[1].clamp(0, 1), blue: t.rgba[2].clamp(0, 1)).toARGB32();
+      colors.fillRange(i * 3, i * 3 + 3, argb);
+    }
+    final vertices = ui.Vertices.raw(ui.VertexMode.triangles, pos, colors: colors);
+    drawing.add((cv) => cv.drawVertices(vertices, BlendMode.dst, Paint()));
+    drawn.add('3d ${tris.length} triangles');
   }
 
   Map<String, dynamic Function(List<dynamic>)> module() => {
@@ -214,6 +252,7 @@ class _Game {
     },
     'clear': (a) {
       clear = _c(a[0]);
+      three.pending = [];
       drawing = [];
       drawn
         ..clear()
@@ -286,6 +325,7 @@ class _Game {
       }
       final (x, y) = (_n(a[1]), _n(a[2]));
       double? given(int i) => a.length > i && a[i] != null ? _n(a[i]) : null;
+      flush3();
       drawing.add(_VideoOp(name, x, y, given(3), given(4)));
       drawn.add('video $name ${_t(x)} ${_t(y)}');
       return null;
@@ -321,6 +361,12 @@ class _Game {
       mousePressed = false;
       return null;
     },
+    for (final n in ely.scene3dNames)
+      n: (a) {
+        three.call(n, a, width, height, _rgba, _model);
+        if (n != 'camera' && n != 'light') drawn.add('$n ${a.map((x) => x is num ? _t(x.toDouble()) : '$x').join(' ')}');
+        return null;
+      },
     ...ely.gameUi,
   };
 }
@@ -376,6 +422,7 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
     _game.drawn.clear();
     try {
       _game.frame(dt);
+      _game.flush3();
     } on ely.Panic catch (e) {
       _ticker.stop();
       debugPrint('panic: ${e.message}');

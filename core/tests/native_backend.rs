@@ -229,6 +229,31 @@ fn star_miner_plays_its_intro_then_the_first_field() {
     assert_eq!(px(345, 165), (0x5c, 0xe1, 0xe6), "a crystal");
 }
 
+/// Decision 35: 3D shapes go through the camera with a depth buffer, lit,
+/// and 2D drawing goes on top.
+#[test]
+fn a_3d_scene_draws_with_depth_and_a_hud() {
+    if !have_cargo() {
+        return;
+    }
+    let Some(px) = capture("game3d/cubes", 1, 640, 400) else { return };
+    let (r, g, b) = px(20, 60);
+    assert!(b > 200 && r < 180, "sky {:?}", (r, g, b));
+    let (r, g, b) = px(320, 180);
+    assert!(r > 120 && g < 70 && b < 70, "the cube {:?}", (r, g, b));
+    let (r, g, b) = px(320, 250);
+    assert!(g > 110 && r < 110 && b < 90, "the ground {:?}", (r, g, b));
+    let (r, g, b) = px(392, 195);
+    assert!(r > 150 && g > 130 && b < 90, "the ball {:?}", (r, g, b));
+    // The pyramid, a model from assets/pyramid.obj, behind the ball.
+    let (r, g, b) = px(412, 160);
+    assert!(b > 120 && r > 60 && g < 100, "the pyramid {:?}", (r, g, b));
+    let (r, g, b) = px(20, 10);
+    assert!(r < 100 && g < 110 && b < 130, "the bar on top {:?}", (r, g, b));
+    // The lit top of the cube is brighter than its side.
+    assert!(px(320, 145).0 > px(320, 200).0, "{:?} {:?}", px(320, 145), px(320, 200));
+}
+
 /// Build `examples/<name>.ely`, run `frames` frames offscreen, and
 /// give the frame's pixels as (red, green, blue). None without a GPU.
 fn capture(name: &str, frames: u32, w: usize, h: usize) -> Option<impl Fn(usize, usize) -> (u8, u8, u8)> {

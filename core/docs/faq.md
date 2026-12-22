@@ -12,7 +12,7 @@ native SwiftUI or Jetpack Compose app, or as a web page. Start with
 In Elysium, `elysium new game my-game` makes one. The same game runs in a
 native window (wgpu), in the browser (a canvas, or WebGPU) and on iOS and
 Android (Flutter), with sound, pictures, videos, touch and background
-tasks. It's 2D.
+tasks. It's 2D, with simple 3D (shapes and OBJ models, one light).
 
 ## How is Elysium different from Flutter or React Native?
 
@@ -74,7 +74,7 @@ builds can be locked to your own domains (`ui.browser.domains` in
 
 ## What can't it do yet?
 
-The game module is 2D. The `server` module answers one request at a time
+The game module's 3D is simple (no textures, shadows or glTF yet). The `server` module answers one request at a time
 per process and has no HTTPS or WebSockets of its own yet.
 Terminal programs read files and environment variables, but not
 command-line arguments or typed input yet.

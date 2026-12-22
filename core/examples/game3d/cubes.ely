@@ -1,0 +1,46 @@
+// A small 3D scene: a ground, a spinning cube, a ball, a crate and a pyramid
+// (a model from assets/pyramid.obj), with the
+// camera circling them and a 2D bar on top. Arrow keys move the ball.
+// `elysium run examples/game3d/cubes.ely` opens a window;
+// `elysium build --target webgpu examples/game3d/cubes.ely -o out/` makes a page.
+
+var t = 0.0
+var ballX = 1.6
+var ballZ = 0.0
+
+/// Summary: The ball moved by the arrow keys, kept on the ground.
+func move(x: Float, z: Float, dt: Float) -> [Float] {
+    var nx = x
+    var nz = z
+    if game.keyDown("ArrowLeft") { nx = nx - 3.0 * dt }
+    if game.keyDown("ArrowRight") { nx = nx + 3.0 * dt }
+    if game.keyDown("ArrowUp") { nz = nz - 3.0 * dt }
+    if game.keyDown("ArrowDown") { nz = nz + 3.0 * dt }
+    [math.max(-4.5, math.min(4.5, nx)), math.max(-4.5, math.min(4.5, nz))]
+}
+
+func main() {
+    game.run("Cubes", 640, 400, (dt) -> {
+        t = t + dt
+        let at = move(ballX, ballZ, dt)
+        ballX = at[0]
+        ballZ = at[1]
+        game.clear("#9ec9f0")
+        game.camera(7.0 * math.sin(t * 0.3), 4.0, 7.0 * math.cos(t * 0.3), 0.0, 0.5, 0.0)
+        game.light(0.4, 1.0, 0.6)
+        game.plane(0.0, 0.0, 0.0, 10.0, 10.0, "#5c9e46")
+        game.cube(0.0, 1.0, 0.0, 1.5, "#e53935", t)
+        game.sphere(ballX, 0.6, ballZ, 0.6, "#fdd835")
+        game.box(-2.2, 0.5, -1.0, 1.0, 1.0, 1.6, "#8d6e63", 0.4)
+        game.model("pyramid.obj", 2.4, 0.0, -2.2, 1.4, 0.3, "#7e57c2")
+        game.rect(0.0, 0.0, 640.0, 36.0, "#00000088")
+        game.text("3D in Elysium: arrow keys move the ball", 12.0, 9.0, 18.0, "white")
+    })
+}
+
+spec "the ball" {
+    it "stays on the ground" {
+        let at = move(4.4, 0.0, 1.0)
+        expect at[0] <= 4.5
+    }
+}

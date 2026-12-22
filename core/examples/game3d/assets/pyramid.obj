@@ -1,0 +1,11 @@
+# A square pyramid, 1 wide and 1 tall, standing on y = 0.
+v -0.5 0 -0.5
+v 0.5 0 -0.5
+v 0.5 0 0.5
+v -0.5 0 0.5
+v 0 1 0
+f 1 2 3 4
+f 1 2 5
+f 2 3 5
+f 3 4 5
+f 4 1 5

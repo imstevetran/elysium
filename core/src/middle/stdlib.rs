@@ -286,6 +286,14 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "height", "() -> Float"),
     ("game", "time", "() -> Float"),
     ("game", "ui", "(String, Num=, Num=, Num=, Num=, Any=) -> Nil"),
+    // 3D: a camera and a light, then shapes; 2D drawing goes on top
+    ("game", "camera", "(Num, Num, Num, Num, Num, Num, Num=) -> Nil"),
+    ("game", "light", "(Num, Num, Num, Num=) -> Nil"),
+    ("game", "cube", "(Num, Num, Num, Num, String, Num=) -> Nil"),
+    ("game", "box", "(Num, Num, Num, Num, Num, Num, String, Num=) -> Nil"),
+    ("game", "sphere", "(Num, Num, Num, Num, String) -> Nil"),
+    ("game", "plane", "(Num, Num, Num, Num, Num, String) -> Nil"),
+    ("game", "model", "(String, Num, Num, Num, Num=, Num=, String=) -> Nil"),
     ("game", "uiLayout", "(String, Num=, Num=, Any=) -> [{view: String, x: Float, y: Float, w: Float, h: Float}]"),
     // server: answer HTTP requests (the handler gets {method, path, query, headers, body})
     ("server", "listen", "(Int, Any) -> Nil"),

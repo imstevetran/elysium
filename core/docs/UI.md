@@ -208,7 +208,7 @@ The UI layer is part of the language, not a framework bolted on: `component`, `s
 | ------ | ------------- | ------------- | ------ |
 | Mobile (iOS, Android) | Dart | **Flutter** widgets (`StatefulWidget` / `setState`) | First UI target |
 | Web | JavaScript (an ES module) | The DOM, through a small runtime that patches the page after each change | Done (`--target web`) |
-| Games (desktop, web, mobile) | The target's own backend | The `game` module: wgpu + winit natively, a `<canvas>` on the web (or WebGPU with `--target webgpu`), a Flutter `CustomPaint` on phones | Done (2D) |
+| Games (desktop, web, mobile) | The target's own backend | The `game` module: wgpu + winit natively, a `<canvas>` on the web (or WebGPU with `--target webgpu`), a Flutter `CustomPaint` on phones | Done (2D, and simple 3D) |
 | Native widgets (iOS, macOS, Android) | Rust (the native build), drawn by a fixed host | **SwiftUI**, **Jetpack Compose** | Done (`--target swiftui`, `compose`) |
 
 A game (or any program without components) for Windows is cross-built from any computer: `elysium build --target windows game.ely` writes `game.exe` with its `assets` folder beside it. It's linked with MinGW (`brew install mingw-w64` on a Mac, plus `rustup target add x86_64-pc-windows-gnu`), and MinGW's own libraries go inside the program, so the `.exe` needs only what Windows has. Copy the `.exe` and `assets` to a Windows PC to run it. A Linux program is built on Linux, and a UI app is built on the desktop it's for (Flutter's rule).
@@ -324,6 +324,25 @@ A tone sounds the same everywhere: natively it's played through **cpal**, on the
 Pictures live in an `assets` folder beside the program. Every build takes them along: next to a native program, into a web build, and into a Flutter app's bundle (listed in its pubspec). `elysium run` reads them where they are. A picture that is still loading on the web or a phone isn't drawn yet; natively it's loaded on first use, and a missing one stops the game with its path. `examples/game/rocket.ely` steers a picture of a rocket.
 
 `examples/game/fingers.ely` draws a circle under each finger.
+
+**3D.** A frame can draw in 3D before its 2D (decision 35). `game.camera(x, y, z, lookX, lookY, lookZ, fov?)` puts the eye at (x, y, z) looking at (lookX, lookY, lookZ), with y up and a field of view in degrees (60). `game.light(x, y, z, ambient?)` is the direction the light comes from, and how much reaches the faces turned away (0 to 1, 0.35). Then the shapes: `game.cube(x, y, z, size, color, spin?)`, `game.box(x, y, z, w, h, d, color, spin?)`, `game.sphere(x, y, z, r, color)`, `game.plane(x, y, z, w, d, color)` (flat, facing up), and `game.model(name, x, y, z, scale?, spin?, color?)` for a Wavefront OBJ file in the assets. `spin` turns a shape around its up axis, in radians. Each face is lit flat. Everything 2D (scores, `game.ui` menus) goes on top of the 3D, whatever the order of the calls, so draw the 3D first.
+
+```elysium
+func main() {
+    game.run("Cubes", 640, 400, (dt) -> {
+        game.clear("#9ec9f0")
+        game.camera(0.0, 4.0, 7.0, 0.0, 0.5, 0.0)
+        game.light(0.4, 1.0, 0.6)
+        game.plane(0.0, 0.0, 0.0, 10.0, 10.0, "#5c9e46")
+        game.cube(0.0, 1.0, 0.0, 1.5, "#e53935", game.time())
+        game.sphere(1.6, 0.6, 0.0, 0.6, "#fdd835")
+        game.model("pyramid.obj", 2.4, 0.0, -2.2, 1.4, 0.3, "#7e57c2")
+        game.text("SCORE 0", 12.0, 9.0, 18.0, "white")
+    })
+}
+```
+
+Each runtime puts the shapes through the camera with the same sums. Natively and with `--target webgpu` the GPU draws them with a depth buffer. On the web canvas and on Flutter, the triangles of a frame are drawn far to near. On every target, the faces of a cube, box or sphere that turn away from the eye are left out. `examples/game3d/cubes.ely` is a scene with all of them, tested by its pixels natively and by what it draws on Flutter. Not yet: textures and smooth shading on 3D shapes, shadows, more than one light, glTF models, and animated (skinned) models.
 
 **Menus and scores in a game.** A game writes its menus, scores and dialogs as components, in `.elyx` like any screen, and shows one with `game.ui("Menu", x, y)` in its frame function. The game draws it, over what it drew before and under what it draws after, with its own shapes and font; a click or a tap on a button runs its `onClick` (one press, one click: the innermost view under the pointer answers it, and a second `game.ui` in the same frame doesn't see it). A component keeps its `state` from frame to frame, as on a screen; `props` is a record of its parameters (`{"bounces": bounces}`). A program that calls `game.ui` is a game: its components are drawn by it, not made into screens.
 

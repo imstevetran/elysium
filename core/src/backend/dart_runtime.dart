@@ -1498,8 +1498,179 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
   for (final n in ['keyDown', 'keyPressed', 'mouseDown', 'mousePressed']) n: (a) => false,
   for (final n in ['mouseX', 'mouseY', 'touchX', 'touchY', 'width', 'height', 'time', 'videoTime']) n: (a) => 0.0,
   'touches': (a) => 0,
+  for (final n in scene3dNames) n: (a) => null,
   ...gameUi,
 };
+
+// ---------- 3D (decision 35) ----------
+// The same sums as the native runtime (elysium-rt/src/game3d.rs): each shape
+// is lit flat and put through the camera here. Flutter's canvas has no depth
+// buffer, so a frame's triangles are drawn far to near.
+
+const scene3dNames = ['camera', 'light', 'cube', 'box', 'sphere', 'plane', 'model'];
+
+/// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
+/// (0 near to 1 far), and its lit colour (0–1).
+class Tri3 {
+  final List<double> pts;
+  final double depth;
+  final List<double> rgba;
+  Tri3(this.pts, this.depth, this.rgba);
+}
+
+/// A point in 3D: x, y, z.
+typedef P3 = List<double>;
+
+class Scene3D {
+  P3 eye = [0, 2, 6], look = [0, 0, 0], light = _norm([0.5, 1, 0.3]);
+  double fov = 60, ambient = 0.35;
+  List<Tri3> pending = [];
+
+  static P3 _norm(P3 a) {
+    final l = math_.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    return l == 0 ? [0, 1, 0] : [a[0] / l, a[1] / l, a[2] / l];
+  }
+
+  static P3 _sub(P3 a, P3 b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  static P3 _cross(P3 a, P3 b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  static double _dot(P3 a, P3 b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+  List<List<double>> _matrix(double w, double h) {
+    final f = _norm(_sub(look, eye));
+    final P3 up = f[0].abs() < 1e-4 && f[2].abs() < 1e-4 ? [0, 0, -1] : [0, 1, 0];
+    final s = _norm(_cross(f, up)), u = _cross(s, f);
+    final view = [
+      [s[0], s[1], s[2], -_dot(s, eye)],
+      [u[0], u[1], u[2], -_dot(u, eye)],
+      [-f[0], -f[1], -f[2], _dot(f, eye)],
+      [0.0, 0.0, 0.0, 1.0],
+    ];
+    const near = 0.1, far = 1000.0;
+    final t = 1 / math_.tan(fov * math_.pi / 180 / 2), aspect = h > 0 ? w / h : 1.0;
+    final proj = [
+      [t / aspect, 0.0, 0.0, 0.0],
+      [0.0, t, 0.0, 0.0],
+      [0.0, 0.0, far / (near - far), near * far / (near - far)],
+      [0.0, 0.0, -1.0, 0.0],
+    ];
+    return [
+      for (var r = 0; r < 4; r++) [for (var c = 0; c < 4; c++) proj[r][0] * view[0][c] + proj[r][1] * view[1][c] + proj[r][2] * view[2][c] + proj[r][3] * view[3][c]]
+    ];
+  }
+
+  /// A closed shape gives its middle: faces turned away from the eye are left out.
+  void emit(List<List<P3>> tris, List<double> c, double w, double h, [P3? mid]) {
+    final m = _matrix(w, h);
+    for (final t in tris) {
+      final n = _norm(_cross(_sub(t[1], t[0]), _sub(t[2], t[0])));
+      if (mid != null) {
+        final centre = [for (var k = 0; k < 3; k++) (t[0][k] + t[1][k] + t[2][k]) / 3];
+        final out = _dot(n, _sub(centre, mid)) < 0 ? [-n[0], -n[1], -n[2]] : n;
+        if (_dot(out, _sub(eye, centre)) <= 0) continue;
+      }
+      final lit = ambient + (1 - ambient) * _dot(n, light).abs();
+      final clip = [for (final p in t) [for (final row in m) row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]]];
+      // Corners behind the eye: leave the triangle out.
+      if (clip.any((q) => q[3] < 0.1)) continue;
+      final pts = <double>[for (final q in clip) ...[(q[0] / q[3] + 1) / 2 * w, (1 - q[1] / q[3]) / 2 * h]];
+      final depth = clip.map((q) => q[2] / q[3]).reduce(math_.max);
+      pending.add(Tri3(pts, depth, [c[0] * lit, c[1] * lit, c[2] * lit, c[3]]));
+    }
+  }
+
+  /// The frame's triangles so far, far to near; none are left.
+  List<Tri3> take() {
+    final out = pending..sort((a, b) => b.depth.compareTo(a.depth));
+    pending = [];
+    return out;
+  }
+
+  static List<List<P3>> boxTris(P3 at, P3 size, double spin) {
+    final hx = size[0] / 2, hy = size[1] / 2, hz = size[2] / 2, sn = math_.sin(spin), cs = math_.cos(spin);
+    P3 p(double x, double y, double z) => [at[0] + x * cs + z * sn, at[1] + y, at[2] - x * sn + z * cs];
+    final c = [p(-hx, -hy, -hz), p(hx, -hy, -hz), p(hx, hy, -hz), p(-hx, hy, -hz), p(-hx, -hy, hz), p(hx, -hy, hz), p(hx, hy, hz), p(-hx, hy, hz)];
+    return [
+      for (final f in const [[4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6], [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]]) ...[
+        [c[f[0]], c[f[1]], c[f[2]]],
+        [c[f[0]], c[f[2]], c[f[3]]],
+      ]
+    ];
+  }
+
+  static List<List<P3>> sphereTris(P3 at, double r) {
+    const rings = 12, segs = 24;
+    P3 p(int i, int j) {
+      final th = i / rings * math_.pi, ph = j / segs * math_.pi * 2;
+      return [at[0] + r * math_.sin(th) * math_.cos(ph), at[1] + r * math_.cos(th), at[2] + r * math_.sin(th) * math_.sin(ph)];
+    }
+    final out = <List<P3>>[];
+    for (var i = 0; i < rings; i++) {
+      for (var j = 0; j < segs; j++) {
+        final a = p(i, j), b = p(i + 1, j), c = p(i + 1, j + 1), d = p(i, j + 1);
+        if (i > 0) out.add([a, b, d]);
+        if (i < rings - 1) out.add([b, c, d]);
+      }
+    }
+    return out;
+  }
+
+  /// A Wavefront OBJ file's faces, as triangles (fans for bigger faces).
+  static List<List<P3>> parseObj(String text) {
+    final vs = <P3>[], out = <List<P3>>[];
+    for (final line in text.split('\n')) {
+      final w = line.trim().split(RegExp(r'\s+'));
+      if (w[0] == 'v' && w.length >= 4) {
+        vs.add([for (final x in w.sublist(1, 4)) double.tryParse(x) ?? 0]);
+      } else if (w[0] == 'f') {
+        final idx = [
+          for (final x in w.skip(1))
+            if (int.tryParse(x.split('/').first) case final i?) i < 0 ? vs.length + i : i - 1
+        ].where((i) => i >= 0 && i < vs.length).toList();
+        for (var k = 1; k + 1 < idx.length; k++) {
+          out.add([vs[idx[0]], vs[idx[k]], vs[idx[k + 1]]]);
+        }
+      }
+    }
+    return out;
+  }
+
+  /// `game.<name>(...)` for the 3D names; `rgba` reads a colour (0–1) and
+  /// `model` gives a model's OBJ text once it has loaded.
+  dynamic call(String name, List a, double w, double h, List<double> Function(dynamic) rgba, String? Function(String) model) {
+    double n(int i, double d) => i < a.length && a[i] != null ? (a[i] as num).toDouble() : d;
+    List<double> col(int i) => i < a.length && a[i] != null ? rgba(a[i]) : const [0.8, 0.8, 0.8, 1.0];
+    switch (name) {
+      case 'camera':
+        eye = [n(0, 0), n(1, 2), n(2, 6)];
+        look = [n(3, 0), n(4, 0), n(5, 0)];
+        fov = n(6, 60).clamp(1, 170).toDouble();
+      case 'light':
+        light = _norm([n(0, 0.5), n(1, 1), n(2, 0.3)]);
+        ambient = n(3, 0.35).clamp(0, 1).toDouble();
+      case 'cube':
+        final s = n(3, 1);
+        emit(boxTris([n(0, 0), n(1, 0), n(2, 0)], [s, s, s], n(5, 0)), col(4), w, h, [n(0, 0), n(1, 0), n(2, 0)]);
+      case 'box':
+        emit(boxTris([n(0, 0), n(1, 0), n(2, 0)], [n(3, 1), n(4, 1), n(5, 1)], n(7, 0)), col(6), w, h, [n(0, 0), n(1, 0), n(2, 0)]);
+      case 'sphere':
+        emit(sphereTris([n(0, 0), n(1, 0), n(2, 0)], n(3, 1)), col(4), w, h, [n(0, 0), n(1, 0), n(2, 0)]);
+      case 'plane':
+        final x = n(0, 0), y = n(1, 0), z = n(2, 0), hw = n(3, 10) / 2, hd = n(4, 10) / 2;
+        final q = [[x - hw, y, z - hd], [x + hw, y, z - hd], [x + hw, y, z + hd], [x - hw, y, z + hd]];
+        emit([[q[0], q[1], q[2]], [q[0], q[2], q[3]]], col(5), w, h);
+      case 'model':
+        final text = model('${a[0]}');
+        if (text == null) return null;
+        final tris = _models.putIfAbsent('${a[0]}', () => parseObj(text));
+        final x = n(1, 0), y = n(2, 0), z = n(3, 0), k = n(4, 1), sn = math_.sin(n(5, 0)), cs = math_.cos(n(5, 0));
+        P3 place(P3 p) => [x + p[0] * k * cs + p[2] * k * sn, y + p[1] * k, z - p[0] * k * sn + p[2] * k * cs];
+        emit([for (final t in tris) [for (final p in t) place(p)]], col(6), w, h);
+    }
+    return null;
+  }
+
+  final Map<String, List<List<P3>>> _models = {};
+}
 
 List<dynamic> _list(dynamic v) => v is List ? v : v is Iterable ? v.toList() : (v is Map ? v.keys.toList() : [v]);
 
