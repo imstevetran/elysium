@@ -18,8 +18,14 @@ fn main() {
                 Ok(false) => unreachable!("every target is built by build_for"),
             }
         }
-        cli::Commands::Run { file, env, target, record } => {
+        cli::Commands::Run { file, env, target, record, args } => {
             let env = driver::resolve_env_alias(file, env);
+            // The program reads them with `env.args()`, on every target.
+            if !args.is_empty() {
+                let list = serde_json::to_string(args).unwrap_or_else(|_| "[]".into());
+                // SAFETY: set before any thread is started.
+                unsafe { std::env::set_var("ELYSIUM_ARGS", list) };
+            }
             match driver::run_for(target, file, &env, record.as_ref()) {
                 Ok(true) => Ok(()),
                 Err(e) => Err(e),

@@ -1016,6 +1016,22 @@ final Map<String, Map<String, Fn>> modules = {
     'debug': print,
     'warn': (a) => writeErr('${a.map((x) => show(x)).join()}\n'),
     'error': (a) => writeErr('${a.map((x) => show(x)).join()}\n'),
+    'readLine': (a) {
+      try {
+        return io.stdin.readLineSync(encoding: cv.utf8);
+      } catch (_) {
+        return null;
+      }
+    },
+    'readAll': (a) {
+      final bytes = <int>[];
+      try {
+        for (var b = io.stdin.readByteSync(); b >= 0; b = io.stdin.readByteSync()) {
+          bytes.add(b);
+        }
+      } catch (_) {}
+      return cv.utf8.decode(bytes, allowMalformed: true);
+    },
   },
   'fs': {
     'readFile': (a) {
@@ -1437,6 +1453,17 @@ final Map<String, Map<String, Fn>> modules = {
     'set': (a) {
       _env['${a[0]}'] = show(a[1]);
       return null;
+    },
+    // `elysium run file -- a b` passes them in ELYSIUM_ARGS.
+    'args': (a) {
+      final given = io.Platform.environment['ELYSIUM_ARGS'];
+      if (given != null) {
+        try {
+          final xs = cv.jsonDecode(given);
+          if (xs is List) return [for (final x in xs) '$x'];
+        } catch (_) {}
+      }
+      return <dynamic>[];
     },
   },
   'exception': {

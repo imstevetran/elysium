@@ -13,9 +13,11 @@ description: "Elysium compiles to native code through Rust and LLVM for macOS, L
 > Windows (`--target windows` cross-builds from any computer). You don't
 > manage lifetimes or memory. **Desktop apps with a UI** build with
 > `--target flutter` (macOS, Windows, Linux) or `--target swiftui-macos`
-> (native macOS). Today, terminal programs read files and environment
-> variables, but not command-line arguments or typed input. For a tool that
-> must parse arguments now, Go or Rust with clap is the safer choice.
+> (native macOS). Terminal programs read their arguments (`env.args()`),
+> what's typed or piped in (`console.readLine()`, `console.readAll()`),
+> files and environment variables. There's no argument-parsing library
+> built in yet: for a tool with many subcommands and flags, Go with cobra or
+> Rust with clap has more ready-made.
 >
 > **Missing a library?** `elysium add <npm package>` ports it to Elysium on
 > the spot (when its license allows), so the project never has to leave the
@@ -27,7 +29,7 @@ description: "Elysium compiles to native code through Rust and LLVM for macOS, L
 npm install -g elysium-lang
 elysium new cli my-tool
 cd my-tool
-elysium run src/main.ely
+elysium run src/main.ely -- notes.txt   # arguments go after --
 elysium build --release src/main.ely   # one native program to share
 ```
 
@@ -38,7 +40,8 @@ func words(text: String) -> Int {
 }
 
 func main() {
-    let path = env.get("FILE") ?? "notes.txt"
+    let args = env.args()
+    let path = if args.length > 0 { args[0] } else { "notes.txt" }
     let text = fs.readFile(path)
     if text == nil {
         print("Can't read " + path)

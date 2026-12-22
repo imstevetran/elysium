@@ -455,12 +455,12 @@ The complete list of functions and their types is in
 
 | Module | Functions |
 |--------|-----------|
-| `console` | `print`, `write` (no line break), `log`, `info`, `debug`, `warn`, `error` |
+| `console` | `print`, `write` (no line break), `log`, `info`, `debug`, `warn`, `error`; `readLine → String?` (a line typed or piped in, `nil` at the end), `readAll → String` |
 | `string` | `length`, `toUpper`, `toLower`, `trim`, `contains`, `startsWith`, `endsWith`, `indexOf`, `substring`, `replace`, `replaceAll`, `split → [String]`, `toInt → Int?`, `toFloat → Float?`, `sha256`, `hmac(data, key, "hex" \| "base64" \| "base64url")`, `base64Encode`/`base64Decode → String?`, `base64urlEncode`/`base64urlDecode → String?`, `hexEncode`/`hexDecode → String?`, `pbkdf2(password, salt, rounds)`, `uuid` |
 | `regex` | the pattern comes first: `test(p, s) → Bool`, `match(p, s) → String?`, `matchAll → [String]`, `search → Int`, `replace(p, s, with)`, `split → [String]` |
 | `math` | `abs`, `min`, `max`, `floor`, `ceil`, `round`, `sqrt`, `pow`, `log`, `log2`, `log10`, `sin`, `cos`, `random`, `sum([…])`, `mean([…])`, `dot`, `cosineSimilarity`, `euclidean` |
 | `fs` | `readFile → String?`, `writeFile`, `exists → Bool`, `remove → Bool` |
-| `env` | `get → String?`, `has → Bool`, `set` |
+| `env` | `get → String?`, `has → Bool`, `set`, `args → [String]` (the program's arguments: `elysium run app.ely -- a b`, or a built program's own) |
 | `datetime` | `now → Int` (Unix seconds), `fromTimestamp → String`, `year`, `month`, `day`, … |
 | `set` | `create`, `add`, `has → Bool`, `delete → Bool`, `values → [String]`, `length → Int`, `union`, `intersection`, `difference`, `subset → Bool` |
 | `dict` | `create → Dict`, `set`, `get`, `has → Bool`, `delete → Bool`, `keys → [String]`, `values`, `length → Int`, `clear` |

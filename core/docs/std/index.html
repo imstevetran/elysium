@@ -94,6 +94,14 @@
         <div class="signature">print(msg: String) -> Nil</div>
         <p>Bare print without any prefix. Always available.</p>
       </div>
+      <div class="api-item">
+        <div class="signature">console.readLine() -> String?</div>
+        <p>A line typed or piped in, without its line break; <code>nil</code> at the end of the input. What was written before it (a prompt from <code>console.write</code>) shows first.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">console.readAll() -> String</div>
+        <p>All of the rest of the input (a file piped in).</p>
+      </div>
 
 <pre><code><span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
     console.debug(<span class="hl-str">"debug message"</span>)
@@ -604,6 +612,10 @@ json.free(data)</code></pre>
       <div class="api-item">
         <div class="signature">env.set(key: String, value: String) -> Nil</div>
         <p>Set an environment variable.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">env.args() -> [String]</div>
+        <p>The program's arguments: those after <code>--</code> in <code>elysium run app.ely -- notes.txt -v</code>, or a built program's own (<code>./tool notes.txt -v</code>), the same on every target.</p>
       </div>
 
 <pre><code><span class="hl-kw">func</span> <span class="hl-fn">main</span>() {

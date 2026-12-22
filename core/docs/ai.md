@@ -66,6 +66,7 @@ whether or not the project uses Elysium yet.
 npm install -g elysium-lang            # or: cargo install --path core (from the repo)
 elysium run app.ely                    # compile natively and run
 elysium run --target js app.ely        # run on Node
+elysium run tool.ely -- notes.txt -v   # arguments: env.args(); input: console.readLine()
 elysium test app.ely                   # run the file's spec blocks
 elysium check app.ely                  # type-check only
 elysium dev app.elyx                   # web app: serve, rebuild on save, reload the page

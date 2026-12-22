@@ -602,10 +602,54 @@ const __ely = (() => {
 
   // ---------- modules ----------
   const needNode = (what) => { if (!nodeFs) panic(what + " isn't available in the browser"); };
+  // What's typed or piped in, read as it's asked for (Node only; a page has
+  // none). Bytes read past a line wait in `stdinRest`.
+  let stdinRest = null, stdinDone = false;
+  function stdinMore() {
+    if (stdinDone) return false;
+    const b = Buffer.alloc(65536);
+    for (;;) {
+      try {
+        const n = nodeFs.readSync(0, b, 0, b.length, null);
+        if (n === 0) { stdinDone = true; return false; }
+        stdinRest = stdinRest ? Buffer.concat([stdinRest, b.subarray(0, n)]) : Buffer.from(b.subarray(0, n));
+        return true;
+      } catch (e) {
+        if (e.code === "EAGAIN") { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); continue; }
+        stdinDone = true;
+        return false;
+      }
+    }
+  }
+  function readLine() {
+    if (!nodeFs) return null;
+    for (;;) {
+      const i = stdinRest ? stdinRest.indexOf(10) : -1;
+      if (i >= 0) {
+        const line = stdinRest.subarray(0, i).toString("utf8");
+        stdinRest = stdinRest.subarray(i + 1);
+        return line.endsWith("\r") ? line.slice(0, -1) : line;
+      }
+      if (!stdinMore()) {
+        if (!stdinRest || !stdinRest.length) return null;
+        const line = stdinRest.toString("utf8");
+        stdinRest = null;
+        return line;
+      }
+    }
+  }
+  function readAll() {
+    if (!nodeFs) return "";
+    while (stdinMore());
+    const all = stdinRest ? stdinRest.toString("utf8") : "";
+    stdinRest = null;
+    return all;
+  }
   const console_ = {
     print, write: writeOut, log: print, info: print, debug: print,
     warn: (...a) => writeErr(a.map((x) => show(x)).join("") + "\n"),
     error: (...a) => writeErr(a.map((x) => show(x)).join("") + "\n"),
+    readLine, readAll,
   };
   const fs = {
     readFile: (p) => { needNode("fs"); try { return nodeFs.readFileSync(p, "utf8"); } catch { return null; } },
@@ -728,6 +772,14 @@ const __ely = (() => {
     get: (k) => (isNode ? process.env[k] ?? null : null),
     has: (k) => (isNode ? k in process.env : false),
     set: (k, v) => { if (isNode) process.env[k] = String(v); return null; },
+    // `elysium run file -- a b` passes them in ELYSIUM_ARGS; a program run
+    // by itself has its own.
+    args: () => {
+      if (!isNode) return [];
+      const given = process.env.ELYSIUM_ARGS;
+      if (given != null) { try { const xs = JSON.parse(given); if (Array.isArray(xs)) return xs.map(String); } catch {} }
+      return process.argv.slice(2);
+    },
   };
   const exception = {
     create: createException,

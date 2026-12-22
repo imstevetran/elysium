@@ -44,6 +44,9 @@ pub enum Commands {
         /// to replay with `elysiumReplay(...)`
         #[arg(long, value_name = "FILE")]
         record: Option<PathBuf>,
+        /// Arguments for the program, after `--` (`elysium run app.ely -- notes.txt -v`); it reads them with `env.args()`
+        #[arg(last = true)]
+        args: Vec<String>,
     },
     /// Get a library into the project, now: from the Elysium registry, or by porting the npm package of that name when its license allows (then shared for review unless --private)
     Add {

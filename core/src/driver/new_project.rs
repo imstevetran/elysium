@@ -283,7 +283,9 @@ func words(text: String) -> Int {
 }
 
 func main() {
-    let path = env.get("FILE") ?? "notes.txt"
+    // The file to read: the first argument (`elysium run src/main.ely -- other.txt`).
+    let args = env.args()
+    let path = if args.length > 0 { args[0] } else { "notes.txt" }
     let text = fs.readFile(path)
     if text == nil {
         print("Can't read " + path)
@@ -464,7 +466,7 @@ A program written in [Elysium](https://elysiumlang.github.io), built native.
 
 ```sh
 elysium run {entry}                  # count the words in notes.txt
-FILE=other.txt elysium run {entry}   # in another file
+elysium run {entry} -- other.txt     # in another file
 elysium build --release {entry}      # a fast, small program to ship
 elysium test {entry}                 # the spec blocks
 ```

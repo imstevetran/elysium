@@ -102,6 +102,12 @@ fn console(name: &str, a: &[V]) -> Option<R> {
             write_err(&format!("{}\n", a.iter().map(show).collect::<String>()));
             Ok(V::Nil)
         }
+        "readLine" => Ok(read_line()),
+        "readAll" => {
+            let mut all = String::new();
+            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut all);
+            Ok(string(all))
+        }
         _ => return None,
     })
 }
@@ -929,8 +935,33 @@ fn env(name: &str, a: &[V]) -> Option<R> {
             ENV.with(|e| e.borrow_mut().insert(k, show(&arg(a, 1))));
             Ok(V::Nil)
         }
+        "args" => Ok(list(program_args().into_iter().map(string).collect())),
         _ => return None,
     })
+}
+
+/// The program's arguments: those `elysium run file -- a b` passed on (in
+/// `ELYSIUM_ARGS`, a JSON list), else the ones it was started with.
+pub fn program_args() -> Vec<String> {
+    if let Ok(given) = std::env::var("ELYSIUM_ARGS") {
+        if let V::List(xs) = json_parse(&given) {
+            return xs.borrow().iter().map(show).collect();
+        }
+    }
+    std::env::args().skip(1).collect()
+}
+
+/// A line typed or piped in, without its line break; nil at the end.
+fn read_line() -> V {
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let mut line = String::new();
+    match std::io::stdin().read_line(&mut line) {
+        Ok(0) | Err(_) => V::Nil,
+        Ok(_) => {
+            let t = line.strip_suffix('\n').unwrap_or(&line);
+            string(t.strip_suffix('\r').unwrap_or(t).to_string())
+        }
+    }
 }
 
 // ---------- exception ----------

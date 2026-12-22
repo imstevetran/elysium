@@ -1,0 +1,48 @@
+// A terminal program that reads its arguments and what's typed or piped in.
+//   elysium run examples/cli/tally.ely -- --title Groceries
+//   printf "3 eggs\n2 milk\n" | elysium run examples/cli/tally.ely
+// Each line is "<count> <thing>"; an empty line or the end of input stops.
+
+/// Summary: The value after `name` in the arguments, or `fallback`.
+func option(args: [String], name: String, fallback: String) -> String {
+    var i = 0
+    while i < args.length - 1 {
+        if args[i] == name {
+            return args[i + 1]
+        }
+        i = i + 1
+    }
+    fallback
+}
+
+/// Summary: The count at the start of a line like "3 eggs" (0 if there's none).
+func countOf(line: String) -> Int {
+    let words = line.trim().split(" ")
+    string.toInt(words[0]) ?? 0
+}
+
+func main() {
+    let args = env.args()
+    let title = option(args, "--title", "Tally")
+    print(title + " (" + args.length + " arguments)")
+    var total = 0
+    var lines = 0
+    var line = console.readLine()
+    while line != nil && line != "" {
+        total = total + countOf(line ?? "")
+        lines = lines + 1
+        line = console.readLine()
+    }
+    print(lines + " lines, " + total + " in all")
+}
+
+spec "tally" {
+    it "finds an option" {
+        expect option(["--title", "Shop"], "--title", "x") == "Shop"
+        expect option([], "--title", "x") == "x"
+    }
+    it "reads counts" {
+        expect countOf("3 eggs") == 3
+        expect countOf("eggs") == 0
+    }
+}

@@ -155,6 +155,8 @@ func main() {
 }
 ```
 
+In 3D, a frame sets `game.camera(x, y, z, lookX, lookY, lookZ)` and `game.light(x, y, z)`, then draws `game.cube`, `game.box`, `game.sphere`, `game.plane` or `game.model("ship.obj", x, y, z)`; its 2D drawing goes on top.
+
 A web service (`elysium new server my-api`):
 
 ```elysium

@@ -47,6 +47,9 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("console", "debug", "(...Any) -> Nil"),
     ("console", "warn", "(...Any) -> Nil"),
     ("console", "error", "(...Any) -> Nil"),
+    // what's typed or piped in: a line (nil at the end), or all of it
+    ("console", "readLine", "() -> String?"),
+    ("console", "readAll", "() -> String"),
     // fs
     ("fs", "readFile", "(String) -> String?"),
     ("fs", "writeFile", "(String, Any) -> Bool"),
@@ -238,6 +241,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("env", "get", "(String) -> String?"),
     ("env", "has", "(String) -> Bool"),
     ("env", "set", "(String, String) -> Nil"),
+    // the program's arguments (`elysium run app.ely -- a b`, or a built program's)
+    ("env", "args", "() -> [String]"),
     // exception
     ("exception", "create", "(String) -> exception"),
     ("exception", "message", "(exception) -> String"),
