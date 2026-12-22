@@ -10,7 +10,10 @@
 //! file beside the model, or one inside it), and its skins and animations
 //! (translation, rotation and scale; linear, step and cubic spline), which
 //! `Model::pose` plays: each corner follows its joints by their weights.
-//! Not read: morph targets, cameras, lights, and the other material maps.
+//! Morph targets (blend shapes) too: each target moves the corners (and
+//! turns their directions) by its weight, from the mesh's or node's
+//! `weights` or an animation of them, before the joints move them.
+//! Not read: cameras, lights, and the other material maps.
 
 use crate::game3d::Tri;
 use crate::modules::json_parse;
@@ -128,6 +131,8 @@ struct Node {
     children: Vec<usize>,
     mesh: Option<usize>,
     skin: Option<usize>,
+    /// Its morph targets' weights, over the mesh's own.
+    weights: Option<Vec<f32>>,
 }
 
 /// One primitive as read: its corners (and their joints and weights, for a
@@ -142,6 +147,8 @@ struct Prim {
     order: Vec<usize>,
     color: [f32; 4],
     picture: Option<Picture>,
+    /// Morph targets: how far each corner moves (and its direction turns) at weight 1.
+    targets: Vec<(Vec<f32>, Option<Vec<f32>>)>,
 }
 
 #[derive(Clone)]
@@ -155,6 +162,8 @@ enum Path {
     Translation,
     Rotation,
     Scale,
+    /// Morph target weights.
+    Weights,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -188,6 +197,8 @@ pub struct Model {
     nodes: Vec<Node>,
     roots: Vec<usize>,
     meshes: Vec<Vec<Prim>>,
+    /// Each mesh's morph target weights (its `weights`, or none).
+    mesh_weights: Vec<Vec<f32>>,
     skins: Vec<Skin>,
     pub animations: Vec<Animation>,
 }
@@ -220,9 +231,10 @@ fn columns(m: &[f32]) -> M4 {
     out
 }
 
-/// The animated value of `ch` at `t` seconds: `w` numbers (3, or 4 for a
-/// rotation).
+/// The animated value of `ch` at `t` seconds: `w` numbers (3, 4 for a
+/// rotation, one a morph target for weights).
 fn sample(ch: &Channel, t: f32, w: usize) -> Option<Vec<f32>> {
+    let turn = ch.path == Path::Rotation;
     let n = ch.times.len();
     let per = if ch.interp == Interp::Cubic { 3 * w } else { w };
     if n == 0 || ch.values.len() < n * per {
@@ -246,7 +258,7 @@ fn sample(ch: &Channel, t: f32, w: usize) -> Option<Vec<f32>> {
     let (a, b) = (value(k), value(k + 1));
     let mut out: Vec<f32> = match ch.interp {
         Interp::Step => a.to_vec(),
-        Interp::Linear if w == 4 => {
+        Interp::Linear if turn => {
             // Rotations: the shorter way round, at an even speed.
             let mut d: f32 = (0..4).map(|i| a[i] * b[i]).sum();
             let b: Vec<f32> = if d < 0.0 {
@@ -273,7 +285,7 @@ fn sample(ch: &Channel, t: f32, w: usize) -> Option<Vec<f32>> {
                 .collect()
         }
     };
-    if w == 4 {
+    if turn {
         let l = out.iter().map(|x| x * x).sum::<f32>().sqrt();
         if l > 0.0 {
             out.iter_mut().for_each(|x| *x /= l);
@@ -402,6 +414,7 @@ pub fn load(name: &str, bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) 
                 children: items(&get(node, "children")).iter().filter_map(int).collect(),
                 mesh: int(&get(node, "mesh")),
                 skin: int(&get(node, "skin")),
+                weights: Some(nums(&get(node, "weights"))).filter(|w| !w.is_empty()),
             }
         })
         .collect();
@@ -412,7 +425,9 @@ pub fn load(name: &str, bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) 
         None => (0..nodes.len()).filter(|n| !nodes.iter().any(|m| m.children.contains(n))).collect(),
     };
     let mut meshes = Vec::new();
+    let mut mesh_weights = Vec::new();
     for mesh in items(&get(&doc, "meshes")) {
+        mesh_weights.push(nums(&get(&mesh, "weights")));
         let mut prims = Vec::new();
         for prim in items(&get(&mesh, "primitives")) {
             if int(&get(&prim, "mode")).unwrap_or(4) != 4 {
@@ -434,7 +449,15 @@ pub fn load(name: &str, bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) 
             let f = nums(&get(&pbr, "baseColorFactor"));
             let color = if f.len() == 4 { [f[0], f[1], f[2], f[3]] } else { [1.0, 1.0, 1.0, 1.0] };
             let picture = int(&get(&get(&pbr, "baseColorTexture"), "index")).and_then(picture);
-            prims.push(Prim { pos, normals, uv, joints, weights, order, color, picture });
+            let targets = items(&get(&prim, "targets"))
+                .iter()
+                .map(|t| {
+                    let moves = int(&get(t, "POSITION")).and_then(read).filter(|(d, w)| *w == 3 && d.len() == pos.len()).map(|(d, _)| d).unwrap_or_else(|| vec![0.0; pos.len()]);
+                    let turns = int(&get(t, "NORMAL")).and_then(read).filter(|(d, w)| *w == 3 && d.len() == pos.len()).map(|(d, _)| d);
+                    (moves, turns)
+                })
+                .collect();
+            prims.push(Prim { pos, normals, uv, joints, weights, order, color, picture, targets });
         }
         meshes.push(prims);
     }
@@ -461,7 +484,7 @@ pub fn load(name: &str, bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) 
                 Some("translation") => Path::Translation,
                 Some("rotation") => Path::Rotation,
                 Some("scale") => Path::Scale,
-                // Morph target weights aren't read.
+                Some("weights") => Path::Weights,
                 _ => continue,
             };
             let Some(sm) = int(&get(&c, "sampler")).and_then(|k| samplers.get(k)) else { continue };
@@ -478,7 +501,7 @@ pub fn load(name: &str, bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) 
         let name = text(&get(a, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| i.to_string());
         animations.push(Animation { name, channels, length });
     }
-    Ok(Model { nodes, roots, meshes, skins, animations })
+    Ok(Model { nodes, roots, meshes, mesh_weights, skins, animations })
 }
 
 impl Model {
@@ -486,10 +509,24 @@ impl Model {
     /// animation `which` (round and round).
     pub fn pose(&self, at: Option<(usize, f32)>) -> Vec<Part> {
         let mut trs: Vec<(Option<M4>, V3, [f32; 4], V3)> = self.nodes.iter().map(|n| (n.matrix, n.t, n.r, n.s)).collect();
+        // Each node's morph target weights: animated, its own, or its mesh's.
+        let mut morph: Vec<Vec<f32>> = self
+            .nodes
+            .iter()
+            .map(|n| n.weights.clone().or_else(|| n.mesh.and_then(|m| self.mesh_weights.get(m).cloned())).unwrap_or_default())
+            .collect();
         if let Some(anim) = at.and_then(|(k, _)| self.animations.get(k)) {
             let secs = at.map_or(0.0, |a| a.1);
             let t = if anim.length > 0.0 { secs.rem_euclid(anim.length) } else { 0.0 };
             for ch in &anim.channels {
+                if ch.path == Path::Weights {
+                    // One weight per target of the node's mesh.
+                    let w = self.nodes.get(ch.node).and_then(|n| n.mesh).and_then(|m| self.meshes.get(m)).map_or(0, |ps| ps.iter().map(|p| p.targets.len()).max().unwrap_or(0));
+                    if let (true, Some(v)) = (w > 0, sample(ch, t, w)) {
+                        morph[ch.node] = v;
+                    }
+                    continue;
+                }
                 let Some(n) = trs.get_mut(ch.node) else { continue };
                 // An animated node is moved by its parts, not a matrix.
                 n.0 = None;
@@ -509,6 +546,7 @@ impl Model {
                             n.3 = [v[0], v[1], v[2]];
                         }
                     }
+                    Path::Weights => {}
                 }
             }
         }
@@ -540,6 +578,15 @@ impl Model {
                 sk.joints.iter().zip(sk.inverse.iter().chain(std::iter::repeat(&IDENTITY))).map(|(&j, inv)| mul(&world.get(j).copied().flatten().unwrap_or(IDENTITY), inv)).collect()
             });
             for prim in prims {
+                // The corners (and directions) moved by the morph targets.
+                let owned;
+                let prim = if prim.targets.is_empty() {
+                    prim
+                } else {
+                    let (pos, normals) = morphed(prim, &morph[ni]);
+                    owned = Prim { pos, normals, ..prim.clone() };
+                    &owned
+                };
                 let corners = prim.pos.len() / 3;
                 // Each corner's matrix: the node's, or its joints' by their weights.
                 let mats: Vec<M4> = match (&joints, &prim.joints, &prim.weights) {
@@ -595,6 +642,27 @@ impl Model {
     pub fn animation(&self, which: &str) -> Option<usize> {
         self.animations.iter().position(|a| a.name == which).or_else(|| which.parse::<usize>().ok().filter(|&i| i < self.animations.len()))
     }
+}
+
+/// A primitive's corners and directions with its morph targets added by
+/// their weights (as they are, with no weights).
+fn morphed(prim: &Prim, weights: &[f32]) -> (Vec<f32>, Option<Vec<f32>>) {
+    let mut pos = prim.pos.clone();
+    let mut normals = prim.normals.clone();
+    for ((moves, turns), &w) in prim.targets.iter().zip(weights) {
+        if w == 0.0 {
+            continue;
+        }
+        for (p, d) in pos.iter_mut().zip(moves) {
+            *p += w * d;
+        }
+        if let (Some(ns), Some(ts)) = (normals.as_mut(), turns) {
+            for (n, d) in ns.iter_mut().zip(ts) {
+                *n += w * d;
+            }
+        }
+    }
+    (pos, normals)
 }
 
 /// Whether `name` is a glTF model.
@@ -701,6 +769,28 @@ mod tests {
         assert_eq!(super::sample(&ch, 5.0, 3).unwrap(), vec![1.0, 0.0, 0.0]);
         let step = Channel { interp: Interp::Step, values: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], ..ch };
         assert_eq!(super::sample(&step, 0.99, 3).unwrap(), vec![0.0, 0.0, 0.0]);
+    }
+
+    /// examples/game3d/assets/morph.gltf: a box (y 0 to 1) with targets
+    /// "Tall" (the top up 1.5) and "Lean" (the top right 0.8); "Stretch"
+    /// goes rest, tall (1 s), lean (2 s). Its second node keeps weights [1, 0].
+    #[test]
+    fn morph_targets_move_the_corners_by_their_weights() {
+        let bytes = include_bytes!("../../examples/game3d/assets/morph.gltf");
+        let model = load("morph.gltf", bytes, &|_| None).unwrap();
+        let top = |parts: &[Part], k: usize| parts[k].tris.iter().flat_map(|t| t.p).fold(f32::MIN, |m, p| m.max(p[1]));
+        let right = |parts: &[Part], k: usize| parts[k].tris.iter().flat_map(|t| t.p).fold(f32::MIN, |m, p| m.max(p[0]));
+        // The parts come out last node first: the tall box, then the stretching one.
+        let rest = model.pose(None);
+        assert_eq!((top(&rest, 1), top(&rest, 0)), (1.0, 2.5));
+        let tall = model.pose(Some((0, 1.0)));
+        assert!((top(&tall, 0) - 2.5).abs() < 1e-5 && (top(&tall, 0) - 2.5).abs() < 1e-5);
+        let half = model.pose(Some((0, 0.5)));
+        assert!((top(&half, 1) - 1.75).abs() < 1e-5);
+        // Most of the way to "Lean": the top slides right, and is back down.
+        let lean = model.pose(Some((0, 1.9)));
+        assert!((right(&lean, 1) - (-1.2 + 0.5 + 0.8 * 0.9)).abs() < 1e-4, "{}", right(&lean, 1));
+        assert!((top(&lean, 1) - (1.0 + 1.5 * 0.1)).abs() < 1e-4);
     }
 
     #[test]

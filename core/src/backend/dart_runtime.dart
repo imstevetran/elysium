@@ -1592,7 +1592,9 @@ class GltfNode {
   final List<double> t, r, s;
   final List<int> children;
   final int? mesh, skin;
-  const GltfNode(this.matrix, this.t, this.r, this.s, this.children, this.mesh, this.skin);
+  /// Its morph targets' weights, over the mesh's own.
+  final List<double>? weights;
+  const GltfNode(this.matrix, this.t, this.r, this.s, this.children, this.mesh, this.skin, [this.weights]);
 }
 
 class GltfPrim {
@@ -1602,7 +1604,9 @@ class GltfPrim {
   final List<double> rgba;
   final String? file, key;
   final Uint8List? bytes;
-  const GltfPrim(this.pos, this.normals, this.uv, this.joints, this.weights, this.order, this.rgba, this.file, this.key, this.bytes);
+  /// Morph targets: how far each corner moves (and its direction turns) at weight 1.
+  final List<(List<double>, List<double>?)> targets;
+  const GltfPrim(this.pos, this.normals, this.uv, this.joints, this.weights, this.order, this.rgba, this.file, this.key, this.bytes, [this.targets = const []]);
 }
 
 class GltfSkin {
@@ -1637,7 +1641,7 @@ class GltfChannel {
     } else if (cubic) {
       final ot = values.sublist(k * per + 2 * w, k * per + 3 * w), it = values.sublist((k + 1) * per, (k + 1) * per + w), u2 = u * u, u3 = u2 * u;
       out = [for (var i = 0; i < w; i++) (2 * u3 - 3 * u2 + 1) * a[i] + (u3 - 2 * u2 + u) * dt * ot[i] + (-2 * u3 + 3 * u2) * b[i] + (u3 - u2) * dt * it[i]];
-    } else if (w == 4) {
+    } else if (path == 'rotation') {
       // Rotations: the shorter way round, at an even speed.
       var d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
       if (d < 0) {
@@ -1653,7 +1657,7 @@ class GltfChannel {
     } else {
       out = [for (var i = 0; i < w; i++) a[i] + (b[i] - a[i]) * u];
     }
-    if (w == 4) {
+    if (path == 'rotation') {
       final l = math_.sqrt(out.fold(0.0, (s, x) => s + x * x));
       if (l > 0) out = [for (final x in out) x / l];
     }
@@ -1674,7 +1678,9 @@ class GltfModel {
   final List<List<GltfPrim>> meshes;
   final List<GltfSkin> skins;
   final List<GltfAnimation> animations;
-  const GltfModel(this.nodes, this.roots, this.meshes, this.skins, this.animations);
+  /// Each mesh's morph target weights.
+  final List<List<double>> meshWeights;
+  const GltfModel(this.nodes, this.roots, this.meshes, this.skins, this.animations, [this.meshWeights = const []]);
 
   /// The number of the animation `which` names (its name, or its number).
   int? animation(String which) {
@@ -1688,11 +1694,20 @@ class GltfModel {
   List<Part3> pose([int? which, double seconds = 0]) {
     final ms = [for (final n in nodes) n.matrix];
     final ts = [for (final n in nodes) n.t], rs = [for (final n in nodes) n.r], ss = [for (final n in nodes) n.s];
+    // Each node's morph target weights: animated, its own, or its mesh's.
+    final morph = [for (final n in nodes) n.weights ?? (n.mesh != null && n.mesh! < meshWeights.length ? meshWeights[n.mesh!] : const <double>[])];
     if (which != null && which < animations.length) {
       final anim = animations[which];
       final t = anim.length > 0 ? seconds % anim.length : 0.0;
       for (final ch in anim.channels) {
         if (ch.node >= nodes.length) continue;
+        if (ch.path == 'weights') {
+          final m = nodes[ch.node].mesh;
+          final w = m != null && m < meshes.length ? meshes[m].fold(0, (int most, p) => math_.max(most, p.targets.length)) : 0;
+          final v = w > 0 ? ch.sample(t, w) : null;
+          if (v != null) morph[ch.node] = v;
+          continue;
+        }
         // An animated node is moved by its parts, not a matrix.
         ms[ch.node] = null;
         final v = ch.sample(t, ch.path == 'rotation' ? 4 : 3);
@@ -1736,7 +1751,26 @@ class GltfModel {
       final sk = node.skin != null && node.skin! < skins.length ? skins[node.skin!] : null;
       // A skinned mesh follows its joints (its own node's place doesn't count).
       final js = sk == null ? null : [for (var k = 0; k < sk.joints.length; k++) _mul4((sk.joints[k] < world.length ? world[sk.joints[k]] : null) ?? _ident, sk.inverse[k])];
-      for (final prim in meshes[node.mesh!]) {
+      for (final base in meshes[node.mesh!]) {
+        // The corners (and directions) moved by the morph targets.
+        var prim = base;
+        if (base.targets.isNotEmpty) {
+          final pos = [...base.pos], nrm = base.normals == null ? null : [...base.normals!];
+          for (var k = 0; k < base.targets.length && k < morph[ni].length; k++) {
+            final w = morph[ni][k];
+            if (w == 0) continue;
+            final (moves, turns) = base.targets[k];
+            for (var i = 0; i < pos.length; i++) {
+              pos[i] += w * moves[i];
+            }
+            if (nrm != null && turns != null) {
+              for (var i = 0; i < nrm.length; i++) {
+                nrm[i] += w * turns[i];
+              }
+            }
+          }
+          prim = GltfPrim(pos, nrm, base.uv, base.joints, base.weights, base.order, base.rgba, base.file, base.key, base.bytes);
+        }
         final corners = prim.pos.length ~/ 3;
         final mats = <List<List<double>>>[];
         for (var i = 0; i < corners; i++) {
@@ -2163,6 +2197,7 @@ class Scene3D {
           [for (final c in l(n['children'])) c as int],
           n['mesh'] as int?,
           n['skin'] as int?,
+          n['weights'] is List && (n['weights'] as List).isNotEmpty ? nums(n['weights'], const []) : null,
         )
     ];
     final scenes = l(doc['scenes']);
@@ -2203,7 +2238,9 @@ class Scene3D {
             }
           }
         }
-        prims.add(GltfPrim(pos.$1, attr(attrs, 'NORMAL', 3, pos.$1.length), attr(attrs, 'TEXCOORD_0', 2), attr(attrs, 'JOINTS_0', 4, corners * 4), attr(attrs, 'WEIGHTS_0', 4, corners * 4), order, f, file, data != null ? key : null, data));
+        prims.add(GltfPrim(pos.$1, attr(attrs, 'NORMAL', 3, pos.$1.length), attr(attrs, 'TEXCOORD_0', 2), attr(attrs, 'JOINTS_0', 4, corners * 4), attr(attrs, 'WEIGHTS_0', 4, corners * 4), order, f, file, data != null ? key : null, data, [
+          for (final t in l(prim['targets'])) (attr(t as Map, 'POSITION', 3, pos.$1.length) ?? List.filled(pos.$1.length, 0.0), attr(t, 'NORMAL', 3, pos.$1.length))
+        ]));
       }
       meshes.add(prims);
     }
@@ -2223,7 +2260,7 @@ class Scene3D {
       for (final c in l(an['channels'])) {
         final tg = ((c as Map)['target'] as Map?) ?? const {}, path = tg['path'];
         final si = c['sampler'];
-        if (tg['node'] is! int || !['translation', 'rotation', 'scale'].contains(path) || si is! int || si >= samplers.length) continue;
+        if (tg['node'] is! int || !['translation', 'rotation', 'scale', 'weights'].contains(path) || si is! int || si >= samplers.length) continue;
         final sm = samplers[si] as Map;
         final times = read(sm['input']), values = read(sm['output']);
         if (times == null || times.$2 != 1 || values == null || times.$1.isEmpty) continue;
@@ -2233,7 +2270,7 @@ class Scene3D {
       final nm = an['name'];
       animations.add(GltfAnimation(nm is String && nm.isNotEmpty ? nm : '$i', channels, length));
     }
-    return GltfModel(nodes, roots, meshes, skins, animations);
+    return GltfModel(nodes, roots, meshes, skins, animations, [for (final mesh in l(doc['meshes'])) nums((mesh as Map)['weights'], const [])]);
   }
 
   /// Pictures inside models, by key, for the screen to decode.

@@ -317,6 +317,23 @@ fn lamps_light_what_is_near_them() {
     assert!(r < 60 && g < 60 && b < 75, "away from both {:?}", (r, g, b));
 }
 
+/// Morph targets (assets/morph.gltf): the left box is posed by "Stretch",
+/// at rest, then tall at 1 s, then leaning right near 2 s; the right one
+/// keeps its own weights (tall) all along.
+#[test]
+fn morph_targets_reshape_a_model() {
+    if !have_cargo() {
+        return;
+    }
+    let orange = |(r, g, b): (u8, u8, u8)| r > 140 && g > 60 && g < 120 && b < 60;
+    let Some(rest) = capture("game3d/morph", 1, 480, 360) else { return };
+    assert!(!orange(rest(185, 150)) && orange(rest(168, 185)) && orange(rest(300, 150)), "{:?} {:?} {:?}", rest(185, 150), rest(168, 185), rest(300, 150));
+    let tall = capture("game3d/morph", 61, 480, 360).unwrap();
+    assert!(orange(tall(185, 150)) && orange(tall(300, 150)), "{:?}", tall(185, 150));
+    let lean = capture("game3d/morph", 115, 480, 360).unwrap();
+    assert!(orange(lean(230, 180)) && !orange(lean(168, 185)) && !orange(lean(185, 150)), "{:?} {:?}", lean(230, 180), lean(168, 185));
+}
+
 /// An animated glTF model (assets/arm.glb, on three bones): game.pose
 /// bends it as the animation runs, and each arm follows its own.
 #[test]

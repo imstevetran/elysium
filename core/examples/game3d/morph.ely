@@ -1,0 +1,19 @@
+// Morph targets (blend shapes): assets/morph.gltf is a box with two of
+// them, "Tall" (its top rises) and "Lean" (its top slides right). A model
+// mixes its targets by weights; the animation "Stretch" changes them over
+// two seconds: from the box at rest, to tall, to leaning. Faces made in
+// Blender smile and blink this way. The model's second box keeps its own
+// weights (tall), whatever the animation does to the first.
+// `elysium run examples/game3d/morph.ely` opens a window.
+
+func main() {
+    game.run("Morph", 480, 360, (dt) -> {
+        game.clear("#9ec9f0")
+        game.camera(0.0, 2.2, 7.0, 0.0, 1.0, 0.0)
+        game.light(0.4, 1.0, 0.6)
+        game.plane(0.0, 0.0, -1.0, 14.0, 10.0, "#5c9e46")
+        game.pose("morph.gltf", "Stretch", game.time())
+        game.model("morph.gltf", 0.0, 0.0, 0.0)
+        game.text("TALL, THEN LEAN", 12.0, 12.0, 18.0, "white")
+    })
+}

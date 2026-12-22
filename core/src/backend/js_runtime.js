@@ -1945,12 +1945,13 @@ const __ely = (() => {
       const nodes = (doc.nodes || []).map((n) => ({
         matrix: n.matrix && n.matrix.length === 16 ? [0, 1, 2, 3].map((r) => [n.matrix[r], n.matrix[4 + r], n.matrix[8 + r], n.matrix[12 + r]]) : null,
         t: n.translation || [0, 0, 0], r: n.rotation || [0, 0, 0, 1], s: n.scale || [1, 1, 1],
-        children: n.children || [], mesh: n.mesh, skin: n.skin,
+        children: n.children || [], mesh: n.mesh, skin: n.skin, weights: n.weights && n.weights.length ? n.weights : null,
       }));
       const scene = (doc.scenes || [])[doc.scene || 0];
       const kids = new Set(nodes.flatMap((n) => n.children));
       const roots = scene ? scene.nodes || [] : nodes.map((_, i) => i).filter((i) => !kids.has(i));
-      const attr = (prim, k, w, len) => { if (prim.attributes[k] == null) return null; const r = read(prim.attributes[k]); return r && r[1] === w && (len == null || r[0].length === len) ? r[0] : null; };
+      // An attribute of a primitive (or of a morph target, whose attributes are its own fields).
+      const attr = (prim, k, w, len) => { const at = prim.attributes || prim; if (at[k] == null) return null; const r = read(at[k]); return r && r[1] === w && (len == null || r[0].length === len) ? r[0] : null; };
       const meshes = (doc.meshes || []).map((mesh) => (mesh.primitives || []).flatMap((prim) => {
         if ((prim.mode ?? 4) !== 4) return [];
         const pos = read(prim.attributes.POSITION); if (!pos || pos[1] !== 3) return [];
@@ -1962,8 +1963,11 @@ const __ely = (() => {
           joints: attr(prim, "JOINTS_0", 4, corners * 4), weights: attr(prim, "WEIGHTS_0", 4, corners * 4),
           order: ix && ix[1] === 1 ? ix[0] : [...Array(corners).keys()],
           rgba: f.map((x) => Math.round(x * 255)), picture: pbr.baseColorTexture ? picture(pbr.baseColorTexture.index) : null,
+          // Morph targets: how far each corner moves (and its direction turns) at weight 1.
+          targets: (prim.targets || []).map((t) => [attr(t, "POSITION", 3, pos[0].length) || pos[0].map(() => 0), attr(t, "NORMAL", 3, pos[0].length)]),
         }];
       }));
+      const meshWeights = (doc.meshes || []).map((mesh) => mesh.weights || []);
       const cols = (m) => [0, 1, 2, 3].map((r) => [m[r], m[4 + r], m[8 + r], m[12 + r]]);
       const skins = (doc.skins || []).map((sk) => {
         const joints = sk.joints || [], inv = sk.inverseBindMatrices != null ? read(sk.inverseBindMatrices) : null;
@@ -1974,7 +1978,7 @@ const __ely = (() => {
         let length = 0;
         for (const c of an.channels || []) {
           const tg = c.target || {}, path = tg.path, sm = (an.samplers || [])[c.sampler];
-          if (tg.node == null || !["translation", "rotation", "scale"].includes(path) || !sm) continue;
+          if (tg.node == null || !["translation", "rotation", "scale", "weights"].includes(path) || !sm) continue;
           const times = read(sm.input), values = read(sm.output);
           if (!times || times[1] !== 1 || !values) continue;
           length = Math.max(length, times[0][times[0].length - 1] || 0);
@@ -1982,10 +1986,11 @@ const __ely = (() => {
         }
         return { name: an.name ? an.name : String(i), channels, length };
       });
-      return { nodes, roots, meshes, skins, animations, mul, ident };
+      return { nodes, roots, meshes, meshWeights, skins, animations, mul, ident };
     }
     // The animated value of a channel at t seconds: w numbers (as game3d.rs).
     function sampleGltf(ch, t, w) {
+      const turn = ch.path === "rotation";
       const n = ch.times.length, cubic = ch.interp === "CUBICSPLINE", per = cubic ? 3 * w : w;
       if (!n || ch.values.length < n * per) return null;
       const value = (k) => ch.values.slice(k * per + (cubic ? w : 0), k * per + (cubic ? w : 0) + w);
@@ -2000,24 +2005,32 @@ const __ely = (() => {
       else if (ch.interp === "CUBICSPLINE") {
         const ot = ch.values.slice(k * per + 2 * w, k * per + 3 * w), it = ch.values.slice((k + 1) * per, (k + 1) * per + w), u2 = u * u, u3 = u2 * u;
         out = a.map((x, i) => (2 * u3 - 3 * u2 + 1) * x + (u3 - 2 * u2 + u) * dt * ot[i] + (-2 * u3 + 3 * u2) * b[i] + (u3 - u2) * dt * it[i]);
-      } else if (w === 4) {
+      } else if (turn) {
         // Rotations: the shorter way round, at an even speed.
         let d = a.reduce((s, x, i) => s + x * b[i], 0);
         if (d < 0) { d = -d; b = b.map((x) => -x); }
         if (d > 0.9995) out = a.map((x, i) => x + (b[i] - x) * u);
         else { const th = Math.acos(d), sa = Math.sin((1 - u) * th) / Math.sin(th), sb = Math.sin(u * th) / Math.sin(th); out = a.map((x, i) => x * sa + b[i] * sb); }
       } else out = a.map((x, i) => x + (b[i] - x) * u);
-      if (w === 4) { const l = Math.hypot(...out); if (l > 0) out = out.map((x) => x / l); }
+      if (turn) { const l = Math.hypot(...out); if (l > 0) out = out.map((x) => x / l); }
       return out;
     }
     // A glTF model's parts: at rest, or `at` = [animation, seconds] (round and round).
     function poseGltf(model, at) {
       const { nodes, roots, meshes, skins, mul, ident } = model;
       const trs = nodes.map((n) => ({ matrix: n.matrix, t: n.t, r: n.r, s: n.s }));
+      // Each node's morph target weights: animated, its own, or its mesh's.
+      const morph = nodes.map((n) => n.weights || (n.mesh != null && model.meshWeights[n.mesh]) || []);
       const anim = at ? model.animations[at[0]] : null;
       if (anim) {
         const t = anim.length > 0 ? ((at[1] % anim.length) + anim.length) % anim.length : 0;
         for (const ch of anim.channels) {
+          if (ch.path === "weights") {
+            const node = nodes[ch.node], w = node && meshes[node.mesh] ? Math.max(0, ...meshes[node.mesh].map((p) => p.targets.length)) : 0;
+            const v = w > 0 ? sampleGltf(ch, t, w) : null;
+            if (v) morph[ch.node] = v;
+            continue;
+          }
           const n = trs[ch.node]; if (!n) continue;
           n.matrix = null;
           const v = sampleGltf(ch, t, ch.path === "rotation" ? 4 : 3);
@@ -2043,7 +2056,18 @@ const __ely = (() => {
         const place = world[ni] || ident, sk = skins[node.skin];
         // A skinned mesh follows its joints (its own node's place doesn't count).
         const js = sk ? sk.joints.map((j, k) => mul(world[j] || ident, sk.inverse[k] || ident)) : null;
-        for (const prim of prims) {
+        for (const base of prims) {
+          // The corners (and directions) moved by the morph targets.
+          let prim = base;
+          if (base.targets.length) {
+            const pos = base.pos.slice(), nrm = base.nrm && base.nrm.slice();
+            base.targets.forEach(([moves, turns], k) => {
+              const w = morph[ni][k] || 0; if (!w) return;
+              for (let i = 0; i < pos.length; i++) pos[i] += w * moves[i];
+              if (nrm && turns) for (let i = 0; i < nrm.length; i++) nrm[i] += w * turns[i];
+            });
+            prim = { ...base, pos, nrm };
+          }
           const corners = prim.pos.length / 3;
           const mats = [];
           for (let i = 0; i < corners; i++) {
