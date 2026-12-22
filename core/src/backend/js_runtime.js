@@ -1249,8 +1249,179 @@ const __ely = (() => {
       mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed,
       width: () => W, height: () => H,
       time: () => (start ? (performance.now() - start) / 1000 : 0),
+      ui: (name, x, y, w, h, props) => gameUi.ui(name, x, y, w, h, props),
+      uiLayout: (name, w, h, props) => gameUi.layoutOf(name, w, h, props),
+      component: (name, make) => gameUi.component(name, make),
+      // For game.ui: what it draws with, and the press it answers.
+      _draw: () => ({ ctx, picture, mouse: () => [mx, my, mpressed], used: () => { mpressed = false; } }),
     };
   })();
+
+  // ---------- a game's components (game.ui) ----------
+  // The same rules as the native runtime (elysium-rt/src/game_ui.rs, laid
+  // out there by Taffy): Column stacks and stretches, Row lines up and
+  // centres, spacing is the gap; padding, width and height (outer) on any
+  // view; Text is `size` tall and 0.6 of it wide per letter; a Button is its
+  // label at 16 plus 16 on each side and 10 above and below; a Spacer takes
+  // its size, or an equal share of what's left; nothing shrinks.
+  const gameUi = (() => {
+    const makers = {};
+    const instances = new Map();
+    const component = (name, make) => { makers[name] = make; return null; };
+    const txt = (v) => (typeof v === "string" ? v : show(v));
+    const num = (v) => (typeof v === "number" ? v : null);
+    function instance(cls, props, place, seen) {
+      const old = instances.get(place);
+      let obj;
+      if (old && old[0] === cls) {
+        obj = old[1];
+        obj.__set_props(props);
+      } else {
+        const make = makers[cls];
+        if (!make) panic("there is no component `" + cls + "`");
+        obj = make(props);
+      }
+      seen.set(place, [cls, obj]);
+      return obj.render();
+    }
+    function resolve(v, place, seen) {
+      if (v === null || v === undefined) return null;
+      if (v.t === "comp") return resolve(instance(v.cls, v.props, place, seen), place + "." + v.cls, seen);
+      if (v.t !== "el") panic("a view must be a view or a component, not `" + v.t + "`");
+      const children = [];
+      const keys = new Set();
+      [...iter(v.children)].forEach((c, i) => {
+        let at = place + "/" + i;
+        if (c && c.key !== null && c.key !== undefined) {
+          const k = place + "/#" + show(c.key);
+          if (!keys.has(k)) { keys.add(k); at = k; }
+        }
+        const r = resolve(c, at, seen);
+        if (r) children.push(r);
+      });
+      return { name: v.name, a: v.a || {}, values: [...iter(v.values)], children, on: v.on || {} };
+    }
+    function render(cls, props) {
+      const seen = new Map();
+      const place = "." + cls;
+      const tree = instance(cls, props, place, seen);
+      const view = resolve(tree, place + "." + cls, seen);
+      for (const p of [...instances.keys()]) {
+        if (p === place || p.startsWith(place + ".") || p.startsWith(place + "/")) instances.delete(p);
+      }
+      for (const [p, e] of seen) instances.set(p, e);
+      return view;
+    }
+    const containers = new Set(["Column", "Row", "Card", "ListView", "Screen", "ScrollView", "Stack"]);
+    const label = (v) => (v.a.label !== undefined && v.a.label !== null ? txt(v.a.label) : v.values.length ? txt(v.values[0]) : "");
+    const textSize = (v) => num(v.a.size) ?? 16;
+    const pad = (v) => num(v.a.padding) ?? (v.name === "Card" ? 12 : 0);
+    const imageName = (v) => (v.a.src !== undefined && v.a.src !== null ? txt(v.a.src) : v.values.length ? txt(v.values[0]) : "");
+    const letters = (s) => [...s].length;
+    function content(v) {
+      if (v.name === "Text") { const s = textSize(v); return [letters(v.values.map(txt).join("")) * s * 0.6, s]; }
+      if (v.name === "Button") return [letters(label(v)) * 16 * 0.6 + 32, 36];
+      if (v.name === "Image") {
+        const img = game._draw().picture(imageName(v));
+        return img ? [img.naturalWidth, img.naturalHeight] : [0, 0];
+      }
+      return [0, 0];
+    }
+    const grows = (v) => v.name === "Spacer" && num(v.a.size) === null;
+    // The size a view asks for: [w, h], padding included.
+    function measure(v, inColumn) {
+      const p = pad(v);
+      let w, h;
+      if (containers.has(v.name)) {
+        const row = v.name === "Row";
+        const gap = num(v.a.spacing) ?? 0;
+        let main = 0, cross = 0;
+        v.children.forEach((c, i) => {
+          const [cw, ch] = measure(c, !row);
+          const [m, x] = row ? [cw, ch] : [ch, cw];
+          main += (grows(c) ? 0 : m) + (i > 0 ? gap : 0);
+          cross = Math.max(cross, x);
+        });
+        [w, h] = row ? [main, cross] : [cross, main];
+      } else if (v.name === "Spacer") {
+        const s = num(v.a.size);
+        [w, h] = s === null ? [0, 0] : inColumn ? [0, s] : [s, 0];
+      } else {
+        [w, h] = content(v);
+      }
+      return [num(v.a.width) ?? w + 2 * p, num(v.a.height) ?? h + 2 * p];
+    }
+    function place(v, x, y, w, h, out) {
+      out.push([v, x, y, w, h]);
+      if (!containers.has(v.name)) return;
+      const p = pad(v), row = v.name === "Row", gap = num(v.a.spacing) ?? 0;
+      const [ix, iy, iw, ih] = [x + p, y + p, w - 2 * p, h - 2 * p];
+      const sizes = v.children.map((c) => measure(c, !row));
+      const used = sizes.reduce((t, s, i) => t + (grows(v.children[i]) ? 0 : row ? s[0] : s[1]), 0) + gap * Math.max(0, v.children.length - 1);
+      const growers = v.children.filter(grows).length;
+      const share = growers ? Math.max(0, (row ? iw : ih) - used) / growers : 0;
+      let at = row ? ix : iy;
+      v.children.forEach((c, i) => {
+        const [cw, ch] = sizes[i];
+        if (row) {
+          const w2 = grows(c) ? share : cw;
+          place(c, at, iy + (ih - ch) / 2, w2, ch, out);
+          at += w2 + gap;
+        } else {
+          const h2 = grows(c) ? share : ch;
+          place(c, ix, at, num(c.a.width) ?? iw, h2, out);
+          at += h2 + gap;
+        }
+      });
+    }
+    function layout(view, x, y, w, h) {
+      const [mw, mh] = measure(view, true);
+      const out = [];
+      place(view, x, y, w ?? mw, h ?? mh, out);
+      return out;
+    }
+    const colour = (v) => (v === null || v === undefined ? null : v);
+    function ui(name, x, y, w, h, props) {
+      const view = render(name, props && typeof props === "object" ? props : {});
+      if (!view) return null;
+      const d = game._draw();
+      const [mx, my, pressed] = d.mouse();
+      let clicked = null;
+      for (const [v, bx, by, bw, bh] of layout(view, x ?? 0, y ?? 0, w > 0 ? w : null, h > 0 ? h : null)) {
+        const answers = typeof v.on.onClick === "function" && v.a.enabled !== false;
+        const over = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
+        if (answers && over) clicked = v.on.onClick;
+        const bg = colour(v.a.background) ??
+          (v.name === "Card" ? "#24273a" : v.name === "Button" ? (v.a.enabled === false ? "#4b5563" : answers && over ? "#60a5fa" : "#3b82f6") : null);
+        if (bg) game.rect(bx, by, bw, bh, bg);
+        const p = pad(v);
+        if (v.name === "Text") game.text(v.values.map(txt).join(""), bx + p, by + p, textSize(v), colour(v.a.color) ?? "#e8e6f0");
+        if (v.name === "Button") {
+          const t = label(v);
+          game.text(t, bx + (bw - letters(t) * 16 * 0.6) / 2, by + (bh - 16) / 2, 16, colour(v.a.color) ?? "#ffffff");
+        }
+        if (v.name === "Image") game.image(imageName(v), bx + p, by + p, bw - 2 * p, bh - 2 * p);
+      }
+      if (pressed && clicked) {
+        clicked(null);
+        d.used();
+      }
+      return null;
+    }
+    const round = (n) => Math.round(n * 1000) / 1000;
+    function layoutOf(name, w, h, props) {
+      const view = render(name, props && typeof props === "object" ? props : {});
+      if (!view) return [];
+      return layout(view, 0, 0, w > 0 ? w : null, h > 0 ? h : null).map(([v, x, y, bw, bh]) => ({ view: v.name, x: round(x), y: round(y), w: round(bw), h: round(bh) }));
+    }
+    return { ui, layoutOf, component };
+  })();
+
+  // Views as data, for components a game draws (`game.ui`).
+  const screen = {
+    flat: (xs) => [...iter(xs)].flatMap((x) => (Array.isArray(x) ? x : x === null || x === undefined ? [] : [x])),
+    each: (xs, f) => [...iter(xs)].flatMap((x) => { const r = f(x); return Array.isArray(r) ? r : [r]; }),
+  };
 
   const seal = (v) => { if (v !== null && typeof v === "object") Object.freeze(v); return v; };
 
@@ -1262,7 +1433,7 @@ const __ely = (() => {
     floor: Math.floor, ceil: Math.ceil, round: Math.round,
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
-    console: console_, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth,
+    console: console_, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen,
     transport, http, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };

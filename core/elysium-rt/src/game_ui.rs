@@ -1,0 +1,395 @@
+//! A game's components (`game.ui`): menus, scores and buttons over the
+//! game, written as components and drawn with the game's own shapes and
+//! font.
+//!
+//! The program's components are classes here (as for native screens):
+//! `render` gives the view tree as plain values. `game.ui(name, x, y, w?,
+//! h?, props?)` renders the component, keeps each instance by its place in
+//! the tree (so its `state` stays from frame to frame), lays the views out
+//! with Taffy, draws them and, when the player clicked or tapped a button
+//! this frame, runs its `onClick`.
+//!
+//! The layout rules are the same on every target (the JavaScript and Dart
+//! runtimes follow them without Taffy):
+//!
+//! - `Column` (and `Card`, `ListView`, `Screen`) stacks its children
+//!   from the top and stretches them to its width; `Row` lines them up from
+//!   the left and centres them vertically. `spacing` is the gap.
+//! - `padding`, `width` and `height` (the outer size, padding included),
+//!   `background` and `color` work on every view. A `Card` has 12 of
+//!   padding and a background unless it says otherwise.
+//! - `Text` is `size` (16) tall and 0.6 of that wide per letter (the game
+//!   font). A `Button` is its label at 16, with 16 on each side and 10 above
+//!   and below. An `Image` is its picture's size unless it's given one.
+//! - A `Spacer` with a `size` takes that much along its parent; without
+//!   one it takes an equal share of the room that's left.
+//! - Nothing shrinks, and sizes aren't rounded.
+
+use crate::game::{self, STATE};
+use crate::value::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use taffy::prelude::{length as px, Display, FlexDirection, NodeId, Rect, Size, Style, TaffyMaxContent, TaffyTree};
+use taffy::style::AlignItems;
+
+/// A built-in view with its component instances resolved.
+struct View {
+    name: String,
+    args: V,
+    values: Vec<V>,
+    children: Vec<View>,
+    on: V,
+}
+
+thread_local! {
+    /// The components on screen, by place: their class and instance.
+    static INSTANCES: RefCell<HashMap<String, (String, V)>> = RefCell::new(HashMap::new());
+}
+
+fn key(v: &V, k: &str) -> V {
+    match v {
+        V::Rec(r) => r.borrow().iter().find(|(n, _)| n.as_ref() == k).map(|(_, x)| x.clone()).unwrap_or(V::Nil),
+        _ => V::Nil,
+    }
+}
+
+fn text(v: &V) -> String {
+    match v {
+        V::Str(t) => t.to_string(),
+        other => show(other),
+    }
+}
+
+fn num(v: &V) -> Option<f32> {
+    match v {
+        V::Int(n) => Some(*n as f32),
+        V::Float(f) => Some(*f as f32),
+        _ => None,
+    }
+}
+
+/// The component `cls` at `place`: the same instance as last frame if it
+/// was there, with its new props.
+fn instance(cls: &str, props: V, place: &str, seen: &mut HashMap<String, (String, V)>) -> R {
+    let old = INSTANCES.with(|i| i.borrow().get(place).cloned());
+    let obj = match old {
+        Some((c, o)) if c == cls => {
+            call_method(o.clone(), "__set_props", vec![props])?;
+            o
+        }
+        _ => crate::screen::make(cls, props)?,
+    };
+    seen.insert(place.to_string(), (cls.to_string(), obj.clone()));
+    call_method(obj, "render", vec![])
+}
+
+fn resolve(v: V, place: &str, seen: &mut HashMap<String, (String, V)>) -> Result<Option<View>, Ctl> {
+    match text(&key(&v, "t")).as_str() {
+        "comp" => {
+            let cls = text(&key(&v, "cls"));
+            let tree = instance(&cls, key(&v, "props"), place, seen)?;
+            resolve(tree, &format!("{}.{}", place, cls), seen)
+        }
+        "el" => {
+            let mut children = Vec::new();
+            let mut keys = std::collections::HashSet::new();
+            for (i, c) in iter(key(&v, "children"))?.into_iter().enumerate() {
+                let at = match key(&c, "key") {
+                    V::Nil => format!("{}/{}", place, i),
+                    k => {
+                        let name = format!("{}/#{}", place, show(&k));
+                        if keys.insert(name.clone()) { name } else { format!("{}/{}", place, i) }
+                    }
+                };
+                children.extend(resolve(c, &at, seen)?);
+            }
+            Ok(Some(View {
+                name: text(&key(&v, "name")),
+                args: key(&v, "a"),
+                values: iter(key(&v, "values"))?,
+                children,
+                on: key(&v, "on"),
+            }))
+        }
+        _ if matches!(v, V::Nil) => Ok(None),
+        other => panic(format!("a view must be a view or a component, not `{}`", other)),
+    }
+}
+
+/// Render the component `cls` with `props` into its views.
+fn render(cls: &str, props: V) -> Result<Option<View>, Ctl> {
+    let mut seen = HashMap::new();
+    let place = format!(".{}", cls);
+    let tree = instance(cls, props, &place, &mut seen)?;
+    let view = resolve(tree, &format!("{}.{}", place, cls), &mut seen)?;
+    // Instances of this component that aren't shown any more go.
+    INSTANCES.with(|i| {
+        let mut i = i.borrow_mut();
+        i.retain(|p, _| !(p == &place || p.starts_with(&format!("{}.", place)) || p.starts_with(&format!("{}/", place))));
+        i.extend(seen);
+    });
+    Ok(view)
+}
+
+const BUTTON_TEXT: f32 = 16.0;
+
+fn is_container(name: &str) -> bool {
+    matches!(name, "Column" | "Row" | "Card" | "ListView" | "Screen" | "ScrollView" | "Stack")
+}
+
+fn label(v: &View) -> String {
+    match key(&v.args, "label") {
+        V::Nil => v.values.first().map(text).unwrap_or_default(),
+        l => text(&l),
+    }
+}
+
+fn text_size(v: &View) -> f32 {
+    num(&key(&v.args, "size")).unwrap_or(16.0)
+}
+
+fn padding(v: &View) -> f32 {
+    num(&key(&v.args, "padding")).unwrap_or(if v.name == "Card" { 12.0 } else { 0.0 })
+}
+
+/// A leaf's own size, inside its padding.
+fn content(v: &View) -> (f32, f32) {
+    let letters = |s: &str| s.chars().count() as f32;
+    match v.name.as_str() {
+        "Text" => {
+            let size = text_size(v);
+            let t = v.values.iter().map(text).collect::<String>();
+            (letters(&t) * size * 0.6, size)
+        }
+        "Button" => (letters(&label(v)) * BUTTON_TEXT * 0.6 + 32.0, BUTTON_TEXT + 20.0),
+        "Image" => {
+            let src = image_name(v);
+            game::image_size(&src).unwrap_or((0.0, 0.0))
+        }
+        _ => (0.0, 0.0),
+    }
+}
+
+fn image_name(v: &View) -> String {
+    match key(&v.args, "src") {
+        V::Nil => v.values.first().map(text).unwrap_or_default(),
+        s => text(&s),
+    }
+}
+
+/// The Taffy node of `v` in a parent laid out as a column (or a row).
+fn build(tree: &mut TaffyTree<(f32, f32)>, v: &View, in_column: bool) -> NodeId {
+    let pad = padding(v);
+    let mut style = Style {
+        padding: Rect { left: px(pad), right: px(pad), top: px(pad), bottom: px(pad) },
+        flex_shrink: 0.0,
+        ..Default::default()
+    };
+    if let Some(w) = num(&key(&v.args, "width")) {
+        style.size.width = px(w);
+    }
+    if let Some(h) = num(&key(&v.args, "height")) {
+        style.size.height = px(h);
+    }
+    if v.name == "Spacer" {
+        match num(&key(&v.args, "size")) {
+            Some(s) if in_column => style.size.height = px(s),
+            Some(s) => style.size.width = px(s),
+            None => {
+                style.flex_grow = 1.0;
+                style.flex_basis = px(0.0);
+            }
+        }
+    }
+    if is_container(&v.name) {
+        let row = v.name == "Row";
+        let gap = num(&key(&v.args, "spacing")).unwrap_or(0.0);
+        style.display = Display::Flex;
+        style.flex_direction = if row { FlexDirection::Row } else { FlexDirection::Column };
+        style.align_items = if row { AlignItems::CENTER } else { AlignItems::STRETCH };
+        style.gap = Size { width: px(gap), height: px(gap) };
+        let children: Vec<NodeId> = v.children.iter().map(|c| build(tree, c, !row)).collect();
+        tree.new_with_children(style, &children).expect("a layout node")
+    } else {
+        tree.new_leaf_with_context(style, content(v)).expect("a layout node")
+    }
+}
+
+/// Where each view goes: (x, y, w, h) in the order of a walk from the root.
+fn layout(v: &View, x: f32, y: f32, w: Option<f32>, h: Option<f32>) -> Vec<(f32, f32, f32, f32)> {
+    let mut tree: TaffyTree<(f32, f32)> = TaffyTree::new();
+    tree.disable_rounding();
+    let root = build(&mut tree, v, true);
+    if w.is_some() || h.is_some() {
+        let mut style = tree.style(root).expect("the root").clone();
+        if let Some(w) = w {
+            style.size.width = px(w);
+        }
+        if let Some(h) = h {
+            style.size.height = px(h);
+        }
+        tree.set_style(root, style).expect("the root");
+    }
+    tree.compute_layout_with_measure(root, Size::MAX_CONTENT, |inputs, _, context, style| {
+        let (cw, ch) = context.map(|c| *c).unwrap_or((0.0, 0.0));
+        taffy::compute_leaf_layout(inputs, style, |_, _| 0.0, |known, _| Size { width: known.width.unwrap_or(cw), height: known.height.unwrap_or(ch) })
+    })
+    .expect("layout");
+    let mut out = Vec::new();
+    fn walk(tree: &TaffyTree<(f32, f32)>, node: NodeId, at: (f32, f32), out: &mut Vec<(f32, f32, f32, f32)>) {
+        let l = tree.layout(node).expect("a laid-out node");
+        let (x, y) = (at.0 + l.location.x, at.1 + l.location.y);
+        out.push((x, y, l.size.width, l.size.height));
+        for c in tree.children(node).expect("children") {
+            walk(tree, c, (x, y), out);
+        }
+    }
+    walk(&tree, root, (x, y), &mut out);
+    out
+}
+
+/// The views in walk order, with their boxes.
+fn flatten<'a>(v: &'a View, out: &mut Vec<&'a View>) {
+    out.push(v);
+    for c in &v.children {
+        flatten(c, out);
+    }
+}
+
+fn opt_num(a: &[V], i: usize) -> Option<f32> {
+    a.get(i).and_then(num)
+}
+
+/// A width or height: 0 (or none) means the view's own size.
+fn size_arg(a: &[V], i: usize) -> Option<f32> {
+    opt_num(a, i).filter(|n| *n > 0.0)
+}
+
+/// `game.ui(name, x, y, w?, h?, props?)`: draw the component `name`, and
+/// run the `onClick` of the button the player pressed this frame.
+pub fn ui(a: &[V]) -> R {
+    let cls = text(a.first().unwrap_or(&V::Nil));
+    let props = match a.get(5) {
+        Some(p @ V::Rec(_)) => p.clone(),
+        _ => rec(vec![]),
+    };
+    let Some(view) = render(&cls, props)? else { return Ok(V::Nil) };
+    let boxes = layout(&view, opt_num(a, 1).unwrap_or(0.0), opt_num(a, 2).unwrap_or(0.0), size_arg(a, 3), size_arg(a, 4));
+    let mut views = Vec::new();
+    flatten(&view, &mut views);
+    let (mouse, pressed) = STATE.with(|s| {
+        let s = s.borrow();
+        ((s.mouse.0 as f32, s.mouse.1 as f32), s.mouse_pressed)
+    });
+    let inside = |b: &(f32, f32, f32, f32)| mouse.0 >= b.0 && mouse.0 < b.0 + b.2 && mouse.1 >= b.1 && mouse.1 < b.1 + b.3;
+    // The last view under the pointer that answers a click (the innermost).
+    let mut clicked = None;
+    for (v, b) in views.iter().zip(&boxes) {
+        let answers = !matches!(key(&v.on, "onClick"), V::Nil) && !matches!(key(&v.args, "enabled"), V::Bool(false));
+        if answers && inside(b) {
+            clicked = Some(key(&v.on, "onClick"));
+        }
+        draw_view(v, *b, answers && inside(b));
+    }
+    if pressed {
+        if let Some(f) = clicked {
+            call(&f, vec![V::Nil])?;
+            // One press, one click: a second game.ui this frame doesn't see it.
+            STATE.with(|s| s.borrow_mut().mouse_pressed = false);
+        }
+    }
+    Ok(V::Nil)
+}
+
+fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool) {
+    let bg = match (key(&v.args, "background"), v.name.as_str()) {
+        (V::Nil, "Card") => Some(game::color(&s("#24273a"))),
+        (V::Nil, "Button") if matches!(key(&v.args, "enabled"), V::Bool(false)) => Some(game::color(&s("#4b5563"))),
+        (V::Nil, "Button") => Some(game::color(&s(if hover { "#60a5fa" } else { "#3b82f6" }))),
+        (V::Nil, _) => None,
+        (c, _) => Some(game::color(&c)),
+    };
+    if let Some(c) = bg {
+        game::fill(x, y, w, h, c);
+    }
+    let pad = padding(v);
+    match v.name.as_str() {
+        "Text" => {
+            let c = match key(&v.args, "color") {
+                V::Nil => game::color(&s("#e8e6f0")),
+                c => game::color(&c),
+            };
+            let t = v.values.iter().map(text).collect::<String>();
+            game::write(&t, x + pad, y + pad, text_size(v), c);
+        }
+        "Button" => {
+            let c = match key(&v.args, "color") {
+                V::Nil => game::color(&s("#ffffff")),
+                c => game::color(&c),
+            };
+            let t = label(v);
+            let tw = t.chars().count() as f32 * BUTTON_TEXT * 0.6;
+            game::write(&t, x + (w - tw) / 2.0, y + (h - BUTTON_TEXT) / 2.0, BUTTON_TEXT, c);
+        }
+        "Image" => game::draw_image(&image_name(v), x + pad, y + pad, w - 2.0 * pad, h - 2.0 * pad),
+        _ => {}
+    }
+}
+
+/// `game.uiLayout(name, w?, h?, props?)`: each view of the component as
+/// `{view, x, y, w, h}`, from the root down (to test a layout, or to find
+/// where something is). Numbers are rounded to thousandths.
+pub fn ui_layout(a: &[V]) -> R {
+    let cls = text(a.first().unwrap_or(&V::Nil));
+    let props = match a.get(3) {
+        Some(p @ V::Rec(_)) => p.clone(),
+        _ => rec(vec![]),
+    };
+    let Some(view) = render(&cls, props)? else { return Ok(list(vec![])) };
+    let boxes = layout(&view, 0.0, 0.0, size_arg(a, 1), size_arg(a, 2));
+    let mut views = Vec::new();
+    flatten(&view, &mut views);
+    let round = |n: f32| V::Float((n as f64 * 1000.0).round() / 1000.0);
+    Ok(list(
+        views
+            .iter()
+            .zip(boxes)
+            .map(|(v, (x, y, w, h))| rec(vec![("view", s(&v.name)), ("x", round(x)), ("y", round(y)), ("w", round(w)), ("h", round(h))]))
+            .collect(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn el(name: &str, args: Vec<(&str, V)>, values: Vec<V>, children: Vec<View>) -> View {
+        View { name: name.into(), args: rec(args), values, children, on: rec(vec![]) }
+    }
+
+    #[test]
+    fn columns_stack_and_stretch_rows_centre() {
+        let menu = el(
+            "Column",
+            vec![("padding", V::Int(10)), ("spacing", V::Int(4))],
+            vec![],
+            vec![
+                el("Text", vec![("size", V::Int(20))], vec![s("Hi")], vec![]),
+                el("Row", vec![], vec![], vec![el("Button", vec![], vec![s("Go")], vec![]), el("Spacer", vec![], vec![], vec![]), el("Text", vec![], vec![s("x")], vec![])]),
+                el("Spacer", vec![("size", V::Int(6))], vec![], vec![]),
+            ],
+        );
+        let boxes = layout(&menu, 0.0, 0.0, Some(200.0), None);
+        // The column: 10 + 20 + 4 + 36 + 4 + 6 + 10 tall.
+        assert_eq!(boxes[0], (0.0, 0.0, 200.0, 90.0));
+        // Text: stretched to the column's inside.
+        assert_eq!(boxes[1], (10.0, 10.0, 180.0, 20.0));
+        // The row, then its button (2 letters: 19.2 + 32 wide).
+        assert_eq!(boxes[2], (10.0, 34.0, 180.0, 36.0));
+        assert!((boxes[3].2 - 51.2).abs() < 0.001 && boxes[3].0 == 10.0);
+        // The spacer takes what's left, so the text ends at the row's end; centred.
+        let t = boxes[5];
+        assert!((t.0 + t.2 - 190.0).abs() < 0.001 && (t.1 - 44.0).abs() < 0.001, "{:?}", t);
+        assert_eq!(boxes[6], (10.0, 74.0, 180.0, 6.0));
+    }
+}

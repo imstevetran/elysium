@@ -302,6 +302,8 @@ func main() {
 | `game.videoDone(name)` | Whether the video has ended |
 | `game.sound(name, volume?)` | Plays the sound file `assets/<name>` (a WAV) once; volume 0–1, default 1. Sounds overlap |
 | `game.tone(freq, seconds, volume?)` | Plays a beep: a square wave of `freq` Hz (volume 0–1, default 0.3). It doesn't wait for the sound to end |
+| `game.ui(name, x, y, w?, h?, props?)` | Draws the component `name` (a menu, a score, a dialog) at `x`, `y`, `w` by `h` if given (0 is its own size), and runs the `onClick` of the button the player clicked or tapped this frame. See below |
+| `game.uiLayout(name, w?, h?, props?)` | Where each view of the component goes, as `{view, x, y, w, h}` from the root down, without drawing: for specs, or to know where something is |
 
 Colours are names (`"orange"`) or hex (`"#f5b041"`). The game keeps its size and is scaled to fit the window or screen.
 
@@ -322,6 +324,18 @@ A tone sounds the same everywhere: natively it's played through **cpal**, on the
 Pictures live in an `assets` folder beside the program. Every build takes them along: next to a native program, into a web build, and into a Flutter app's bundle (listed in its pubspec). `elysium run` reads them where they are. A picture that is still loading on the web or a phone isn't drawn yet; natively it's loaded on first use, and a missing one stops the game with its path. `examples/game/rocket.ely` steers a picture of a rocket.
 
 `examples/game/fingers.ely` draws a circle under each finger.
+
+**Menus and scores in a game.** A game writes its menus, scores and dialogs as components, in `.elyx` like any screen, and shows one with `game.ui("Menu", x, y)` in its frame function. The game draws it, over what it drew before and under what it draws after, with its own shapes and font; a click or a tap on a button runs its `onClick` (one press, one click: the innermost view under the pointer answers it, and a second `game.ui` in the same frame doesn't see it). A component keeps its `state` from frame to frame, as on a screen; `props` is a record of its parameters (`{"bounces": bounces}`). A program that calls `game.ui` is a game: its components are drawn by it, not made into screens.
+
+The views are laid out by the same rules on every target. Natively and in the WebGPU build **Taffy** (the flexbox engine of Servo and Dioxus) does it; the JavaScript and Dart runtimes follow the same rules in a few lines, and `game.uiLayout` gives the same numbers on all of them (`examples/game_ui.elyx` checks it).
+
+- `Column` (and `Card`, `ListView`) stacks its children from the top and stretches them to its width; `Row` lines them up from the left and centres them up and down. `spacing` is the gap between them.
+- `padding`, `width` and `height` (the outer size, padding included), `background` and `color` work on every view. A `Card` has 12 of padding and a dark background unless it says otherwise.
+- `Text` is `size` tall (16 unless given) and 0.6 of that wide per letter, the game font. A `Button` is its label at 16 with 16 on each side and 10 above and below; it lightens under the pointer and is grey when `enabled` is false. An `Image` is its picture's size unless given one.
+- A `Spacer` with a `size` takes that much along its parent; without one it takes an equal share of the room that's left.
+- Nothing shrinks, and sizes aren't rounded.
+
+`examples/game/menu.elyx` is a ball with a score bar and a menu that pauses it and speeds it up.
 
 #### Rules every backend follows
 

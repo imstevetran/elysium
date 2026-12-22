@@ -114,7 +114,35 @@ pub fn load_checked(file: &PathBuf, env: &str, target: &str) -> error::Result<(a
     desugar_contracts(&mut program);
     let mut type_checker = type_checker::TypeChecker::new();
     type_checker.check_program(&program)?;
+    // A game draws its components itself (`game.ui`): they become classes
+    // whose `render` gives the view tree as data, on every target.
+    if uses_game_ui(&program) {
+        crate::backend::native_ui::lower_components(&mut program);
+    }
     Ok((program, type_checker))
+}
+
+/// Does the program call `game.ui` or `game.uiLayout`?
+pub(crate) fn uses_game_ui(program: &ast::Program) -> bool {
+    let mut program = program.clone();
+    let mut found = false;
+    let mut look = |e: &mut ast::Expr| {
+        if let ast::Expr::MethodCall { object, method, .. } = e {
+            if matches!(&object.value, ast::Expr::Identifier(m) if m == "game") && (method == "ui" || method == "uiLayout") {
+                found = true;
+            }
+        }
+    };
+    for item in &mut program.items {
+        match &mut item.value {
+            ast::Item::Function(f) => ast::walk_block_exprs_mut(&mut f.body, &mut look),
+            ast::Item::Class(c) => c.methods.iter_mut().for_each(|m| ast::walk_block_exprs_mut(&mut m.body, &mut look)),
+            ast::Item::Component(c) => ast::walk_block_exprs_mut(&mut c.body, &mut look),
+            ast::Item::Spec(s) => s.feats.iter_mut().for_each(|f| ast::walk_block_exprs_mut(&mut f.body, &mut look)),
+            _ => {}
+        }
+    }
+    found
 }
 
 fn write_file(path: &std::path::Path, text: &str) -> error::Result<()> {
@@ -790,12 +818,13 @@ pub(crate) fn flutter_name(file: &PathBuf) -> String {
 /// Does the program show components (a UI app)? `.elyx` files always do.
 /// A desktop build of a UI app is a Flutter desktop app (decision 27).
 pub fn has_components(file: &PathBuf) -> bool {
-    if file.extension().map_or(false, |e| e == "elyx") {
-        return true;
+    let Ok(source) = read_source(file) else { return file.extension().map_or(false, |e| e == "elyx") };
+    match crate::elyx::parse_file(file, &source) {
+        // A game that draws its components (`game.ui`) is a game.
+        Ok(p) if uses_game_ui(&p) => false,
+        Ok(p) => file.extension().map_or(false, |e| e == "elyx") || p.items.iter().any(|i| matches!(i.value, ast::Item::Component(_))),
+        Err(_) => file.extension().map_or(false, |e| e == "elyx"),
     }
-    let Ok(source) = read_source(file) else { return false };
-    crate::elyx::parse_file(file, &source)
-        .map_or(false, |p| p.items.iter().any(|i| matches!(i.value, ast::Item::Component(_))))
 }
 
 /// Add a platform's folder (`macos`, `windows`, `linux`) to a Flutter project once.

@@ -14,6 +14,7 @@ pub mod channel;
 pub mod fast;
 pub mod ffi;
 pub mod game;
+pub mod game_ui;
 #[cfg(feature = "gpu")]
 mod game_window;
 pub mod host;

@@ -151,6 +151,14 @@ pub fn module(name: &str, a: &[V]) -> Option<R> {
     })
 }
 
+/// A new instance of the component `cls` (registered by the program).
+pub(crate) fn make(cls: &str, props: V) -> R {
+    match MAKERS.with(|m| m.borrow().get(cls).copied()) {
+        Some(make) => make(props),
+        None => panic(format!("there is no component `{}`", cls)),
+    }
+}
+
 fn key(v: &V, k: &str) -> V {
     match v {
         V::Rec(r) => r.borrow().iter().find(|(n, _)| n.as_ref() == k).map(|(_, x)| x.clone()).unwrap_or(V::Nil),

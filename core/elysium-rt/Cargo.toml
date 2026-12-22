@@ -9,6 +9,8 @@ regex = { version = "1", default-features = false, features = ["std", "unicode-p
 # JavaScript's regular expressions (lookaround) for ported code (`js.*`).
 fancy-regex = { version = "0.19", default-features = false, features = ["std", "unicode"] }
 sha2 = "0.10"
+# Layout for a game's components (game.ui): flexbox only.
+taffy = { version = "0.16", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 hmac = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 md-5 = "0.10"

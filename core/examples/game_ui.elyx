@@ -1,0 +1,32 @@
+/// Summary: A game's menu as a component (`game.ui`), laid out the same on
+/// every target. `game.uiLayout` gives where each view goes.
+
+var best = 120
+var plays = 0
+
+component Menu {
+    render {
+        <Card>
+            <Column spacing={8}>
+                <Text size={24}>"STAR MINER"</Text>
+                <Row spacing={8}>
+                    <Text>"Best"</Text>
+                    <Spacer />
+                    <Text color="#f5b041">best</Text>
+                </Row>
+                <Button label="Play" onClick={plays = plays + 1} />
+                <Spacer size={4} />
+                <Row padding={2}>
+                    <Button label="-" />
+                    <Text size={12}>"Sound"</Text>
+                </Row>
+            </Column>
+        </Card>
+    }
+}
+
+func main() {
+    for b in game.uiLayout("Menu", 240) {
+        print(b)
+    }
+}

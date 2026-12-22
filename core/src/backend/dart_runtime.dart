@@ -1471,6 +1471,16 @@ final Map<String, Map<String, Fn>> modules = {
   'worker': _worker,
   'webworker': _worker,
   'game': _headlessGame,
+  'screen': {
+    'flat': (a) => [for (final x in _list(a[0])) ...(x is List ? x : x == null ? const [] : [x])],
+    'each': (a) => [
+          for (final x in _list(a[0]))
+            ...(() {
+              final r = (a[1] as Function)(x);
+              return r is List ? r : [r];
+            })()
+        ],
+  },
   'parent': {
     'send': (a) => _parentCall('send', a),
     'tryReceive': (a) => _parentCall('tryReceive', a),
@@ -1487,6 +1497,222 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
   for (final n in ['keyDown', 'keyPressed', 'mouseDown', 'mousePressed']) n: (a) => false,
   for (final n in ['mouseX', 'mouseY', 'touchX', 'touchY', 'width', 'height', 'time', 'videoTime']) n: (a) => 0.0,
   'touches': (a) => 0,
+  ...gameUi,
+};
+
+List<dynamic> _list(dynamic v) => v is List ? v : v is Iterable ? v.toList() : (v is Map ? v.keys.toList() : [v]);
+
+// ---------- a game's components (game.ui) ----------
+// The same rules as the native runtime (elysium-rt/src/game_ui.rs, laid out
+// there by Taffy) and the JavaScript one: Column stacks and stretches, Row
+// lines up and centres, spacing is the gap; padding, width and height
+// (outer) on any view; Text is `size` tall and 0.6 of it wide per letter; a
+// Button is its label at 16 plus 16 on each side and 10 above and below; a
+// Spacer takes its size, or an equal share of what's left; nothing shrinks.
+// The program registers each component with three closures (its own file
+// can call `__set_props`, which Dart keeps private to it).
+
+class _UiView {
+  final String name;
+  final Map a;
+  final List values;
+  final List<_UiView> children;
+  final Map on;
+  _UiView(this.name, this.a, this.values, this.children, this.on);
+}
+
+final Map<String, List<Function>> _uiMakers = {};
+final Map<String, (String, dynamic)> _uiInstances = {};
+
+dynamic _uiRender(String cls, dynamic props, String place, Map<String, (String, dynamic)> seen) {
+  final m = _uiMakers[cls];
+  if (m == null) panic('there is no component `$cls`');
+  final old = _uiInstances[place];
+  dynamic obj;
+  if (old != null && old.$1 == cls) {
+    obj = old.$2;
+    m[1](obj, props);
+  } else {
+    obj = m[0](props);
+  }
+  seen[place] = (cls, obj);
+  return m[2](obj);
+}
+
+_UiView? _uiResolve(dynamic v, String place, Map<String, (String, dynamic)> seen) {
+  if (v == null) return null;
+  final t = v['t'];
+  if (t == 'comp') return _uiResolve(_uiRender('${v['cls']}', v['props'], place, seen), '$place.${v['cls']}', seen);
+  if (t != 'el') panic('a view must be a view or a component, not `$t`');
+  final children = <_UiView>[];
+  final keys = <String>{};
+  final cs = _list(v['children']);
+  for (var i = 0; i < cs.length; i++) {
+    final c = cs[i];
+    var at = '$place/$i';
+    if (c is Map && c['key'] != null) {
+      final k = '$place/#${show(c['key'])}';
+      if (keys.add(k)) at = k;
+    }
+    final r = _uiResolve(c, at, seen);
+    if (r != null) children.add(r);
+  }
+  return _UiView('${v['name']}', (v['a'] as Map?) ?? {}, _list(v['values'] ?? []), children, (v['on'] as Map?) ?? {});
+}
+
+_UiView? _uiTree(String cls, dynamic props) {
+  final seen = <String, (String, dynamic)>{};
+  final place = '.$cls';
+  final view = _uiResolve(_uiRender(cls, props, place, seen), '$place.$cls', seen);
+  _uiInstances.removeWhere((p, _) => p == place || p.startsWith('$place.') || p.startsWith('$place/'));
+  _uiInstances.addAll(seen);
+  return view;
+}
+
+const _uiContainers = {'Column', 'Row', 'Card', 'ListView', 'Screen', 'ScrollView', 'Stack'};
+String _uiText(dynamic v) => v is String ? v : show(v);
+double? _uiNum(dynamic v) => v is num ? v.toDouble() : null;
+String _uiLabel(_UiView v) => v.a['label'] != null ? _uiText(v.a['label']) : (v.values.isNotEmpty ? _uiText(v.values[0]) : '');
+String _uiSrc(_UiView v) => v.a['src'] != null ? _uiText(v.a['src']) : (v.values.isNotEmpty ? _uiText(v.values[0]) : '');
+double _uiSize(_UiView v) => _uiNum(v.a['size']) ?? 16;
+double _uiPad(_UiView v) => _uiNum(v.a['padding']) ?? (v.name == 'Card' ? 12 : 0);
+int _uiLetters(String s) => s.runes.length;
+bool _uiGrows(_UiView v) => v.name == 'Spacer' && _uiNum(v.a['size']) == null;
+
+/// The size of a picture in the game's assets, where it's loaded (a Flutter app sets this).
+(double, double)? Function(String name)? gameImageSize;
+
+(double, double) _uiContent(_UiView v) {
+  switch (v.name) {
+    case 'Text':
+      final s = _uiSize(v);
+      return (_uiLetters(v.values.map(_uiText).join()) * s * 0.6, s);
+    case 'Button':
+      return (_uiLetters(_uiLabel(v)) * 16 * 0.6 + 32, 36);
+    case 'Image':
+      return gameImageSize?.call(_uiSrc(v)) ?? (0, 0);
+  }
+  return (0, 0);
+}
+
+(double, double) _uiMeasure(_UiView v, bool inColumn) {
+  final p = _uiPad(v);
+  double w, h;
+  if (_uiContainers.contains(v.name)) {
+    final row = v.name == 'Row';
+    final gap = _uiNum(v.a['spacing']) ?? 0;
+    double main = 0, cross = 0;
+    for (var i = 0; i < v.children.length; i++) {
+      final c = v.children[i];
+      final (cw, ch) = _uiMeasure(c, !row);
+      final (m, x) = row ? (cw, ch) : (ch, cw);
+      main += (_uiGrows(c) ? 0 : m) + (i > 0 ? gap : 0);
+      if (x > cross) cross = x;
+    }
+    (w, h) = row ? (main, cross) : (cross, main);
+  } else if (v.name == 'Spacer') {
+    final s = _uiNum(v.a['size']);
+    (w, h) = s == null ? (0.0, 0.0) : (inColumn ? (0.0, s) : (s, 0.0));
+  } else {
+    (w, h) = _uiContent(v);
+  }
+  return (_uiNum(v.a['width']) ?? w + 2 * p, _uiNum(v.a['height']) ?? h + 2 * p);
+}
+
+void _uiPlace(_UiView v, double x, double y, double w, double h, List<(_UiView, double, double, double, double)> out) {
+  out.add((v, x, y, w, h));
+  if (!_uiContainers.contains(v.name)) return;
+  final p = _uiPad(v), row = v.name == 'Row', gap = _uiNum(v.a['spacing']) ?? 0;
+  final (ix, iy, iw, ih) = (x + p, y + p, w - 2 * p, h - 2 * p);
+  final sizes = [for (final c in v.children) _uiMeasure(c, !row)];
+  var used = gap * (v.children.isEmpty ? 0 : v.children.length - 1);
+  var growers = 0;
+  for (var i = 0; i < v.children.length; i++) {
+    if (_uiGrows(v.children[i])) {
+      growers++;
+    } else {
+      used += row ? sizes[i].$1 : sizes[i].$2;
+    }
+  }
+  final room = (row ? iw : ih) - used;
+  final share = growers > 0 ? (room > 0 ? room : 0) / growers : 0.0;
+  var at = row ? ix : iy;
+  for (var i = 0; i < v.children.length; i++) {
+    final c = v.children[i];
+    final (cw, ch) = sizes[i];
+    if (row) {
+      final w2 = _uiGrows(c) ? share : cw;
+      _uiPlace(c, at, iy + (ih - ch) / 2, w2, ch, out);
+      at += w2 + gap;
+    } else {
+      final h2 = _uiGrows(c) ? share : ch;
+      _uiPlace(c, ix, at, _uiNum(c.a['width']) ?? iw, h2, out);
+      at += h2 + gap;
+    }
+  }
+}
+
+List<(_UiView, double, double, double, double)> _uiLayout(_UiView view, double x, double y, double? w, double? h) {
+  final (mw, mh) = _uiMeasure(view, true);
+  final out = <(_UiView, double, double, double, double)>[];
+  _uiPlace(view, x, y, w ?? mw, h ?? mh, out);
+  return out;
+}
+
+dynamic _uiArg(List a, int i) => a.length > i ? a[i] : null;
+// A width or height: 0 (or none) means the view's own size.
+double? _uiSizeArg(List a, int i) {
+  final n = _uiNum(_uiArg(a, i));
+  return n != null && n > 0 ? n : null;
+}
+
+/// `game.ui`, `game.uiLayout` and the registry, on every Dart target. It
+/// draws and reads the pointer through `modules['game']`, so a Flutter app's
+/// game module (which spreads these in) is the one it draws on.
+final Map<String, dynamic Function(List<dynamic>)> gameUi = {
+  'component': (a) {
+    _uiMakers['${a[0]}'] = [a[1] as Function, a[2] as Function, a[3] as Function];
+    return null;
+  },
+  'ui': (a) {
+    final props = _uiArg(a, 5);
+    final view = _uiTree('${a[0]}', props is Map ? props : <String, dynamic>{});
+    if (view == null) return null;
+    final g = modules['game']!;
+    final mx = _uiNum(g['mouseX']!([])) ?? 0, my = _uiNum(g['mouseY']!([])) ?? 0;
+    final pressed = g['mousePressed']!([]) == true;
+    Function? clicked;
+    for (final (v, bx, by, bw, bh) in _uiLayout(view, _uiNum(_uiArg(a, 1)) ?? 0, _uiNum(_uiArg(a, 2)) ?? 0, _uiSizeArg(a, 3), _uiSizeArg(a, 4))) {
+      final answers = v.on['onClick'] is Function && v.a['enabled'] != false;
+      final over = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
+      if (answers && over) clicked = v.on['onClick'] as Function;
+      final bg = v.a['background'] ??
+          (v.name == 'Card' ? '#24273a' : v.name == 'Button' ? (v.a['enabled'] == false ? '#4b5563' : (answers && over ? '#60a5fa' : '#3b82f6')) : null);
+      if (bg != null) g['rect']!([bx, by, bw, bh, bg]);
+      final p = _uiPad(v);
+      if (v.name == 'Text') g['text']!([v.values.map(_uiText).join(), bx + p, by + p, _uiSize(v), v.a['color'] ?? '#e8e6f0']);
+      if (v.name == 'Button') {
+        final t = _uiLabel(v);
+        g['text']!([t, bx + (bw - _uiLetters(t) * 16 * 0.6) / 2, by + (bh - 16) / 2, 16, v.a['color'] ?? '#ffffff']);
+      }
+      if (v.name == 'Image') g['image']!([_uiSrc(v), bx + p, by + p, bw - 2 * p, bh - 2 * p]);
+    }
+    if (pressed && clicked != null) {
+      clicked(null);
+      g['_used']?.call([]);
+    }
+    return null;
+  },
+  'uiLayout': (a) {
+    final props = _uiArg(a, 3);
+    final view = _uiTree('${a[0]}', props is Map ? props : <String, dynamic>{});
+    if (view == null) return <dynamic>[];
+    double r(double n) => (n * 1000).roundToDouble() / 1000;
+    return [
+      for (final (v, x, y, w, h) in _uiLayout(view, 0, 0, _uiSizeArg(a, 1), _uiSizeArg(a, 2)))
+        <String, dynamic>{'view': v.name, 'x': r(x), 'y': r(y), 'w': r(w), 'h': r(h)}
+    ];
+  },
 };
 
 /// `fs.readFile(p)` → `call("fs", "readFile", [p])`.

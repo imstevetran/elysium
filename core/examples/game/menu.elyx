@@ -1,0 +1,73 @@
+// A game's menu and score, written as components (`game.ui`): the game
+// draws them over its own picture with its shapes and font, and a click or a
+// tap on a button runs its `onClick`. A component keeps its `state` from
+// frame to frame, as on a screen.
+
+var x = 40.0
+var speed = 120.0
+var paused = false
+var bounces = 0
+
+/// The score, at the top: it shows what it's given.
+component Score(bounces: Int) {
+    render {
+        <Row padding={8} spacing={12} background="#00000088">
+            <Text size={20}>"BOUNCES " + bounces</Text>
+        </Row>
+    }
+}
+
+/// The menu: pause, and speed up. It counts its own clicks.
+component Menu {
+    state clicks = 0
+
+    render {
+        <Card>
+            <Column spacing={8}>
+                <Text color="#f5b041">"MENU"</Text>
+                <Button label={if paused { "Play" } else { "Pause" }} onClick={
+                    paused = !paused
+                    clicks = clicks + 1
+                } />
+                <Button label="Faster" enabled={!paused} onClick={
+                    speed = speed * 1.5
+                    clicks = clicks + 1
+                } />
+                <Text size={12}>"clicks " + clicks</Text>
+            </Column>
+        </Card>
+    }
+}
+
+func main() {
+    game.run("Menu", 480, 320, (dt) -> {
+        if !paused {
+            x = x + speed * dt
+            if x > 440.0 || x < 40.0 {
+                speed = -speed
+                x = if x > 440.0 { 440.0 } else { 40.0 }
+                bounces = bounces + 1
+            }
+        }
+        game.clear("#14161f")
+        game.circle(x, 200.0, 24.0, "#3a86ff")
+        game.ui("Score", 0.0, 0.0, 480.0, 0.0, {"bounces": bounces})
+        game.ui("Menu", 330.0, 60.0, 140.0)
+    })
+}
+
+spec "menu" {
+    it "lays out the buttons in the card" {
+        let views = game.uiLayout("Menu", 140.0)
+        expect views[2].view == "Text"
+        expect views[3].view == "Button"
+        expect views[3].w == 116.0
+    }
+}
+
+spec "score" {
+    it "shows what it's given" {
+        let views = game.uiLayout("Score", 480.0, 0.0, {"bounces": 12})
+        expect views[1].w == 120.0
+    }
+}

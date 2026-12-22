@@ -65,6 +65,12 @@ void start(dynamic Function() setup, Widget Function()? root) {
     if (at.isNotEmpty) debugPrint('In the Elysium source:\n${at.trimRight()}');
   };
   ely.modules['game'] = _game.module();
+  // game.ui sizes an Image view by its picture, once it has loaded.
+  ely.gameImageSize = (name) {
+    if (!_game.images.containsKey(name)) _game._load(name);
+    final img = _game.images[name];
+    return img == null ? null : (img.width.toDouble(), img.height.toDouble());
+  };
   ely.runMain(setup);
   // A program with no component may have started a game in `main`.
   if (root == null && _game.frame != null) {
@@ -310,6 +316,12 @@ class _Game {
     'width': (a) => width,
     'height': (a) => height,
     'time': (a) => time,
+    // game.ui: one press, one click.
+    '_used': (a) {
+      mousePressed = false;
+      return null;
+    },
+    ...ely.gameUi,
   };
 }
 

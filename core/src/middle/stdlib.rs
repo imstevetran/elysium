@@ -285,6 +285,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "width", "() -> Float"),
     ("game", "height", "() -> Float"),
     ("game", "time", "() -> Float"),
+    ("game", "ui", "(String, Num=, Num=, Num=, Num=, Any=) -> Nil"),
+    ("game", "uiLayout", "(String, Num=, Num=, Any=) -> [{view: String, x: Float, y: Float, w: Float, h: Float}]"),
     // http / transport: a failed request gives nil
     ("http", "request", "(String, String, Any=, Any=) -> String?"),
     ("http", "get", "(String, Any=) -> String?"),
@@ -317,6 +319,21 @@ fn parse_type(s: &str) -> StdType {
             StdType::Plain(t) => StdType::Plain(Type::Array(Box::new(t))),
             StdType::Num => StdType::Plain(Type::Array(Box::new(Type::Unknown))),
         };
+    }
+    // A record: `{view: String, x: Float}` (its fields hold plain types).
+    if let Some(inner) = s.strip_prefix('{').and_then(|x| x.strip_suffix('}')) {
+        let fields = inner
+            .split(',')
+            .filter_map(|f| f.split_once(':'))
+            .map(|(n, t)| {
+                let t = match parse_type(t) {
+                    StdType::Plain(t) => t,
+                    StdType::Num => Type::Unknown,
+                };
+                (n.trim().to_string(), t)
+            })
+            .collect();
+        return StdType::Plain(Type::Record(fields));
     }
     StdType::Plain(match s {
         "Int" => Type::Int,

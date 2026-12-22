@@ -123,6 +123,31 @@ fn draw(f: impl FnOnce(&mut Vec<f32>)) -> R {
     Ok(V::Nil)
 }
 
+// What game.ui draws with.
+
+/// A filled rectangle.
+pub(crate) fn fill(x: f32, y: f32, w: f32, h: f32, c: [f32; 4]) {
+    let _ = draw(|v| quad(v, x, y, w, h, c));
+}
+
+/// Text in the game font, `size` tall.
+pub(crate) fn write(t: &str, x: f32, y: f32, size: f32, c: [f32; 4]) {
+    let _ = draw(|v| text(v, t, x, y, size, c));
+}
+
+/// The size of the picture `assets/<name>` (None without a window, or if it can't be read).
+pub(crate) fn image_size(name: &str) -> Option<(f32, f32)> {
+    let id = load(name).ok()??;
+    STATE.with(|s| s.borrow().images.get(id).map(|i| (i.width as f32, i.height as f32)))
+}
+
+/// The picture `assets/<name>` over x, y, w, h (nothing if it can't be read).
+pub(crate) fn draw_image(name: &str, x: f32, y: f32, w: f32, h: f32) {
+    if let Ok(Some(id)) = load(name) {
+        STATE.with(|s| picture(&mut s.borrow_mut(), id, x, y, w, h));
+    }
+}
+
 /// `game.image(name, x, y, w?, h?)`: the picture `assets/<name>`, at its
 /// own size unless `w` and `h` are given.
 fn image(a: &[V]) -> R {
@@ -527,6 +552,8 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "height" => Ok(V::Float(STATE.with(|s| s.borrow().size.1))),
         "time" => Ok(V::Float(STATE.with(|s| s.borrow().time))),
         "video" => video(a),
+        "ui" => crate::game_ui::ui(a),
+        "uiLayout" => crate::game_ui::ui_layout(a),
         "videoTime" => Ok(V::Float(video_clock(a).0)),
         "videoDone" => Ok(V::Bool(video_clock(a).1)),
         _ => return None,

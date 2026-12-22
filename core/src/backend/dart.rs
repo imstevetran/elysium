@@ -21,7 +21,7 @@ pub const UI_RUNTIME: &str = include_str!("dart_ui.dart");
 /// Built-in modules: `fs.readFile(p)` → `$ely.call("fs", "readFile", [p])`.
 const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js", "math", "env", "http",
-    "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "parent",
+    "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "parent", "screen",
 ];
 
 /// Names Dart reserves, or that would hide something the program needs.
@@ -471,6 +471,7 @@ impl<'a> DartEmitter<'a> {
         let mut has_main = false;
         let mut specs = Vec::new();
         let mut schedules = Vec::new();
+        let mut game_components: Vec<String> = Vec::new();
         let mut components = Vec::new();
         for item in &program.items {
             let m = self.marks.mark(&item.span);
@@ -486,7 +487,17 @@ impl<'a> DartEmitter<'a> {
                     }
                 }
                 Item::Enum(en) => self.emit_enum(en),
-                Item::Class(c) => self.emit_class(c),
+                Item::Class(c) => {
+                    self.emit_class(c);
+                    // A component a game draws (`game.ui`), made by name.
+                    if c.doc_comment.as_deref() == Some(crate::backend::native_ui::MARK) {
+                        let n = mangle(&c.name);
+                        game_components.push(format!(
+                            "$ely.call(\"game\", \"component\", <dynamic>[{}, (dynamic p) => {}(p), (dynamic o, dynamic p) => (o as {}).__set_props(p), (dynamic o) => (o as {}).render()]);",
+                            dart_string(&c.name), n, n, n
+                        ));
+                    }
+                }
                 Item::Worker(w) => {
                     let f = Function {
                         name: w.name.clone(),
@@ -533,6 +544,11 @@ impl<'a> DartEmitter<'a> {
             }
         }
 
+        // Components a game draws are made by name: registered first, in every mode.
+        if !game_components.is_empty() {
+            self.line(&format!("void $ely_components() {{ {} }}", game_components.join(" ")));
+            inits.insert(0, "$ely_components".to_string());
+        }
         let init_calls: String = inits.iter().map(|i| format!("{}(); ", i)).collect();
         if self.spawns {
             // A task's isolate starts with empty top-level variables: it sets

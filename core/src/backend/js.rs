@@ -23,7 +23,7 @@ pub const UI_RUNTIME: &str = include_str!("js_ui.js");
 const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js",
     "math", "env", "http", "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain",
-    "langgraph", "game", "parent",
+    "langgraph", "game", "parent", "screen",
 ];
 
 /// Names that are reserved in JavaScript but fine in Elysium.
@@ -532,7 +532,13 @@ impl<'a> JsEmitter<'a> {
                     }
                 }
                 Item::Enum(en) => self.emit_enum(en),
-                Item::Class(c) => self.emit_class(c),
+                Item::Class(c) => {
+                    self.emit_class(c);
+                    // A component a game draws (`game.ui`), made by name.
+                    if c.doc_comment.as_deref() == Some(crate::backend::native_ui::MARK) {
+                        self.line(&format!("__ely.game.component({}, (p) => new {}(p));", js_string(&c.name), mangle(&c.name)));
+                    }
+                }
                 Item::Worker(w) => {
                     // A worker is a function the runtime may run off the main thread.
                     let f = Function {
