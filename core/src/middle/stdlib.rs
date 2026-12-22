@@ -301,7 +301,12 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "model", "(String, Num, Num, Num, Num=, Num=, String=) -> Nil"),
     ("game", "uiLayout", "(String, Num=, Num=, Any=) -> [{view: String, x: Float, y: Float, w: Float, h: Float}]"),
     // server: answer HTTP requests (the handler gets {method, path, query, headers, body})
-    ("server", "listen", "(Int, Any) -> Nil"),
+    // with a third function, requests that ask for a WebSocket become sockets
+    // kept open: it gets {kind: "open"|"message"|"close", id, path, text}
+    ("server", "listen", "(Int, Any, Any=) -> Nil"),
+    ("server", "send", "(Int, Any) -> Bool"),
+    ("server", "broadcast", "(Any) -> Int"),
+    ("server", "close", "(Int) -> Bool"),
     ("server", "text", "(Any, Int=) -> Any"),
     ("server", "html", "(String, Int=) -> Any"),
     ("server", "json", "(Any, Int=) -> Any"),

@@ -240,10 +240,242 @@ fn write_reply(mut stream: &TcpStream, method: &str, (status, headers, body): (i
     let _ = stream.flush();
 }
 
-/// `server.listen(port, handler)`: answer requests until the program is stopped.
+// ---------- WebSockets ----------
+// `server.listen(port, handler, live)`: a request that asks to upgrade
+// becomes a socket kept open; `live` gets {kind: "open" | "message" |
+// "close", id, path, text} and text it gives back goes to that socket.
+// `server.send(id, text)`, `server.broadcast(text)` and `server.close(id)`
+// work from anywhere in the program (an HTTP handler too).
+
+struct Socket {
+    id: i64,
+    path: String,
+    stream: TcpStream,
+    /// Bytes read but not yet a whole frame.
+    pending: Vec<u8>,
+    /// A message in parts (continuation frames) so far.
+    parts: Vec<u8>,
+    closed: bool,
+}
+
+thread_local! {
+    static SOCKETS: std::cell::RefCell<Vec<Socket>> = const { std::cell::RefCell::new(Vec::new()) };
+    static NEXT_ID: std::cell::Cell<i64> = const { std::cell::Cell::new(1) };
+}
+
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let mut msg = data.to_vec();
+    let bits = (data.len() as u64) * 8;
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bits.to_be_bytes());
+    for chunk in msg.chunks(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for (i, wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5A827999),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
+                _ => (b ^ c ^ d, 0xCA62C1D6),
+            };
+            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = t;
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
+            *x = x.wrapping_add(y);
+        }
+    }
+    let mut out = [0u8; 20];
+    for (i, x) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&x.to_be_bytes());
+    }
+    out
+}
+
+/// The answer to a WebSocket key (RFC 6455).
+pub fn accept_key(key: &str) -> String {
+    crate::modules::encode(&sha1(format!("{}258EAFA5-E914-47DA-95CA-C5AB0DC85B11", key.trim()).as_bytes()), "base64")
+}
+
+/// A frame from the server: not masked.
+pub fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x80 | opcode];
+    let n = payload.len();
+    if n < 126 {
+        out.push(n as u8);
+    } else if n < 65536 {
+        out.push(126);
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+    } else {
+        out.push(127);
+        out.extend_from_slice(&(n as u64).to_be_bytes());
+    }
+    out.extend_from_slice(payload);
+    out
+}
+
+/// One whole frame at the start of `buf`: (fin, opcode, payload, its length in buf).
+pub fn parse_frame(buf: &[u8]) -> Option<(bool, u8, Vec<u8>, usize)> {
+    if buf.len() < 2 {
+        return None;
+    }
+    let fin = buf[0] & 0x80 != 0;
+    let opcode = buf[0] & 0x0f;
+    let masked = buf[1] & 0x80 != 0;
+    let mut n = (buf[1] & 0x7f) as usize;
+    let mut at = 2;
+    if n == 126 {
+        if buf.len() < 4 {
+            return None;
+        }
+        n = u16::from_be_bytes([buf[2], buf[3]]) as usize;
+        at = 4;
+    } else if n == 127 {
+        if buf.len() < 10 {
+            return None;
+        }
+        n = u64::from_be_bytes(buf[2..10].try_into().ok()?) as usize;
+        at = 10;
+    }
+    let mask = if masked {
+        if buf.len() < at + 4 {
+            return None;
+        }
+        let m = [buf[at], buf[at + 1], buf[at + 2], buf[at + 3]];
+        at += 4;
+        Some(m)
+    } else {
+        None
+    };
+    if buf.len() < at + n {
+        return None;
+    }
+    let mut payload = buf[at..at + n].to_vec();
+    if let Some(m) = mask {
+        for (i, b) in payload.iter_mut().enumerate() {
+            *b ^= m[i % 4];
+        }
+    }
+    Some((fin, opcode, payload, at + n))
+}
+
+fn send_to(id: i64, text: &str) -> bool {
+    SOCKETS.with(|ss| {
+        let mut ss = ss.borrow_mut();
+        match ss.iter_mut().find(|s| s.id == id && !s.closed) {
+            Some(s) => {
+                if (&s.stream).write_all(&frame(1, text.as_bytes())).is_err() {
+                    s.closed = true;
+                    false
+                } else {
+                    true
+                }
+            }
+            None => false,
+        }
+    })
+}
+
+fn live_event(live: &V, kind: &str, id: i64, path: &str, text: &str) -> R {
+    if matches!(live, V::Nil) {
+        return Ok(V::Nil);
+    }
+    let ev = rec(vec![("kind", s(kind)), ("id", V::Int(id)), ("path", s(path)), ("text", s(text))]);
+    match call(live, vec![ev]) {
+        Ok(V::Str(reply)) if kind == "message" => {
+            send_to(id, &reply);
+            Ok(V::Nil)
+        }
+        Ok(_) => Ok(V::Nil),
+        Err(Ctl::Panic(msg)) => {
+            write_err(&format!("error in the socket handler: {}\n", msg));
+            Ok(V::Nil)
+        }
+        Err(Ctl::Thrown(v)) => {
+            write_err(&format!("error in the socket handler: {}\n", show(&v)));
+            Ok(V::Nil)
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// Read what the open sockets have sent; run `live` for each message.
+fn serve_sockets(live: &V) -> Result<bool, Ctl> {
+    let mut events: Vec<(&'static str, i64, String, String)> = Vec::new();
+    let mut busy = false;
+    SOCKETS.with(|ss| {
+        let mut ss = ss.borrow_mut();
+        for sk in ss.iter_mut() {
+            let mut buf = [0u8; 16384];
+            loop {
+                match (&sk.stream).read(&mut buf) {
+                    Ok(0) => {
+                        sk.closed = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        busy = true;
+                        sk.pending.extend_from_slice(&buf[..n]);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => {
+                        sk.closed = true;
+                        break;
+                    }
+                }
+            }
+            while let Some((fin, op, payload, used)) = parse_frame(&sk.pending) {
+                sk.pending.drain(..used);
+                match op {
+                    0 | 1 | 2 => {
+                        sk.parts.extend_from_slice(&payload);
+                        if fin {
+                            let text = String::from_utf8_lossy(&std::mem::take(&mut sk.parts)).into_owned();
+                            events.push(("message", sk.id, sk.path.clone(), text));
+                        }
+                    }
+                    8 => {
+                        let _ = (&sk.stream).write_all(&frame(8, &[]));
+                        sk.closed = true;
+                    }
+                    9 => {
+                        let _ = (&sk.stream).write_all(&frame(10, &payload));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for sk in ss.iter().filter(|s| s.closed) {
+            events.push(("close", sk.id, sk.path.clone(), String::new()));
+        }
+        ss.retain(|s| !s.closed);
+    });
+    for (kind, id, path, text) in events {
+        live_event(live, kind, id, &path, &text)?;
+    }
+    Ok(busy)
+}
+
+/// `server.listen(port, handler, live?)`: answer requests (and keep
+/// WebSockets open) until the program is stopped.
 fn listen(a: &[V]) -> R {
     let port = status_arg(a, 0, 8080);
     let handler = a.get(1).cloned().unwrap_or(V::Nil);
+    let live = a.get(2).cloned().unwrap_or(V::Nil);
     let listener = match TcpListener::bind(("0.0.0.0", port as u16)) {
         Ok(l) => l,
         Err(e) => return panic(format!("can't listen on port {}: {}", port, e)),
@@ -251,26 +483,60 @@ fn listen(a: &[V]) -> R {
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(port as u16);
     print(vec![s(&format!("Listening on http://localhost:{}", port))])?;
     let _ = std::io::stdout().flush();
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
-        let Some(req) = read_request(&stream) else { continue };
-        let method = text_of(&field(&req, "method"));
-        let out = match call(&handler, vec![req]) {
-            Ok(v) => to_reply(&v),
-            Err(Ctl::Panic(msg)) => {
-                write_err(&format!("error in the handler: {}\n", msg));
-                (500, vec![("content-type".into(), "text/plain; charset=utf-8".into())], format!("Server error: {}", msg).into_bytes())
+    let _ = listener.set_nonblocking(true);
+    loop {
+        let mut busy = serve_sockets(&live)?;
+        match listener.accept() {
+            Ok((stream, _)) => {
+                busy = true;
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+                let Some(req) = read_request(&stream) else { continue };
+                let method = text_of(&field(&req, "method"));
+                let headers = field(&req, "headers");
+                let upgrade = text_of(&field(&headers, "upgrade")).eq_ignore_ascii_case("websocket");
+                if upgrade && !matches!(live, V::Nil) {
+                    let key = text_of(&field(&headers, "sec-websocket-key"));
+                    let head = format!(
+                        "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {}\r\n\r\n",
+                        accept_key(&key)
+                    );
+                    if (&stream).write_all(head.as_bytes()).is_err() {
+                        continue;
+                    }
+                    let _ = stream.set_nonblocking(true);
+                    let id = NEXT_ID.with(|n| {
+                        let id = n.get();
+                        n.set(id + 1);
+                        id
+                    });
+                    let path = text_of(&field(&req, "path"));
+                    SOCKETS.with(|ss| ss.borrow_mut().push(Socket { id, path: path.clone(), stream, pending: Vec::new(), parts: Vec::new(), closed: false }));
+                    live_event(&live, "open", id, &path, "")?;
+                    continue;
+                }
+                let out = match call(&handler, vec![req]) {
+                    Ok(v) => to_reply(&v),
+                    Err(Ctl::Panic(msg)) => {
+                        write_err(&format!("error in the handler: {}\n", msg));
+                        (500, vec![("content-type".into(), "text/plain; charset=utf-8".into())], format!("Server error: {}", msg).into_bytes())
+                    }
+                    Err(Ctl::Thrown(v)) => {
+                        let msg = show(&v);
+                        write_err(&format!("error in the handler: {}\n", msg));
+                        (500, vec![("content-type".into(), "text/plain; charset=utf-8".into())], format!("Server error: {}", msg).into_bytes())
+                    }
+                    Err(other) => return Err(other),
+                };
+                write_reply(&stream, &method, out);
             }
-            Err(Ctl::Thrown(v)) => {
-                let msg = show(&v);
-                write_err(&format!("error in the handler: {}\n", msg));
-                (500, vec![("content-type".into(), "text/plain; charset=utf-8".into())], format!("Server error: {}", msg).into_bytes())
-            }
-            Err(other) => return Err(other),
-        };
-        write_reply(&stream, &method, out);
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(_) => {}
+        }
+        if !busy {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
     }
-    Ok(V::Nil)
 }
 
 pub fn call_module(name: &str, a: &[V]) -> Option<R> {
@@ -304,6 +570,26 @@ pub fn call_module(name: &str, a: &[V]) -> Option<R> {
             None => V::Nil,
         }),
         "parseJson" => Ok(json_parse(&a.first().map(text_of).unwrap_or_default())),
+        "send" => Ok(V::Bool(send_to(match a.first() { Some(V::Int(n)) => *n, Some(V::Float(f)) => *f as i64, _ => -1 }, &a.get(1).map(text_of).unwrap_or_default()))),
+        "broadcast" => {
+            let text = a.first().map(text_of).unwrap_or_default();
+            let ids: Vec<i64> = SOCKETS.with(|ss| ss.borrow().iter().filter(|s| !s.closed).map(|s| s.id).collect());
+            Ok(V::Int(ids.into_iter().filter(|id| send_to(*id, &text)).count() as i64))
+        }
+        "close" => {
+            let id = match a.first() { Some(V::Int(n)) => *n, Some(V::Float(f)) => *f as i64, _ => -1 };
+            Ok(V::Bool(SOCKETS.with(|ss| {
+                let mut ss = ss.borrow_mut();
+                match ss.iter_mut().find(|s| s.id == id && !s.closed) {
+                    Some(sk) => {
+                        let _ = (&sk.stream).write_all(&frame(8, &[]));
+                        sk.closed = true;
+                        true
+                    }
+                    None => false,
+                }
+            })))
+        }
         _ => return None,
     })
 }
@@ -321,6 +607,23 @@ mod tests {
         assert_eq!(route("/files/*", "/files/a/b.txt"), Some(vec![("*".into(), "a/b.txt".into())]));
         assert_eq!(route("/a/:x", "/a/hello%20there?x=1"), Some(vec![("x".into(), "hello there".into())]));
         assert_eq!(decode("a+b%2Fc%"), "a b/c%");
+    }
+
+    #[test]
+    fn websocket_handshake_and_frames() {
+        // The example from RFC 6455.
+        assert_eq!(accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+        let f = frame(1, b"hi");
+        assert_eq!(f, vec![0x81, 2, b'h', b'i']);
+        // A masked frame from a client.
+        let mask = [1u8, 2, 3, 4];
+        let mut c = vec![0x81, 0x80 | 5];
+        c.extend_from_slice(&mask);
+        c.extend(b"hello".iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+        assert_eq!(parse_frame(&c), Some((true, 1, b"hello".to_vec(), c.len())));
+        assert_eq!(parse_frame(&c[..4]), None);
+        let long = frame(1, &vec![b'x'; 300]);
+        assert_eq!(parse_frame(&long).unwrap().2.len(), 300);
     }
 
     #[test]

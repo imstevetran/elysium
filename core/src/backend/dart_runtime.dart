@@ -2714,7 +2714,21 @@ dynamic _serverRoute(String pattern, String path) {
   return ps.length == xs.length ? out : null;
 }
 
-Future<void> _serverListen(dynamic port, Function handler) async {
+// WebSockets kept open, by id.
+final Map<int, (io.WebSocket, String)> _sockets = {};
+var _nextSocket = 1;
+
+void _socketEvent(Function? live, String kind, int id, String path, String text) {
+  if (live == null) return;
+  try {
+    final reply = live(<String, dynamic>{'kind': kind, 'id': id, 'path': path, 'text': text});
+    if (kind == 'message' && reply is String) _sockets[id]?.$1.add(reply);
+  } catch (e) {
+    io.stderr.writeln('error in the socket handler: ${messageOf(e)}');
+  }
+}
+
+Future<void> _serverListen(dynamic port, Function handler, [Function? live]) async {
   final io.HttpServer srv;
   try {
     srv = await io.HttpServer.bind(io.InternetAddress.anyIPv4, (port as num).toInt());
@@ -2725,6 +2739,21 @@ Future<void> _serverListen(dynamic port, Function handler) async {
   }
   io.stdout.writeln('Listening on http://localhost:${srv.port}');
   await for (final req in srv) {
+    if (live != null && io.WebSocketTransformer.isUpgradeRequest(req)) {
+      final path = _serverDecode(req.uri.path);
+      final ws = await io.WebSocketTransformer.upgrade(req);
+      final id = _nextSocket++;
+      _sockets[id] = (ws, path);
+      _socketEvent(live, 'open', id, path, '');
+      ws.listen(
+        (m) => _socketEvent(live, 'message', id, path, m is String ? m : cv.utf8.decode(m as List<int>, allowMalformed: true)),
+        onDone: () {
+          if (_sockets.remove(id) != null) _socketEvent(live, 'close', id, path, '');
+        },
+        onError: (_) {},
+      );
+      continue;
+    }
     final bytes = await req.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
     final raw = req.uri.query;
     final query = <String, dynamic>{};
@@ -2766,8 +2795,27 @@ final Map<String, dynamic Function(List<dynamic>)> _server = {
   'listen': (a) {
     // A server keeps the program running: don't exit when main returns.
     exitWhenDone = false;
-    _serverListen(a[0], a[1] as Function);
+    _serverListen(a[0], a[1] as Function, _arg(a, 2) as Function?);
     return null;
+  },
+  'send': (a) {
+    final s = _sockets[(a[0] as num).toInt()];
+    if (s == null) return false;
+    s.$1.add(a[1] is String ? a[1] : show(a[1]));
+    return true;
+  },
+  'broadcast': (a) {
+    final text = a[0] is String ? a[0] as String : show(a[0]);
+    for (final s in _sockets.values) {
+      s.$1.add(text);
+    }
+    return _sockets.length;
+  },
+  'close': (a) {
+    final s = _sockets[(a[0] as num).toInt()];
+    if (s == null) return false;
+    s.$1.close();
+    return true;
   },
   'text': (a) => _serverReply(_arg(a, 1), a[0] is String ? a[0] : show(a[0]), _plain),
   'html': (a) => _serverReply(_arg(a, 1), '${a[0]}', 'text/html; charset=utf-8'),

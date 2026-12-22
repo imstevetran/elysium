@@ -1,0 +1,72 @@
+// A chat room: the page at / opens a WebSocket, and every message goes to
+// everyone in the room. POST /announce sends one from outside.
+//   elysium run examples/server/chat.ely      (then open http://localhost:8080)
+
+let page = "<!doctype html><meta charset=utf-8><title>Chat</title>
+<body style='font:16px system-ui;max-width:40em;margin:2em auto'>
+<h1>Chat</h1><ul id=log></ul>
+<form id=f><input id=t autofocus placeholder='Say something'> <button>Send</button></form>
+<script>
+const ws = new WebSocket(location.origin.replace('http', 'ws') + '/room')
+ws.onmessage = (e) => { const li = document.createElement('li'); li.textContent = e.data; log.append(li) }
+f.onsubmit = (e) => { e.preventDefault(); if (t.value) ws.send(t.value); t.value = '' }
+</script>"
+
+var people = 0
+
+/// Summary: The line everyone sees for what someone said.
+func said(id: Int, text: String) -> String {
+    "#" + id + ": " + text.trim()
+}
+
+/// Summary: The HTTP side: the page, the head count, and announcements.
+func handle(req: Any) -> Any {
+    let path: String = req.path
+    if path == "/" {
+        return server.html(page)
+    }
+    if path == "/people" {
+        return {"people": people}
+    }
+    if path == "/announce" && req.method == "POST" {
+        let sent = server.broadcast("announcement: " + req.body)
+        return {"sent": sent}
+    }
+    nil
+}
+
+/// Summary: The live side: someone joins, says something, or leaves.
+func live(ev: Any) -> Any {
+    let kind: String = ev.kind
+    let id: Int = ev.id
+    if kind == "open" {
+        people = people + 1
+        server.send(id, "welcome, you are #" + id)
+        server.broadcast("#" + id + " joined (" + people + " here)")
+    } else if kind == "message" {
+        let text: String = ev.text
+        if text == "/who" {
+            return people + " here"
+        }
+        server.broadcast(said(id, text))
+    } else {
+        people = people - 1
+        server.broadcast("#" + id + " left")
+    }
+    nil
+}
+
+func main() {
+    let port = string.toInt(env.get("PORT") ?? "8080") ?? 8080
+    server.listen(port, handle, live)
+}
+
+spec "chat" {
+    it "shows who said what" {
+        expect said(3, "  hi ") == "#3: hi"
+    }
+    it "answers a head count" {
+        expect handle({"path": "/people", "method": "GET"}).people == 0
+        expect handle({"path": "/nope", "method": "GET"}) == nil
+    }
+}

@@ -191,7 +191,7 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{:02x}", x)).collect()
 }
 
-fn encode(b: &[u8], enc: &str) -> String {
+pub(crate) fn encode(b: &[u8], enc: &str) -> String {
     match enc {
         "hex" => hex(b),
         "base64url" => base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b),

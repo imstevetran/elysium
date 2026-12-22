@@ -12,12 +12,16 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok()
 }
 
-/// Start the example on a free port; the port it printed.
+/// Start an example on a free port; the port it printed.
 fn start(target: &str) -> (Child, u16) {
+    start_example(target, "examples/server/api.ely")
+}
+
+fn start_example(target: &str, example: &str) -> (Child, u16) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_elysium"));
     cmd.args(["run", "--target", target])
-        .arg(root.join("examples/server/api.ely"))
+        .arg(root.join(example))
         .env("PORT", "0")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -85,6 +89,110 @@ fn check(target: &str) {
     stop(&mut child);
     if let Err(e) = result {
         std::panic::resume_unwind(e);
+    }
+}
+
+/// A WebSocket client: the handshake, masked text frames out, frames in.
+struct Ws(TcpStream, Vec<u8>);
+
+impl Ws {
+    fn open(port: u16, path: &str) -> Ws {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        write!(s, "GET {} HTTP/1.1\r\nhost: localhost\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n", path).unwrap();
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            s.read_exact(&mut b).unwrap();
+            head.push(b[0]);
+        }
+        let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+        assert!(head.starts_with("http/1.1 101"), "{}", head);
+        // The answer RFC 6455 gives for this key.
+        assert!(head.contains("s3pplmbitxaq9kygzzhzrbk+xoo="), "{}", head);
+        Ws(s, Vec::new())
+    }
+
+    fn send(&mut self, text: &str) {
+        let mask = [7u8, 1, 9, 3];
+        let mut f = vec![0x81, 0x80 | text.len() as u8];
+        f.extend_from_slice(&mask);
+        f.extend(text.bytes().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+        self.0.write_all(&f).unwrap();
+    }
+
+    /// The next text message.
+    fn next(&mut self) -> String {
+        loop {
+            if self.1.len() >= 2 {
+                let n = (self.1[1] & 0x7f) as usize;
+                let (at, n) = if n == 126 && self.1.len() >= 4 { (4, u16::from_be_bytes([self.1[2], self.1[3]]) as usize) } else { (2, n) };
+                if self.1.len() >= at + n {
+                    let op = self.1[0] & 0x0f;
+                    let text = String::from_utf8_lossy(&self.1[at..at + n]).into_owned();
+                    self.1.drain(..at + n);
+                    if op == 1 {
+                        return text;
+                    }
+                    continue;
+                }
+            }
+            let mut buf = [0u8; 4096];
+            let n = self.0.read(&mut buf).unwrap();
+            assert!(n > 0, "the socket closed");
+            self.1.extend_from_slice(&buf[..n]);
+        }
+    }
+}
+
+fn chat(target: &str) {
+    let (mut child, port) = start_example(target, "examples/server/chat.ely");
+    let result = std::panic::catch_unwind(|| {
+        let mut ann = Ws::open(port, "/room");
+        assert_eq!(ann.next(), "welcome, you are #1");
+        assert_eq!(ann.next(), "#1 joined (1 here)");
+        let mut bo = Ws::open(port, "/room");
+        assert_eq!(bo.next(), "welcome, you are #2");
+        assert_eq!(bo.next(), "#2 joined (2 here)");
+        assert_eq!(ann.next(), "#2 joined (2 here)");
+        // HTTP still answers while sockets are open.
+        assert_eq!(ask(port, "GET", "/people", "").2, r#"{"people":2}"#);
+        ann.send("hello there");
+        assert_eq!(ann.next(), "#1: hello there");
+        assert_eq!(bo.next(), "#1: hello there");
+        // Text the live function gives back goes to that socket only.
+        bo.send("/who");
+        assert_eq!(bo.next(), "2 here");
+        assert_eq!(ask(port, "POST", "/announce", "closing soon").2, r#"{"sent":2}"#);
+        assert_eq!(ann.next(), "announcement: closing soon");
+        assert_eq!(bo.next(), "announcement: closing soon");
+        drop(bo);
+        assert_eq!(ann.next(), "#2 left");
+    });
+    stop(&mut child);
+    if let Err(e) = result {
+        std::panic::resume_unwind(e);
+    }
+}
+
+#[test]
+fn websockets_on_node() {
+    if have("node") {
+        chat("js");
+    }
+}
+
+#[test]
+fn websockets_natively() {
+    if have("cargo") {
+        chat("native");
+    }
+}
+
+#[test]
+fn websockets_on_dart() {
+    if have("dart") {
+        chat("dart");
     }
 }
 

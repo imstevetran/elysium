@@ -1106,8 +1106,73 @@ const __ely = (() => {
     }
     return ps.length === xs.length ? out : null;
   }
+  // WebSockets: sockets kept open, by id (RFC 6455 frames on the raw socket).
+  const serverSockets = new Map();
+  let serverNextId = 1;
+  function wsFrame(opcode, payload) {
+    const n = payload.length;
+    const head = n < 126 ? Buffer.from([0x80 | opcode, n]) : n < 65536 ? Buffer.from([0x80 | opcode, 126, n >> 8, n & 255]) : (() => { const b = Buffer.alloc(10); b[0] = 0x80 | opcode; b[1] = 127; b.writeBigUInt64BE(BigInt(n), 2); return b; })();
+    return Buffer.concat([head, payload]);
+  }
+  function wsSend(id, text) {
+    const sk = serverSockets.get(Number(id));
+    if (!sk || sk.closed) return false;
+    sk.socket.write(wsFrame(1, Buffer.from(String(text), "utf8")));
+    return true;
+  }
+  function wsEvent(live, kind, sk, text) {
+    if (live == null) return;
+    try {
+      const reply = live({ kind, id: sk.id, path: sk.path, text });
+      if (kind === "message" && typeof reply === "string") wsSend(sk.id, reply);
+    } catch (e) {
+      writeErr("error in the socket handler: " + (e instanceof Thrown ? messageOf(e.value) : e.message) + "\n");
+    }
+  }
+  function wsOpen(live, req, socket) {
+    const key = String(req.headers["sec-websocket-key"] || "").trim();
+    const accept = nodeRequire("crypto").createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: " + accept + "\r\n\r\n");
+    socket.setNoDelay(true);
+    const sk = { id: serverNextId++, path: serverDecode(String(req.url).split("?")[0]), socket, pending: Buffer.alloc(0), parts: [], closed: false };
+    serverSockets.set(sk.id, sk);
+    const close = () => {
+      if (!serverSockets.has(sk.id)) return;
+      sk.closed = true;
+      serverSockets.delete(sk.id);
+      wsEvent(live, "close", sk, "");
+    };
+    socket.on("data", (chunk) => {
+      sk.pending = Buffer.concat([sk.pending, chunk]);
+      for (;;) {
+        const b = sk.pending;
+        if (b.length < 2) break;
+        const fin = (b[0] & 0x80) !== 0, op = b[0] & 15, masked = (b[1] & 0x80) !== 0;
+        let n = b[1] & 127, at = 2;
+        if (n === 126) { if (b.length < 4) break; n = b.readUInt16BE(2); at = 4; }
+        else if (n === 127) { if (b.length < 10) break; n = Number(b.readBigUInt64BE(2)); at = 10; }
+        const mask = masked ? b.subarray(at, at + 4) : null;
+        if (masked) at += 4;
+        if (b.length < at + n) break;
+        const payload = Buffer.from(b.subarray(at, at + n));
+        if (mask) for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i % 4];
+        sk.pending = b.subarray(at + n);
+        if (op <= 2) {
+          sk.parts.push(payload);
+          if (fin) { const text = Buffer.concat(sk.parts).toString("utf8"); sk.parts = []; wsEvent(live, "message", sk, text); }
+        } else if (op === 8) { socket.end(wsFrame(8, Buffer.alloc(0))); close(); return; }
+        else if (op === 9) socket.write(wsFrame(10, payload));
+      }
+    });
+    // The HTTP server keeps sockets half open: a client that just goes away
+    // only ends its side.
+    socket.on("end", () => { socket.end(); close(); });
+    socket.on("close", close);
+    socket.on("error", close);
+    wsEvent(live, "open", sk, "");
+  }
   const server = {
-    listen(port, handler) {
+    listen(port, handler, live) {
       needNode("server.listen");
       const srv = nodeRequire("http").createServer((req, res) => {
         const chunks = [];
@@ -1131,6 +1196,10 @@ const __ely = (() => {
           res.end(req.method === "HEAD" ? undefined : body);
         });
       });
+      srv.on("upgrade", (req, socket) => {
+        if (live == null || String(req.headers.upgrade || "").toLowerCase() !== "websocket") { socket.end("HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n"); return; }
+        wsOpen(live, req, socket);
+      });
       srv.on("error", (e) => { writeErr("can't listen on port " + port + ": " + e.message + "\n"); process.exitCode = 1; });
       srv.listen(Number(port), "0.0.0.0", () => write("Listening on http://localhost:" + srv.address().port + "\n"));
       return null;
@@ -1146,6 +1215,14 @@ const __ely = (() => {
       catch (_) { return null; }
     },
     route: serverRoute,
+    send: (id, text) => wsSend(id, typeof text === "string" ? text : show(text)),
+    broadcast: (text) => { let n = 0; for (const id of [...serverSockets.keys()]) if (wsSend(id, typeof text === "string" ? text : show(text))) n++; return n; },
+    close: (id) => {
+      const sk = serverSockets.get(Number(id));
+      if (!sk) return false;
+      sk.socket.end(wsFrame(8, Buffer.alloc(0)));
+      return true;
+    },
   };
 
   // worker: the portable worker API. Each worker echoes what it's sent.

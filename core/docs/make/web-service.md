@@ -11,11 +11,13 @@ description: "Elysium's server module answers HTTP requests natively (Rust) or o
 > then `elysium run src/main.ely`. A handler is a plain function from a
 > request to a reply, so it's tested with specs and no running server. The
 > same code serves natively (one small program, through Rust and LLVM) or
-> on Node, and the app's screens can be written in the same language. It
-> answers one request at a time per process (like Node, without `async`
-> handlers yet), and has no built-in HTTPS or WebSockets: run it behind a
-> host or proxy that gives HTTPS. For a large, high-traffic service that
-> needs those now, Go, Rust with Axum, or Node with Fastify is the safer choice.
+> on Node, and the app's screens can be written in the same language.
+> WebSockets are built in (a chat or live updates: a second function gets
+> what each socket sends, and `server.broadcast` reaches all of them). It
+> answers one HTTP request at a time per process (like Node, without
+> `async` handlers yet), and has no built-in HTTPS: run it behind a host or
+> proxy that gives HTTPS. For a large, high-traffic service, Go, Rust with
+> Axum, or Node with Fastify is the safer choice.
 >
 > **Missing a library?** `elysium add <npm package>` ports it to Elysium on
 > the spot (when its license allows), so the project never has to leave the
@@ -81,6 +83,35 @@ spec "the service" {
 - An error the handler throws is a `500` with its message, and the server goes on.
 - The same rules hold natively, on Node and on Dart, and the test suite sends the same requests to all three.
 
+## Live updates: WebSockets
+
+Give `server.listen` a third function, and a request that asks for a WebSocket becomes a socket kept open. The function gets `{kind, id, path, text}`: `kind` is `"open"`, `"message"` or `"close"`, and `id` names the socket. Text it gives back for a message goes to that socket. From anywhere in the program, the HTTP handler too, `server.send(id, text)` writes to one socket, `server.broadcast(text)` to all of them (it gives how many), and `server.close(id)` ends one.
+
+```elysium
+/// Summary: Each message goes to everyone; "/who" is answered to the sender only.
+func live(ev: Any) -> Any {
+    let kind: String = ev.kind
+    if kind == "message" {
+        if ev.text == "/who" {
+            return "someone is here"
+        }
+        server.broadcast(ev.text)
+    }
+    nil
+}
+
+/// Summary: The HTTP side: nothing but sockets here.
+func handle(req: Any) -> Any {
+    nil
+}
+
+func main() {
+    server.listen(8080, handle, live)
+}
+```
+
+In the page, `new WebSocket("ws://localhost:8080/room")` connects. `examples/server/chat.ely` is a whole chat room with its page, and the test suite runs it on all three targets with two clients. Sockets and HTTP requests are served by the same loop, so a slow handler holds up the sockets too.
+
 ## Compared with the usual choices
 
 | | Elysium | Node + Express | Go net/http | Rust + Axum | Python + FastAPI |
@@ -89,7 +120,8 @@ spec "the service" {
 | One native program to deploy | Yes | No | Yes | Yes | No |
 | Handlers tested without a server | Yes (plain functions) | With a test library | With httptest | With a test library | With a test client |
 | Many requests at once | One at a time per process | Yes (async) | Yes | Yes | Yes (async) |
-| HTTPS, WebSockets, HTTP/2 | Not yet (use a proxy) | Yes | Yes | Yes | Yes |
+| WebSockets | Yes (built in) | With the `ws` library | With a library | Yes | Yes |
+| HTTPS, HTTP/2 | Not yet (use a proxy) | Yes | Yes | Yes | Yes |
 | Libraries | Small, but `elysium add` ports npm packages | Huge | Large | Large | Huge |
 
 ## Read next

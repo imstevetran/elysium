@@ -557,6 +557,7 @@ func main() {
 - An error the handler throws is a `500` with its message; the server keeps going.
 - Port `0` takes a free port. The program prints `Listening on http://localhost:<port>`.
 - Natively and on Node and Dart, the same requests get the same replies. A process answers one request at a time; put it behind a host or proxy for HTTPS.
+- WebSockets: `server.listen(port, handle, live)`. A request that asks for one becomes a socket kept open, and `live` gets `{kind: "open" | "message" | "close", id, path, text}`; text it gives back for a message goes to that socket. `server.send(id, text)`, `server.broadcast(text)` (gives how many got it) and `server.close(id)` work anywhere in the program.
 
 ## 8. Memory Model
 

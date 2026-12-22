@@ -245,7 +245,7 @@ transport.mqttDisconnect(client)</code></pre>
       <h2><code>server</code> — Answering HTTP</h2>
       <p>A web service or a JSON API. The handler is a plain function from a request <code>{method, path, query, headers, body}</code> to a reply, so specs test it without a server. The same requests get the same replies natively (Rust <code>std::net</code>), on Node (<code>node:http</code>) and on Dart (<code>HttpServer</code>). Start one with <code>elysium new server my-api</code>; more in <a href="../make/web-service.html">Make a web service</a>.</p>
       <div class="api-item">
-        <div class="signature">server.listen(port: Int, handler: (Request) -> Any) -> Nil</div>
+        <div class="signature">server.listen(port: Int, handler: (Request) -> Any, live?: (Event) -> Any) -> Nil</div>
         <p>Serve until the program is stopped. Port <code>0</code> takes a free one; it prints <code>Listening on http://localhost:&lt;port&gt;</code>. A handler gives text (200, <code>text/plain</code>), <code>nil</code> (404), a record or list (sent as JSON), or one of the replies below. An error it throws is a 500 with its message, and the server goes on.</p>
       </div>
       <div class="api-item">
@@ -271,6 +271,18 @@ transport.mqttDisconnect(client)</code></pre>
       <div class="api-item">
         <div class="signature">server.route(pattern: String, path: String) -> Record?</div>
         <p><code>server.route("/users/:id", "/users/42")</code> gives <code>{"id": "42"}</code>; <code>nil</code> when the path doesn&#8217;t match. A last <code>*</code> takes the rest of the path.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">server.send(id: Int, text: Any) -> Bool</div>
+        <p>With <code>live</code> given to <code>listen</code>, requests that ask for a WebSocket become sockets kept open, and <code>live</code> gets <code>{kind: "open" | "message" | "close", id, path, text}</code> (text it gives back for a message goes to that socket). <code>send</code> writes to one socket; <code>false</code> when it&#8217;s gone.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">server.broadcast(text: Any) -> Int</div>
+        <p>Write to every open socket; how many got it.</p>
+      </div>
+      <div class="api-item">
+        <div class="signature">server.close(id: Int) -> Bool</div>
+        <p>End one socket (its <code>"close"</code> event follows).</p>
       </div>
     </section>
 
