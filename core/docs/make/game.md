@@ -13,7 +13,7 @@ description: "Write a 2D or simple 3D game once in Elysium and run it in the bro
 > sprite sheets, video, keyboard, mouse and multi-touch, background threads
 > (Web Workers on the web), and menus that are laid out like UI. Game logic
 > is tested with `spec` blocks that run without a screen. Its **3D** is
-> simple: a camera, one light, cubes, boxes, spheres, planes and
+> simple: a camera, lights (the main one casts shadows), cubes, boxes, spheres, planes and
 > glTF or OBJ models (as Blender exports them), plain or with pictures on
 > them, animated characters (glTF skeletons), shadows on the ground, and 2D
 > menus on top. For physics, shadows on everything, many lights or a scene
@@ -61,7 +61,7 @@ func main() {
 ## What the game module has
 
 - Shapes, text, PNG pictures, sprite sheets, MP4 video (with sound), all drawn in order.
-- 3D: `game.camera`, `game.light`, `game.cube`, `game.box`, `game.sphere`, `game.plane` and `game.model` (glTF or OBJ files), in a colour or with a picture on them, `game.pose` to play a glTF model's animations, and `game.shadows(true)` for their shadows on the ground, drawn on the GPU natively and with WebGPU, with 2D on top.
+- 3D: `game.camera`, `game.light` and `game.addLight`, `game.cube`, `game.box`, `game.sphere`, `game.plane` and `game.model` (glTF or OBJ files), in a colour or with a picture on them, `game.pose` to play a glTF model's animations, and `game.shadows(true)` for their shadows on the ground, drawn on the GPU natively and with WebGPU, with 2D on top.
 - WAV sounds and generated tones, mixed together.
 - Keys, the mouse, and every finger on a touch screen.
 - Menus, scores and dialogs written as components (`game.ui`). Buttons take clicks and taps, and the layout is the same on every target (Taffy natively).
@@ -76,7 +76,7 @@ func main() {
 | | Elysium | Godot | Unity | Phaser / PixiJS |
 | --- | --- | --- | --- | --- |
 | One codebase: web, desktop, iOS, Android | Yes | Yes | Yes | Web only (phones through a wrapper) |
-| 3D | Simple (shapes, glTF and OBJ models, pictures, one light) | Yes | Yes | No |
+| 3D | Simple (shapes, glTF and OBJ models, pictures, several lights) | Yes | Yes | No |
 | Visual editor | No: code only | Yes | Yes | No |
 | Web build size | Small (canvas JS, or about 530 KB gzipped WebAssembly) | Large (engine in WebAssembly) | Large | Small |
 | The same language for the game's website, app and tools | Yes | No | No | JavaScript |

@@ -60,6 +60,9 @@ struct Scene {
     fov: f32,
     light: V3,
     ambient: f32,
+    /// More lights (`game.addLight`): a direction and a strength each. They
+    /// light faces as the main light does, but cast no shadows.
+    lights: Vec<(V3, f32)>,
     /// Models loaded so far: at rest, in parts (an OBJ file is one), and a
     /// glTF model as read, to pose.
     models: HashMap<String, Option<Loaded>>,
@@ -92,6 +95,7 @@ thread_local! {
         fov: 60.0,
         light: norm([0.5, 1.0, 0.3]),
         ambient: 0.35,
+        lights: Vec::new(),
         models: HashMap::new(),
         poses: HashMap::new(),
         shadows: false,
@@ -287,12 +291,20 @@ pub fn finish_frame() {
 
 /// `emit`, or with `shade` every corner gets that light (a shadow's).
 fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, shade: Option<f32>) {
-    let (m, light, ambient, eye) = SCENE.with(|s| {
+    let (m, light, ambient, eye, lights) = SCENE.with(|s| {
         let s = s.borrow();
         let size = STATE.with(|st| st.borrow().size);
         let aspect = if size.1 > 0.0 { (size.0 / size.1) as f32 } else { 1.0 };
-        (camera_matrix(s.eye, s.look, s.fov, aspect), s.light, s.ambient, s.eye)
+        (camera_matrix(s.eye, s.look, s.fov, aspect), s.light, s.ambient, s.eye, s.lights.clone())
     });
+    // The light a face (or a corner) facing `d` gets: the ambient, and each
+    // light by how squarely it falls, up to full. A flat face is lit from
+    // either side.
+    let shine = |d: V3, flat: bool| {
+        let by = |l: V3| if flat { dot(d, l).abs() } else { dot(d, l).max(0.0) };
+        let sum = by(light) + lights.iter().map(|(l, s)| s * by(*l)).sum::<f32>();
+        ambient + (1.0 - ambient) * sum.min(1.0)
+    };
     STATE.with(|st| {
         let mut st = st.borrow_mut();
         st.using3(image);
@@ -309,9 +321,9 @@ fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, shade: Op
             }
             // Flat faces are lit from either side, so a shape's winding
             // doesn't matter; a rounded one by its corners' directions.
-            let flat = shade.unwrap_or(ambient + (1.0 - ambient) * dot(n, light).abs());
+            let flat = shade.unwrap_or_else(|| shine(n, true));
             let lit = |k: usize| match &tri.n {
-                Some(ns) if shade.is_none() => ambient + (1.0 - ambient) * dot(ns[k], light).max(0.0),
+                Some(ns) if shade.is_none() => shine(ns[k], false),
                 _ => flat,
             };
             for (k, (p, uv)) in t.iter().zip(&tri.uv).enumerate() {
@@ -544,6 +556,19 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
                 let mut s = s.borrow_mut();
                 s.light = norm([n(a, 0, 0.5), n(a, 1, 1.0), n(a, 2, 0.3)]);
                 s.ambient = n(a, 3, 0.35).clamp(0.0, 1.0);
+                s.lights.clear();
+            });
+            Ok(V::Nil)
+        }
+        "addLight" => {
+            SCENE.with(|s| {
+                let mut s = s.borrow_mut();
+                let d = norm([n(a, 0, 0.0), n(a, 1, 1.0), n(a, 2, 0.0)]);
+                let strength = n(a, 3, 0.5).clamp(0.0, 1.0);
+                // Eight are plenty; more are left out, so a frame that adds one each time can't grow without end.
+                if s.lights.len() < 8 {
+                    s.lights.push((d, strength));
+                }
             });
             Ok(V::Nil)
         }

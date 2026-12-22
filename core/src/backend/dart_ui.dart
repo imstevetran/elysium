@@ -107,6 +107,8 @@ class _Game {
 
   /// What the last frame drew, as text (for tests): `circle 375 380 10 #f5b041`.
   final List<String> drawn = [];
+  /// The last frame's 3D triangles, far to near: for tests.
+  List<List<double>> triangles3d = [];
 
   /// Sounds sent to the elysium_game plugin, by id (decision 28): it
   /// keeps their samples, so each is sent once. The plugin plays them; with
@@ -234,6 +236,10 @@ class _Game {
   void flush3() {
     final tris = three.take();
     if (tris.isEmpty) return;
+    // Its corners on the screen, then its red (the corners' average), 0 to 1.
+    triangles3d = [
+      for (final t in tris) [...t.pts, t.rgba.length >= 12 ? (t.rgba[0] + t.rgba[4] + t.rgba[8]) / 3 : t.rgba[0]]
+    ];
     // Far to near, a run at a time: plain triangles with their colours,
     // and those with a picture through it, darkened by their light.
     var start = 0;
@@ -412,6 +418,10 @@ final _game = _Game();
 
 /// The game's state, for tests: what the last frame drew.
 List<String> get gameDrawn => List.unmodifiable(_game.drawn);
+
+/// The 3D triangles the last frame drew, far to near, for tests: each is its
+/// corners on the screen (x0, y0, x1, y1, x2, y2), then its red as lit (0 to 1).
+List<List<double>> get gameTriangles3d => List.unmodifiable(_game.triangles3d);
 
 /// Keys named as on the web (`ArrowLeft`, `Space`, `KeyA`, `Digit1`), from
 /// where they are on the keyboard (USB usage codes, which release builds keep).

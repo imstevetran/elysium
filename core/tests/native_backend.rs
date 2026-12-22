@@ -279,6 +279,26 @@ fn a_3d_scene_draws_with_depth_and_a_hud() {
     assert!(gg > 110 && sg > 35 && (sg as u32) < gg as u32 * 3 / 5 && sg > sr && sg > sb, "the shadow {:?}, the ground {:?}", (sr, sg, sb), (gr, gg, gb));
 }
 
+/// game.addLight: more lights besides game.light's. The sphere's right
+/// side faces away from the main light (from the upper left), so only the
+/// added light from the right can make it bright; its underside faces
+/// neither, and stays near the ambient light.
+#[test]
+fn added_lights_light_the_faces_they_reach() {
+    if !have_cargo() {
+        return;
+    }
+    let Some(px) = capture("game3d/lights", 1, 640, 400) else { return };
+    let (r, g, b) = px(370, 200);
+    assert!(r > 150 && g > 150 && b > 150, "the sphere's right side {:?}", (r, g, b));
+    let (r, _, _) = px(320, 240);
+    assert!(r < 110, "the sphere's underside {:?}", px(320, 240));
+    // The main light still lights the upper left, and casts the shadow.
+    assert!(px(285, 170).0 > 180, "{:?}", px(285, 170));
+    let (sr, _, _) = px(400, 240);
+    assert!(sr < 60, "the shadow {:?}", px(400, 240));
+}
+
 /// An animated glTF model (assets/arm.glb, on three bones): game.pose
 /// bends it as the animation runs, and each arm follows its own.
 #[test]

@@ -1,0 +1,22 @@
+// Three lights on one scene: the main light (game.light) from the upper
+// left, which casts the shadows, and two more (game.addLight): a strong
+// one from the right and a faint one from behind, the way a photographer
+// lights a face. `elysium run examples/game3d/lights.ely` opens a window.
+
+var t = 0.0
+
+func main() {
+    game.run("Lights", 640, 400, (dt) -> {
+        t = t + dt
+        game.clear("#20232b")
+        game.camera(0.0, 2.0, 6.0, 0.0, 0.8, 0.0)
+        game.light(-1.0, 1.0, 0.3, 0.15)
+        game.addLight(1.0, 0.2, 0.6, 0.8)
+        game.addLight(0.0, 0.3, -1.0, 0.3)
+        game.shadows(true)
+        game.plane(0.0, 0.0, 0.0, 8.0, 8.0, "#8d8d8d")
+        game.sphere(0.0, 1.0, 0.0, 1.0, "#f2f2f2")
+        game.cube(-2.2, 0.5, -0.5, 1.0, "#e53935", t * 0.5)
+        game.text("game.light + 2 x game.addLight", 12.0, 12.0, 18.0, "white")
+    })
+}

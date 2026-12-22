@@ -1533,7 +1533,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['camera', 'light', 'shadows', 'pose', 'animations', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['camera', 'light', 'addLight', 'shadows', 'pose', 'animations', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -1800,6 +1800,8 @@ class _Plane3 {
 class Scene3D {
   P3 eye = [0, 2, 6], look = [0, 0, 0], light = _norm([0.5, 1, 0.3]);
   double fov = 60, ambient = 0.35;
+  // More lights (game.addLight): a direction and a strength; no shadows.
+  List<(P3, double)> lights = [];
   List<Tri3> pending = [];
   // Shadows (game.shadows), the same sums as game3d.rs: this frame's planes
   // and the triangles that face the light, cast at the end of the frame.
@@ -1856,8 +1858,17 @@ class Scene3D {
         final out = _dot(n, _sub(centre, mid)) < 0 ? [-n[0], -n[1], -n[2]] : n;
         if (_dot(out, _sub(eye, centre)) <= 0) continue;
       }
-      final flat = shade ?? ambient + (1 - ambient) * _dot(n, light).abs();
-      double lit(int k) => face.n == null || shade != null ? flat : ambient + (1 - ambient) * math_.max(0.0, _dot(face.n![k], light));
+      // Each light by how squarely it falls, up to full (game3d.rs's sums).
+      double shine(P3 d, bool flat) {
+        double by(P3 l) => flat ? _dot(d, l).abs() : math_.max(0.0, _dot(d, l));
+        var sum = by(light);
+        for (final (l, s) in lights) {
+          sum += s * by(l);
+        }
+        return ambient + (1 - ambient) * math_.min(1.0, sum);
+      }
+      final flat = shade ?? shine(n, true);
+      double lit(int k) => face.n == null || shade != null ? flat : shine(face.n![k], false);
       final clip = [for (final p in t) [for (final row in m) row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]]];
       // Corners behind the eye: leave the triangle out.
       if (clip.any((q) => q[3] < 0.1)) continue;
@@ -2227,6 +2238,9 @@ class Scene3D {
       case 'light':
         light = _norm([n(0, 0.5), n(1, 1), n(2, 0.3)]);
         ambient = n(3, 0.35).clamp(0, 1).toDouble();
+        lights = [];
+      case 'addLight':
+        if (lights.length < 8) lights.add((_norm([n(0, 0), n(1, 1), n(2, 0)]), n(3, 0.5).clamp(0, 1).toDouble()));
       case 'shadows':
         shadows = a.isNotEmpty && a[0] != null && a[0] != false;
         if (!shadows) {

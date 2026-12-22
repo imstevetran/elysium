@@ -1655,7 +1655,7 @@ const __ely = (() => {
     // The same sums as the native runtime (elysium-rt/src/game3d.rs): each
     // shape is lit flat and put through the camera here. A canvas has no
     // depth buffer, so a frame's triangles are drawn far to near.
-    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, shadows: false, planes: [], casters: [] };
+    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, lights: [], shadows: false, planes: [], casters: [] };
     let tris3 = [];
     const models = new Map();
     function norm3(a) { const l = Math.hypot(a[0], a[1], a[2]); return l === 0 ? [0, 1, 0] : [a[0] / l, a[1] / l, a[2] / l]; }
@@ -1700,9 +1700,16 @@ const __ely = (() => {
         }
         // A rounded shape is lit by its corners' directions; a canvas fills a
         // triangle with one colour, so it takes their average.
+        // Each light by how squarely it falls, up to full (game3d.rs's sums).
+        const shine = (d, flat) => {
+          const by = (l) => (flat ? Math.abs(dot3(d, l)) : Math.max(0, dot3(d, l)));
+          let sum = by(scene.light);
+          for (const [l, s] of scene.lights) sum += s * by(l);
+          return scene.ambient + (1 - scene.ambient) * Math.min(1, sum);
+        };
         const lit = opts ? opts.shade : tri.n
-          ? tri.n.reduce((sum, d) => sum + scene.ambient + (1 - scene.ambient) * Math.max(0, dot3(d, scene.light)), 0) / 3
-          : scene.ambient + (1 - scene.ambient) * Math.abs(dot3(n, scene.light));
+          ? tri.n.reduce((sum, d) => sum + shine(d, false), 0) / 3
+          : shine(n, true);
         const clip = t.map((p) => m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]));
         // Corners behind the eye: leave the triangle out.
         if (clip.some((q) => q[3] < 0.1)) continue;
@@ -2087,7 +2094,11 @@ const __ely = (() => {
     const num = (x, d) => (x == null ? d : Number(x));
     const three = {
       camera: (x, y, z, lx, ly, lz, fov) => { scene.eye = [x, y, z]; scene.look = [lx, ly, lz]; scene.fov = Math.min(170, Math.max(1, num(fov, 60))); return null; },
-      light: (x, y, z, ambient) => { scene.light = norm3([x, y, z]); scene.ambient = Math.min(1, Math.max(0, num(ambient, 0.35))); return null; },
+      light: (x, y, z, ambient) => { scene.light = norm3([x, y, z]); scene.ambient = Math.min(1, Math.max(0, num(ambient, 0.35))); scene.lights = []; return null; },
+      addLight: (x, y, z, strength) => {
+        if (scene.lights.length < 8) scene.lights.push([norm3([num(x, 0), num(y, 1), num(z, 0)]), Math.min(1, Math.max(0, num(strength, 0.5)))]);
+        return null;
+      },
       pose: (name, which, secs) => { if (which == null) poses.delete(String(name)); else poses.set(String(name), [show(which), num(secs, 0)]); return null; },
       // The names, once the model has loaded (in a page that's a moment).
       animations: (name) => { if (ctx) loadModel(name); const l = models.get(name); return l && l.model ? l.model.animations.map((a) => a.name) : []; },
