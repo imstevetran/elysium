@@ -16,8 +16,8 @@ description: "Elysium's server module answers HTTP requests natively (Rust) or o
 > what each socket sends, and `server.broadcast` reaches all of them). It
 > keeps many connections open, a slow client holds up no one, and an
 > `async func` handler that waits (on another service, or a `wait`) lets the
-> server answer other requests meanwhile. It has no built-in HTTPS: run it behind a host or
-> proxy that gives HTTPS. For a large, high-traffic service, Go, Rust with
+> server answer other requests meanwhile. It serves HTTPS itself when given
+> a certificate (no HTTP/2 yet). For a large, high-traffic service, Go, Rust with
 > Axum, or Node with Fastify is the safer choice.
 >
 > **Missing a library?** `elysium add <npm package>` ports it to Elysium on
@@ -122,6 +122,29 @@ the program's one thread, and a request runs on a helper thread. A test
 page, which only works because it steps aside while it asks. Work that
 keeps the processor busy (no waits) still holds up the rest; `spawn` it.
 
+## HTTPS
+
+Give `server.listen` a record in place of the port, with the certificate
+and its key as PEM files, and it serves HTTPS (WebSockets become `wss://`):
+
+```elysium
+/// Summary: The reply to one request.
+func handle(req: Any) -> Any {
+    "Hello over HTTPS"
+}
+
+func main() {
+    server.listen({"port": 443, "cert": "/etc/letsencrypt/live/example.com/fullchain.pem", "key": "/etc/letsencrypt/live/example.com/privkey.pem"}, handle)
+}
+```
+
+Get a certificate for a real site from Let's Encrypt (`certbot certonly
+--standalone -d example.com`), and restart the program after certbot renews
+it. Natively it's rustls (no OpenSSL to install), on Node its `https`
+module, and on Dart `HttpServer.bindSecure`; `examples/server/secure.ely`
+runs on all three in the tests. A host or proxy in front that gives HTTPS
+works as well.
+
 ## Live updates: WebSockets
 
 Give `server.listen` a third function, and a request that asks for a WebSocket becomes a socket kept open. The function gets `{kind, id, path, text}`: `kind` is `"open"`, `"message"` or `"close"`, and `id` names the socket. Text it gives back for a message goes to that socket. From anywhere in the program, the HTTP handler too, `server.send(id, text)` writes to one socket, `server.broadcast(text)` to all of them (it gives how many), and `server.close(id)` ends one.
@@ -161,7 +184,8 @@ In the page, `new WebSocket("ws://localhost:8080/room")` connects. `examples/ser
 | Many connections at once | Yes | Yes | Yes | Yes | Yes |
 | Handlers that wait without holding up others | Yes (`async func`) | Yes (async) | Yes | Yes | Yes (async) |
 | WebSockets | Yes (built in) | With the `ws` library | With a library | Yes | Yes |
-| HTTPS, HTTP/2 | Not yet (use a proxy) | Yes | Yes | Yes | Yes |
+| HTTPS | Yes (give it a certificate) | Yes | Yes | Yes | Yes |
+| HTTP/2 | Not yet | Yes | Yes | Yes | Yes |
 | Libraries | Small, but `elysium add` ports npm packages | Huge | Large | Large | Huge |
 
 ## Read next

@@ -245,8 +245,8 @@ transport.mqttDisconnect(client)</code></pre>
       <h2><code>server</code> — Answering HTTP</h2>
       <p>A web service or a JSON API. The handler is a plain function from a request <code>{method, path, query, headers, body}</code> to a reply, so specs test it without a server. The same requests get the same replies natively (Rust <code>std::net</code>), on Node (<code>node:http</code>) and on Dart (<code>HttpServer</code>). Start one with <code>elysium new server my-api</code>; more in <a href="../make/web-service.html">Make a web service</a>.</p>
       <div class="api-item">
-        <div class="signature">server.listen(port: Int, handler: (Request) -> Any, live?: (Event) -> Any) -> Nil</div>
-        <p>Serve until the program is stopped. Port <code>0</code> takes a free one; it prints <code>Listening on http://localhost:&lt;port&gt;</code>. A handler gives text (200, <code>text/plain</code>), <code>nil</code> (404), a record or list (sent as JSON), or one of the replies below. An error it throws is a 500 with its message, and the server goes on.</p>
+        <div class="signature">server.listen(port: Int | {port, cert, key}, handler: (Request) -> Any, live?: (Event) -> Any) -> Nil</div>
+        <p>Serve until the program is stopped. Port <code>0</code> takes a free one; it prints <code>Listening on http://localhost:&lt;port&gt;</code>. A handler gives text (200, <code>text/plain</code>), <code>nil</code> (404), a record or list (sent as JSON), or one of the replies below. An error it throws is a 500 with its message, and the server goes on. A record <code>{"port": 443, "cert": "cert.pem", "key": "key.pem"}</code> in place of the port serves HTTPS with that certificate and key (PEM files). An <code>async func</code> handler lets other requests be answered while it waits.</p>
       </div>
       <div class="api-item">
         <div class="signature">server.text(body: Any, status: Int = 200) -> Reply</div>

@@ -1218,7 +1218,19 @@ const __ely = (() => {
   const server = {
     listen(port, handler, live) {
       needNode("server.listen");
-      const srv = nodeRequire("http").createServer((req, res) => {
+      // In place of the port, {port, cert, key} serves HTTPS.
+      let tls = null;
+      if (port != null && typeof port === "object") {
+        const o = port;
+        port = o.port ?? 443;
+        if (o.cert != null || o.key != null) {
+          if (o.cert == null || o.key == null) panic("HTTPS needs both a cert and a key");
+          const fs = nodeRequire("fs");
+          try { tls = { cert: fs.readFileSync(String(o.cert)), key: fs.readFileSync(String(o.key)) }; }
+          catch (e) { panic("can't read the certificate or key: " + e.message); }
+        }
+      }
+      const onRequest = (req, res) => {
         const chunks = [];
         req.on("data", (c) => chunks.push(c));
         req.on("end", () => {
@@ -1252,13 +1264,14 @@ const __ely = (() => {
           if (got != null && typeof got.then === "function") got.then(send, failed);
           else send(got);
         });
-      });
+      };
+      const srv = tls ? nodeRequire("https").createServer(tls, onRequest) : nodeRequire("http").createServer(onRequest);
       srv.on("upgrade", (req, socket) => {
         if (live == null || String(req.headers.upgrade || "").toLowerCase() !== "websocket") { socket.end("HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n"); return; }
         wsOpen(live, req, socket);
       });
       srv.on("error", (e) => { writeErr("can't listen on port " + port + ": " + e.message + "\n"); process.exitCode = 1; });
-      srv.listen(Number(port), "0.0.0.0", () => write("Listening on http://localhost:" + srv.address().port + "\n"));
+      srv.listen(Number(port), "0.0.0.0", () => write("Listening on " + (tls ? "https" : "http") + "://localhost:" + srv.address().port + "\n"));
       return null;
     },
     text: (body, status) => serverReply(status ?? 200, typeof body === "string" ? body : show(body), "text/plain; charset=utf-8"),

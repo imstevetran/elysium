@@ -3030,15 +3030,33 @@ void _socketEvent(Function? live, String kind, int id, String path, String text)
 }
 
 Future<void> _serverListen(dynamic port, Function handler, [Function? live]) async {
+  // In place of the port, {port, cert, key} serves HTTPS.
+  io.SecurityContext? tls;
+  if (port is Map) {
+    final o = port;
+    port = o['port'] ?? 443;
+    if (o['cert'] != null || o['key'] != null) {
+      if (o['cert'] == null || o['key'] == null) panic('HTTPS needs both a cert and a key');
+      try {
+        tls = io.SecurityContext()
+          ..useCertificateChain('${o['cert']}')
+          ..usePrivateKey('${o['key']}');
+      } catch (e) {
+        panic("can't read the certificate or key: $e");
+      }
+    }
+  }
   final io.HttpServer srv;
   try {
-    srv = await io.HttpServer.bind(io.InternetAddress.anyIPv4, (port as num).toInt());
+    srv = tls != null
+        ? await io.HttpServer.bindSecure(io.InternetAddress.anyIPv4, (port as num).toInt(), tls)
+        : await io.HttpServer.bind(io.InternetAddress.anyIPv4, (port as num).toInt());
   } catch (e) {
     io.stderr.writeln("can't listen on port $port: $e");
     io.exitCode = 1;
     return;
   }
-  io.stdout.writeln('Listening on http://localhost:${srv.port}');
+  io.stdout.writeln('Listening on ${tls != null ? 'https' : 'http'}://localhost:${srv.port}');
   await for (final req in srv) {
     if (live != null && io.WebSocketTransformer.isUpgradeRequest(req)) {
       final path = _serverDecode(req.uri.path);

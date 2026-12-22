@@ -460,7 +460,16 @@ pub(crate) fn write_crate(dir: &std::path::Path, name: &str, code: &str, kind: C
         CrateKind::Lib => ("[lib]\ncrate-type = [\"cdylib\", \"staticlib\"]\n\n", "src/lib.rs"),
     };
     // A game opens a window and draws with the GPU (decision 26).
-    let features = if code.contains("call_mod(\"game\"") { ", features = [\"game\"]" } else { "" };
+    // Turn on what the program uses: a window and the GPU for a game, HTTPS
+    // for a server.
+    let mut wanted: Vec<&str> = Vec::new();
+    if code.contains("call_mod(\"game\"") {
+        wanted.push("\"game\"");
+    }
+    if code.contains("call_mod(\"server\"") {
+        wanted.push("\"tls\"");
+    }
+    let features = if wanted.is_empty() { String::new() } else { format!(", features = [{}]", wanted.join(", ")) };
     // A native screen answers the Compose host through JNI on Android.
     let android = if code.contains("Java_dev_elysium_screen_Core_start") {
         "\n[target.'cfg(target_os = \"android\")'.dependencies]\njni = \"0.21\"\n"

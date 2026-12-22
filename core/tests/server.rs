@@ -18,10 +18,15 @@ fn start(target: &str) -> (Child, u16) {
 }
 
 fn start_example(target: &str, example: &str) -> (Child, u16) {
+    start_with(target, example, &[])
+}
+
+fn start_with(target: &str, example: &str, envs: &[(&str, String)]) -> (Child, u16) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_elysium"));
     cmd.args(["run", "--target", target])
         .arg(root.join(example))
+        .envs(envs.iter().map(|(k, v)| (*k, v.as_str())))
         .env("PORT", "0")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -34,7 +39,7 @@ fn start_example(target: &str, example: &str) -> (Child, u16) {
     let port = loop {
         match lines.next() {
             Some(Ok(line)) => {
-                if let Some(p) = line.strip_prefix("Listening on http://localhost:") {
+                if let Some(p) = line.strip_prefix("Listening on http://localhost:").or_else(|| line.strip_prefix("Listening on https://localhost:")) {
                     break p.trim().parse().unwrap();
                 }
             }
@@ -284,5 +289,63 @@ fn async_handlers_natively() {
 fn async_handlers_on_dart() {
     if have("dart") {
         waits("dart");
+    }
+}
+
+/// HTTPS with no proxy: the server is given a certificate and key, and curl
+/// (trusting that certificate) gets the page. A client that connects and
+/// never starts the handshake holds up no one, and one speaking plain HTTP
+/// to the HTTPS port is turned away while the server goes on.
+fn secure(target: &str) {
+    let tls = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tls");
+    let cert = tls.join("cert.pem").to_string_lossy().to_string();
+    let key = tls.join("key.pem").to_string_lossy().to_string();
+    let (mut child, port) = start_with(target, "examples/server/secure.ely", &[("CERT", cert.clone()), ("KEY", key)]);
+    let result = std::panic::catch_unwind(|| {
+        let get = |path: &str| {
+            let out = Command::new("curl")
+                .args(["-sS", "--max-time", "20", "--cacert", &cert])
+                .arg(format!("https://localhost:{}{}", port, path))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "curl failed: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).to_string()
+        };
+        assert_eq!(get("/"), "Hello over HTTPS");
+        let _silent = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut plain = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        plain.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        write!(plain, "GET / HTTP/1.1\r\nhost: localhost\r\n\r\n").unwrap();
+        let mut back = Vec::new();
+        let _ = plain.read_to_end(&mut back);
+        assert!(!String::from_utf8_lossy(&back).contains("Hello over HTTPS"));
+        let started = std::time::Instant::now();
+        assert_eq!(get("/"), "Hello over HTTPS");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    });
+    stop(&mut child);
+    if let Err(e) = result {
+        std::panic::resume_unwind(e);
+    }
+}
+
+#[test]
+fn https_on_node() {
+    if have("node") && have("curl") {
+        secure("js");
+    }
+}
+
+#[test]
+fn https_natively() {
+    if have("cargo") && have("curl") {
+        secure("native");
+    }
+}
+
+#[test]
+fn https_on_dart() {
+    if have("dart") && have("curl") {
+        secure("dart");
     }
 }

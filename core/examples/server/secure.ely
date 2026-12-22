@@ -1,0 +1,27 @@
+// HTTPS with no proxy in front: give `server.listen` a certificate and its
+// key (PEM files) in place of the port.
+//   CERT=cert.pem KEY=key.pem elysium run examples/server/secure.ely
+// serves https://localhost:8443. For a real site, get the pair from Let's
+// Encrypt (certbot); tests/tls has a pair for tests only.
+
+/// Summary: The reply to one request.
+func handle(req: Any) -> Any {
+    let path: String = req.path
+    if path == "/" {
+        return "Hello over HTTPS"
+    }
+    nil
+}
+
+func main() {
+    let port = string.toInt(env.get("PORT") ?? "") ?? 8443
+    let cert = env.get("CERT") ?? "cert.pem"
+    let key = env.get("KEY") ?? "key.pem"
+    server.listen({"port": port, "cert": cert, "key": key}, handle)
+}
+
+spec "the secure service" {
+    it "says hello" {
+        expect handle({"method": "GET", "path": "/", "query": {}, "headers": {}, "body": ""}) == "Hello over HTTPS"
+    }
+}

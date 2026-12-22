@@ -231,10 +231,129 @@ pub fn parse_request(buf: &[u8]) -> Result<Option<(V, usize)>, ()> {
     Ok(Some((req, start + length)))
 }
 
+/// A client's connection: plain, or HTTPS (TLS) when the server has a
+/// certificate. Both are read without blocking, so a slow handshake holds
+/// up no one.
+enum Conn {
+    Plain(TcpStream),
+    #[cfg(feature = "tls")]
+    Tls(Box<TlsConn>),
+}
+
+#[cfg(feature = "tls")]
+struct TlsConn {
+    conn: rustls::ServerConnection,
+    sock: TcpStream,
+}
+
+#[cfg(feature = "tls")]
+impl TlsConn {
+    /// Send what TLS has to send (handshake messages, sealed data), waiting
+    /// for the network when the client is slow to take it.
+    fn flush_tls(&mut self) -> std::io::Result<()> {
+        let until = std::time::Instant::now() + REQUEST_TIME;
+        while self.conn.wants_write() {
+            match self.conn.write_tls(&mut self.sock) {
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Conn {
+    fn tcp(&self) -> &TcpStream {
+        match self {
+            Conn::Plain(s) => s,
+            #[cfg(feature = "tls")]
+            Conn::Tls(t) => &t.sock,
+        }
+    }
+    fn set_nonblocking(&self, on: bool) -> std::io::Result<()> {
+        self.tcp().set_nonblocking(on)
+    }
+    fn set_write_timeout(&self, t: Option<std::time::Duration>) -> std::io::Result<()> {
+        self.tcp().set_write_timeout(t)
+    }
+}
+
+impl Read for Conn {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Conn::Plain(s) => s.read(buf),
+            #[cfg(feature = "tls")]
+            Conn::Tls(t) => loop {
+                // What has arrived and been opened already.
+                match t.conn.reader().read(buf) {
+                    Ok(n) => return Ok(n),
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(e) => return Err(e),
+                }
+                match t.conn.read_tls(&mut t.sock) {
+                    Ok(0) => return Ok(0),
+                    Ok(_) => {
+                        t.conn.process_new_packets().map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+                        t.flush_tls()?;
+                    }
+                    Err(e) => return Err(e),
+                }
+            },
+        }
+    }
+}
+
+impl Write for Conn {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Conn::Plain(s) => s.write(buf),
+            #[cfg(feature = "tls")]
+            Conn::Tls(t) => {
+                t.conn.writer().write_all(buf)?;
+                t.flush_tls()?;
+                Ok(buf.len())
+            }
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Conn::Plain(s) => s.flush(),
+            #[cfg(feature = "tls")]
+            Conn::Tls(t) => t.flush_tls(),
+        }
+    }
+}
+
+/// The certificate and key for HTTPS, from PEM files.
+#[cfg(feature = "tls")]
+fn tls_config(cert: &str, key: &str) -> Result<std::sync::Arc<rustls::ServerConfig>, String> {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert)
+        .map_err(|e| format!("can't read the certificate {}: {}", cert, e))?
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("can't read the certificate {}: {}", cert, e))?;
+    if certs.is_empty() {
+        return Err(format!("there's no certificate in {}", cert));
+    }
+    let key = PrivateKeyDer::from_pem_file(key).map_err(|e| format!("can't read the key {}: {}", key, e))?;
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let cfg = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|e| format!("the certificate and key don't go together: {}", e))?;
+    Ok(std::sync::Arc::new(cfg))
+}
+
 /// A connection whose request is still arriving. Each is read when it has
 /// something, so a slow or silent one holds up no other.
 struct Pending {
-    stream: TcpStream,
+    stream: Conn,
     buf: Vec<u8>,
     since: std::time::Instant,
 }
@@ -242,7 +361,7 @@ struct Pending {
 /// How long a connection may take to send its request.
 const REQUEST_TIME: std::time::Duration = std::time::Duration::from_secs(30);
 
-fn write_reply(mut stream: &TcpStream, method: &str, (status, headers, body): (i64, Vec<(String, String)>, Vec<u8>)) {
+fn write_reply(stream: &mut Conn, method: &str, (status, headers, body): (i64, Vec<(String, String)>, Vec<u8>)) {
     let mut head = format!("HTTP/1.1 {} {}\r\n", status, reason(status));
     for (k, v) in &headers {
         head.push_str(&format!("{}: {}\r\n", k, v));
@@ -265,7 +384,7 @@ fn write_reply(mut stream: &TcpStream, method: &str, (status, headers, body): (i
 struct Socket {
     id: i64,
     path: String,
-    stream: TcpStream,
+    stream: Conn,
     /// Bytes read but not yet a whole frame.
     pending: Vec<u8>,
     /// A message in parts (continuation frames) so far.
@@ -393,7 +512,7 @@ fn send_to(id: i64, text: &str) -> bool {
         let mut ss = ss.borrow_mut();
         match ss.iter_mut().find(|s| s.id == id && !s.closed) {
             Some(s) => {
-                if (&s.stream).write_all(&frame(1, text.as_bytes())).is_err() {
+                if s.stream.write_all(&frame(1, text.as_bytes())).is_err() {
                     s.closed = true;
                     false
                 } else {
@@ -437,7 +556,7 @@ fn serve_sockets(live: &V) -> Result<bool, Ctl> {
         for sk in ss.iter_mut() {
             let mut buf = [0u8; 16384];
             loop {
-                match (&sk.stream).read(&mut buf) {
+                match sk.stream.read(&mut buf) {
                     Ok(0) => {
                         sk.closed = true;
                         break;
@@ -464,11 +583,11 @@ fn serve_sockets(live: &V) -> Result<bool, Ctl> {
                         }
                     }
                     8 => {
-                        let _ = (&sk.stream).write_all(&frame(8, &[]));
+                        let _ = sk.stream.write_all(&frame(8, &[]));
                         sk.closed = true;
                     }
                     9 => {
-                        let _ = (&sk.stream).write_all(&frame(10, &payload));
+                        let _ = sk.stream.write_all(&frame(10, &payload));
                     }
                     _ => {}
                 }
@@ -486,7 +605,7 @@ fn serve_sockets(live: &V) -> Result<bool, Ctl> {
 }
 
 /// Write what a handler gave (or the 500 for its error) to its client.
-fn answer(stream: &TcpStream, method: &str, out: R) -> Result<(), Ctl> {
+fn answer(stream: &mut Conn, method: &str, out: R) -> Result<(), Ctl> {
     let out = match out {
         Ok(v) => to_reply(&v),
         Err(Ctl::Panic(msg)) => {
@@ -507,9 +626,38 @@ fn answer(stream: &TcpStream, method: &str, out: R) -> Result<(), Ctl> {
 }
 
 /// `server.listen(port, handler, live?)`: answer requests (and keep
-/// WebSockets open) until the program is stopped.
+/// WebSockets open) until the program is stopped. In place of the port, a
+/// record `{port, cert, key}` serves HTTPS with that certificate and key
+/// (PEM files).
 fn listen(a: &[V]) -> R {
-    let port = status_arg(a, 0, 8080);
+    let (port, cert, key) = match a.first() {
+        Some(r @ V::Rec(_)) => {
+            let port = match field(r, "port") {
+                V::Int(n) => n,
+                V::Float(f) => f as i64,
+                _ => 443,
+            };
+            let text = |k: &str| match field(r, k) {
+                V::Nil => None,
+                v => Some(text_of(&v)),
+            };
+            (port, text("cert"), text("key"))
+        }
+        _ => (status_arg(a, 0, 8080), None, None),
+    };
+    #[cfg(feature = "tls")]
+    let tls = match (&cert, &key) {
+        (Some(c), Some(k)) => match tls_config(c, k) {
+            Ok(cfg) => Some(cfg),
+            Err(e) => return panic(e),
+        },
+        (None, None) => None,
+        _ => return panic("HTTPS needs both a cert and a key".to_string()),
+    };
+    #[cfg(not(feature = "tls"))]
+    if cert.is_some() || key.is_some() {
+        return panic("HTTPS isn't available in this build".to_string());
+    }
     let handler = a.get(1).cloned().unwrap_or(V::Nil);
     let live = a.get(2).cloned().unwrap_or(V::Nil);
     let listener = match TcpListener::bind(("0.0.0.0", port as u16)) {
@@ -517,11 +665,12 @@ fn listen(a: &[V]) -> R {
         Err(e) => return panic(format!("can't listen on port {}: {}", port, e)),
     };
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(port as u16);
-    print(vec![s(&format!("Listening on http://localhost:{}", port))])?;
+    let scheme = if cert.is_some() { "https" } else { "http" };
+    print(vec![s(&format!("Listening on {}://localhost:{}", scheme, port))])?;
     let _ = std::io::stdout().flush();
     let _ = listener.set_nonblocking(true);
     let mut pending: Vec<Pending> = Vec::new();
-    let mut running: Vec<(crate::fiber::Turn, TcpStream, String)> = Vec::new();
+    let mut running: Vec<(crate::fiber::Turn, Conn, String)> = Vec::new();
     loop {
         let mut busy = serve_sockets(&live)?;
         // New connections: kept until their request has arrived.
@@ -530,6 +679,16 @@ fn listen(a: &[V]) -> R {
                 Ok((stream, _)) => {
                     busy = true;
                     let _ = stream.set_nonblocking(true);
+                    #[cfg(feature = "tls")]
+                    let stream = match &tls {
+                        Some(cfg) => match rustls::ServerConnection::new(cfg.clone()) {
+                            Ok(conn) => Conn::Tls(Box::new(TlsConn { conn, sock: stream })),
+                            Err(_) => continue,
+                        },
+                        None => Conn::Plain(stream),
+                    };
+                    #[cfg(not(feature = "tls"))]
+                    let stream = Conn::Plain(stream);
                     pending.push(Pending { stream, buf: Vec::new(), since: std::time::Instant::now() });
                 }
                 Err(_) => break,
@@ -542,7 +701,7 @@ fn listen(a: &[V]) -> R {
             let mut chunk = [0u8; 16384];
             let mut gone = false;
             loop {
-                match (&p.stream).read(&mut chunk) {
+                match p.stream.read(&mut chunk) {
                     Ok(0) => {
                         gone = true;
                         break;
@@ -566,13 +725,14 @@ fn listen(a: &[V]) -> R {
                 }
                 Err(()) => {
                     let bad = pending.swap_remove(i);
+                    let mut bad = bad;
                     let _ = bad.stream.set_nonblocking(false);
-                    write_reply(&bad.stream, "GET", (400, vec![("content-type".into(), "text/plain; charset=utf-8".into())], b"Bad request".to_vec()));
+                    write_reply(&mut bad.stream, "GET", (400, vec![("content-type".into(), "text/plain; charset=utf-8".into())], b"Bad request".to_vec()));
                 }
             }
         }
         for (conn, req) in ready {
-            let stream = conn.stream;
+            let mut stream = conn.stream;
             let method = text_of(&field(&req, "method"));
             let headers = field(&req, "headers");
             let upgrade = text_of(&field(&headers, "upgrade")).eq_ignore_ascii_case("websocket");
@@ -583,7 +743,7 @@ fn listen(a: &[V]) -> R {
                     accept_key(&key)
                 );
                 let _ = stream.set_nonblocking(false);
-                if (&stream).write_all(head.as_bytes()).is_err() {
+                if stream.write_all(head.as_bytes()).is_err() {
                     continue;
                 }
                 let _ = stream.set_nonblocking(true);
@@ -602,7 +762,7 @@ fn listen(a: &[V]) -> R {
             let h = handler.clone();
             let (turn, done) = crate::fiber::Turn::start(move || call(&h, vec![req]));
             match done {
-                Some(out) => answer(&stream, &method, out)?,
+                Some(out) => answer(&mut stream, &method, out)?,
                 None => running.push((turn, stream, method)),
             }
         }
@@ -611,8 +771,8 @@ fn listen(a: &[V]) -> R {
             match running[i].0.poll() {
                 Some(out) => {
                     busy = true;
-                    let (_, stream, method) = running.swap_remove(i);
-                    answer(&stream, &method, out)?;
+                    let (_, mut stream, method) = running.swap_remove(i);
+                    answer(&mut stream, &method, out)?;
                 }
                 None => i += 1,
             }
@@ -666,7 +826,7 @@ pub fn call_module(name: &str, a: &[V]) -> Option<R> {
                 let mut ss = ss.borrow_mut();
                 match ss.iter_mut().find(|s| s.id == id && !s.closed) {
                     Some(sk) => {
-                        let _ = (&sk.stream).write_all(&frame(8, &[]));
+                        let _ = sk.stream.write_all(&frame(8, &[]));
                         sk.closed = true;
                         true
                     }

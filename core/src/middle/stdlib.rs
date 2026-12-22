@@ -305,7 +305,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     // server: answer HTTP requests (the handler gets {method, path, query, headers, body})
     // with a third function, requests that ask for a WebSocket become sockets
     // kept open: it gets {kind: "open"|"message"|"close", id, path, text}
-    ("server", "listen", "(Int, Any, Any=) -> Nil"),
+    // the port, or {"port", "cert", "key"} for HTTPS
+    ("server", "listen", "(Any, Any, Any=) -> Nil"),
     ("server", "send", "(Int, Any) -> Bool"),
     ("server", "broadcast", "(Any) -> Int"),
     ("server", "close", "(Int) -> Bool"),

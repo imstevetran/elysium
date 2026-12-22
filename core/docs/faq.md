@@ -74,5 +74,5 @@ builds can be locked to your own domains (`ui.browser.domains` in
 
 ## What can't it do yet?
 
-The game module's 3D is simple (glTF models and pictures on shapes, but no shadows or animated models yet). The `server` module has no HTTPS of its own yet: run it behind a host or proxy
-that gives HTTPS.
+The game module's 3D is simple (glTF models and pictures on shapes, but no shadows or animated models yet). The `server` module serves HTTPS with a certificate you give it, but not
+HTTP/2, and it doesn't get or renew certificates itself (certbot does).

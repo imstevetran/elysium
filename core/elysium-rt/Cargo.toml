@@ -16,6 +16,9 @@ pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 md-5 = "0.10"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+# HTTPS for `server.listen` (the `tls` feature, on in programs that use
+# the server module): rustls with ring, no OpenSSL.
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
 # The `game` feature (decision 26): a window and the GPU. Only programs that
 # use the `game` module turn it on.
 wgpu = { version = "31", optional = true }
@@ -36,6 +39,8 @@ web-sys = { version = "0.3", optional = true, features = ["Window", "Document", 
 js-sys = { version = "0.3", optional = true }
 
 [features]
+# HTTPS for the server module.
+tls = ["dep:rustls"]
 # What both game builds share: the GPU, the window (a canvas on the web),
 # pictures and sound.
 gpu = ["dep:wgpu", "dep:winit", "dep:cpal", "dep:png"]
