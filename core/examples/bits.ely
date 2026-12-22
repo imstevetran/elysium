@@ -1,0 +1,21 @@
+// The bits of an Int, the same on every target: a sensor's flags, the
+// bytes of its registers, and numbers stored as two's complement.
+
+func main() {
+    let status = 0b1010_0110
+    print("low nibble: " + bits.and(status, 0x0F))
+    print("with bit 0 set: " + bits.or(status, 1))
+    print("toggled: " + bits.xor(status, 0xFF))
+    print("bit 5 is set: " + (bits.and(status, bits.shiftLeft(1, 5)) != 0))
+    print("not 0: " + bits.not(0))
+    // Two bytes from a sensor (high first) make one number.
+    let high = 0xFF
+    let low = 0x38
+    let word = bits.or(bits.shiftLeft(high, 8), low)
+    print("word: " + word)
+    print("as a signed 16-bit number: " + bits.signed(word, 16))
+    print("as a signed 12-bit number: " + bits.signed(0x800, 12))
+    print("shifted right: " + bits.shiftRight(-256, 4))
+    print("2 to the 40th: " + bits.shiftLeft(1, 40))
+    print("a big mask: " + bits.and(0x123456789A, 0xFF00FF00FF))
+}

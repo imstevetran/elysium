@@ -1,0 +1,11 @@
+low nibble: 6
+with bit 0 set: 167
+toggled: 89
+bit 5 is set: true
+not 0: -1
+word: 65336
+as a signed 16-bit number: -200
+as a signed 12-bit number: -2048
+shifted right: -16
+2 to the 40th: 1099511627776
+a big mask: 77315047578

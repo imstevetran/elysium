@@ -1454,6 +1454,34 @@ inline V i2c(const std::string& name, std::vector<V> a) {
 }
 #endif
 
+// ---------- bits ----------
+
+inline V bits(const std::string& name, std::vector<V> a) {
+    auto num = [&](size_t k) -> int64_t {
+        const V& v = arg(a, k);
+        if (v.t != T::Int) panic("bits." + name + " works on Ints, not " + (v.t == T::Nil ? std::string("nothing") : show(v)));
+        return v.i;
+    };
+    auto places = [&](size_t k, int64_t high, const std::string& what) -> int {
+        int64_t p = num(k);
+        if (p < 0 || p > high) panic(what + " is from 0 to " + std::to_string(high) + ", not " + std::to_string(p));
+        return static_cast<int>(p);
+    };
+    if (name == "and") return n(num(0) & num(1));
+    if (name == "or") return n(num(0) | num(1));
+    if (name == "xor") return n(num(0) ^ num(1));
+    if (name == "not") return n(~num(0));
+    if (name == "shiftLeft") return n(static_cast<int64_t>(static_cast<uint64_t>(num(0)) << places(1, 63, "a shift")));
+    if (name == "shiftRight") return n(num(0) >> places(1, 63, "a shift"));
+    if (name == "signed") {
+        int w = places(1, 64, "a width in bits");
+        if (w == 0) panic("a width in bits is from 1 to 64, not 0");
+        int shift = 64 - w;
+        return n(static_cast<int64_t>(static_cast<uint64_t>(num(0)) << shift) >> shift);
+    }
+    panic("bits." + name + " isn't available");
+}
+
 // ---------- spi ----------
 
 #ifdef ELYSIUM_SPI
@@ -1899,6 +1927,7 @@ inline V mqtt(const std::string& name, std::vector<V> a) {
 
 inline V module(const std::string& mod, const std::string& name, std::vector<V> a) {
     if (mod == "gpio") return gpio(name, std::move(a));
+    if (mod == "bits") return bits(name, std::move(a));
 #ifdef ELYSIUM_I2C
     if (mod == "i2c") return i2c(name, std::move(a));
 #endif

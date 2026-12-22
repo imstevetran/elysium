@@ -288,6 +288,10 @@ transport.wsClose(ws)</code></pre>
         <p>A sensor or a display on the I2C bus: a Raspberry Pi's <code>/dev/i2c-1</code> (turn it on in <code>raspi-config</code>; <code>ELYSIUM_I2C_BUS</code> names another), or an ESP32's Wire pins. <code>readRegister</code> names a register and reads from it in one transfer. With <code>ELYSIUM_GPIO=sim</code> each transfer is printed and reads give zeros.</p>
       </div>
       <div class="api-item">
+        <div class="signature">bits.and(a: Int, b: Int) / bits.or / bits.xor / bits.not(a) / bits.shiftLeft(a, n) / bits.shiftRight(a, n) / bits.signed(value, width) -> Int</div>
+        <p>The bits of a 64-bit Int, the same on every target (on JavaScript too, whose own operators have 32). <code>shiftRight</code> keeps the sign; <code>signed(value, width)</code> reads the low <code>width</code> bits as a two's-complement number, as a sensor's register holds one: <code>bits.signed(0xFF38, 16)</code> is -200.</p>
+      </div>
+      <div class="api-item">
         <div class="signature">spi.transfer(chip: Int, bytes: [Int], speedHz?: Int, mode?: Int) -> [Int]</div>
         <p>A device on the SPI bus (a display, an SD card, an MCP3008 converter): selects it, sends the bytes and gives the bytes that came back, as many. <code>chip</code> is 0 or 1 on a Raspberry Pi (<code>/dev/spidev0.N</code>; turn SPI on in <code>raspi-config</code>; <code>ELYSIUM_SPI_BUS</code> names another bus), or the chip-select pin on an ESP32. 1 MHz and mode 0 unless given. With <code>ELYSIUM_GPIO=sim</code> each transfer is printed and zeros come back.</p>
       </div>

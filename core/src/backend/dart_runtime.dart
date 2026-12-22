@@ -1492,6 +1492,7 @@ final Map<String, Map<String, Fn>> modules = {
   'i2c': _i2c,
   'mqtt': _mqtt,
   'spi': _spi,
+  'bits': _bits,
   // A computer is on its own network already; an ESP32 joins one (--target arduino).
   'wifi': {'connect': (a) => true, 'connected': (a) => true},
   'worker': _worker,
@@ -3748,6 +3749,31 @@ final Map<String, dynamic Function(List<dynamic>)> _mqtt = {
       writeErr('mqtt receive from $broker failed: ${e.why}\n');
       return null;
     }
+  },
+};
+
+// bits: a 64-bit Int's bits, as natively.
+int _bitsInt(String name, dynamic v) {
+  if (v is! int) panic('bits.$name works on Ints, not ${v == null ? 'nothing' : show(v)}');
+  return v;
+}
+
+int _bitsPlaces(dynamic v, int high, String what) {
+  if (v is! int || v < 0 || v > high) panic('$what is from 0 to $high, not ${show(v)}');
+  return v;
+}
+
+final Map<String, dynamic Function(List<dynamic>)> _bits = {
+  'and': (a) => _bitsInt('and', a[0]) & _bitsInt('and', _arg(a, 1)),
+  'or': (a) => _bitsInt('or', a[0]) | _bitsInt('or', _arg(a, 1)),
+  'xor': (a) => _bitsInt('xor', a[0]) ^ _bitsInt('xor', _arg(a, 1)),
+  'not': (a) => ~_bitsInt('not', a[0]),
+  'shiftLeft': (a) => _bitsInt('shiftLeft', a[0]) << _bitsPlaces(_arg(a, 1), 63, 'a shift'),
+  'shiftRight': (a) => _bitsInt('shiftRight', a[0]) >> _bitsPlaces(_arg(a, 1), 63, 'a shift'),
+  'signed': (a) {
+    final w = _bitsPlaces(_arg(a, 1), 64, 'a width in bits');
+    if (w == 0) panic('a width in bits is from 1 to 64, not 0');
+    return _bitsInt('signed', a[0]).toSigned(w);
   },
 };
 

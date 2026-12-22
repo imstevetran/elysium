@@ -178,6 +178,7 @@ func main() {
 - `match` arms start with `case`: `case Circle(r) => ...`. A `match` must handle every case.
 - Results are `ok(v)` and `err(e)` (lowercase). `?` passes an error up.
 - `&&`/`||` only take Bools. There is no "truthiness": write `x != nil`, `s != ""`, `xs.length > 0`.
+- There are no bit operators (`&`, `|`, `^`, `<<`, `>>`). Use `bits.and(a, b)`, `bits.or`, `bits.xor`, `bits.not`, `bits.shiftLeft(a, n)`, `bits.shiftRight(a, n)`, and `bits.signed(value, 16)` for a signed register.
 - Statements end at the line: no semicolons. A handler with several statements is a block over several lines: `onClick={` ... `}`.
 - A function that throws is marked `throws`, and its callers handle the error.
 - Strings join with `+`, and numbers join in too: `"Count: " + n`.

@@ -76,6 +76,7 @@ pub fn try_call(module: &str, name: &str, a: Vec<V>) -> Option<R> {
         "i2c" => crate::i2c::call(name, &a),
         "mqtt" => crate::mqtt::call(name, &a),
         "spi" => crate::spi::call(name, &a),
+        "bits" => bits(name, &a),
         // A computer (or a Raspberry Pi) is on its own network already;
         // an ESP32 joins one (--target arduino).
         "wifi" => match name {
@@ -1365,5 +1366,49 @@ mod flag_tests {
         assert_eq!(read(&["--verbose", "file", "--dry"], &["verbose"]), r#"{"_":["file"],"verbose":true,"dry":true}"#);
         // A negative number is a plain argument.
         assert_eq!(read(&["-5", "--n", "-2"], &[]), r#"{"_":["-5","-2"],"n":true}"#);
+    }
+}
+
+// ---------- bits ----------
+
+/// `bits`: the bits of a 64-bit Int, the same on every target (a sensor's
+/// flags and its registers' bytes).
+fn bits(name: &str, a: &[V]) -> Option<R> {
+    let int = |k: usize| -> Result<i64, Ctl> {
+        match a.get(k) {
+            Some(V::Int(n)) => Ok(*n),
+            other => Err(Ctl::Panic(format!("bits.{} works on Ints, not {}", name, other.map(show).unwrap_or_else(|| "nothing".into())))),
+        }
+    };
+    let places = |k: usize, high: i64, what: &str| -> Result<u32, Ctl> {
+        let n = int(k)?;
+        if (0..=high).contains(&n) {
+            Ok(n as u32)
+        } else {
+            Err(Ctl::Panic(format!("{} is from 0 to {}, not {}", what, high, n)))
+        }
+    };
+    let run = || -> R {
+        Ok(V::Int(match name {
+            "and" => int(0)? & int(1)?,
+            "or" => int(0)? | int(1)?,
+            "xor" => int(0)? ^ int(1)?,
+            "not" => !int(0)?,
+            "shiftLeft" => int(0)?.wrapping_shl(places(1, 63, "a shift")?),
+            "shiftRight" => int(0)? >> places(1, 63, "a shift")?,
+            "signed" => {
+                let width = places(1, 64, "a width in bits")?;
+                if width == 0 {
+                    return Err(Ctl::Panic("a width in bits is from 1 to 64, not 0".into()));
+                }
+                let shift = 64 - width;
+                (int(0)?.wrapping_shl(shift)) >> shift
+            }
+            _ => unreachable!(),
+        }))
+    };
+    match name {
+        "and" | "or" | "xor" | "not" | "shiftLeft" | "shiftRight" | "signed" => Some(run()),
+        _ => None,
     }
 }

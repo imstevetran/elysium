@@ -62,7 +62,7 @@ const BUILTINS: &[&str] = &[
     "round", "min", "max", "typeOf", "typeof", "sum", "assert", "panic",
 ];
 
-const MODULES: &[&str] = &["gpio", "math", "datetime", "string", "console", "json", "env", "dict", "wifi", "http", "i2c", "mqtt", "spi"];
+const MODULES: &[&str] = &["gpio", "math", "datetime", "string", "console", "json", "env", "dict", "wifi", "http", "i2c", "mqtt", "spi", "bits"];
 
 /// The module functions a board has (the rest stop the build, saying so).
 const SUPPORTED: &[(&str, &[&str])] = &[
@@ -87,6 +87,7 @@ const SUPPORTED: &[(&str, &[&str])] = &[
     ("i2c", &["write", "read", "readRegister"]),
     ("mqtt", &["publish", "receive"]),
     ("spi", &["transfer"]),
+    ("bits", &["and", "or", "xor", "not", "shiftLeft", "shiftRight", "signed"]),
     ("http", &["get", "post", "request"]),
 ];
 

@@ -1236,6 +1236,31 @@ const __ely = (() => {
     },
   };
 
+  // bits: a 64-bit Int's bits, as natively. JavaScript's own operators work
+  // on 32 bits, so these go through BigInt.
+  const bitsInt = (name, v) => {
+    if (!Number.isInteger(v)) panic("bits." + name + " works on Ints, not " + (v === undefined ? "nothing" : show(v)));
+    return BigInt(v);
+  };
+  const bitsPlaces = (v, high, what) => {
+    if (!Number.isInteger(v) || v < 0 || v > high) panic(what + " is from 0 to " + high + ", not " + show(v));
+    return BigInt(v);
+  };
+  const bitsOut = (b) => Number(BigInt.asIntN(64, b));
+  const bits = {
+    and: (a, b) => bitsOut(bitsInt("and", a) & bitsInt("and", b)),
+    or: (a, b) => bitsOut(bitsInt("or", a) | bitsInt("or", b)),
+    xor: (a, b) => bitsOut(bitsInt("xor", a) ^ bitsInt("xor", b)),
+    not: (a) => bitsOut(~bitsInt("not", a)),
+    shiftLeft: (a, n) => bitsOut(bitsInt("shiftLeft", a) << bitsPlaces(n, 63, "a shift")),
+    shiftRight: (a, n) => bitsOut(BigInt.asIntN(64, bitsInt("shiftRight", a)) >> bitsPlaces(n, 63, "a shift")),
+    signed: (v, width) => {
+      const w = bitsPlaces(width, 64, "a width in bits");
+      if (w === 0n) panic("a width in bits is from 1 to 64, not 0");
+      return Number(BigInt.asIntN(Number(w), bitsInt("signed", v)));
+    },
+  };
+
   // spi (elysium-rt/src/spi.rs): real buses are the native target's or the
   // Arduino target's; here ELYSIUM_GPIO=sim writes each transfer and zeros come back.
   const spiInt = (v, low, high, what) => {
@@ -2380,7 +2405,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen,
-    transport, http, server, gpio, wifi, i2c, mqtt, spi, worker, webworker: worker, game, parent,
+    transport, http, server, gpio, wifi, i2c, mqtt, spi, bits, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();

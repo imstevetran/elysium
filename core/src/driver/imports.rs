@@ -95,6 +95,18 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                         _ => None,
                     })
                     .collect();
+                // Its own type names (typealiases, classes, enums), which get the
+                // prefix in its signatures too.
+                let own_types: std::collections::HashSet<String> = imported_program
+                    .items
+                    .iter()
+                    .filter_map(|it| match &it.value {
+                        ast::Item::TypeAlias(t) => Some(t.name.clone()),
+                        ast::Item::Class(c) => Some(c.name.clone()),
+                        ast::Item::Enum(e) => Some(e.name.clone()),
+                        _ => None,
+                    })
+                    .collect();
                 // The file's setup: its top-level code (`__init_main` when it also
                 // has a `func main()`, which then isn't run on import).
                 let has_setup = imported_program
@@ -182,6 +194,54 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                                     }
                                 }
                             };
+                            // `-> Calibration` in the module is `-> bme280_Calibration` now.
+                            fn rename_type(t: &mut ast::TypeExpr, own: &std::collections::HashSet<String>, alias: &str) {
+                                match t {
+                                    ast::TypeExpr::Named(n) | ast::TypeExpr::Generic(n, _) if own.contains(n.as_str()) => {
+                                        *n = format!("{}_{}", alias, n);
+                                    }
+                                    _ => {}
+                                }
+                                match t {
+                                    ast::TypeExpr::Generic(_, ts) | ast::TypeExpr::Union(ts) | ast::TypeExpr::Tuple(ts) => {
+                                        ts.iter_mut().for_each(|x| rename_type(x, own, alias))
+                                    }
+                                    ast::TypeExpr::Array(x) | ast::TypeExpr::Option(x) => rename_type(x, own, alias),
+                                    ast::TypeExpr::Result(a, b) => {
+                                        rename_type(a, own, alias);
+                                        rename_type(b, own, alias);
+                                    }
+                                    ast::TypeExpr::Function(ps, r, _) => {
+                                        ps.iter_mut().for_each(|x| rename_type(x, own, alias));
+                                        rename_type(r, own, alias);
+                                    }
+                                    ast::TypeExpr::Record(fs) => fs.iter_mut().for_each(|(_, x)| rename_type(x, own, alias)),
+                                    _ => {}
+                                }
+                            }
+                            let sig = |f: &mut ast::Function| {
+                                for p in &mut f.params {
+                                    if let Some(t) = &mut p.type_ann {
+                                        rename_type(t, &own_types, alias_name);
+                                    }
+                                }
+                                if let Some(t) = &mut f.return_type {
+                                    rename_type(t, &own_types, alias_name);
+                                }
+                            };
+                            match &mut renamed.value {
+                                ast::Item::Function(f) => sig(f),
+                                ast::Item::Class(c) => {
+                                    for field in &mut c.fields {
+                                        if let Some(t) = &mut field.type_ann {
+                                            rename_type(t, &own_types, alias_name);
+                                        }
+                                    }
+                                    c.methods.iter_mut().for_each(sig);
+                                }
+                                ast::Item::TypeAlias(ta) => rename_type(&mut ta.type_expr, &own_types, alias_name),
+                                _ => {}
+                            }
                             match &mut renamed.value {
                                 ast::Item::Function(f) => {
                                     let is_main = is_setup(&imported_item.value);
