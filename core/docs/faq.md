@@ -23,8 +23,8 @@ drives the pins through Linux's GPIO device. For an ESP32,
 Arduino sketch, uploads it and shows what it prints. `ELYSIUM_GPIO=sim`
 runs a board's program on any computer, printing each pin change. An
 ESP32 joins Wi-Fi (`wifi.connect`) and calls servers with `http`, and
-both boards read sensors on I2C and SPI and talk to an MQTT broker. MQTT
-over TLS and boards with 2 KB of memory (the Uno R3) aren't there yet. See
+both boards read sensors on I2C and SPI and talk to an MQTT broker (over
+TLS too). Boards with 2 KB of memory (the Uno R3) aren't there yet. See
 [Program a Raspberry Pi, an ESP32 or an Arduino](make/boards.html).
 
 ## How is Elysium different from Flutter or React Native?
@@ -89,5 +89,5 @@ builds can be locked to your own domains (`ui.browser.domains` in
 
 The game module's 3D is simple (animated glTF models, pictures on shapes and shadows on the ground, but one light, shadows only on planes, and no physics or scene editor). The `server` module serves HTTPS with a certificate you give it, but not
 HTTP/2, and it doesn't get or renew certificates itself (certbot does).
-On boards, MQTT has no TLS yet, and there are no ready-made drivers for
-particular sensors (a program sends the sensor's bytes itself).
+On boards there are no ready-made drivers for particular sensors yet (a
+program sends the sensor's bytes itself), and MQTT sends at QoS 0 only.

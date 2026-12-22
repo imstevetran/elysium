@@ -134,6 +134,18 @@ pub fn emit_program(program: &Program) -> Result<String> {
     if net {
         e.out = e.out.replacen("#include \"elysium.h\"", "#define ELYSIUM_NET\n#include \"elysium.h\"", 1);
     }
+    // A broker with its own certificate (mqtts:// at home): ELYSIUM_CA_FILE
+    // names it when the sketch is built, and the board trusts that one.
+    if shown.contains("\"mqtt\"") || shown.contains("__mqtt_") {
+        if let Ok(path) = std::env::var("ELYSIUM_CA_FILE") {
+            let pem = std::fs::read_to_string(&path).map_err(|e| CompileError::new(format!("can't read the certificate in ELYSIUM_CA_FILE ({}): {}", path, e)))?;
+            if !pem.contains("-----BEGIN CERTIFICATE-----") {
+                return Err(CompileError::new(format!("ELYSIUM_CA_FILE ({}) isn't a PEM certificate", path)));
+            }
+            let lines: String = pem.lines().map(|l| format!("\"{}\\n\"\n", l.trim())).collect();
+            e.out = e.out.replacen("#include \"elysium.h\"", &format!("#define ELYSIUM_CA \\\n{}\n#include \"elysium.h\"", lines.trim_end().replace('\n', " \\\n")), 1);
+        }
+    }
     if i2c {
         e.out = e.out.replacen("#include \"elysium.h\"", "#define ELYSIUM_I2C\n#include \"elysium.h\"", 1);
     }

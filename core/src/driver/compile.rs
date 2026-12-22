@@ -466,7 +466,7 @@ pub(crate) fn write_crate(dir: &std::path::Path, name: &str, code: &str, kind: C
     if code.contains("call_mod(\"game\"") {
         wanted.push("\"game\"");
     }
-    if code.contains("call_mod(\"server\"") {
+    if code.contains("call_mod(\"server\"") || code.contains("call_mod(\"mqtt\"") {
         wanted.push("\"tls\"");
     }
     let features = if wanted.is_empty() { String::new() } else { format!(", features = [{}]", wanted.join(", ")) };

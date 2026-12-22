@@ -175,7 +175,7 @@
     <!-- Transport -->
     <section id="transport" class="content-section animate-on-scroll">
       <h2><code>transport</code> — Networking</h2>
-      <p>HTTP, WebSocket, and MQTT networking utilities. In the C backend, HTTP uses <code>curl</code> via <code>popen</code>. The JS runtime uses native <code>fetch</code>, <code>WebSocket</code>, and <code>mqtt.js</code>.</p>
+      <p>HTTP and WebSocket networking utilities. The JS runtime uses <code>fetch</code> and <code>WebSocket</code>.</p>
 
       <h3>HTTP</h3>
       <div class="api-item">
@@ -210,22 +210,7 @@
       </div>
 
       <h3>MQTT</h3>
-      <div class="api-item">
-        <div class="signature">transport.mqttConnect(broker: String, clientId: String) -> String</div>
-        <p>Connect to an MQTT broker. Returns a client handle.</p>
-      </div>
-      <div class="api-item">
-        <div class="signature">transport.mqttPublish(client: String, topic: String, msg: String) -> Nil</div>
-        <p>Publish a message to an MQTT topic.</p>
-      </div>
-      <div class="api-item">
-        <div class="signature">transport.mqttSubscribe(client: String, topic: String) -> Nil</div>
-        <p>Subscribe to an MQTT topic.</p>
-      </div>
-      <div class="api-item">
-        <div class="signature">transport.mqttDisconnect(client: String) -> Nil</div>
-        <p>Disconnect from an MQTT broker.</p>
-      </div>
+      <p>MQTT has a module of its own: <a href="#gpio"><code>mqtt.publish</code> and <code>mqtt.receive</code></a>, on every target.</p>
 
 <pre><code><span class="hl-comment">// HTTP</span>
 <span class="hl-kw">let</span> data = transport.get(<span class="hl-str">"https://api.example.com/data"</span>)
@@ -233,12 +218,7 @@
 <span class="hl-comment">// WebSocket</span>
 <span class="hl-kw">let</span> ws = transport.wsConnect(<span class="hl-str">"wss://echo.example.com"</span>)
 transport.wsSend(ws, <span class="hl-str">"hello from Elysium"</span>)
-transport.wsClose(ws)
-
-<span class="hl-comment">// MQTT</span>
-<span class="hl-kw">let</span> client = transport.mqttConnect(<span class="hl-str">"mqtt://broker.example.com"</span>, <span class="hl-str">"elysium-client"</span>)
-transport.mqttPublish(client, <span class="hl-str">"topic/hello"</span>, <span class="hl-str">"world"</span>)
-transport.mqttDisconnect(client)</code></pre>
+transport.wsClose(ws)</code></pre>
     </section>
 
     <!-- Server -->
@@ -313,7 +293,7 @@ transport.mqttDisconnect(client)</code></pre>
       </div>
       <div class="api-item">
         <div class="signature">mqtt.publish(broker: String, topic: String, message: String, retain?: Bool) -> Bool / mqtt.receive(broker: String, topic: String, waitMs?: Int) -> String?</div>
-        <p>Messages through an MQTT broker (Mosquitto, a home hub). <code>broker</code> is <code>host</code>, <code>host:port</code> or <code>mqtt://user:password@host:port</code>. <code>receive</code> gives the topic's retained message or the next one within <code>waitMs</code> (5000), or <code>nil</code>; <code>+</code> and <code>#</code> match as MQTT says. QoS 0 over plain TCP, on every target; an ESP32 calls <code>wifi.connect</code> first. A failed call gives <code>false</code> or <code>nil</code> and a note on stderr.</p>
+        <p>Messages through an MQTT broker (Mosquitto, a home hub). <code>broker</code> is <code>host</code>, <code>host:port</code> or <code>mqtt://user:password@host:port</code>, or <code>mqtts://...</code> for TLS (port 8883 by default), checked against the usual certificate authorities and, for a home broker with its own, the CA in <code>ELYSIUM_CA_FILE</code> (read when an ESP32's firmware is built). <code>receive</code> gives the topic's retained message or the next one within <code>waitMs</code> (5000), or <code>nil</code>; <code>+</code> and <code>#</code> match as MQTT says. QoS 0, on every target (TLS natively, on Node and on an ESP32; not yet on Dart); an ESP32 calls <code>wifi.connect</code> first. A failed call gives <code>false</code> or <code>nil</code> and a note on stderr.</p>
       </div>
       <div class="api-item">
         <div class="signature">wifi.connect(name: String, password?: String) -> Bool / wifi.connected() -> Bool</div>

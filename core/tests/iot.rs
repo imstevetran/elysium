@@ -455,6 +455,97 @@ fn mqtt_broker() -> u16 {
     port
 }
 
+/// A TLS front for `broker` (as a broker on port 8883 has), with a broker
+/// certificate for localhost and 127.0.0.1 signed by the tests' own CA (tests/tls).
+fn tls_front(broker: u16) -> u16 {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+    let tls = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tls");
+    let certs: Vec<CertificateDer> = CertificateDer::pem_file_iter(tls.join("mqtt-broker.pem")).unwrap().map(|c| c.unwrap()).collect();
+    let key = PrivateKeyDer::from_pem_file(tls.join("mqtt-broker-key.pem")).unwrap();
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let config = std::sync::Arc::new(
+        rustls::ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(certs, key).unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(outside) = stream else { continue };
+            let config = config.clone();
+            // One thread a client: whatever comes in either side goes out the other.
+            std::thread::spawn(move || {
+                let Ok(mut inside) = TcpStream::connect(("127.0.0.1", broker)) else { return };
+                let _ = outside.set_read_timeout(Some(Duration::from_millis(5)));
+                let _ = inside.set_read_timeout(Some(Duration::from_millis(5)));
+                let mut t = rustls::StreamOwned::new(rustls::ServerConnection::new(config).unwrap(), outside);
+                let mut buf = [0u8; 4096];
+                loop {
+                    match t.read(&mut buf) {
+                        Ok(0) => return,
+                        Ok(n) => {
+                            if inside.write_all(&buf[..n]).is_err() {
+                                return;
+                            }
+                        }
+                        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                        Err(_) => return,
+                    }
+                    match inside.read(&mut buf) {
+                        Ok(0) => return,
+                        Ok(n) => {
+                            if t.write_all(&buf[..n]).and_then(|_| t.flush()).is_err() {
+                                return;
+                            }
+                        }
+                        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                        Err(_) => return,
+                    }
+                }
+            });
+        }
+    });
+    port
+}
+
+/// mqtts://: the same example over TLS, natively and on Node, trusting the
+/// broker's own certificate through ELYSIUM_CA_FILE; without it, refused.
+#[cfg(unix)]
+#[test]
+fn mqtt_over_tls() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let port = tls_front(mqtt_broker());
+    let ca = root.join("tests/tls/mqtt-ca.pem");
+    let run = |target: &str, trust: bool| {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg(format!("\"{}\" run --target {} \"{}\" 2>&1", env!("CARGO_BIN_EXE_elysium"), target, root.join("examples/iot/mqtt.ely").display()))
+            .env("ELYSIUM_GPIO", "sim")
+            .env("MQTT_BROKER", format!("mqtts://localhost:{}", port))
+            .env_remove("ELYSIUM_CA_FILE");
+        if trust {
+            cmd.env("ELYSIUM_CA_FILE", &ca);
+        }
+        let out = cmd.output().unwrap();
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let native = run("native", true);
+    assert!(native.contains("reading 3: sent true, lamp on") && native.contains("nothing new on home/sensor: true"), "{}", native);
+    if have("node") {
+        assert_eq!(run("js", true), native);
+    }
+    // A certificate nobody said to trust: the call fails and says why.
+    let refused = run("native", false);
+    assert!(refused.contains("mqtt publish to mqtts://localhost") && refused.contains("isn't signed by an authority this computer trusts") && refused.contains("reading 1: sent false"), "{}", refused);
+    if have("node") {
+        let refused = run("js", false);
+        assert!(refused.contains("mqtt publish to mqtts://localhost") && refused.contains("reading 1: sent false"), "{}", refused);
+    }
+}
+
 /// The MQTT example talks to a broker: the same lines natively, on Node,
 /// on Dart and from the board's sketch (sockets, as on a board).
 #[cfg(unix)]

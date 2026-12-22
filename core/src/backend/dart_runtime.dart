@@ -3672,6 +3672,7 @@ io.RawSynchronousSocket _mqttOpen(String host, int port, (String, String)? login
 
 /// Do `f` with the connection to `broker`, opening it (again) as needed.
 T _mqttWith<T>(String broker, T Function(io.RawSynchronousSocket) f) {
+  if (broker.startsWith('mqtts://')) throw _MqttError("mqtts:// (TLS) isn't available on the Dart target yet; the native, Node and ESP32 builds have it");
   var rest = broker.startsWith('mqtt://') ? broker.substring(7) : broker;
   while (rest.endsWith('/')) {
     rest = rest.substring(0, rest.length - 1);

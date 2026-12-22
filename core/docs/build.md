@@ -183,7 +183,7 @@ you already have, run `elysium agents` in it.
 ## When Elysium isn't the right choice (yet)
 
 - **A busy production API.** The `server` module runs on one thread (with `async func` handlers taking turns while they wait), so work that keeps the processor busy holds up the rest, and there's no HTTP/2.
-- **MQTT over TLS on a board.** `--target arduino` has the pins, I2C, SPI, Wi-Fi, `http`, MQTT (plain TCP), `json` and the language.
+- **Ready-made sensor drivers.** `--target arduino` and a Pi have the pins, I2C, SPI, Wi-Fi, `http`, MQTT (with TLS), `json` and the language, but a program sends each sensor's bytes itself: there's no library of drivers yet.
 - **Rich 3D games.** The game module's 3D is simple: shapes and glTF or OBJ models (with pictures on them), one light, shadows on the ground and animated (skinned) glTF models, but no scene editor, physics or particle systems.
 - **A terminal tool with nested subcommands, generated help and shell completion.** `env.flags()` reads options, but there's nothing like cobra or clap built in yet.
 

@@ -8,9 +8,11 @@
 //!   afresh; `+` and `#` in the topic match as MQTT says.
 //!
 //! `broker` is `host`, `host:port` or `mqtt://user:password@host:port`
-//! (1883 by default). MQTT 3.1.1, QoS 0, over plain TCP; the connection to
-//! each broker is kept between calls (and made again if it drops). The
-//! other targets speak the same protocol (Node connects for each call).
+//! (1883 by default), or `mqtts://...` for TLS (8883 by default), checked
+//! against Mozilla's root certificates and the one in ELYSIUM_CA_FILE (a
+//! home broker's own). MQTT 3.1.1, QoS 0; the connection to each broker is
+//! kept between calls (and made again if it drops). The other targets
+//! speak the same protocol (Node connects for each call).
 
 use crate::value::*;
 use std::cell::RefCell;
@@ -19,24 +21,72 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+/// A connection to a broker: plain, or TLS over it.
+enum Conn {
+    Plain(TcpStream),
+    #[cfg(feature = "tls")]
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+impl Conn {
+    fn socket(&self) -> &TcpStream {
+        match self {
+            Conn::Plain(s) => s,
+            #[cfg(feature = "tls")]
+            Conn::Tls(t) => &t.sock,
+        }
+    }
+    fn set_read_timeout(&self, d: Option<Duration>) -> std::io::Result<()> {
+        self.socket().set_read_timeout(d)
+    }
+}
+
+impl Read for Conn {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Conn::Plain(s) => s.read(buf),
+            #[cfg(feature = "tls")]
+            Conn::Tls(t) => t.read(buf),
+        }
+    }
+}
+
+impl Write for Conn {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Conn::Plain(s) => s.write(buf),
+            #[cfg(feature = "tls")]
+            Conn::Tls(t) => t.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Conn::Plain(s) => s.flush(),
+            #[cfg(feature = "tls")]
+            Conn::Tls(t) => t.flush(),
+        }
+    }
+}
+
 thread_local! {
-    static CONNECTIONS: RefCell<HashMap<String, TcpStream>> = RefCell::new(HashMap::new());
+    static CONNECTIONS: RefCell<HashMap<String, Conn>> = RefCell::new(HashMap::new());
     static NEXT_ID: RefCell<u16> = const { RefCell::new(1) };
 }
 
-/// The broker's address and its user and password, from `broker`.
-pub fn parse_broker(broker: &str) -> (String, Option<(String, String)>) {
-    let rest = broker.strip_prefix("mqtt://").unwrap_or(broker).trim_end_matches('/');
+/// The broker's address, its user and password, and whether it's TLS, from `broker`.
+pub fn parse_broker(broker: &str) -> (String, Option<(String, String)>, bool) {
+    let secure = broker.starts_with("mqtts://");
+    let rest = broker.strip_prefix("mqtts://").or_else(|| broker.strip_prefix("mqtt://")).unwrap_or(broker).trim_end_matches('/');
     let (login, host) = match rest.rsplit_once('@') {
         Some((l, h)) => (Some(l), h),
         None => (None, rest),
     };
-    let host = if host.contains(':') { host.to_string() } else { format!("{}:1883", host) };
+    let host = if host.contains(':') { host.to_string() } else { format!("{}:{}", host, if secure { 8883 } else { 1883 }) };
     let login = login.map(|l| match l.split_once(':') {
         Some((u, p)) => (u.to_string(), p.to_string()),
         None => (l.to_string(), String::new()),
     });
-    (host, login)
+    (host, login, secure)
 }
 
 fn put_str(out: &mut Vec<u8>, s: &[u8]) {
@@ -95,7 +145,7 @@ pub fn matches(filter: &str, topic: &str) -> bool {
 }
 
 /// Read one packet (its first byte and body), or None when the time's up.
-fn read_packet(s: &mut TcpStream, until: Instant) -> Result<Option<(u8, Vec<u8>)>, String> {
+fn read_packet(s: &mut Conn, until: Instant) -> Result<Option<(u8, Vec<u8>)>, String> {
     let left = until.saturating_duration_since(Instant::now());
     if left.is_zero() {
         return Ok(None);
@@ -125,11 +175,71 @@ fn read_packet(s: &mut TcpStream, until: Instant) -> Result<Option<(u8, Vec<u8>)
     Ok(Some((first[0], body)))
 }
 
-fn open(host: &str, login: &Option<(String, String)>) -> Result<TcpStream, String> {
+#[cfg(feature = "tls")]
+fn tls(host: &str, sock: TcpStream) -> Result<Conn, String> {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, ServerName};
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    if let Ok(path) = std::env::var("ELYSIUM_CA_FILE") {
+        let certs: Vec<_> = CertificateDer::pem_file_iter(&path)
+            .and_then(|i| i.collect::<Result<_, _>>())
+            .map_err(|e| format!("can't read the certificate in ELYSIUM_CA_FILE ({}): {}", path, e))?;
+        for c in certs {
+            roots.add(c).map_err(|e| format!("the certificate in ELYSIUM_CA_FILE ({}) isn't usable: {}", path, e))?;
+        }
+    }
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let name = host.rsplit_once(':').map_or(host, |(h, _)| h).trim_start_matches('[').trim_end_matches(']');
+    let name = ServerName::try_from(name.to_string()).map_err(|e| e.to_string())?;
+    let conn = rustls::ClientConnection::new(std::sync::Arc::new(config), name).map_err(|e| e.to_string())?;
+    let mut t = rustls::StreamOwned::new(conn, sock);
+    t.sock.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    // The handshake now, so a certificate it doesn't trust is named as that.
+    while t.conn.is_handshaking() {
+        t.conn.complete_io(&mut t.sock).map_err(|e| {
+            let said = e.to_string();
+            if said.contains("UnknownIssuer") {
+                "the broker's certificate isn't signed by an authority this computer trusts (ELYSIUM_CA_FILE names a home broker's own CA)".to_string()
+            } else if said.contains("CaUsedAsEndEntity") {
+                "the broker's certificate is a CA's: give the broker a certificate that CA signed, and name the CA in ELYSIUM_CA_FILE".to_string()
+            } else if said.contains("NotValidForName") {
+                format!("the broker's certificate isn't for {}", host)
+            } else {
+                format!("the TLS handshake failed: {}", said)
+            }
+        })?;
+    }
+    Ok(Conn::Tls(Box::new(t)))
+}
+
+#[cfg(not(feature = "tls"))]
+fn tls(_host: &str, _sock: TcpStream) -> Result<Conn, String> {
+    Err("this build has no TLS (mqtts://)".into())
+}
+
+fn open(host: &str, login: &Option<(String, String)>, secure: bool) -> Result<Conn, String> {
     use std::net::ToSocketAddrs;
-    let addr = host.to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("no address")?;
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(10)).map_err(|e| e.to_string())?;
-    let _ = s.set_nodelay(true);
+    // Each of the host's addresses in turn (localhost is often ::1 and 127.0.0.1).
+    let mut last = format!("no address for {}", host);
+    let mut sock = None;
+    for addr in host.to_socket_addrs().map_err(|e| e.to_string())? {
+        match TcpStream::connect_timeout(&addr, Duration::from_secs(10)) {
+            Ok(s) => {
+                sock = Some(s);
+                break;
+            }
+            Err(e) => last = e.to_string(),
+        }
+    }
+    let sock = sock.ok_or(last)?;
+    let _ = sock.set_nodelay(true);
+    let mut s = if secure { tls(host, sock)? } else { Conn::Plain(sock) };
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
     let client = format!("elysium-{}-{}", std::process::id(), nanos % 1_000_000);
     s.write_all(&connect_packet(&client, login)).map_err(|e| e.to_string())?;
@@ -144,13 +254,13 @@ fn open(host: &str, login: &Option<(String, String)>) -> Result<TcpStream, Strin
 }
 
 /// Do `f` with the connection to `broker`, opening it (again) as needed.
-fn with<T>(broker: &str, f: &dyn Fn(&mut TcpStream) -> Result<T, String>) -> Result<T, String> {
-    let (host, login) = parse_broker(broker);
+fn with<T>(broker: &str, f: &dyn Fn(&mut Conn) -> Result<T, String>) -> Result<T, String> {
+    let (host, login, secure) = parse_broker(broker);
     for attempt in 0..2 {
         let have = CONNECTIONS.with(|c| c.borrow_mut().remove(&host));
         let mut s = match have {
             Some(s) => s,
-            None => open(&host, &login)?,
+            None => open(&host, &login, secure)?,
         };
         match f(&mut s) {
             Ok(v) => {
@@ -262,8 +372,9 @@ mod tests {
 
     #[test]
     fn brokers_topics_and_packets() {
-        assert_eq!(parse_broker("test.mosquitto.org"), ("test.mosquitto.org:1883".into(), None));
-        assert_eq!(parse_broker("mqtt://ann:pw@hub.local:1884/"), ("hub.local:1884".into(), Some(("ann".into(), "pw".into()))));
+        assert_eq!(parse_broker("test.mosquitto.org"), ("test.mosquitto.org:1883".into(), None, false));
+        assert_eq!(parse_broker("mqtt://ann:pw@hub.local:1884/"), ("hub.local:1884".into(), Some(("ann".into(), "pw".into())), false));
+        assert_eq!(parse_broker("mqtts://hub.local"), ("hub.local:8883".into(), None, true));
         assert!(matches("home/+/temp", "home/kitchen/temp"));
         assert!(matches("home/#", "home/kitchen/temp"));
         assert!(!matches("home/+", "home/kitchen/temp"));

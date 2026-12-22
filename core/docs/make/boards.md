@@ -20,7 +20,7 @@ description: "Elysium's gpio module drives a Raspberry Pi's pins natively and an
 > runs on a computer, which is on its network already. Sensors on I2C work
 > on a Raspberry Pi and an ESP32 alike (`i2c.readRegister`), and so do SPI
 > devices (`spi.transfer`); both talk to an MQTT broker (`mqtt.publish`,
-> `mqtt.receive`). Not there yet: MQTT over TLS, ready-made drivers for particular sensors, and boards with
+> `mqtt.receive`), over TLS too. Not there yet: ready-made drivers for particular sensors, and boards with
 > 2 KB of memory (the Arduino Uno R3). For those, MicroPython, ESPHome or the
 > Arduino language itself are the safer choice today.
 
@@ -298,9 +298,23 @@ func main() {
 
 `examples/iot/mqtt.ely` is the whole program. It runs the same on an ESP32,
 a Raspberry Pi, a computer, Node and Dart, and the tests run it against a
-broker on every target. Messages go at QoS 0 (at most once), and only over
-plain TCP: a broker on the internet needs TLS (port 8883), which isn't
-there yet, so keep the broker on the home network.
+broker on every target. Messages go at QoS 0 (at most once).
+
+A broker on the internet takes TLS: write `mqtts://host` (port 8883 unless
+given). Its certificate is checked against the usual certificate
+authorities, as a browser does. A home broker with a certificate of its
+own (Mosquitto's guide makes a CA and signs the broker's certificate with
+it) is trusted by naming that CA's file in `ELYSIUM_CA_FILE`. On a
+computer or a Pi it's read when the program runs; for an ESP32 it's read
+when the firmware is built and goes into it:
+
+```sh
+ELYSIUM_CA_FILE=ca.crt elysium run --target arduino --port /dev/ttyUSB0 sensor.ely
+```
+
+TLS works natively (a Pi, a computer), on Node and on an ESP32, and the
+tests run the example over it. The Dart target and `--board host` don't
+have it yet: they say so.
 
 ## A thermostat
 
@@ -362,6 +376,6 @@ spec "thermostat" {
 | Speed on the board | Compiled C++ | Interpreted | Compiled C++ | Compiled C++ |
 | Wi-Fi and HTTP(S) | Yes (ESP32) | Yes | Yes | Yes |
 | I2C sensors | Yes (the bytes; no ready-made drivers yet) | Yes | Yes | Yes |
-| MQTT | Yes (QoS 0, no TLS yet) | Yes | Yes | Yes |
+| MQTT | Yes (QoS 0, TLS) | Yes | Yes | Yes |
 | SPI | Yes | Yes | Yes | Yes |
 | Boards with 2 KB of memory | No | No | Yes | No |

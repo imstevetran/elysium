@@ -48,6 +48,7 @@
 #if defined(ARDUINO_ARCH_ESP32)
 #include <HTTPClient.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #else
 #error "Wi-Fi and HTTP (the wifi and http modules) need an ESP32 board on --target arduino"
 #endif
@@ -1622,7 +1623,10 @@ struct MqttConn {
         if (fd >= 0) close(fd);
     }
 #else
-    WiFiClient client;
+    WiFiClient plain;
+    WiFiClientSecure secure;
+    bool tls = false;
+    Client& io() { return tls ? static_cast<Client&>(secure) : static_cast<Client&>(plain); }
 #endif
 };
 
@@ -1644,7 +1648,7 @@ inline void mqtt_send(MqttConn& c, const std::string& bytes) {
         sent += static_cast<size_t>(n);
     }
 #else
-    if (!c.client.connected() || c.client.write(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()) != bytes.size()) throw MqttError{"the connection dropped"};
+    if (!c.io().connected() || c.io().write(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()) != bytes.size()) throw MqttError{"the connection dropped"};
 #endif
 }
 
@@ -1663,8 +1667,8 @@ inline int mqtt_byte(MqttConn& c, int64_t until) {
         if (n <= 0) throw MqttError{"the broker closed the connection"};
         return ch;
 #else
-        if (c.client.available() > 0) return c.client.read();
-        if (!c.client.connected()) throw MqttError{"the broker closed the connection"};
+        if (c.io().available() > 0) return c.io().read();
+        if (!c.io().connected()) throw MqttError{"the broker closed the connection"};
         delay(5);
 #endif
     }
@@ -1731,13 +1735,20 @@ inline bool mqtt_matches(const std::string& filter, const std::string& topic) {
 struct MqttBroker {
     std::string host;
     int port = 1883;
+    bool secure = false;
     bool login = false;
     std::string user, password;
 };
 
 inline MqttBroker mqtt_broker(std::string b) {
     MqttBroker out;
-    if (b.rfind("mqtt://", 0) == 0) b = b.substr(7);
+    if (b.rfind("mqtts://", 0) == 0) {
+        out.secure = true;
+        out.port = 8883;
+        b = b.substr(8);
+    } else if (b.rfind("mqtt://", 0) == 0) {
+        b = b.substr(7);
+    }
     while (!b.empty() && b.back() == '/') b.pop_back();
     size_t at = b.rfind('@');
     if (at != std::string::npos) {
@@ -1757,6 +1768,7 @@ inline MqttBroker mqtt_broker(std::string b) {
 inline std::shared_ptr<MqttConn> mqtt_open(const MqttBroker& br) {
     auto c = std::make_shared<MqttConn>();
 #ifdef ELYSIUM_HOST
+    if (br.secure) throw MqttError{"--board host doesn't simulate mqtts:// (the ESP32's own build has it)"};
     struct addrinfo hints = {}, *res = nullptr;
     hints.ai_socktype = SOCK_STREAM;
     if (getaddrinfo(br.host.c_str(), std::to_string(br.port).c_str(), &hints, &res) != 0 || !res) throw MqttError{"can't find " + br.host};
@@ -1766,8 +1778,19 @@ inline std::shared_ptr<MqttConn> mqtt_open(const MqttBroker& br) {
     if (ok != 0) throw MqttError{strerror(errno)};
 #else
     if (WiFi.status() != WL_CONNECTED) throw MqttError{"not connected to Wi-Fi (call wifi.connect first)"};
-    if (!c->client.connect(br.host.c_str(), static_cast<uint16_t>(br.port))) throw MqttError{"can't connect"};
-    c->client.setNoDelay(true);
+    c->tls = br.secure;
+    if (br.secure) {
+#ifdef ELYSIUM_CA
+        // The broker's own certificate, from ELYSIUM_CA_FILE at build time.
+        c->secure.setCACert(ELYSIUM_CA);
+#else
+        c->secure.useBuiltinCACertBundle();
+#endif
+        if (!c->secure.connect(br.host.c_str(), static_cast<uint16_t>(br.port))) throw MqttError{"can't connect, or the broker's certificate isn't trusted"};
+    } else {
+        if (!c->plain.connect(br.host.c_str(), static_cast<uint16_t>(br.port))) throw MqttError{"can't connect"};
+        c->plain.setNoDelay(true);
+    }
 #endif
     char client[40];
     snprintf(client, sizeof client, "elysium-%lu", static_cast<unsigned long>(now_ms() % 1000000 + rand() % 1000));

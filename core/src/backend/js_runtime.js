@@ -1125,23 +1125,30 @@ const __ely = (() => {
   // writes the result as JSON.
   function mqttChild() {
     const [op, broker, topic, message, retain, wait] = JSON.parse(process.argv[1]);
-    const net = require("net");
-    let rest = broker.replace(/^mqtt:\/\//, "").replace(/\/+$/, ""), login = null;
+    const net = require("net"), tls = require("tls");
+    const secure = broker.startsWith("mqtts://");
+    let rest = broker.replace(/^mqtts?:\/\//, "").replace(/\/+$/, ""), login = null;
     const at = rest.lastIndexOf("@");
     if (at >= 0) { const l = rest.slice(0, at), c = l.indexOf(":"); login = c >= 0 ? [l.slice(0, c), l.slice(c + 1)] : [l, ""]; rest = rest.slice(at + 1); }
-    const colon = rest.lastIndexOf(":"), host = colon >= 0 ? rest.slice(0, colon) : rest, port = colon >= 0 ? +rest.slice(colon + 1) : 1883;
+    const colon = rest.lastIndexOf(":"), host = colon >= 0 ? rest.slice(0, colon) : rest, port = colon >= 0 ? +rest.slice(colon + 1) : secure ? 8883 : 1883;
     const str = (s) => { const b = Buffer.from(s, "utf8"), l = Buffer.alloc(2); l.writeUInt16BE(b.length); return Buffer.concat([l, b]); };
     const packet = (first, body) => { const len = []; let n = body.length; do { let b = n % 128; n = Math.floor(n / 128); if (n > 0) b |= 0x80; len.push(b); } while (n > 0); return Buffer.concat([Buffer.from([first, ...len]), body]); };
     const id = (n) => { const b = Buffer.alloc(2); b.writeUInt16BE(n); return b; };
     const matches = (f, t) => { const a = f.split("/"), b = t.split("/"); for (let i = 0; ; i++) { if (a[i] === "#") return true; if (a[i] === undefined && b[i] === undefined) return true; if (a[i] === undefined || b[i] === undefined) return false; if (a[i] !== "+" && a[i] !== b[i]) return false; } };
     const done = (v) => { process.stdout.write(JSON.stringify(v)); process.exit(0); };
     const fail = (e) => { process.stderr.write(String(e)); process.exit(3); };
-    const s = net.connect(port, host);
+    // mqtts://: TLS, checked against Node's roots and ELYSIUM_CA_FILE's certificate.
+    const caFile = process.env.ELYSIUM_CA_FILE;
+    let ca;
+    if (secure && caFile) {
+      try { ca = [...tls.rootCertificates, require("fs").readFileSync(caFile, "utf8")]; } catch (e) { fail("can't read the certificate in ELYSIUM_CA_FILE (" + caFile + "): " + e.message); }
+    }
+    const s = secure ? tls.connect({ host, port, servername: net.isIP(host) ? undefined : host, ca }) : net.connect(port, host);
     s.setNoDelay(true);
     s.setTimeout(10000, () => fail("the broker didn't answer"));
     s.on("error", (e) => fail(e.message));
     s.on("close", () => fail("the broker closed the connection"));
-    s.on("connect", () => {
+    s.on(secure ? "secureConnect" : "connect", () => {
       const client = "elysium-" + process.pid + "-" + Date.now() % 1000000;
       s.write(packet(0x10, Buffer.concat([str("MQTT"), Buffer.from([4, 0x02 | (login ? 0xc0 : 0), 0, 0]), str(client), ...(login ? [str(login[0]), str(login[1])] : [])])));
     });
