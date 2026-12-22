@@ -1293,6 +1293,10 @@ impl<'a> DartEmitter<'a> {
                 if let Expr::Identifier(m) = &object.value {
                     if self.is_module(m) {
                         let a = self.arg_list(args);
+                        // In an async func a request lets other work go on.
+                        if m == "http" && self.in_async {
+                            return format!("(await $ely.httpAsync({}, {}))", dart_string(method), a);
+                        }
                         let code = format!("$ely.call({}, {}, {})", dart_string(m), dart_string(method), a);
                         return self.float_result(e, code);
                     }
@@ -1509,6 +1513,10 @@ impl<'a> DartEmitter<'a> {
                 }
                 if let Some(rest) = name.strip_prefix("__") {
                     if let Some((m, f)) = rest.split_once('_') {
+                        // In an async func a request lets other work go on.
+                        if m == "http" && self.in_async {
+                            return format!("(await $ely.httpAsync({}, {}))", dart_string(f), self.arg_list(args));
+                        }
                         if MODULES.contains(&m) {
                             return format!("$ely.call({}, {}, {})", dart_string(m), dart_string(f), self.arg_list(args));
                         }

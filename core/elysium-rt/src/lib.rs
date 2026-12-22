@@ -13,6 +13,7 @@ pub mod arc;
 pub mod channel;
 pub mod fast;
 pub mod ffi;
+pub mod fiber;
 pub mod game;
 pub mod game3d;
 pub mod gltf;

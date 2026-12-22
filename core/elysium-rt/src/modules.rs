@@ -1227,28 +1227,60 @@ fn auth(name: &str, a: &[V]) -> Option<R> {
 // ---------- http ----------
 // Synchronous, like the other targets: it runs `curl`.
 
+/// `http.*` in an `async func`: the request runs on a helper thread while
+/// other turns (a server's other requests) go on.
+pub fn http_async(name: &str, a: &[V]) -> R {
+    let a = a.to_vec();
+    match name {
+        "request" => http_call(&text(&a, 0).to_uppercase(), &text(&a, 1), opt(&a, 2), opt(&a, 3), true),
+        "get" | "delete" => http_call(&name.to_uppercase(), &text(&a, 0), None, opt(&a, 1), true),
+        _ => http_call(&name.to_uppercase(), &text(&a, 0), opt(&a, 1), opt(&a, 2), true),
+    }
+}
+
+/// A request with curl: the reply's text, or what went wrong.
+fn curl(method: &str, url: &str, headers: &[(String, String)], body: Option<&str>) -> Result<String, String> {
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(["-sS", "-X", method, url]);
+    for (k, v) in headers {
+        cmd.args(["-H", &format!("{}: {}", k, v)]);
+    }
+    if let Some(b) = body {
+        cmd.args(["--data-binary", b]);
+    }
+    match cmd.output() {
+        Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).to_string()),
+        Ok(out) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn http_sync(method: &str, url: &str, body: Option<V>, headers: Option<V>) -> R {
+    http_call(method, url, body, headers, false)
+}
+
+/// A request; `aside` lets other turns go on while it runs (in an `async func`).
+fn http_call(method: &str, url: &str, body: Option<V>, headers: Option<V>, aside: bool) -> R {
     if let Some(rest) = url.strip_prefix("__") {
         if let Some((dev, _)) = rest.split_once("__/") {
             return panic(format!("{} devices can't be reached from the native target yet", dev.to_uppercase()));
         }
     }
-    let mut cmd = std::process::Command::new("curl");
-    cmd.args(["-sS", "-X", method, url]);
+    let mut hs: Vec<(String, String)> = Vec::new();
     if let Some(V::Rec(h)) = &headers {
         for (k, v) in h.borrow().iter() {
-            cmd.args(["-H", &format!("{}: {}", k, show(v))]);
+            hs.push((k.to_string(), show(v)));
         }
     }
-    if let Some(b) = &body {
-        cmd.args(["--data-binary", &show(b)]);
-    }
-    match cmd.output() {
-        Ok(out) if out.status.success() => Ok(string(String::from_utf8_lossy(&out.stdout).to_string())),
-        Ok(out) => {
-            write_err(&format!("http {} {} failed: {}\n", method, url, String::from_utf8_lossy(&out.stderr).trim()));
-            Ok(V::Nil)
-        }
+    let body = body.as_ref().map(show);
+    let got = if aside {
+        let (m, u) = (method.to_string(), url.to_string());
+        crate::fiber::off_thread(move || curl(&m, &u, &hs, body.as_deref()))
+    } else {
+        curl(method, url, &hs, body.as_deref())
+    };
+    match got {
+        Ok(text) => Ok(string(text)),
         Err(e) => {
             write_err(&format!("http {} {} failed: {}\n", method, url, e));
             Ok(V::Nil)

@@ -47,3 +47,4 @@ webgpu = ["gpu", "cpal/wasm-bindgen", "dep:wasm-bindgen", "dep:wasm-bindgen-futu
 # The OS clock and time zone; in a browser the page provides them (host.rs).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+corosensei = "0.3"

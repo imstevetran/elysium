@@ -556,7 +556,7 @@ func main() {
 - `server.route("/users/:id", path)` gives `{"id": "42"}` for `/users/42` and `nil` for any other path. A last `*` takes the rest: `/files/*` gives `{"*": "a/b.txt"}`.
 - An error the handler throws is a `500` with its message; the server keeps going.
 - Port `0` takes a free port. The program prints `Listening on http://localhost:<port>`.
-- Natively and on Node and Dart, the same requests get the same replies. Many connections are open at once, and a slow or silent client holds up no one; the handler runs for one request at a time, as JavaScript code does in Node (there are no `async` handlers yet). Put it behind a host or proxy for HTTPS.
+- Natively and on Node and Dart, the same requests get the same replies. Many connections are open at once, and a slow or silent client holds up no one. A plain `func` handler runs for one request at a time; an `async func` handler that waits (`wait`, `http.*`, `await`) lets other requests be answered meanwhile (section 9). Put it behind a host or proxy for HTTPS.
 - WebSockets: `server.listen(port, handle, live)`. A request that asks for one becomes a socket kept open, and `live` gets `{kind: "open" | "message" | "close", id, path, text}`; text it gives back for a message goes to that socket. `server.send(id, text)`, `server.broadcast(text)` (gives how many got it) and `server.close(id)` work anywhere in the program.
 
 ## 8. Memory Model
@@ -604,6 +604,24 @@ select {
     case msg = ch2 => handle(msg)
 }
 ```
+
+### 9.0 What an `async func` does
+
+An `async func` may wait without stopping everything else: inside one, a
+`wait`, a call to `http.*` and an `await` of another `async func` let other
+work go on (other requests, for a server handler), and the function carries
+on where it was once what it waited for is ready. Call one with `await`,
+from another `async func` or a test. A lambda inside one isn't async.
+
+- On Node and in the browser it's JavaScript's `async`/`await`; in Dart
+  and Flutter, Dart's.
+- Natively a server handler runs as a turn: a coroutine with its own stack
+  on the program's one thread, so it shares the top-level values with no
+  locks. A request runs on a helper thread while the turn steps aside.
+  Outside a turn (in `main`), the same calls just wait.
+- Async functions take turns; they don't run at the same moment, and one
+  only stops at a wait. Work that keeps the processor busy goes in a
+  `spawn`ed task (9.1).
 
 ### 9.1 Background tasks: `spawn` (decision 29)
 

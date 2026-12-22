@@ -63,7 +63,7 @@ fn stop(child: &mut Child) {
 fn ask(port: u16, method: &str, path: &str, body: &str) -> (u16, String, String) {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    write!(s, "{} {} HTTP/1.1\r\nhost: localhost\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", method, path, body.len(), body).unwrap();
+    write!(s, "{} {} HTTP/1.1\r\nhost: 127.0.0.1:{}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", method, path, port, body.len(), body).unwrap();
     let mut text = String::new();
     s.read_to_string(&mut text).unwrap();
     let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
@@ -231,4 +231,58 @@ fn serves_on_dart() {
         return;
     }
     check("dart");
+}
+
+/// An `async func` handler that waits holds up no other request: a quick
+/// one is answered at once, two slow ones wait side by side, and a handler
+/// can ask its own server (a plain one would wait for itself forever).
+/// The handlers share the program's top-level values.
+fn waits(target: &str) {
+    let (mut child, port) = start_example(target, "examples/server/waits.ely");
+    let result = std::panic::catch_unwind(|| {
+        // Warm up (the first request on Node and Dart loads the handler).
+        assert_eq!(ask(port, "GET", "/quick", "").2, "quick");
+        let slow = std::thread::spawn(move || ask(port, "GET", "/slow", "").2);
+        std::thread::sleep(Duration::from_millis(100));
+        let started = std::time::Instant::now();
+        assert_eq!(ask(port, "GET", "/quick", "").2, "quick");
+        assert!(started.elapsed() < Duration::from_millis(300), "/quick waited for /slow: {:?}", started.elapsed());
+        assert_eq!(slow.join().unwrap(), "slow");
+
+        let started = std::time::Instant::now();
+        let both: Vec<_> = (0..2).map(|_| std::thread::spawn(move || ask(port, "GET", "/slow", "").2)).collect();
+        for t in both {
+            assert_eq!(t.join().unwrap(), "slow");
+        }
+        assert!(started.elapsed() < Duration::from_millis(950), "two slow requests took {:?}", started.elapsed());
+
+        assert_eq!(ask(port, "GET", "/both", "").2, "both: slow");
+        // quick, slow, quick, slow, slow, both and its own slow, and this one.
+        assert_eq!(ask(port, "GET", "/served", "").2, r#"{"served":8}"#);
+    });
+    stop(&mut child);
+    if let Err(e) = result {
+        std::panic::resume_unwind(e);
+    }
+}
+
+#[test]
+fn async_handlers_on_node() {
+    if have("node") {
+        waits("js");
+    }
+}
+
+#[test]
+fn async_handlers_natively() {
+    if have("cargo") && have("curl") {
+        waits("native");
+    }
+}
+
+#[test]
+fn async_handlers_on_dart() {
+    if have("dart") {
+        waits("dart");
+    }
 }

@@ -1,0 +1,47 @@
+// Handlers that wait without holding up others. `handle` is an `async func`,
+// so while one request waits (`wait`, or `http.get` to another service), the
+// server answers the rest. `elysium run examples/server/waits.ely`, then open
+// /slow in one tab and /quick in another: /quick doesn't wait for /slow.
+
+var served = 0
+
+/// Summary: The reply to one request; a slow one steps aside while it waits.
+async func handle(req: Any) -> Any {
+    let path: String = req.path
+    served = served + 1
+    if path == "/quick" {
+        return "quick"
+    }
+    if path == "/slow" {
+        wait 500
+        return "slow"
+    }
+    if path == "/both" {
+        // Ask this same server for /slow. A plain `func` handler would wait
+        // for itself forever; an async one steps aside while it asks, so the
+        // server can answer /slow.
+        let host: String = req.headers.host
+        let slow = http.get("http://" + host + "/slow") ?? "no answer"
+        return "both: " + slow
+    }
+    if path == "/served" {
+        return {"served": served}
+    }
+    nil
+}
+
+func main() {
+    let port = string.toInt(env.get("PORT") ?? "") ?? 8080
+    server.listen(port, handle)
+}
+
+spec "a handler that waits" {
+    it "answers after its wait" {
+        let r = await handle({"method": "GET", "path": "/slow", "query": {}, "headers": {}, "body": ""})
+        expect r == "slow"
+    }
+    it "answers quick ones at once" {
+        let r = await handle({"method": "GET", "path": "/quick", "query": {}, "headers": {}, "body": ""})
+        expect r == "quick"
+    }
+}

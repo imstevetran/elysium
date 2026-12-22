@@ -22,6 +22,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("src/value.rs", include_str!("../../elysium-rt/src/value.rs")),
     ("src/fast.rs", include_str!("../../elysium-rt/src/fast.rs")),
     ("src/ffi.rs", include_str!("../../elysium-rt/src/ffi.rs")),
+    ("src/fiber.rs", include_str!("../../elysium-rt/src/fiber.rs")),
     ("src/game.rs", include_str!("../../elysium-rt/src/game.rs")),
     ("src/game_ui.rs", include_str!("../../elysium-rt/src/game_ui.rs")),
     ("src/game3d.rs", include_str!("../../elysium-rt/src/game3d.rs")),
@@ -89,6 +90,8 @@ pub struct RustEmitter<'a> {
     loops: usize,
     tmp: usize,
     current_class: Option<String>,
+    /// Emitting an `async func`: its waits (`wait`, `http`) let other turns go on.
+    in_async: bool,
     /// Emitting a file's top-level code: destructured names are globals.
     in_module_main: bool,
 }
@@ -234,6 +237,7 @@ pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: RustMode)
         loops: 0,
         tmp: 0,
         current_class: None,
+        in_async: false,
         in_module_main: false,
     };
     e.emit(program, mode);
@@ -727,6 +731,7 @@ impl<'a> RustEmitter<'a> {
         };
         let saved_fields = self.class_fields.take();
         let saved_captured = std::mem::take(&mut self.captured);
+        let saved_async = std::mem::replace(&mut self.in_async, f.is_async);
         self.class_fields = class_fields.cloned();
         self.prepare_function(&f.body);
         self.push_scope();
@@ -760,6 +765,7 @@ impl<'a> RustEmitter<'a> {
         self.pop_scope();
         self.class_fields = saved_fields;
         self.captured = saved_captured;
+        self.in_async = saved_async;
     }
 
     // ----- statements -----
@@ -1053,7 +1059,10 @@ impl<'a> RustEmitter<'a> {
                     self.line("}");
                 }
             }
-            Stmt::Wait(w) => self.line(&format!("sleep_ms(V::Int({}))?;", w.value.millis)),
+            Stmt::Wait(w) => {
+                let f = if self.in_async { "elysium_rt::fiber::sleep_async_ms" } else { "sleep_ms" };
+                self.line(&format!("{}(V::Int({}))?;", f, w.value.millis))
+            }
             Stmt::Seal(s) => {
                 let v = self.expr(&s.value.value.value);
                 self.line(&format!("seal({})?;", v));
@@ -1384,6 +1393,8 @@ impl<'a> RustEmitter<'a> {
         let saved_loops = self.loops;
         self.loops = 0;
         let saved_captured = self.captured.clone();
+        // A lambda isn't async (as on the other targets), even in an async func.
+        let saved_async = std::mem::replace(&mut self.in_async, false);
         let inner_body = match body {
             Expr::Block(b) => b.clone(),
             other => Block {
@@ -1412,6 +1423,7 @@ impl<'a> RustEmitter<'a> {
         let inner = std::mem::replace(&mut self.out, saved);
         self.indent = saved_indent;
         self.pop_scope();
+        self.in_async = saved_async;
         self.captured = saved_captured;
         self.tries = saved_tries;
         self.loops = saved_loops;
@@ -1494,6 +1506,10 @@ impl<'a> RustEmitter<'a> {
         if let Expr::Identifier(m) = object {
             if self.is_module(m) {
                 let a = self.vec_of(args);
+                // In an async func a request lets other turns go on.
+                if m == "http" && self.in_async {
+                    return format!("elysium_rt::modules::http_async({}, &{})?", rust_str(method), a);
+                }
                 let code = format!("call_mod({}, {}, {})?", rust_str(m), rust_str(method), a);
                 return self.float_result(whole, code);
             }
@@ -1585,6 +1601,9 @@ impl<'a> RustEmitter<'a> {
                 }
                 if let Some(rest) = name.strip_prefix("__") {
                     if let Some((m, f)) = rest.split_once('_') {
+                        if m == "http" && self.in_async {
+                            return format!("elysium_rt::modules::http_async({}, &{})?", rust_str(f), self.vec_of(args));
+                        }
                         if MODULES.contains(&m) {
                             return format!("call_mod({}, {}, {})?", rust_str(m), rust_str(f), self.vec_of(args));
                         }

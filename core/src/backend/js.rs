@@ -655,10 +655,14 @@ impl<'a> JsEmitter<'a> {
                     self.line(&format!("[{}, [", js_string(&s.name)));
                     self.indent += 1;
                     for feat in &s.feats {
-                        self.line(&format!("[{}, () => {{", js_string(&feat.name)));
+                        // A test that awaits an async func is async itself.
+                        let is_async = format!("{:?}", feat.body).contains("Await(");
+                        self.line(&format!("[{}, {}() => {{", js_string(&feat.name), if is_async { "async " } else { "" }));
                         self.indent += 1;
                         self.push_scope();
+                        let saved_async = std::mem::replace(&mut self.in_async, is_async);
                         self.emit_block_stmts(&feat.body, false);
+                        self.in_async = saved_async;
                         self.pop_scope();
                         self.indent -= 1;
                         self.line("}],");
@@ -1467,6 +1471,10 @@ impl<'a> JsEmitter<'a> {
                 if let Expr::Identifier(m) = &object.value {
                     if self.is_module(m) {
                         let a = self.args(args);
+                        // In an async func a request lets other work go on.
+                        if m == "http" && self.in_async {
+                            return format!("(await __ely.httpAsync({}, [{}]))", js_string(method), a);
+                        }
                         return format!("__ely.{}.{}({})", m, method, a);
                     }
                     if self.classes.contains_key(m) && !self.is_local(m) {
@@ -1693,6 +1701,10 @@ impl<'a> JsEmitter<'a> {
                 // Built-in module functions under their desugared names: `__fs_readFile`.
                 if let Some(rest) = name.strip_prefix("__") {
                     if let Some((m, f)) = rest.split_once('_') {
+                        // In an async func a request lets other work go on.
+                        if m == "http" && self.in_async {
+                            return format!("(await __ely.httpAsync({}, [{}]))", js_string(f), self.args(args));
+                        }
                         if MODULES.contains(&m) {
                             return format!("__ely.{}.{}({})", m, f, self.args(args));
                         }

@@ -336,22 +336,34 @@ const __ely = (() => {
   function runSpecs(specs) {
     if (asTask()) return;
     let passed = 0, failed = 0;
+    const steps = [];
     for (const [name, feats] of specs) {
-      write(name + "\n");
-      for (const [feat, body] of feats) {
-        try {
-          body();
-          passed++;
-          write("  ✓ " + feat + "\n");
-        } catch (e) {
-          failed++;
-          write("  ✗ " + feat + ": " + (e instanceof Thrown ? "threw " + messageOf(e.value) : e.message) + "\n");
-        }
-      }
+      steps.push([name, null]);
+      for (const f of feats) steps.push([name, f]);
     }
-    write(passed + " passed, " + failed + " failed\n");
-    flush();
-    if (isNode && failed > 0) process.exitCode = 1;
+    // In order; a test that awaits gives a promise, and the next one starts
+    // when it has settled.
+    const from = (i) => {
+      for (; i < steps.length; i++) {
+        const [name, f] = steps[i];
+        if (!f) { write(name + "\n"); continue; }
+        const [feat, body] = f;
+        const ok = () => { passed++; write("  ✓ " + feat + "\n"); };
+        const bad = (e) => { failed++; write("  ✗ " + feat + ": " + (e instanceof Thrown ? "threw " + messageOf(e.value) : e.message) + "\n"); };
+        let got;
+        try { got = body(); } catch (e) { bad(e); continue; }
+        if (got != null && typeof got.then === "function") {
+          const at = i;
+          got.then(ok, bad).then(() => from(at + 1));
+          return;
+        }
+        ok();
+      }
+      write(passed + " passed, " + failed + " failed\n");
+      flush();
+      if (isNode && failed > 0) process.exitCode = 1;
+    };
+    from(0);
   }
 
   // ---------- time ----------
@@ -1081,6 +1093,19 @@ const __ely = (() => {
       return null;
     }
   }
+  // `http.*` in an async func: fetch, while other work goes on. The same
+  // replies as httpSync (a failed request gives nil and a note on stderr).
+  async function httpAsync(name, a) {
+    const [method, url, body, headers] = name === "request" ? [String(a[0]).toUpperCase(), a[1], a[2], a[3]]
+      : name === "get" || name === "delete" ? [name.toUpperCase(), a[0], null, a[1]] : [name.toUpperCase(), a[0], a[1], a[2]];
+    try {
+      const r = await fetch(String(url), { method, body: body == null ? undefined : String(body), headers: headers || undefined });
+      return await r.text();
+    } catch (e) {
+      writeErr("http " + method + " " + url + " failed: " + String(e && e.cause ? e.cause.message || e.cause : e) + "\n");
+      return null;
+    }
+  }
   const unavailable = (what) => () => panic(what + " isn't available on the JavaScript target yet");
   const transport = {
     get: (u, h) => httpSync("GET", u, null, h), post: (u, b, h) => httpSync("POST", u, b, h),
@@ -1203,16 +1228,29 @@ const __ely = (() => {
           const headers = {};
           for (const [k, x] of Object.entries(req.headers)) headers[k] = Array.isArray(x) ? x.join(", ") : String(x);
           const record = { method: req.method, path: serverDecode(path), query, headers, body: Buffer.concat(chunks).toString("utf8") };
-          let out;
-          try { out = serverToReply(handler(record)); }
-          catch (e) {
+          const fail = (e) => {
             const msg = e instanceof Thrown ? messageOf(e.value) : e.message;
             writeErr("error in the handler: " + msg + "\n");
-            out = [500, { "content-type": "text/plain; charset=utf-8" }, "Server error: " + msg];
-          }
-          const [status, h, body] = out;
-          res.writeHead(status, Object.assign(h, { "content-length": Buffer.byteLength(body), connection: "close" }));
-          res.end(req.method === "HEAD" ? undefined : body);
+            return [500, { "content-type": "text/plain; charset=utf-8" }, "Server error: " + msg];
+          };
+          const send = (got) => {
+            let out;
+            try { out = serverToReply(got); } catch (e) { out = fail(e); }
+            const [status, h, body] = out;
+            res.writeHead(status, Object.assign(h, { "content-length": Buffer.byteLength(body), connection: "close" }));
+            res.end(req.method === "HEAD" ? undefined : body);
+          };
+          const failed = (e) => {
+            const [status, h, body] = fail(e);
+            res.writeHead(status, Object.assign(h, { "content-length": Buffer.byteLength(body), connection: "close" }));
+            res.end(req.method === "HEAD" ? undefined : body);
+          };
+          let got;
+          try { got = handler(record); } catch (e) { failed(e); return; }
+          // An `async func` handler gives a promise: other requests are
+          // answered while it waits.
+          if (got != null && typeof got.then === "function") got.then(send, failed);
+          else send(got);
         });
       });
       srv.on("upgrade", (req, socket) => {
@@ -1948,7 +1986,7 @@ const __ely = (() => {
   return {
     Panic, Propagate, print, show, write, iadd, isub, imul, idiv, imod, div, mod, add, eq, is, typeName,
     length, at, setAt, member, range, iter, enumerate, destruct, method, ok, err, isOk, isErr, propagate,
-    toThrow, caught, isPanic, checkFailed, noMatch, panic, expect, todo, question, runSpecs, sleep, sleepAsync,
+    toThrow, caught, isPanic, checkFailed, noMatch, panic, expect, todo, question, runSpecs, sleep, sleepAsync, httpAsync,
     benchStart, benchEnd, schedule, toInt, toFloat, str, runMain, seal, spawn, tasks, asTask,
     floor: Math.floor, ceil: Math.ceil, round: Math.round,
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),

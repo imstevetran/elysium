@@ -485,6 +485,27 @@ fn serve_sockets(live: &V) -> Result<bool, Ctl> {
     Ok(busy)
 }
 
+/// Write what a handler gave (or the 500 for its error) to its client.
+fn answer(stream: &TcpStream, method: &str, out: R) -> Result<(), Ctl> {
+    let out = match out {
+        Ok(v) => to_reply(&v),
+        Err(Ctl::Panic(msg)) => {
+            write_err(&format!("error in the handler: {}\n", msg));
+            (500, vec![("content-type".into(), "text/plain; charset=utf-8".into())], format!("Server error: {}", msg).into_bytes())
+        }
+        Err(Ctl::Thrown(v)) => {
+            let msg = show(&v);
+            write_err(&format!("error in the handler: {}\n", msg));
+            (500, vec![("content-type".into(), "text/plain; charset=utf-8".into())], format!("Server error: {}", msg).into_bytes())
+        }
+        Err(other) => return Err(other),
+    };
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(30)));
+    write_reply(stream, method, out);
+    Ok(())
+}
+
 /// `server.listen(port, handler, live?)`: answer requests (and keep
 /// WebSockets open) until the program is stopped.
 fn listen(a: &[V]) -> R {
@@ -500,6 +521,7 @@ fn listen(a: &[V]) -> R {
     let _ = std::io::stdout().flush();
     let _ = listener.set_nonblocking(true);
     let mut pending: Vec<Pending> = Vec::new();
+    let mut running: Vec<(crate::fiber::Turn, TcpStream, String)> = Vec::new();
     loop {
         let mut busy = serve_sockets(&live)?;
         // New connections: kept until their request has arrived.
@@ -575,22 +597,25 @@ fn listen(a: &[V]) -> R {
                 live_event(&live, "open", id, &path, "")?;
                 continue;
             }
-            let out = match call(&handler, vec![req]) {
-                Ok(v) => to_reply(&v),
-                Err(Ctl::Panic(msg)) => {
-                    write_err(&format!("error in the handler: {}\n", msg));
-                    (500, vec![("content-type".into(), "text/plain; charset=utf-8".into())], format!("Server error: {}", msg).into_bytes())
+            // The handler runs as a turn: an `async func` handler that waits
+            // (`wait`, `http`) steps aside, and the loop goes on serving.
+            let h = handler.clone();
+            let (turn, done) = crate::fiber::Turn::start(move || call(&h, vec![req]));
+            match done {
+                Some(out) => answer(&stream, &method, out)?,
+                None => running.push((turn, stream, method)),
+            }
+        }
+        let mut i = 0;
+        while i < running.len() {
+            match running[i].0.poll() {
+                Some(out) => {
+                    busy = true;
+                    let (_, stream, method) = running.swap_remove(i);
+                    answer(&stream, &method, out)?;
                 }
-                Err(Ctl::Thrown(v)) => {
-                    let msg = show(&v);
-                    write_err(&format!("error in the handler: {}\n", msg));
-                    (500, vec![("content-type".into(), "text/plain; charset=utf-8".into())], format!("Server error: {}", msg).into_bytes())
-                }
-                Err(other) => return Err(other),
-            };
-            let _ = stream.set_nonblocking(false);
-            let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(30)));
-            write_reply(&stream, &method, out);
+                None => i += 1,
+            }
         }
         if !busy {
             std::thread::sleep(std::time::Duration::from_millis(2));

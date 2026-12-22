@@ -1266,7 +1266,8 @@ impl TypeChecker {
                                 params: vec![],
                                 return_type: None,
                                 body: feat.body.clone(),
-                                is_async: false,
+                                // A test may `await` an async func.
+                                is_async: true,
                                 is_private: false,
                                 is_lazy: false,
                                 is_getter: false,

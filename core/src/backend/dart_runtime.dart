@@ -2562,6 +2562,34 @@ dynamic _httpSync(String method, dynamic url, dynamic body, dynamic headers) {
   }
 }
 
+/// `http.*` in an async func: the request runs while other work goes on (on
+/// phones too). The same replies as _httpSync: nil and a note when it fails.
+Future<dynamic> httpAsync(String name, List<dynamic> a) async {
+  final (String method, dynamic url, dynamic body, dynamic headers) = name == 'request'
+      ? ('${a[0]}'.toUpperCase(), a[1], _arg(a, 2), _arg(a, 3))
+      : name == 'get' || name == 'delete'
+          ? (name.toUpperCase(), a[0], null, _arg(a, 1))
+          : (name.toUpperCase(), a[0], _arg(a, 1), _arg(a, 2));
+  final client = io.HttpClient();
+  try {
+    final req = await client.openUrl(method, Uri.parse('$url'));
+    if (headers is Map) {
+      for (final e in headers.entries) {
+        req.headers.set('${e.key}', '${e.value}');
+      }
+    }
+    if (body != null) req.add(cv.utf8.encode('$body'));
+    final res = await req.close();
+    final bytes = await res.fold<List<int>>(<int>[], (x, y) => x..addAll(y));
+    return cv.utf8.decode(bytes, allowMalformed: true);
+  } catch (e) {
+    writeErr('http $method $url failed: $e\n');
+    return null;
+  } finally {
+    client.close();
+  }
+}
+
 // ---------- workers: each worker echoes what it's sent ----------
 final Map<String, List<dynamic>> _workers = {};
 var _workerCount = 0;
@@ -3027,41 +3055,51 @@ Future<void> _serverListen(dynamic port, Function handler, [Function? live]) asy
       );
       continue;
     }
-    final bytes = await req.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
-    final raw = req.uri.query;
-    final query = <String, dynamic>{};
-    for (final p in raw.split('&')) {
-      if (p.isEmpty) continue;
-      final i = p.indexOf('=');
-      query[_serverDecode(i < 0 ? p : p.substring(0, i))] = i < 0 ? '' : _serverDecode(p.substring(i + 1));
-    }
-    final headers = <String, dynamic>{};
-    req.headers.forEach((k, xs) => headers[k.toLowerCase()] = xs.join(', '));
-    final record = <String, dynamic>{
-      'method': req.method,
-      'path': _serverDecode(req.uri.path),
-      'query': query,
-      'headers': headers,
-      'body': cv.utf8.decode(bytes, allowMalformed: true),
-    };
-    (int, Map<String, String>, List<int>) out;
-    try {
-      out = _serverToReply(handler(record));
-    } catch (e) {
-      final msg = messageOf(e);
-      io.stderr.writeln('error in the handler: $msg');
-      out = (500, {'content-type': _plain}, cv.utf8.encode('Server error: $msg'));
-    }
-    final (status, h, body) = out;
-    final res = req.response;
-    res.statusCode = status;
-    res.headers.clear();
-    h.forEach((k, x) => res.headers.set(k, x));
-    res.headers.set('connection', 'close');
-    res.contentLength = body.length;
-    if (req.method != 'HEAD') res.add(body);
-    await res.close();
+    // Each request on its own, so one that waits holds up no other.
+    _serveOne(req, handler).catchError((_) {});
   }
+}
+
+/// Answer one request with the handler's reply.
+Future<void> _serveOne(io.HttpRequest req, Function handler) async {
+  final bytes = await req.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
+  final raw = req.uri.query;
+  final query = <String, dynamic>{};
+  for (final p in raw.split('&')) {
+    if (p.isEmpty) continue;
+    final i = p.indexOf('=');
+    query[_serverDecode(i < 0 ? p : p.substring(0, i))] = i < 0 ? '' : _serverDecode(p.substring(i + 1));
+  }
+  final headers = <String, dynamic>{};
+  req.headers.forEach((k, xs) => headers[k.toLowerCase()] = xs.join(', '));
+  final record = <String, dynamic>{
+    'method': req.method,
+    'path': _serverDecode(req.uri.path),
+    'query': query,
+    'headers': headers,
+    'body': cv.utf8.decode(bytes, allowMalformed: true),
+  };
+  (int, Map<String, String>, List<int>) out;
+  try {
+    // An `async func` handler gives a Future: other requests are answered
+    // while it waits.
+    var got = handler(record);
+    if (got is Future) got = await got;
+    out = _serverToReply(got);
+  } catch (e) {
+    final msg = messageOf(e);
+    io.stderr.writeln('error in the handler: $msg');
+    out = (500, {'content-type': _plain}, cv.utf8.encode('Server error: $msg'));
+  }
+  final (status, h, body) = out;
+  final res = req.response;
+  res.statusCode = status;
+  res.headers.clear();
+  h.forEach((k, x) => res.headers.set(k, x));
+  res.headers.set('connection', 'close');
+  res.contentLength = body.length;
+  if (req.method != 'HEAD') res.add(body);
+  await res.close();
 }
 
 /// The program's arguments: `elysium run file -- a b` passes them in ELYSIUM_ARGS.

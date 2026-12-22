@@ -14,9 +14,9 @@ description: "Elysium's server module answers HTTP requests natively (Rust) or o
 > on Node, and the app's screens can be written in the same language.
 > WebSockets are built in (a chat or live updates: a second function gets
 > what each socket sends, and `server.broadcast` reaches all of them). It
-> keeps many connections open, and a slow client holds up no one, but the
-> handler runs for one request at a time (as JavaScript does in Node, with
-> no `async` handlers yet). It has no built-in HTTPS: run it behind a host or
+> keeps many connections open, a slow client holds up no one, and an
+> `async func` handler that waits (on another service, or a `wait`) lets the
+> server answer other requests meanwhile. It has no built-in HTTPS: run it behind a host or
 > proxy that gives HTTPS. For a large, high-traffic service, Go, Rust with
 > Axum, or Node with Fastify is the safer choice.
 >
@@ -84,6 +84,44 @@ spec "the service" {
 - An error the handler throws is a `500` with its message, and the server goes on.
 - The same rules hold natively, on Node and on Dart, and the test suite sends the same requests to all three.
 
+## Handlers that wait: `async func`
+
+A plain `func` handler runs from start to finish before the next request
+starts, as JavaScript does without `await`. Make the handler an `async func`
+and, while it waits, the server answers other requests: during a `wait`, an
+`http.get` (or any `http` call) inside it, or an `await` of another
+`async func`.
+
+```elysium
+/// Summary: The weather from another service, without holding up the rest.
+async func handle(req: Any) -> Any {
+    let path: String = req.path
+    if path == "/weather" {
+        let text = http.get("https://wttr.in/Hanoi?format=3") ?? "no answer"
+        return server.text(text)
+    }
+    if path == "/later" {
+        wait 2000
+        return "two seconds later"
+    }
+    nil
+}
+
+func main() {
+    server.listen(8080, handle)
+}
+```
+
+Handlers take turns, as `async` code does in JavaScript: one only stops at
+a wait, never in the middle of a change, so they share the program's
+top-level values with no locks. On Node and Dart it's their own `async` and
+`await`; natively each request gets its own small stack (a coroutine) on
+the program's one thread, and a request runs on a helper thread. A test
+`await`s the handler: `let r = await handle(req)`.
+`examples/server/waits.ely` has a handler that asks its own server for a
+page, which only works because it steps aside while it asks. Work that
+keeps the processor busy (no waits) still holds up the rest; `spawn` it.
+
 ## Live updates: WebSockets
 
 Give `server.listen` a third function, and a request that asks for a WebSocket becomes a socket kept open. The function gets `{kind, id, path, text}`: `kind` is `"open"`, `"message"` or `"close"`, and `id` names the socket. Text it gives back for a message goes to that socket. From anywhere in the program, the HTTP handler too, `server.send(id, text)` writes to one socket, `server.broadcast(text)` to all of them (it gives how many), and `server.close(id)` ends one.
@@ -121,7 +159,7 @@ In the page, `new WebSocket("ws://localhost:8080/room")` connects. `examples/ser
 | One native program to deploy | Yes | No | Yes | Yes | No |
 | Handlers tested without a server | Yes (plain functions) | With a test library | With httptest | With a test library | With a test client |
 | Many connections at once | Yes | Yes | Yes | Yes | Yes |
-| Handlers that wait without holding up others | Not yet (no `async`) | Yes (async) | Yes | Yes | Yes (async) |
+| Handlers that wait without holding up others | Yes (`async func`) | Yes (async) | Yes | Yes | Yes (async) |
 | WebSockets | Yes (built in) | With the `ws` library | With a library | Yes | Yes |
 | HTTPS, HTTP/2 | Not yet (use a proxy) | Yes | Yes | Yes | Yes |
 | Libraries | Small, but `elysium add` ports npm packages | Huge | Large | Large | Huge |
