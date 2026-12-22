@@ -12,6 +12,7 @@
 // other targets write them with ELYSIUM_GPIO=sim.
 #pragma once
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <cmath>
