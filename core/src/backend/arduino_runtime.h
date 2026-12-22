@@ -970,6 +970,59 @@ inline bool list_method(const V& o, const std::string& name, std::vector<V>& a, 
         out = acc;
         return true;
     }
+    if (name == "reversed" || name == "reverse") {
+        List r(l.rbegin(), l.rend());
+        if (name == "reverse") { check_not_sealed(o); l = r; out = o; }
+        else out = V::list(std::move(r));
+        return true;
+    }
+    if (name == "sorted" || name == "sort") {
+        // Stable, as on the other targets; a function gives the order (below 0: first one first).
+        List r = l;
+        V by = arg(a, 0);
+        std::stable_sort(r.begin(), r.end(), [&](const V& x, const V& y) {
+            if (by.nil()) return truthy(lt(x, y));
+            V c = call(by, {x, y});
+            return c.t == T::Int ? c.i < 0 : c.t == T::Float && c.f < 0;
+        });
+        if (name == "sort") { check_not_sealed(o); l = r; out = o; }
+        else out = V::list(std::move(r));
+        return true;
+    }
+    if (name == "slice") {
+        int64_t len = static_cast<int64_t>(l.size());
+        int64_t from = a.size() > 0 && !a[0].nil() ? static_cast<int64_t>(num(a[0], "slice")) : 0;
+        int64_t to = a.size() > 1 && !a[1].nil() ? static_cast<int64_t>(num(a[1], "slice")) : len;
+        if (from < 0) from += len;
+        if (to < 0) to += len;
+        from = std::max<int64_t>(0, std::min(from, len));
+        to = std::max<int64_t>(from, std::min(to, len));
+        out = V::list(List(l.begin() + from, l.begin() + to));
+        return true;
+    }
+    if (name == "concat") {
+        List r = l;
+        for (auto& x : a) {
+            if (x.t == T::List) r.insert(r.end(), x.l().begin(), x.l().end());
+            else r.push_back(x);
+        }
+        out = V::list(std::move(r));
+        return true;
+    }
+    if (name == "insert") {
+        check_not_sealed(o);
+        int64_t k = static_cast<int64_t>(num(arg(a, 0), "insert"));
+        k = std::max<int64_t>(0, std::min<int64_t>(k, static_cast<int64_t>(l.size())));
+        l.insert(l.begin() + k, arg(a, 1));
+        out = nil();
+        return true;
+    }
+    if (name == "remove") {
+        check_not_sealed(o);
+        out = at(o, arg(a, 0));
+        l.erase(l.begin() + static_cast<int64_t>(num(arg(a, 0), "remove")));
+        return true;
+    }
     if (name == "join") {
         std::string sep = a.empty() ? "," : show(a[0]), r;
         for (size_t k = 0; k < l.size(); k++) {
