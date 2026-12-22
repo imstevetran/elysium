@@ -871,18 +871,24 @@ impl Emitter {
                 let a = self.expr(&left.value)?;
                 let c = self.expr(&right.value)?;
                 use BinaryOpKind::*;
+                let f = match op {
+                    Add => Some("add"),
+                    Sub => Some("sub"),
+                    Mul => Some("mul"),
+                    Div => Some("div"),
+                    Mod => Some("rem"),
+                    Eq => Some("eqv"),
+                    Ne => Some("nev"),
+                    Lt => Some("lt"),
+                    Gt => Some("gt"),
+                    Le => Some("le"),
+                    Ge => Some("ge"),
+                    _ => None,
+                };
+                if let Some(f) = f {
+                    return Ok(self.in_order(f, vec![a, c]));
+                }
                 match op {
-                    Add => format!("add({}, {})", a, c),
-                    Sub => format!("sub({}, {})", a, c),
-                    Mul => format!("mul({}, {})", a, c),
-                    Div => format!("div({}, {})", a, c),
-                    Mod => format!("rem({}, {})", a, c),
-                    Eq => format!("eqv({}, {})", a, c),
-                    Ne => format!("nev({}, {})", a, c),
-                    Lt => format!("lt({}, {})", a, c),
-                    Gt => format!("gt({}, {})", a, c),
-                    Le => format!("le({}, {})", a, c),
-                    Ge => format!("ge({}, {})", a, c),
                     And => format!("b(truthy({}) && truthy({}))", a, c),
                     Or => format!("b(truthy({}) || truthy({}))", a, c),
                     Coalesce => {
@@ -1146,7 +1152,20 @@ impl Emitter {
         for _ in args.len()..n {
             xs.push("nil()".into());
         }
-        Ok(format!("{}({})", f, xs.join(", ")))
+        Ok(self.in_order(f, xs))
+    }
+
+    /// `f(a, b, ...)` with its values worked out left to right, as Elysium
+    /// says. C++ leaves the order open (GCC, which the ESP32 uses, goes right
+    /// to left), so when more than one value calls something, each goes into
+    /// a temporary first, in order.
+    fn in_order(&mut self, f: &str, parts: Vec<String>) -> String {
+        if parts.iter().filter(|p| p.contains('(')).count() < 2 {
+            return format!("{}({})", f, parts.join(", "));
+        }
+        let names: Vec<String> = parts.iter().map(|_| self.fresh("o_")).collect();
+        let lets: String = names.iter().zip(&parts).map(|(n, p)| format!("V {} = {}; ", n, p)).collect();
+        format!("[&]() -> V {{ {}return {}({}); }}()", lets, f, names.join(", "))
     }
 }
 

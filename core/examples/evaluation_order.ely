@@ -1,0 +1,24 @@
+// Values are worked out left to right, on every target: in a call's
+// arguments and on each side of an operator. (C++, which the Arduino
+// target writes, leaves that order open; the target fixes it.)
+
+var log = ""
+
+/// Summary: Note that `name` was worked out, and give `value`.
+func note(name: String, value: Int) -> Int {
+    log = log + name
+    value
+}
+
+/// Summary: Two values joined, to see the order they were worked out in.
+func pair(a: Int, b: Int) -> Int {
+    a * 10 + b
+}
+
+func main() {
+    print(pair(note("a", 1), note("b", 2)) + " from " + log)
+    log = ""
+    print(note("x", 3) - note("y", 1) + " from " + log)
+    log = ""
+    print((note("p", 2) * note("q", 5) == note("r", 10)) + " from " + log)
+}
