@@ -9,8 +9,10 @@
 //! - `game.cube(x, y, z, size, color, spin?)`, `game.box(x, y, z, w, h, d,
 //!   color, spin?)`, `game.sphere(x, y, z, r, color)`, `game.plane(x, y, z,
 //!   w, d, color)` (flat, facing up), and `game.model(name, x, y, z,
-//!   scale?, spin?, color?)` for `assets/<name>` (Wavefront OBJ). `spin` turns a
-//!   shape around its up axis, in radians.
+//!   scale?, spin?, color?)` for `assets/<name>`: Wavefront OBJ, or glTF
+//!   (`.gltf`, `.glb`; see gltf.rs) with its own colours and pictures unless
+//!   the call gives a colour. `spin` turns a shape around its up axis, in
+//!   radians.
 //! - In place of a colour, an image in the assets (`"crate.png"`) covers
 //!   the shape: each face of a cube or box, the plane, the sphere around,
 //!   or a model by its own texture coordinates (`vt`).
@@ -45,8 +47,8 @@ struct Scene {
     fov: f32,
     light: V3,
     ambient: f32,
-    /// Models loaded so far.
-    models: HashMap<String, Option<Vec<Tri>>>,
+    /// Models loaded so far, in parts (an OBJ file is one).
+    models: HashMap<String, Option<Vec<crate::gltf::Part>>>,
 }
 
 thread_local! {
@@ -279,6 +281,23 @@ fn paint(a: &[V], i: usize) -> Result<([f32; 4], i32), Ctl> {
     })
 }
 
+/// A model from the assets, in parts; None when it can't be read (said once).
+fn load_model(name: &str) -> Option<Vec<crate::gltf::Part>> {
+    if crate::gltf::is_gltf(name) {
+        let bytes = crate::game::asset_bytes(name)?;
+        match crate::gltf::parse(name, &bytes, &|f| crate::game::asset_bytes(f)) {
+            Ok(parts) => Some(parts),
+            Err(e) => {
+                write_err(&format!("can't read the model assets/{}: {}\n", name, e));
+                None
+            }
+        }
+    } else {
+        let tris = parse_obj(&crate::game::asset_text(name)?);
+        Some(vec![crate::gltf::Part { tris, color: [0.8, 0.8, 0.8, 1.0], picture: None }])
+    }
+}
+
 pub fn call(name: &str, a: &[V]) -> Option<R> {
     Some(match name {
         "camera" => {
@@ -328,20 +347,37 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         }
         "model" => {
             let name = a.first().map(show).unwrap_or_default();
-            let tris = SCENE.with(|s| {
+            let parts = SCENE.with(|s| {
                 let mut s = s.borrow_mut();
-                s.models.entry(name.clone()).or_insert_with(|| crate::game::asset_text(&name).map(|t| parse_obj(&t))).clone()
+                s.models.entry(name.clone()).or_insert_with(|| load_model(&name)).clone()
             });
-            if let Some(tris) = tris {
+            if let Some(parts) = parts {
                 let (at, scale, spin) = ([n(a, 1, 0.0), n(a, 2, 0.0), n(a, 3, 0.0)], n(a, 4, 1.0), n(a, 5, 0.0));
                 let (sn, cs) = spin.sin_cos();
                 let place = |p: V3| -> V3 {
                     let (x, y, z) = (p[0] * scale, p[1] * scale, p[2] * scale);
                     [at[0] + x * cs + z * sn, at[1] + y, at[2] - x * sn + z * cs]
                 };
-                let moved: Vec<Tri> = tris.iter().map(|t| Tri { p: [place(t.p[0]), place(t.p[1]), place(t.p[2])], uv: t.uv }).collect();
-                let (c, image) = match paint(a, 6) { Ok(p) => p, Err(e) => return Some(Err(e)) };
-                emit(&moved, c, image, None);
+                // A colour (or picture) in the call is the whole model's.
+                let given = match a.get(6) {
+                    None | Some(V::Nil) => None,
+                    Some(_) => match paint(a, 6) { Ok(p) => Some(p), Err(e) => return Some(Err(e)) },
+                };
+                for part in &parts {
+                    let moved: Vec<Tri> = part.tris.iter().map(|t| Tri { p: [place(t.p[0]), place(t.p[1]), place(t.p[2])], uv: t.uv }).collect();
+                    let (c, image) = match given {
+                        Some(g) => g,
+                        None => {
+                            let id = match &part.picture {
+                                Some(crate::gltf::Picture::File(f)) => match crate::game::load(f) { Ok(id) => id, Err(e) => return Some(Err(e)) },
+                                Some(crate::gltf::Picture::Bytes { key, bytes }) => crate::game::load_bytes(key, bytes),
+                                None => None,
+                            };
+                            (part.color, id.map_or(-1, |i| i as i32))
+                        }
+                    };
+                    emit(&moved, c, image, None);
+                }
             }
             Ok(V::Nil)
         }

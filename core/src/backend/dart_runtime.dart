@@ -1558,6 +1558,23 @@ class Face3 {
   const Face3(this.p, this.uv);
 }
 
+/// One part of a model: its triangles, its own colour (0–1), and its
+/// picture: a file in the assets, or `key` for bytes inside the model.
+class Part3 {
+  final List<Face3> tris;
+  final List<double> rgba;
+  final String? file;
+  final String? key;
+  final Uint8List? bytes;
+  const Part3(this.tris, this.rgba, {this.file, this.key, this.bytes});
+}
+
+/// A model's buffer or picture file that hasn't loaded yet.
+class _Pending implements Exception {}
+
+/// Whether `name` is a glTF model.
+bool isGltf(String name) => RegExp(r'\.(gltf|glb)$', caseSensitive: false).hasMatch(name);
+
 /// Whether a colour argument names a picture (`"crate.png"`).
 bool isPicture(dynamic c) => c is String && RegExp(r'\.(png|jpe?g|bmp|gif|webp)$', caseSensitive: false).hasMatch(c);
 
@@ -1708,9 +1725,179 @@ class Scene3D {
     return out;
   }
 
+  /// A glTF model (.gltf or .glb) in parts: the same reading as
+  /// elysium-rt/src/gltf.rs. `beside` gives a file next to it (null while it
+  /// loads).
+  static List<Part3> parseGltf(String name, Uint8List bytes, Uint8List? Function(String) beside) {
+    String json;
+    Uint8List? glbBin;
+    if (bytes.length >= 4 && bytes[0] == 0x67 && bytes[1] == 0x6c && bytes[2] == 0x54 && bytes[3] == 0x46) {
+      final bd = ByteData.sublistView(bytes);
+      json = '{}';
+      for (var at = 12; at + 8 <= bytes.length;) {
+        final len = bd.getUint32(at, Endian.little), kind = bd.getUint32(at + 4, Endian.little);
+        final body = Uint8List.sublistView(bytes, at + 8, at + 8 + len);
+        if (kind == 0x4e4f534a) json = cv.utf8.decode(body);
+        if (kind == 0x004e4942) glbBin = body;
+        at += 8 + len;
+      }
+    } else {
+      json = cv.utf8.decode(bytes);
+    }
+    final doc = cv.jsonDecode(json) as Map;
+    final dir = name.contains('/') ? name.substring(0, name.lastIndexOf('/') + 1) : '';
+    Uint8List dataUri(String u) => cv.base64Decode(u.substring(u.indexOf(';base64,') + 8));
+    List l(dynamic v) => v is List ? v : const [];
+    final buffers = <Uint8List?>[];
+    final bs = l(doc['buffers']);
+    for (var i = 0; i < bs.length; i++) {
+      final uri = bs[i]['uri'] as String?;
+      if (uri == null) {
+        buffers.add(i == 0 ? glbBin : null);
+      } else if (uri.startsWith('data:')) {
+        buffers.add(dataUri(uri));
+      } else {
+        final b = beside(dir + Uri.decodeComponent(uri));
+        if (b == null) throw _Pending();
+        buffers.add(b);
+      }
+    }
+    final views = l(doc['bufferViews']), accs = l(doc['accessors']);
+    (Uint8List, int)? viewBytes(dynamic vi) {
+      if (vi is! int || vi >= views.length) return null;
+      final v = views[vi] as Map;
+      final buf = buffers[v['buffer'] as int];
+      if (buf == null) return null;
+      final off = (v['byteOffset'] as num?)?.toInt() ?? 0;
+      return (Uint8List.sublistView(buf, off, off + (v['byteLength'] as num).toInt()), (v['byteStride'] as num?)?.toInt() ?? 0);
+    }
+
+    (List<double>, int)? read(dynamic ai) {
+      if (ai is! int || ai >= accs.length) return null;
+      final a = accs[ai] as Map;
+      final width = const {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']];
+      final t = a['componentType'] as int;
+      final size = const {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}[t];
+      final vb = viewBytes(a['bufferView']);
+      if (width == null || size == null || vb == null) return null;
+      final (b, st) = vb;
+      final stride = st == 0 ? size * width : st, bd = ByteData.sublistView(b), nz = a['normalized'] == true;
+      final off = (a['byteOffset'] as num?)?.toInt() ?? 0, out = <double>[];
+      for (var e = 0; e < (a['count'] as num).toInt(); e++) {
+        for (var k = 0; k < width; k++) {
+          final i = off + e * stride + k * size;
+          out.add(switch (t) {
+            5126 => bd.getFloat32(i, Endian.little),
+            5125 => bd.getUint32(i, Endian.little).toDouble(),
+            5123 => nz ? bd.getUint16(i, Endian.little) / 65535 : bd.getUint16(i, Endian.little).toDouble(),
+            5122 => nz ? math_.max(-1.0, bd.getInt16(i, Endian.little) / 32767) : bd.getInt16(i, Endian.little).toDouble(),
+            5121 => nz ? bd.getUint8(i) / 255 : bd.getUint8(i).toDouble(),
+            _ => nz ? math_.max(-1.0, bd.getInt8(i) / 127) : bd.getInt8(i).toDouble(),
+          });
+        }
+      }
+      return (out, width);
+    }
+
+    List<List<double>> local(Map n) {
+      final m = n['matrix'];
+      if (m is List && m.length == 16) {
+        return [for (var r = 0; r < 4; r++) [for (var c = 0; c < 4; c++) (m[c * 4 + r] as num).toDouble()]];
+      }
+      List<double> nums(dynamic v, List<double> d) => v is List ? [for (final x in v) (x as num).toDouble()] : d;
+      final t = nums(n['translation'], [0, 0, 0]), r = nums(n['rotation'], [0, 0, 0, 1]), sc = nums(n['scale'], [1, 1, 1]);
+      final x = r[0], y = r[1], z = r[2], w = r[3];
+      final rot = [
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+      ];
+      return [
+        for (var i = 0; i < 3; i++) [rot[i][0] * sc[0], rot[i][1] * sc[1], rot[i][2] * sc[2], t[i]],
+        [0.0, 0.0, 0.0, 1.0],
+      ];
+    }
+
+    List<List<double>> mul(List<List<double>> a, List<List<double>> b) => [
+          for (var r = 0; r < 4; r++) [for (var c = 0; c < 4; c++) a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + a[r][3] * b[3][c]]
+        ];
+    final ident = [
+      [1.0, 0.0, 0.0, 0.0],
+      [0.0, 1.0, 0.0, 0.0],
+      [0.0, 0.0, 1.0, 0.0],
+      [0.0, 0.0, 0.0, 1.0],
+    ];
+    final textures = l(doc['textures']), imgs = l(doc['images']), materials = l(doc['materials']), meshes = l(doc['meshes']), nodes = l(doc['nodes']);
+    final parts = <Part3>[];
+    final scenes = l(doc['scenes']);
+    final scene = scenes.isEmpty ? null : scenes[(doc['scene'] as int?) ?? 0] as Map;
+    final kids = {for (final n in nodes) ...l((n as Map)['children'])};
+    final walk = <(int, List<List<double>>)>[
+      for (final n in scene != null ? l(scene['nodes']) : [for (var i = 0; i < nodes.length; i++) if (!kids.contains(i)) i]) (n as int, ident)
+    ];
+    for (var seen = 0; walk.isNotEmpty && seen < 100000; seen++) {
+      final (ni, parent) = walk.removeLast();
+      if (ni >= nodes.length) continue;
+      final node = nodes[ni] as Map;
+      final m = mul(parent, local(node));
+      for (final c in l(node['children'])) {
+        walk.add((c as int, m));
+      }
+      final mi = node['mesh'];
+      if (mi is! int || mi >= meshes.length) continue;
+      for (final prim in l((meshes[mi] as Map)['primitives'])) {
+        if (((prim as Map)['mode'] ?? 4) != 4) continue;
+        final attrs = prim['attributes'] as Map;
+        final pos = read(attrs['POSITION']);
+        if (pos == null || pos.$2 != 3) continue;
+        final uvr = read(attrs['TEXCOORD_0']);
+        final uv = uvr != null && uvr.$2 == 2 ? uvr.$1 : null;
+        final corners = pos.$1.length ~/ 3;
+        final ix = read(prim['indices']);
+        final order = ix != null && ix.$2 == 1 ? [for (final i in ix.$1) i.toInt()] : [for (var i = 0; i < corners; i++) i];
+        P3 p(int i) {
+          final q = [pos.$1[i * 3], pos.$1[i * 3 + 1], pos.$1[i * 3 + 2]];
+          return [for (var r = 0; r < 3; r++) m[r][0] * q[0] + m[r][1] * q[1] + m[r][2] * q[2] + m[r][3]];
+        }
+
+        List<double> q(int i) => uv != null && uv.length >= i * 2 + 2 ? [uv[i * 2], uv[i * 2 + 1]] : const [0.0, 0.0];
+        final tris = <Face3>[];
+        for (var k = 0; k + 2 < order.length; k += 3) {
+          final t = [order[k], order[k + 1], order[k + 2]];
+          if (t.any((i) => i >= corners)) continue;
+          tris.add(Face3([for (final i in t) p(i)], [for (final i in t) q(i)]));
+        }
+        final mat = prim['material'] is int && (prim['material'] as int) < materials.length ? materials[prim['material'] as int] as Map : const {};
+        final pbr = (mat['pbrMetallicRoughness'] as Map?) ?? const {};
+        final f = pbr['baseColorFactor'] is List ? [for (final x in pbr['baseColorFactor'] as List) (x as num).toDouble()] : [1.0, 1.0, 1.0, 1.0];
+        String? file, key;
+        Uint8List? data;
+        final ti = (pbr['baseColorTexture'] as Map?)?['index'];
+        if (ti is int && ti < textures.length) {
+          final ii = (textures[ti] as Map)['source'];
+          if (ii is int && ii < imgs.length) {
+            final img = imgs[ii] as Map, uri = img['uri'] as String?;
+            if (uri != null && !uri.startsWith('data:')) {
+              file = dir + Uri.decodeComponent(uri);
+            } else {
+              key = '$name#image$ii';
+              data = uri != null ? dataUri(uri) : viewBytes(img['bufferView'])?.$1;
+            }
+          }
+        }
+        parts.add(Part3(tris, f, file: file, key: data != null ? key : null, bytes: data));
+      }
+    }
+    return parts;
+  }
+
+  /// Pictures inside models, by key, for the screen to decode.
+  final Map<String, Uint8List> embedded = {};
+
   /// `game.<name>(...)` for the 3D names; `rgba` reads a colour (0–1) and
-  /// `model` gives a model's OBJ text once it has loaded.
-  dynamic call(String name, List a, double w, double h, List<double> Function(dynamic) rgba, String? Function(String) model) {
+  /// `model` gives a model's file once it has loaded: an OBJ's text, or a
+  /// glTF model's (and its buffers') bytes.
+  dynamic call(String name, List a, double w, double h, List<double> Function(dynamic) rgba, Object? Function(String) model) {
     double n(int i, double d) => i < a.length && a[i] != null ? (a[i] as num).toDouble() : d;
     // A picture's name in place of a colour covers the shape with it, a
     // textured face cut into a 4 by 4 grid (as natively).
@@ -1739,17 +1926,40 @@ class Scene3D {
         quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g(5), out);
         emit(out, col(5), pic(5), w, h);
       case 'model':
-        final text = model('${a[0]}');
-        if (text == null) return null;
-        final tris = _models.putIfAbsent('${a[0]}', () => parseObj(text));
+        final file = '${a[0]}';
+        var parts = _models[file];
+        if (parts == null) {
+          final src = model(file);
+          if (src == null) return null;
+          try {
+            parts = isGltf(file)
+                ? parseGltf(file, src as Uint8List, (f) => model(f) as Uint8List?)
+                : [Part3(parseObj(src as String), const [0.8, 0.8, 0.8, 1.0])];
+          } on _Pending {
+            return null;
+          }
+          _models[file] = parts;
+          for (final p in parts) {
+            if (p.key != null && p.bytes != null) embedded[p.key!] = p.bytes!;
+          }
+        }
         final x = n(1, 0), y = n(2, 0), z = n(3, 0), k = n(4, 1), sn = math_.sin(n(5, 0)), cs = math_.cos(n(5, 0));
         P3 place(P3 p) => [x + p[0] * k * cs + p[2] * k * sn, y + p[1] * k, z - p[0] * k * sn + p[2] * k * cs];
-        emit([for (final t in tris) Face3([for (final p in t.p) place(p)], t.uv)], col(6), pic(6), w, h);
+        // A colour (or picture) in the call is the whole model's.
+        final given = a.length > 6 && a[6] != null;
+        for (final part in parts) {
+          final moved = [for (final t in part.tris) Face3([for (final p in t.p) place(p)], t.uv)];
+          if (given) {
+            emit(moved, col(6), pic(6), w, h);
+          } else {
+            emit(moved, part.rgba, part.file ?? part.key, w, h);
+          }
+        }
     }
     return null;
   }
 
-  final Map<String, List<Face3>> _models = {};
+  final Map<String, List<Part3>> _models = {};
 }
 
 List<dynamic> _list(dynamic v) => v is List ? v : v is Iterable ? v.toList() : (v is Map ? v.keys.toList() : [v]);

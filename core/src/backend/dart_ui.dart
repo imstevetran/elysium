@@ -187,8 +187,9 @@ class _Game {
   Future<void> _load(String name) async {
     images[name] = null;
     try {
-      final data = await rootBundle.load('assets/$name');
-      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+      // A picture inside a model, or a file in the assets.
+      final inside = three.embedded[name];
+      final codec = await ui.instantiateImageCodec(inside ?? (await rootBundle.load('assets/$name')).buffer.asUint8List());
       images[name] = (await codec.getNextFrame()).image;
     } catch (e) {
       debugPrint("can't load the image assets/$name: $e");
@@ -207,12 +208,16 @@ class _Game {
 
   // 3D: the frame's triangles, drawn far to near under the 2D that follows.
   final three = ely.Scene3D();
-  final Map<String, String?> models = {};
+  final Map<String, Object?> models = {};
 
-  String? _model(String name) {
+  // A model's file once it has loaded: an OBJ's text, or the bytes of a
+  // glTF model and its buffers.
+  Object? _model(String name) {
     if (!models.containsKey(name)) {
       models[name] = null;
-      rootBundle.loadString('assets/$name').then<void>((t) {
+      final binary = RegExp(r'\.(gltf|glb|bin)$', caseSensitive: false).hasMatch(name);
+      final Future<Object> load = binary ? rootBundle.load('assets/$name').then((d) => d.buffer.asUint8List(d.offsetInBytes, d.lengthInBytes)) : rootBundle.loadString('assets/$name');
+      load.then<void>((t) {
         models[name] = t;
       }).catchError((Object e) {
         debugPrint("can't load the model assets/$name: $e");

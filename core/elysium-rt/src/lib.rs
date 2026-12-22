@@ -15,6 +15,7 @@ pub mod fast;
 pub mod ffi;
 pub mod game;
 pub mod game3d;
+pub mod gltf;
 pub mod game_ui;
 #[cfg(feature = "gpu")]
 mod game_window;

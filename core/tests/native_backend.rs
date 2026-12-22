@@ -257,6 +257,16 @@ fn a_3d_scene_draws_with_depth_and_a_hud() {
     assert!(r > 130 && g > 95 && b < 100 && r > b + 50, "the crate's wood {:?}", (r, g, b));
     let (r, g, b) = px(258, 195);
     assert!(r < 90 && g < 70 && b < 60, "the crate's border {:?}", (r, g, b));
+    // The tree is glTF (assets/tree.glb): bark and leaves in their own
+    // colours, and a sign turned by its node, with the picture inside the file.
+    let (r, g, b) = px(125, 150);
+    assert!(g > 100 && r < 60 && b < 80, "the tree's leaves {:?}", (r, g, b));
+    let (r, g, b) = px(133, 200);
+    assert!(r > 55 && r < 110 && g < r && b < g, "the tree's bark {:?}", (r, g, b));
+    let (r, g, b) = px(150, 225);
+    assert!(b > 130 && r < 60 && g < 100, "the sign's blue {:?}", (r, g, b));
+    let (r, g, b) = px(140, 226);
+    assert!(r > 150 && g > 150 && b > 150, "the sign's white {:?}", (r, g, b));
 }
 
 /// Build `examples/<name>.ely`, run `frames` frames offscreen, and

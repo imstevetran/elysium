@@ -170,7 +170,7 @@ you already have, run `elysium agents` in it.
 ## When Elysium isn't the right choice (yet)
 
 - **A busy production API.** The `server` module answers one HTTP request at a time per process (WebSockets included), with no HTTPS of its own yet.
-- **Rich 3D games.** The game module's 3D is simple: flat-shaded shapes and OBJ models (with pictures on them) and one light, no shadows or glTF yet.
+- **Rich 3D games.** The game module's 3D is simple: flat-shaded shapes and glTF or OBJ models (with pictures on them) and one light, no shadows or animated models yet.
 - **A terminal tool with many subcommands and flags.** Programs read their arguments and input, but there's no argument-parsing library built in yet.
 
 For anything else on this page, one Elysium project covers every platform.

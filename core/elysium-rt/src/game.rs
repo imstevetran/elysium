@@ -417,6 +417,43 @@ fn video_clock(a: &[V]) -> (f64, bool) {
 }
 
 /// The text of `assets/<name>` (a model), None without a window or if it can't be read.
+/// The bytes of `assets/<name>` (a model's buffers). None without a window.
+pub(crate) fn asset_bytes(name: &str) -> Option<Vec<u8>> {
+    #[cfg(feature = "gpu")]
+    {
+        return read_asset(name).ok();
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = name;
+        None
+    }
+}
+
+/// The id of a picture given as bytes (one inside a model), kept as `name`.
+/// None without a window, or when the bytes aren't a picture.
+pub(crate) fn load_bytes(name: &str, bytes: &[u8]) -> Option<usize> {
+    #[cfg(feature = "gpu")]
+    {
+        if let Some(id) = STATE.with(|s| s.borrow().image_ids.get(name).copied()) {
+            return Some(id);
+        }
+        let image = decode(bytes).ok()?;
+        return Some(STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.images.push(image);
+            let id = s.images.len() - 1;
+            s.image_ids.insert(name.to_string(), id);
+            id
+        }));
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (name, bytes);
+        None
+    }
+}
+
 pub(crate) fn asset_text(name: &str) -> Option<String> {
     #[cfg(feature = "gpu")]
     {

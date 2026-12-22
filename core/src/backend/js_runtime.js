@@ -1382,11 +1382,12 @@ const __ely = (() => {
     const isPicture = (c) => typeof c === "string" && /\.(png|jpe?g|bmp|gif|webp)$/i.test(c);
     // Triangles are {p: three corners, uv: where each is on the picture}.
     // A closed shape gives its middle: faces turned away from the eye are left out.
-    function emit(tris, c, mid) {
+    // `own` is a model part's own colour (0–255) and picture, for no `c`.
+    function emit(tris, c, mid, own) {
       if (!ctx) return;
       const m = cameraMatrix();
-      const img = isPicture(c) ? picture(c) : null;
-      const [r, g, b, a] = isPicture(c) ? [204, 204, 204, 255] : rgb(c);
+      const img = own ? own.img : isPicture(c) ? picture(c) : null;
+      const [r, g, b, a] = own ? own.rgba : isPicture(c) ? [204, 204, 204, 255] : rgb(c);
       for (const tri of tris) {
         const t = tri.p;
         const n = norm3(cross3(sub3(t[1], t[0]), sub3(t[2], t[0])));
@@ -1494,6 +1495,83 @@ const __ely = (() => {
       }
       return out;
     }
+    // glTF (.gltf, .glb): the same reading as elysium-rt/src/gltf.rs.
+    function parseGltf(name, bytes, beside) {
+      const u8 = new Uint8Array(bytes);
+      let json, glbBin = null;
+      if (u8[0] === 0x67 && u8[1] === 0x6c && u8[2] === 0x54 && u8[3] === 0x46) {
+        const dv = new DataView(bytes);
+        for (let at = 12; at + 8 <= u8.length;) {
+          const len = dv.getUint32(at, true), kind = dv.getUint32(at + 4, true), body = u8.subarray(at + 8, at + 8 + len);
+          if (kind === 0x4e4f534a) json = new TextDecoder().decode(body);
+          else if (kind === 0x004e4942) glbBin = body;
+          at += 8 + len;
+        }
+      } else json = new TextDecoder().decode(u8);
+      const doc = JSON.parse(json);
+      const dir = name.includes("/") ? name.slice(0, name.lastIndexOf("/") + 1) : "";
+      const dataUri = (u) => Uint8Array.from(atob(u.slice(u.indexOf(";base64,") + 8)), (ch) => ch.charCodeAt(0));
+      const buffers = (doc.buffers || []).map((b, i) => (b.uri == null ? (i === 0 ? glbBin : null) : b.uri.startsWith("data:") ? dataUri(b.uri) : beside(dir + decodeURIComponent(b.uri))));
+      const views = doc.bufferViews || [], accs = doc.accessors || [];
+      const viewBytes = (vi) => { const v = views[vi], buf = v && buffers[v.buffer]; return buf ? [buf.subarray(v.byteOffset || 0, (v.byteOffset || 0) + v.byteLength), v.byteStride || 0] : null; };
+      const read = (ai) => {
+        const a = accs[ai]; if (!a) return null;
+        const width = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type], size = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 }[a.componentType];
+        const vb = viewBytes(a.bufferView); if (!width || !size || !vb) return null;
+        const [b, st] = vb, stride = st || size * width, dv = new DataView(b.buffer, b.byteOffset, b.byteLength), out = [];
+        for (let e = 0; e < a.count; e++) for (let k = 0; k < width; k++) {
+          const i = (a.byteOffset || 0) + e * stride + k * size, t = a.componentType, nz = a.normalized;
+          out.push(t === 5126 ? dv.getFloat32(i, true) : t === 5125 ? dv.getUint32(i, true) : t === 5123 ? (nz ? dv.getUint16(i, true) / 65535 : dv.getUint16(i, true)) : t === 5122 ? (nz ? Math.max(-1, dv.getInt16(i, true) / 32767) : dv.getInt16(i, true)) : t === 5121 ? (nz ? dv.getUint8(i) / 255 : dv.getUint8(i)) : (nz ? Math.max(-1, dv.getInt8(i) / 127) : dv.getInt8(i)));
+        }
+        return [out, width];
+      };
+      const local = (n) => {
+        if (n.matrix && n.matrix.length === 16) { const m = n.matrix; return [0, 1, 2, 3].map((r) => [m[r], m[4 + r], m[8 + r], m[12 + r]]); }
+        const [tx, ty, tz] = n.translation || [0, 0, 0], [x, y, z, w] = n.rotation || [0, 0, 0, 1], sc = n.scale || [1, 1, 1];
+        const rot = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]];
+        return [[rot[0][0] * sc[0], rot[0][1] * sc[1], rot[0][2] * sc[2], tx], [rot[1][0] * sc[0], rot[1][1] * sc[1], rot[1][2] * sc[2], ty], [rot[2][0] * sc[0], rot[2][1] * sc[1], rot[2][2] * sc[2], tz], [0, 0, 0, 1]];
+      };
+      const mul = (a, b) => a.map((row) => [0, 1, 2, 3].map((c) => row.reduce((sum, x, k) => sum + x * b[k][c], 0)));
+      const ident = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+      const picture = (ti) => {
+        const t = (doc.textures || [])[ti], ii = t && t.source, img = (doc.images || [])[ii];
+        if (!img) return null;
+        if (img.uri && !img.uri.startsWith("data:")) return { file: dir + decodeURIComponent(img.uri) };
+        const data = img.uri ? dataUri(img.uri) : (viewBytes(img.bufferView) || [null])[0];
+        return data ? { key: `${name}#image${ii}`, data, mime: img.mimeType || "image/png" } : null;
+      };
+      const nodes = doc.nodes || [], parts = [];
+      const scene = (doc.scenes || [])[doc.scene || 0];
+      const kids = new Set(nodes.flatMap((n) => n.children || []));
+      const walk = (scene ? scene.nodes || [] : nodes.map((_, i) => i).filter((i) => !kids.has(i))).map((n) => [n, ident]);
+      for (let seen = 0; walk.length && seen < 100000; seen++) {
+        const [ni, parent] = walk.pop(), node = nodes[ni]; if (!node) continue;
+        const m = mul(parent, local(node));
+        for (const c of node.children || []) walk.push([c, m]);
+        const mesh = (doc.meshes || [])[node.mesh]; if (!mesh) continue;
+        for (const prim of mesh.primitives || []) {
+          if ((prim.mode ?? 4) !== 4) continue;
+          const pos = read(prim.attributes.POSITION); if (!pos || pos[1] !== 3) continue;
+          const uvr = prim.attributes.TEXCOORD_0 != null ? read(prim.attributes.TEXCOORD_0) : null, uv = uvr && uvr[1] === 2 ? uvr[0] : null;
+          const corners = pos[0].length / 3, ix = prim.indices != null ? read(prim.indices) : null;
+          const order = ix && ix[1] === 1 ? ix[0] : [...Array(corners).keys()];
+          const P = (i) => { const p = [pos[0][i * 3], pos[0][i * 3 + 1], pos[0][i * 3 + 2]]; return [0, 1, 2].map((r) => m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3]); };
+          const Q = (i) => (uv && uv.length >= i * 2 + 2 ? [uv[i * 2], uv[i * 2 + 1]] : [0, 0]);
+          const tris = [];
+          for (let k = 0; k + 2 < order.length; k += 3) { const t = [order[k], order[k + 1], order[k + 2]]; if (t.some((i) => i >= corners)) continue; tris.push({ p: t.map(P), uv: t.map(Q) }); }
+          const pbr = ((doc.materials || [])[prim.material] || {}).pbrMetallicRoughness || {};
+          const f = pbr.baseColorFactor || [1, 1, 1, 1];
+          parts.push({ tris, rgba: f.map((x) => Math.round(x * 255)), picture: pbr.baseColorTexture ? picture(pbr.baseColorTexture.index) : null });
+        }
+      }
+      return parts;
+    }
+    // A picture inside a model, kept by its key.
+    function pictureBytes(p) {
+      if (!images.has(p.key)) { const img = new Image(); img.src = URL.createObjectURL(new Blob([p.data], { type: p.mime })); images.set(p.key, img); }
+      const img = images.get(p.key);
+      return img.complete && img.naturalWidth ? img : null;
+    }
     const num = (x, d) => (x == null ? d : Number(x));
     const three = {
       camera: (x, y, z, lx, ly, lz, fov) => { scene.eye = [x, y, z]; scene.look = [lx, ly, lz]; scene.fov = Math.min(170, Math.max(1, num(fov, 60))); return null; },
@@ -1507,18 +1585,40 @@ const __ely = (() => {
         emit(quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], grid(c), []), c);
         return null;
       },
-      // A model from the assets (Wavefront OBJ); drawn once it has loaded.
+      // A model from the assets (Wavefront OBJ, or glTF in parts with their
+      // own colours and pictures); drawn once it has loaded.
       model: (name, x, y, z, scale, spin, c) => {
         if (!ctx) return null;
         if (!models.has(name)) {
           models.set(name, null);
-          fetch("assets/" + name).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => models.set(name, parseObj(t)), () => writeErr(`can't load the model assets/${name}\n`));
+          const fail = () => writeErr(`can't load the model assets/${name}\n`);
+          if (/\.(gltf|glb)$/i.test(name)) {
+            fetch("assets/" + name).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))).then(async (bytes) => {
+              // Buffers in files beside it are fetched first.
+              const dir = name.includes("/") ? name.slice(0, name.lastIndexOf("/") + 1) : "", side = new Map();
+              const u8 = new Uint8Array(bytes);
+              if (!(u8[0] === 0x67 && u8[1] === 0x6c)) {
+                for (const b of JSON.parse(new TextDecoder().decode(u8)).buffers || []) {
+                  if (b.uri && !b.uri.startsWith("data:")) { const f = dir + decodeURIComponent(b.uri), r = await fetch("assets/" + f); side.set(f, new Uint8Array(await r.arrayBuffer())); }
+                }
+              }
+              models.set(name, parseGltf(name, bytes, (f) => side.get(f) || null));
+            }).catch(fail);
+          } else {
+            fetch("assets/" + name).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => models.set(name, [{ tris: parseObj(t), rgba: [204, 204, 204, 255], picture: null }]), fail);
+          }
         }
-        const tris = models.get(name);
-        if (!tris) return null;
+        const parts = models.get(name);
+        if (!parts) return null;
         const k = num(scale, 1), sn = Math.sin(num(spin, 0)), cs = Math.cos(num(spin, 0));
         const place = (p) => { const px = p[0] * k, py = p[1] * k, pz = p[2] * k; return [x + px * cs + pz * sn, y + py, z - px * sn + pz * cs]; };
-        emit(tris.map((t) => ({ p: t.p.map(place), uv: t.uv })), c);
+        for (const part of parts) {
+          const moved = part.tris.map((t) => ({ p: t.p.map(place), uv: t.uv }));
+          // A colour (or picture) in the call is the whole model's.
+          if (c != null) { emit(moved, c); continue; }
+          const img = part.picture ? (part.picture.file ? picture(part.picture.file) : pictureBytes(part.picture)) : null;
+          emit(moved, null, null, { rgba: part.rgba, img });
+        }
         return null;
       },
     };
