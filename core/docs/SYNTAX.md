@@ -162,7 +162,7 @@ match result {
 
 | Type     | Description  |
 | -------- | ------------ |
-| `Int`    | Integer      |
+| `Int`    | Integer: `42`, or in hex and binary `0x2A`, `0b0010_1010` |
 | `Float`  | Floating‑point |
 | `Bool`   | Boolean      |
 | `String` | Text string  |
@@ -468,6 +468,7 @@ The complete list of functions and their types is in
 | `http`, `transport` | `request(method, url, headers?, body?) → String?`, `get`, `post`, …; `nil` when the request fails |
 | `gpio` | a board's pins: `output(pin)`, `input(pin, pull?)`, `write(pin, on)`, `read(pin) → Bool`, `analogRead(pin) → Int`, `pwm(pin, duty)`; a Raspberry Pi's natively (Linux's GPIO device), an ESP32's with `--target arduino`, `ELYSIUM_GPIO=sim` to run without a board |
 | `wifi` | `connect(name, password?) → Bool`, `connected() → Bool`: an ESP32 joins Wi-Fi (`--target arduino`); a computer is on its own network, so both are `true` there |
+| `i2c` | `write(address, bytes)`, `read(address, count) → [Int]`, `readRegister(address, register, count) → [Int]`: sensors on a Raspberry Pi's or an ESP32's I2C bus |
 | `server` | `listen(port, handler)`, `text(t, status?)`, `html`, `json(v, status?)`, `response(status, body, headers?)`, `file(path)`, `route(pattern, path)` (see 7.7) |
 
 Values from outside the program (parsed JSON, a `dict` entry) have the type

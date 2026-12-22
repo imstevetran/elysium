@@ -188,6 +188,9 @@ pub enum Token {
 
     // Literals
     #[regex("[0-9]+", |lex| lex.slice().parse().ok())]
+    // A sensor's address, a register, a bit mask: 0x23, 0b1010_0000.
+    #[regex("0x[0-9a-fA-F][0-9a-fA-F_]*", |lex| i64::from_str_radix(&lex.slice()[2..].replace('_', ""), 16).ok())]
+    #[regex("0b[01][01_]*", |lex| i64::from_str_radix(&lex.slice()[2..].replace('_', ""), 2).ok())]
     IntLiteral(i64),
     #[regex("[0-9]+\\.[0-9]+([eE][+-]?[0-9]+)?", |lex| lex.slice().parse().ok())]
     #[regex("[0-9]+[eE][+-]?[0-9]+", |lex| lex.slice().parse().ok())]
@@ -347,6 +350,11 @@ mod tests {
         let toks = tokenize("spec");
         assert_eq!(toks.len(), 1);
         assert_eq!(toks[0], Token::Spec);
+    }
+
+    #[test]
+    fn hex_and_binary_numbers() {
+        assert_eq!(tokenize("0x23 0xFF 0b1010_0000 0 42"), vec![Token::IntLiteral(0x23), Token::IntLiteral(255), Token::IntLiteral(160), Token::IntLiteral(0), Token::IntLiteral(42)]);
     }
 
     #[test]

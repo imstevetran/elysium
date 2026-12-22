@@ -17,10 +17,11 @@ description: "Elysium's gpio module drives a Raspberry Pi's pins natively and an
 > runs it on a computer and prints each pin change, so it's tested anywhere.
 > An ESP32 joins Wi-Fi (`wifi.connect`) and sends readings with `http.post`,
 > HTTPS checked against the board's own certificate list; the same program
-> runs on a computer, which is on its network already. Not there yet: MQTT,
-> I2C and SPI, and boards with 2 KB of memory (the Arduino Uno R3). For
-> those, MicroPython, ESPHome or the Arduino language itself are the safer
-> choice today.
+> runs on a computer, which is on its network already. Sensors on I2C work
+> on a Raspberry Pi and an ESP32 alike (`i2c.readRegister`). Not there yet:
+> MQTT, SPI, ready-made drivers for particular sensors, and boards with 2 KB
+> of memory (the Arduino Uno R3). For those, MicroPython, ESPHome or the
+> Arduino language itself are the safer choice today.
 
 ## Start
 
@@ -181,6 +182,51 @@ so the board, the server and the app that shows the readings are one
 language. Wi-Fi and HTTPS take room: a sketch that uses them gets the
 ESP32's 1.9 MB layout for the program (it keeps over-the-air updates).
 
+## Sensors on I2C
+
+Most small sensors (light, temperature, pressure, a clock) and displays
+share two wires, SDA and SCL: the I2C bus. Each device has an address,
+written in hex, as in its datasheet: `0x23`. The `i2c` module sends and
+reads bytes:
+
+| Call | Does |
+| --- | --- |
+| `i2c.write(address, [bytes])` | Sends bytes (often a command, or a register and its new value). |
+| `i2c.read(address, count)` | Reads `count` bytes, as a list of numbers from 0 to 255. |
+| `i2c.readRegister(address, register, count)` | Names a register, then reads from it, in one transfer: the usual way to read a sensor. |
+
+On a Raspberry Pi it uses `/dev/i2c-1` (pins 3 and 5): turn it on first
+with `sudo raspi-config`, Interface Options, I2C. `ELYSIUM_I2C_BUS` names
+another bus. On an ESP32 it uses the board's Wire library (pins 21 and 22).
+With `ELYSIUM_GPIO=sim` each transfer is printed (`i2c: 0x23 read 2`) and
+reads give zeros. A device that doesn't answer stops the program with
+"nothing answered at 0x23": check the wiring and the address.
+
+This reads a BH1750 light sensor and turns a lamp on when the room is dark
+([examples/iot/light.ely](https://github.com/imstevetran/elysium/blob/main/core/examples/iot/light.ely)):
+
+```elysium
+let sensor = 0x23
+let lamp = 17
+let measureOften = 0x10
+
+/// Summary: The light level in lux from the sensor's two bytes (high byte first).
+func lux(bytes: [Int]) -> Float {
+    (bytes[0] * 256 + bytes[1]).toFloat() / 1.2
+}
+
+func main() {
+    gpio.output(lamp)
+    i2c.write(sensor, [measureOften])
+    for reading in 1..4 {
+        wait 180
+        let level = lux(i2c.read(sensor, 2))
+        gpio.write(lamp, level < 50.0)
+        print("reading " + reading + ": " + level + " lux")
+    }
+}
+```
+
 ## A thermostat
 
 `examples/iot/thermostat.ely` reads a temperature sensor on an analog input,
@@ -240,5 +286,6 @@ spec "thermostat" {
 | The app, the server and the board in one language | Yes | No | No | No (YAML) |
 | Speed on the board | Compiled C++ | Interpreted | Compiled C++ | Compiled C++ |
 | Wi-Fi and HTTP(S) | Yes (ESP32) | Yes | Yes | Yes |
-| MQTT, sensors' libraries | Not yet | Yes | Yes | Yes |
+| I2C sensors | Yes (the bytes; no ready-made drivers yet) | Yes | Yes | Yes |
+| MQTT, SPI | Not yet | Yes | Yes | Yes |
 | Boards with 2 KB of memory | No | No | Yes | No |

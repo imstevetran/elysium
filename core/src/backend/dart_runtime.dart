@@ -1489,6 +1489,7 @@ final Map<String, Map<String, Fn>> modules = {
   },
   'server': _server,
   'gpio': _gpio,
+  'i2c': _i2c,
   // A computer is on its own network already; an ESP32 joins one (--target arduino).
   'wifi': {'connect': (a) => true, 'connected': (a) => true},
   'worker': _worker,
@@ -3179,6 +3180,52 @@ int _gpioPin(dynamic p) {
 }
 
 Never _gpioReal() => panic('real pins need the native target on a Raspberry Pi, or --target arduino for an Arduino or ESP32; ELYSIUM_GPIO=sim runs the program without them');
+
+// i2c: a sensor's bus, simulated as the other targets do (elysium-rt/src/i2c.rs).
+String _i2cAddress(dynamic a) {
+  if (a is! int || a < 0 || a > 0x7f) panic('an I2C address is a number from 0 to 127 (0x00 to 0x7f), not ${show(a)}');
+  return '0x${a.toRadixString(16).padLeft(2, '0')}';
+}
+
+int _i2cByte(dynamic b) {
+  if (b is! int || b < 0 || b > 255) panic('a byte is a number from 0 to 255, not ${show(b)}');
+  return b;
+}
+
+int _i2cCount(dynamic n) {
+  if (n is! int || n < 0 || n > 4096) panic('how many bytes to read is a number from 0 up, not ${show(n)}');
+  return n;
+}
+
+Never _i2cReal() => panic('real I2C needs the native target on a Raspberry Pi, or --target arduino for an Arduino or ESP32; ELYSIUM_GPIO=sim runs the program without it');
+
+void _i2cNote(String line) => writeErr('i2c: $line\n');
+
+final Map<String, dynamic Function(List<dynamic>)> _i2c = {
+  'write': (a) {
+    final at = _i2cAddress(a[0]);
+    final given = _arg(a, 1);
+    final List<int> data = given is List ? given.map(_i2cByte).toList() : given is int ? [_i2cByte(given)] : panic('i2c.write sends a list of bytes, not ${show(given)}');
+    if (!_gpioSim()) _i2cReal();
+    _i2cNote('$at write [${data.join(', ')}]');
+    return null;
+  },
+  'read': (a) {
+    final at = _i2cAddress(a[0]);
+    final n = _i2cCount(_arg(a, 1));
+    if (!_gpioSim()) _i2cReal();
+    _i2cNote('$at read $n');
+    return List<dynamic>.filled(n, 0, growable: true);
+  },
+  'readRegister': (a) {
+    final at = _i2cAddress(a[0]);
+    final r = _i2cByte(_arg(a, 1));
+    final n = _i2cCount(_arg(a, 2));
+    if (!_gpioSim()) _i2cReal();
+    _i2cNote('$at read $n from register $r');
+    return List<dynamic>.filled(n, 0, growable: true);
+  },
+};
 
 final Map<String, dynamic Function(List<dynamic>)> _gpio = {
   'output': (a) {

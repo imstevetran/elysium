@@ -1119,6 +1119,48 @@ const __ely = (() => {
   // A computer is on its own network already; an ESP32 joins one (--target arduino).
   const wifi = { connect: () => true, connected: () => true };
 
+  // i2c: a sensor's bus. Real buses are the native target's (a Raspberry Pi)
+  // or the Arduino target's; here ELYSIUM_GPIO=sim writes each transfer as
+  // the other targets do (elysium-rt/src/i2c.rs) and reads give zeros.
+  const i2cAddress = (a) => {
+    if (!Number.isInteger(a) || a < 0 || a > 0x7f) panic("an I2C address is a number from 0 to 127 (0x00 to 0x7f), not " + show(a));
+    return "0x" + a.toString(16).padStart(2, "0");
+  };
+  const i2cByte = (b) => {
+    if (!Number.isInteger(b) || b < 0 || b > 255) panic("a byte is a number from 0 to 255, not " + show(b));
+    return b;
+  };
+  const i2cCount = (n) => {
+    if (!Number.isInteger(n) || n < 0 || n > 4096) panic("how many bytes to read is a number from 0 up, not " + show(n));
+    return n;
+  };
+  const i2cReal = () => panic("real I2C needs the native target on a Raspberry Pi, or --target arduino for an Arduino or ESP32; ELYSIUM_GPIO=sim runs the program without it");
+  const i2cNote = (line) => writeErr("i2c: " + line + "\n");
+  const i2c = {
+    write(a, bytes) {
+      const at = i2cAddress(a);
+      const data = Array.isArray(bytes) ? bytes.map(i2cByte) : Number.isInteger(bytes) ? [i2cByte(bytes)] : panic("i2c.write sends a list of bytes, not " + show(bytes));
+      if (!gpioSim()) i2cReal();
+      i2cNote(at + " write [" + data.join(", ") + "]");
+      return null;
+    },
+    read(a, n) {
+      const at = i2cAddress(a);
+      i2cCount(n);
+      if (!gpioSim()) i2cReal();
+      i2cNote(at + " read " + n);
+      return new Array(n).fill(0);
+    },
+    readRegister(a, r, n) {
+      const at = i2cAddress(a);
+      i2cByte(r);
+      i2cCount(n);
+      if (!gpioSim()) i2cReal();
+      i2cNote(at + " read " + n + " from register " + r);
+      return new Array(n).fill(0);
+    },
+  };
+
   // gpio: a board's pins. Real pins are the native target's (a Raspberry
   // Pi) or the Arduino target's; here ELYSIUM_GPIO=sim runs a program
   // without a board, writing each change as the other targets do
@@ -2056,7 +2098,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen,
-    transport, http, server, gpio, wifi, worker, webworker: worker, game, parent,
+    transport, http, server, gpio, wifi, i2c, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();

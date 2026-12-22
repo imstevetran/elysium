@@ -18,6 +18,7 @@ pub mod game;
 pub mod game3d;
 pub mod gltf;
 pub mod gpio;
+pub mod i2c;
 pub mod game_ui;
 #[cfg(feature = "gpu")]
 mod game_window;

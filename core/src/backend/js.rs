@@ -23,7 +23,7 @@ pub const UI_RUNTIME: &str = include_str!("js_ui.js");
 const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js",
     "math", "env", "http", "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain",
-    "langgraph", "game", "parent", "screen", "server", "gpio", "wifi",
+    "langgraph", "game", "parent", "screen", "server", "gpio", "wifi", "i2c",
 ];
 
 /// Names that are reserved in JavaScript but fine in Elysium.

@@ -1,0 +1,46 @@
+// Read a BH1750 light sensor over I2C and turn on a lamp when it's dark:
+// on a Raspberry Pi or an ESP32, from this one file.
+// Wiring: the sensor's SDA and SCL to the board's (a Pi's pins 3 and 5; an
+// ESP32's 21 and 22), its ADDR pin to ground (address 0x23); a lamp's relay
+// on pin 17.
+//   ELYSIUM_GPIO=sim elysium run examples/iot/light.ely      (no board)
+//   elysium run examples/iot/light.ely                        (on a Raspberry Pi: turn I2C on in raspi-config)
+//   elysium run --target arduino --port /dev/ttyUSB0 examples/iot/light.ely
+
+let sensor = 0x23
+let lamp = 17
+// Its commands: measure again and again, a lux at a time.
+let measureOften = 0x10
+
+/// Summary: The light level in lux from the sensor's two bytes (high byte first).
+func lux(bytes: [Int]) -> Float {
+    (bytes[0] * 256 + bytes[1]).toFloat() / 1.2
+}
+
+/// Summary: Whether the lamp should be on: below 50 lux, a dim room.
+func dark(level: Float) -> Bool {
+    level < 50.0
+}
+
+func main() {
+    gpio.output(lamp)
+    i2c.write(sensor, [measureOften])
+    for reading in 1..4 {
+        // A measurement takes up to 180 ms.
+        wait 180
+        let level = lux(i2c.read(sensor, 2))
+        gpio.write(lamp, dark(level))
+        print("reading " + reading + ": " + level + " lux")
+    }
+}
+
+spec "light" {
+    it "reads the sensor's bytes as lux" {
+        expect lux([0, 0]) == 0.0
+        expect lux([1, 0]) > 213.0
+    }
+    it "turns the lamp on in the dark" {
+        expect dark(10.0)
+        expect !dark(300.0)
+    }
+}

@@ -33,6 +33,11 @@
 #include <Arduino.h>
 #endif
 
+// The sketch defines ELYSIUM_I2C when the program uses `i2c`.
+#if defined(ELYSIUM_I2C) && !defined(ELYSIUM_HOST)
+#include <Wire.h>
+#endif
+
 // The sketch defines ELYSIUM_NET when the program uses `wifi` or `http`.
 #if defined(ELYSIUM_NET) && !defined(ELYSIUM_HOST)
 #if defined(ARDUINO_ARCH_ESP32)
@@ -1342,6 +1347,107 @@ inline V json_parse(const std::string& text) {
     }
 }
 
+// ---------- i2c ----------
+
+#ifdef ELYSIUM_I2C
+inline std::string i2c_hex(int address) {
+    char buf[8];
+    snprintf(buf, sizeof buf, "0x%02x", address);
+    return buf;
+}
+
+inline int i2c_address(const V& a) {
+    if (a.t != T::Int || a.i < 0 || a.i > 0x7f) panic("an I2C address is a number from 0 to 127 (0x00 to 0x7f), not " + show(a));
+    return static_cast<int>(a.i);
+}
+
+inline uint8_t i2c_byte(const V& b) {
+    if (b.t != T::Int || b.i < 0 || b.i > 255) panic("a byte is a number from 0 to 255, not " + show(b));
+    return static_cast<uint8_t>(b.i);
+}
+
+inline size_t i2c_count(const V& n) {
+    if (n.t != T::Int || n.i < 0 || n.i > 4096) panic("how many bytes to read is a number from 0 up, not " + show(n));
+    return static_cast<size_t>(n.i);
+}
+
+inline std::string i2c_shown(const std::vector<uint8_t>& bytes) {
+    std::string out = "[";
+    for (size_t k = 0; k < bytes.size(); k++) out += (k ? ", " : "") + std::to_string(bytes[k]);
+    return out + "]";
+}
+
+/// Send `out` (if any), then read `n` bytes (if any): one transfer, as on Linux.
+inline std::vector<uint8_t> i2c_transfer(int address, const std::vector<uint8_t>& out, size_t n) {
+    std::vector<uint8_t> got(n, 0);
+#ifndef ELYSIUM_HOST
+    static bool started = false;
+    if (!started) {
+        Wire.begin();
+        started = true;
+    }
+    if (!out.empty() || n == 0) {
+        Wire.beginTransmission(address);
+        for (uint8_t b : out) Wire.write(b);
+        if (Wire.endTransmission(n == 0) != 0)
+            panic("nothing answered at " + i2c_hex(address) + " on the I2C bus: check the wiring and the address");
+    }
+    if (n > 0) {
+        size_t have = Wire.requestFrom(static_cast<uint8_t>(address), static_cast<size_t>(n));
+        if (have < n) panic("nothing answered at " + i2c_hex(address) + " on the I2C bus: check the wiring and the address");
+        for (size_t k = 0; k < n; k++) got[k] = static_cast<uint8_t>(Wire.read());
+    }
+#else
+    (void)address;
+    (void)out;
+#endif
+    return got;
+}
+
+inline V i2c_list(const std::vector<uint8_t>& bytes) {
+    List out;
+    for (uint8_t b : bytes) out.push_back(n(b));
+    return V::list(std::move(out));
+}
+
+inline V i2c(const std::string& name, std::vector<V> a) {
+    int address = i2c_address(arg(a, 0));
+    auto note = [&](const std::string& line) {
+#ifdef ELYSIUM_HOST
+        write_err("i2c: " + i2c_hex(address) + " " + line + "\n");
+#else
+        (void)line;
+#endif
+    };
+    if (name == "write") {
+        std::vector<uint8_t> data;
+        V given = arg(a, 1);
+        if (given.t == T::List) {
+            for (auto& b : given.l()) data.push_back(i2c_byte(b));
+        } else if (given.t == T::Int) {
+            data.push_back(i2c_byte(given));
+        } else {
+            panic("i2c.write sends a list of bytes, not " + show(given));
+        }
+        note("write " + i2c_shown(data));
+        i2c_transfer(address, data, 0);
+        return nil();
+    }
+    if (name == "read") {
+        size_t count = i2c_count(arg(a, 1));
+        note("read " + std::to_string(count));
+        return i2c_list(i2c_transfer(address, {}, count));
+    }
+    if (name == "readRegister") {
+        uint8_t reg = i2c_byte(arg(a, 1));
+        size_t count = i2c_count(arg(a, 2));
+        note("read " + std::to_string(count) + " from register " + std::to_string(reg));
+        return i2c_list(i2c_transfer(address, {reg}, count));
+    }
+    panic("i2c." + name + " isn't available");
+}
+#endif
+
 // ---------- wifi, http ----------
 
 #ifdef ELYSIUM_NET
@@ -1447,6 +1553,9 @@ inline V http(const std::string& name, std::vector<V> a) {
 
 inline V module(const std::string& mod, const std::string& name, std::vector<V> a) {
     if (mod == "gpio") return gpio(name, std::move(a));
+#ifdef ELYSIUM_I2C
+    if (mod == "i2c") return i2c(name, std::move(a));
+#endif
 #ifdef ELYSIUM_NET
     if (mod == "wifi") return wifi(name, std::move(a));
     if (mod == "http") return http(name, std::move(a));

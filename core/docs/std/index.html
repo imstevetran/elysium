@@ -304,6 +304,10 @@ transport.mqttDisconnect(client)</code></pre>
         <p>An analog input's reading (Arduino and ESP32; a Raspberry Pi has no analog inputs), and a pulse-width output from 0 to 1 (dimming an LED, a motor's speed; Arduino and ESP32).</p>
       </div>
       <div class="api-item">
+        <div class="signature">i2c.write(address: Int, bytes: [Int]) / i2c.read(address: Int, count: Int) -> [Int] / i2c.readRegister(address: Int, register: Int, count: Int) -> [Int]</div>
+        <p>A sensor or a display on the I2C bus: a Raspberry Pi's <code>/dev/i2c-1</code> (turn it on in <code>raspi-config</code>; <code>ELYSIUM_I2C_BUS</code> names another), or an ESP32's Wire pins. <code>readRegister</code> names a register and reads from it in one transfer. With <code>ELYSIUM_GPIO=sim</code> each transfer is printed and reads give zeros.</p>
+      </div>
+      <div class="api-item">
         <div class="signature">wifi.connect(name: String, password?: String) -> Bool / wifi.connected() -> Bool</div>
         <p>An ESP32 (<code>--target arduino</code>) joins a Wi-Fi network, giving up after 20 seconds; then <code>http</code> works on it, HTTPS checked against the board's certificate authorities. On a computer or a Raspberry Pi both return <code>true</code>: it's on its own network already. More in <a href="../make/boards.html">Program a Raspberry Pi, an ESP32 or an Arduino</a>.</p>
       </div>

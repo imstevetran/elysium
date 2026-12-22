@@ -22,8 +22,9 @@ drives the pins through Linux's GPIO device. For an ESP32,
 `elysium run --target arduino --port /dev/ttyUSB0 app.ely` builds an
 Arduino sketch, uploads it and shows what it prints. `ELYSIUM_GPIO=sim`
 runs a board's program on any computer, printing each pin change. An
-ESP32 joins Wi-Fi (`wifi.connect`) and calls servers with `http`. MQTT,
-I2C and boards with 2 KB of memory (the Uno R3) aren't there yet. See
+ESP32 joins Wi-Fi (`wifi.connect`) and calls servers with `http`, and
+both boards read sensors on I2C. MQTT, SPI and boards with 2 KB of memory
+(the Uno R3) aren't there yet. See
 [Program a Raspberry Pi, an ESP32 or an Arduino](make/boards.html).
 
 ## How is Elysium different from Flutter or React Native?
@@ -89,4 +90,4 @@ builds can be locked to your own domains (`ui.browser.domains` in
 The game module's 3D is simple (glTF models and pictures on shapes, but no shadows or animated models yet). The `server` module serves HTTPS with a certificate you give it, but not
 HTTP/2, and it doesn't get or renew certificates itself (certbot does).
 On an ESP32 (`--target arduino`) there's no MQTT yet, and neither board
-has I2C or SPI yet.
+has SPI yet.

@@ -120,6 +120,48 @@ fn the_thermostat_is_the_same_everywhere() {
     }
 }
 
+/// A light sensor on I2C: each transfer is noted the same way on every
+/// target (Dart too, where Flutter is installed), and a bad address is
+/// caught. Without a bus (this computer), the message says where one is.
+#[cfg(unix)]
+#[test]
+fn an_i2c_sensor_is_the_same_everywhere() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let run = |target: &str, sim: bool| {
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(format!("\"{}\" run --target {} \"{}\" 2>&1", env!("CARGO_BIN_EXE_elysium"), target, root.join("examples/iot/light.ely").display()))
+            .env("ELYSIUM_GPIO", if sim { "sim" } else { "" })
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string())
+    };
+    let (ok, native) = run("native", true);
+    assert!(ok, "{}", native);
+    assert!(native.contains("i2c: 0x23 write [16]\ni2c: 0x23 read 2\ngpio: pin 17 on\nreading 1: 0.0 lux"), "{}", native);
+    if have("node") {
+        assert_eq!(run("js", true).1, native);
+    }
+    if have("c++") {
+        assert_eq!(run("arduino --board host", true).1, native);
+    }
+    if have("dart") {
+        assert_eq!(run("dart", true).1, native);
+    }
+    if !cfg!(target_os = "linux") {
+        let (ok, said) = run("native", false);
+        assert!(!ok && said.contains("no GPIO pins"), "{}", said);
+    }
+    let dir = std::env::temp_dir().join(format!("ely-i2c-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bad = dir.join("bad.ely");
+    std::fs::write(&bad, "func main() {\n    i2c.write(0x80, [1])\n}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["run"]).arg(&bad).env("ELYSIUM_GPIO", "sim").output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(said.contains("an I2C address is a number from 0 to 127"), "{}", said);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Every example either prints on --target arduino what it prints on the
 /// other targets, or the build says what isn't available on a board yet.
 /// (A sketch that doesn't compile, or prints something else, is a bug.)
@@ -285,6 +327,15 @@ fn esp32_firmware() {
     let said = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(out.status.success(), "{}{}", said, String::from_utf8_lossy(&out.stderr));
     assert!(said.contains("PartitionScheme=min_spiffs") && net.join("build/report.ino.bin").exists(), "{}", said);
+    // With I2C (the board's Wire library).
+    let light = dir.with_file_name("light");
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "arduino", "-o"])
+        .arg(&light)
+        .arg(root.join("examples/iot/light.ely"))
+        .output()
+        .unwrap();
+    assert!(out.status.success() && light.join("build/light.ino.bin").exists(), "{}", String::from_utf8_lossy(&out.stderr));
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 
