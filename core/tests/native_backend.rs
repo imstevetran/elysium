@@ -279,9 +279,9 @@ fn a_3d_scene_draws_with_depth_and_a_hud() {
     assert!(gg > 110 && sg > 35 && (sg as u32) < gg as u32 * 3 / 5 && sg > sr && sg > sb, "the shadow {:?}, the ground {:?}", (sr, sg, sb), (gr, gg, gb));
 }
 
-/// game.addLight: more lights besides game.light's. The sphere's right
-/// side faces away from the main light (from the upper left), so only the
-/// added light from the right can make it bright; its underside faces
+/// game.addLight: more lights besides game.light's, in colours. The
+/// sphere's right side faces away from the main light (from the upper
+/// left), so only the added warm light from the right can light it; its underside faces
 /// neither, and stays near the ambient light.
 #[test]
 fn added_lights_light_the_faces_they_reach() {
@@ -289,12 +289,14 @@ fn added_lights_light_the_faces_they_reach() {
         return;
     }
     let Some(px) = capture("game3d/lights", 1, 640, 400) else { return };
+    // In the added light's colour, a warm orange (#ffb060).
     let (r, g, b) = px(370, 200);
-    assert!(r > 150 && g > 150 && b > 150, "the sphere's right side {:?}", (r, g, b));
+    assert!(r > 150 && g > 110 && b < 130 && r > b + 60, "the sphere's right side {:?}", (r, g, b));
     let (r, _, _) = px(320, 240);
     assert!(r < 110, "the sphere's underside {:?}", px(320, 240));
-    // The main light still lights the upper left, and casts the shadow.
-    assert!(px(285, 170).0 > 180, "{:?}", px(285, 170));
+    // The main (white) light still lights the upper left, and casts the shadow.
+    let (r, g, b) = px(285, 170);
+    assert!(r > 180 && g > 180 && b > 180, "{:?}", (r, g, b));
     let (sr, _, _) = px(400, 240);
     assert!(sr < 60, "the shadow {:?}", px(400, 240));
 }

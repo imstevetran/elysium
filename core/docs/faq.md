@@ -12,7 +12,7 @@ native SwiftUI or Jetpack Compose app, or as a web page. Start with
 In Elysium, `elysium new game my-game` makes one. The same game runs in a
 native window (wgpu), in the browser (a canvas, or WebGPU) and on iOS and
 Android (Flutter), with sound, pictures, videos, touch and background
-tasks. It's 2D, with simple 3D (shapes and glTF or OBJ models, a few white lights).
+tasks. It's 2D, with simple 3D (shapes and glTF or OBJ models, a few lights, in colour if you like).
 
 ## Can it program a Raspberry Pi, an ESP32 or an Arduino?
 
@@ -92,7 +92,7 @@ builds can be locked to your own domains (`ui.browser.domains` in
 
 ## What can't it do yet?
 
-The game module's 3D is simple (animated glTF models, pictures on shapes and shadows on the ground, but white lights only, shadows from the main light only and only on planes, and no physics or scene editor). The `server` module serves HTTPS with a certificate you give it, but not
+The game module's 3D is simple (animated glTF models, pictures on shapes and shadows on the ground, but lights only from directions (no lamps), shadows from the main light only and only on planes, and no physics or scene editor). The `server` module serves HTTPS with a certificate you give it, but not
 HTTP/2, and it doesn't get or renew certificates itself (certbot does).
 On boards there are drivers for only a few sensors so far (BME280, SHT31,
 BH1750, MCP3008) and one display (SSD1306), and MQTT sends at QoS 0 or 1 (not 2).

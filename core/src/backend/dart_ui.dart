@@ -236,9 +236,10 @@ class _Game {
   void flush3() {
     final tris = three.take();
     if (tris.isEmpty) return;
-    // Its corners on the screen, then its red (the corners' average), 0 to 1.
+    // Its corners on the screen, then its red, green and blue (the corners' average), 0 to 1.
     triangles3d = [
-      for (final t in tris) [...t.pts, t.rgba.length >= 12 ? (t.rgba[0] + t.rgba[4] + t.rgba[8]) / 3 : t.rgba[0]]
+      for (final t in tris)
+        [...t.pts, for (var ch = 0; ch < 3; ch++) t.rgba.length >= 12 ? (t.rgba[ch] + t.rgba[4 + ch] + t.rgba[8 + ch]) / 3 : t.rgba[ch]]
     ];
     // Far to near, a run at a time: plain triangles with their colours,
     // and those with a picture through it, darkened by their light.
@@ -420,7 +421,7 @@ final _game = _Game();
 List<String> get gameDrawn => List.unmodifiable(_game.drawn);
 
 /// The 3D triangles the last frame drew, far to near, for tests: each is its
-/// corners on the screen (x0, y0, x1, y1, x2, y2), then its red as lit (0 to 1).
+/// corners on the screen (x0, y0, x1, y1, x2, y2), then its red, green and blue as lit (0 to 1).
 List<List<double>> get gameTriangles3d => List.unmodifiable(_game.triangles3d);
 
 /// Keys named as on the web (`ArrowLeft`, `Space`, `KeyA`, `Digit1`), from

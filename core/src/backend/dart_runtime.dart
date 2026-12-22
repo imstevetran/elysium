@@ -1801,7 +1801,9 @@ class Scene3D {
   P3 eye = [0, 2, 6], look = [0, 0, 0], light = _norm([0.5, 1, 0.3]);
   double fov = 60, ambient = 0.35;
   // More lights (game.addLight): a direction and a strength; no shadows.
-  List<(P3, double)> lights = [];
+  List<(P3, double, P3)> lights = [];
+  // The main light's colour (white unless game.light gives one).
+  P3 tint = [1, 1, 1];
   List<Tri3> pending = [];
   // Shadows (game.shadows), the same sums as game3d.rs: this frame's planes
   // and the triangles that face the light, cast at the end of the frame.
@@ -1858,23 +1860,24 @@ class Scene3D {
         final out = _dot(n, _sub(centre, mid)) < 0 ? [-n[0], -n[1], -n[2]] : n;
         if (_dot(out, _sub(eye, centre)) <= 0) continue;
       }
-      // Each light by how squarely it falls, up to full (game3d.rs's sums).
-      double shine(P3 d, bool flat) {
+      // Each light in its colour by how squarely it falls, up to full, in
+      // red, green and blue (game3d.rs's sums).
+      List<double> shine(P3 d, bool flat) {
         double by(P3 l) => flat ? _dot(d, l).abs() : math_.max(0.0, _dot(d, l));
-        var sum = by(light);
-        for (final (l, s) in lights) {
-          sum += s * by(l);
-        }
-        return ambient + (1 - ambient) * math_.min(1.0, sum);
+        final main = by(light);
+        return [
+          for (var ch = 0; ch < 3; ch++)
+            ambient + (1 - ambient) * math_.min(1.0, main * tint[ch] + lights.fold(0.0, (sum, x) => sum + x.$2 * x.$3[ch] * by(x.$1)))
+        ];
       }
-      final flat = shade ?? shine(n, true);
-      double lit(int k) => face.n == null || shade != null ? flat : shine(face.n![k], false);
+      final flat = shade != null ? [shade, shade, shade] : shine(n, true);
+      List<double> lit(int k) => face.n == null || shade != null ? flat : shine(face.n![k], false);
       final clip = [for (final p in t) [for (final row in m) row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]]];
       // Corners behind the eye: leave the triangle out.
       if (clip.any((q) => q[3] < 0.1)) continue;
       final pts = <double>[for (final q in clip) ...[(q[0] / q[3] + 1) / 2 * w, (1 - q[1] / q[3]) / 2 * h]];
       final depth = key ?? clip.map((q) => q[2] / q[3]).reduce(math_.max);
-      final rgba = face.n == null || shade != null ? [c[0] * flat, c[1] * flat, c[2] * flat, c[3]] : [for (var k = 0; k < 3; k++) ...[c[0] * lit(k), c[1] * lit(k), c[2] * lit(k), c[3]]];
+      final rgba = face.n == null || shade != null ? [c[0] * flat[0], c[1] * flat[1], c[2] * flat[2], c[3]] : [for (var k = 0; k < 3; k++) ...[c[0] * lit(k)[0], c[1] * lit(k)[1], c[2] * lit(k)[2], c[3]]];
       pending.add(Tri3(pts, depth, rgba, image, [for (final q in face.uv) ...q]));
     }
   }
@@ -2227,6 +2230,8 @@ class Scene3D {
     double n(int i, double d) => i < a.length && a[i] != null ? (a[i] as num).toDouble() : d;
     // A picture's name in place of a colour covers the shape with it, a
     // textured face cut into a 4 by 4 grid (as natively).
+    // A light's colour: white unless one is given.
+    P3 lightColor(int i) => i < a.length && a[i] is String ? rgba(a[i]).sublist(0, 3) : [1.0, 1.0, 1.0];
     List<double> col(int i) => i < a.length && a[i] != null && !isPicture(a[i]) ? rgba(a[i]) : (i < a.length && isPicture(a[i]) ? const [1.0, 1.0, 1.0, 1.0] : const [0.8, 0.8, 0.8, 1.0]);
     String? pic(int i) => i < a.length && isPicture(a[i]) ? '${a[i]}' : null;
     int g(int i) => pic(i) != null ? 4 : 1;
@@ -2238,9 +2243,10 @@ class Scene3D {
       case 'light':
         light = _norm([n(0, 0.5), n(1, 1), n(2, 0.3)]);
         ambient = n(3, 0.35).clamp(0, 1).toDouble();
+        tint = lightColor(4);
         lights = [];
       case 'addLight':
-        if (lights.length < 8) lights.add((_norm([n(0, 0), n(1, 1), n(2, 0)]), n(3, 0.5).clamp(0, 1).toDouble()));
+        if (lights.length < 8) lights.add((_norm([n(0, 0), n(1, 1), n(2, 0)]), n(3, 0.5).clamp(0, 1).toDouble(), lightColor(4)));
       case 'shadows':
         shadows = a.isNotEmpty && a[0] != null && a[0] != false;
         if (!shadows) {

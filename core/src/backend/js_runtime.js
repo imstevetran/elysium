@@ -1655,7 +1655,7 @@ const __ely = (() => {
     // The same sums as the native runtime (elysium-rt/src/game3d.rs): each
     // shape is lit flat and put through the camera here. A canvas has no
     // depth buffer, so a frame's triangles are drawn far to near.
-    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, lights: [], shadows: false, planes: [], casters: [] };
+    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, tint: [1, 1, 1], lights: [], shadows: false, planes: [], casters: [] };
     let tris3 = [];
     const models = new Map();
     function norm3(a) { const l = Math.hypot(a[0], a[1], a[2]); return l === 0 ? [0, 1, 0] : [a[0] / l, a[1] / l, a[2] / l]; }
@@ -1677,6 +1677,8 @@ const __ely = (() => {
       if (h.length === 3) h = [...h].map((x) => x + x).join("");
       return [0, 2, 4, 6].map((i) => (i < h.length ? parseInt(h.slice(i, i + 2), 16) : 255));
     };
+    // A light's colour, 0 to 1 each: white unless one is given.
+    const tint = (c) => (typeof c === "string" ? rgb(c).slice(0, 3).map((v) => v / 255) : [1, 1, 1]);
     // A colour argument that names a picture covers the shape with it.
     const isPicture = (c) => typeof c === "string" && /\.(png|jpe?g|bmp|gif|webp)$/i.test(c);
     // Triangles are {p: three corners, uv: where each is on the picture}.
@@ -1701,22 +1703,28 @@ const __ely = (() => {
         // A rounded shape is lit by its corners' directions; a canvas fills a
         // triangle with one colour, so it takes their average.
         // Each light by how squarely it falls, up to full (game3d.rs's sums).
+        // In red, green and blue: each light in its colour.
         const shine = (d, flat) => {
           const by = (l) => (flat ? Math.abs(dot3(d, l)) : Math.max(0, dot3(d, l)));
-          let sum = by(scene.light);
-          for (const [l, s] of scene.lights) sum += s * by(l);
-          return scene.ambient + (1 - scene.ambient) * Math.min(1, sum);
+          const main = by(scene.light);
+          return [0, 1, 2].map((ch) => {
+            let sum = main * scene.tint[ch];
+            for (const [l, s, c] of scene.lights) sum += s * c[ch] * by(l);
+            return scene.ambient + (1 - scene.ambient) * Math.min(1, sum);
+          });
         };
-        const lit = opts ? opts.shade : tri.n
-          ? tri.n.reduce((sum, d) => sum + shine(d, false), 0) / 3
+        const lit = opts ? [opts.shade, opts.shade, opts.shade] : tri.n
+          ? [0, 1, 2].map((ch) => tri.n.reduce((sum, d) => sum + shine(d, false)[ch], 0) / 3)
           : shine(n, true);
         const clip = t.map((p) => m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]));
         // Corners behind the eye: leave the triangle out.
         if (clip.some((q) => q[3] < 0.1)) continue;
         const pts = clip.map((q) => [((q[0] / q[3] + 1) / 2) * W, ((1 - q[1] / q[3]) / 2) * H]);
         const depth = opts ? opts.key : Math.max(...clip.map((q) => q[2] / q[3]));
-        const fill = `rgba(${Math.round(r * lit)},${Math.round(g * lit)},${Math.round(b * lit)},${a / 255})`;
-        tris3.push(img ? { pts, depth, img, uv: tri.uv, shade: 1 - lit } : { pts, depth, fill });
+        const fill = `rgba(${Math.round(r * lit[0])},${Math.round(g * lit[1])},${Math.round(b * lit[2])},${a / 255})`;
+        // On a picture, white light darkens it (a black veil); coloured light tints it (multiplied).
+        const white = lit[0] === lit[1] && lit[1] === lit[2];
+        tris3.push(img ? { pts, depth, img, uv: tri.uv, shade: white ? 1 - lit[0] : 0, tint: white ? null : lit } : { pts, depth, fill });
       }
     }
     function path3(pts) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); ctx.lineTo(pts[1][0], pts[1][1]); ctx.lineTo(pts[2][0], pts[2][1]); ctx.closePath(); }
@@ -1743,6 +1751,10 @@ const __ely = (() => {
       ctx.restore();
       // The light: darker where the face turns away.
       if (t.shade > 0.002) { ctx.save(); path3(wide); ctx.clip(); ctx.fillStyle = `rgba(0,0,0,${t.shade})`; path3(t.pts); ctx.fill(); ctx.restore(); }
+      if (t.tint) {
+        ctx.save(); path3(wide); ctx.clip(); ctx.globalCompositeOperation = "multiply";
+        ctx.fillStyle = `rgb(${t.tint.map((v) => Math.round(v * 255)).join(",")})`; path3(t.pts); ctx.fill(); ctx.restore();
+      }
     }
     // Shadows (game.shadows): the same sums as game3d.rs. Triangles that
     // face the light (all of an open model's) are kept to cast this frame.
@@ -2094,9 +2106,9 @@ const __ely = (() => {
     const num = (x, d) => (x == null ? d : Number(x));
     const three = {
       camera: (x, y, z, lx, ly, lz, fov) => { scene.eye = [x, y, z]; scene.look = [lx, ly, lz]; scene.fov = Math.min(170, Math.max(1, num(fov, 60))); return null; },
-      light: (x, y, z, ambient) => { scene.light = norm3([x, y, z]); scene.ambient = Math.min(1, Math.max(0, num(ambient, 0.35))); scene.lights = []; return null; },
-      addLight: (x, y, z, strength) => {
-        if (scene.lights.length < 8) scene.lights.push([norm3([num(x, 0), num(y, 1), num(z, 0)]), Math.min(1, Math.max(0, num(strength, 0.5)))]);
+      light: (x, y, z, ambient, color) => { scene.light = norm3([x, y, z]); scene.ambient = Math.min(1, Math.max(0, num(ambient, 0.35))); scene.tint = tint(color); scene.lights = []; return null; },
+      addLight: (x, y, z, strength, color) => {
+        if (scene.lights.length < 8) scene.lights.push([norm3([num(x, 0), num(y, 1), num(z, 0)]), Math.min(1, Math.max(0, num(strength, 0.5))), tint(color)]);
         return null;
       },
       pose: (name, which, secs) => { if (which == null) poses.delete(String(name)); else poses.set(String(name), [show(which), num(secs, 0)]); return null; },
