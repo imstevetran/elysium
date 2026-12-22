@@ -292,6 +292,168 @@ fn reports_over_http() {
     }
 }
 
+/// A small MQTT 3.1.1 broker for the tests (QoS 0): CONNECT, PUBLISH (kept
+/// when retained, passed on to subscribers), SUBSCRIBE (with the retained
+/// messages that match), UNSUBSCRIBE, PINGREQ, DISCONNECT.
+fn mqtt_broker() -> u16 {
+    use std::collections::HashMap;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::{Arc, Mutex};
+    type Subs = Arc<Mutex<Vec<(usize, String, TcpStream)>>>;
+    fn matches(f: &str, t: &str) -> bool {
+        let (mut a, mut b) = (f.split('/'), t.split('/'));
+        loop {
+            match (a.next(), b.next()) {
+                (Some("#"), _) => return true,
+                (Some("+"), Some(_)) => {}
+                (Some(x), Some(y)) if x == y => {}
+                (None, None) => return true,
+                _ => return false,
+            }
+        }
+    }
+    fn packet(first: u8, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![first];
+        let mut n = body.len();
+        loop {
+            let mut b = (n % 128) as u8;
+            n /= 128;
+            if n > 0 {
+                b |= 0x80;
+            }
+            out.push(b);
+            if n == 0 {
+                break;
+            }
+        }
+        out.extend_from_slice(body);
+        out
+    }
+    fn publish(topic: &str, msg: &[u8], retain: bool) -> Vec<u8> {
+        let mut body = (topic.len() as u16).to_be_bytes().to_vec();
+        body.extend_from_slice(topic.as_bytes());
+        body.extend_from_slice(msg);
+        packet(0x30 | retain as u8, &body)
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let retained: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
+    let subs: Subs = Arc::default();
+    std::thread::spawn(move || {
+        for (client, stream) in listener.incoming().enumerate() {
+            let Ok(mut s) = stream else { continue };
+            let (retained, subs) = (retained.clone(), subs.clone());
+            std::thread::spawn(move || loop {
+                let mut first = [0u8];
+                if s.read_exact(&mut first).is_err() {
+                    break;
+                }
+                let (mut len, mut shift) = (0usize, 0);
+                loop {
+                    let mut b = [0u8];
+                    if s.read_exact(&mut b).is_err() {
+                        return;
+                    }
+                    len |= ((b[0] & 0x7f) as usize) << shift;
+                    shift += 7;
+                    if b[0] & 0x80 == 0 {
+                        break;
+                    }
+                }
+                let mut body = vec![0u8; len];
+                if s.read_exact(&mut body).is_err() {
+                    break;
+                }
+                let str_at = |at: usize| -> (String, usize) {
+                    let n = u16::from_be_bytes([body[at], body[at + 1]]) as usize;
+                    (String::from_utf8_lossy(&body[at + 2..at + 2 + n]).to_string(), at + 2 + n)
+                };
+                match first[0] & 0xF0 {
+                    0x10 => {
+                        let _ = s.write_all(&[0x20, 2, 0, 0]);
+                    }
+                    0x30 => {
+                        let (topic, at) = str_at(0);
+                        let msg = body[at..].to_vec();
+                        if first[0] & 1 == 1 {
+                            retained.lock().unwrap().insert(topic.clone(), msg.clone());
+                        }
+                        for (_, f, out) in subs.lock().unwrap().iter_mut() {
+                            if matches(f, &topic) {
+                                let _ = out.write_all(&publish(&topic, &msg, false));
+                            }
+                        }
+                    }
+                    0x80 => {
+                        let id = [body[0], body[1]];
+                        let (filter, _) = str_at(2);
+                        let _ = s.write_all(&packet(0x90, &[id[0], id[1], 0]));
+                        for (t, m) in retained.lock().unwrap().iter() {
+                            if matches(&filter, t) {
+                                let _ = s.write_all(&publish(t, m, true));
+                            }
+                        }
+                        subs.lock().unwrap().push((client, filter, s.try_clone().unwrap()));
+                    }
+                    0xA0 => {
+                        let (filter, _) = str_at(2);
+                        subs.lock().unwrap().retain(|(c, f, _)| !(*c == client && *f == filter));
+                        let _ = s.write_all(&[0xB0, 2, body[0], body[1]]);
+                    }
+                    0xC0 => {
+                        let _ = s.write_all(&[0xD0, 0]);
+                    }
+                    0xE0 => break,
+                    _ => {}
+                }
+            });
+        }
+    });
+    port
+}
+
+/// The MQTT example talks to a broker: the same lines natively, on Node,
+/// on Dart and from the board's sketch (sockets, as on a board).
+#[cfg(unix)]
+#[test]
+fn mqtt_through_a_broker() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let port = mqtt_broker();
+    let run = |target: &str| {
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(format!("\"{}\" run --target {} \"{}\" 2>&1", env!("CARGO_BIN_EXE_elysium"), target, root.join("examples/iot/mqtt.ely").display()))
+            .env("ELYSIUM_GPIO", "sim")
+            .env("MQTT_BROKER", format!("mqtt://127.0.0.1:{}", port))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success(), "{}: {}", target, text);
+        text
+    };
+    let native = run("native");
+    assert!(native.contains("reading 3: sent true, lamp on") && native.contains("gpio: pin 17 on") && native.contains("nothing new on home/sensor: true"), "{}", native);
+    if have("node") {
+        assert_eq!(run("js"), native);
+    }
+    if have("c++") {
+        assert_eq!(run("arduino --board host"), native);
+    }
+    if have("dart") {
+        assert_eq!(run("dart"), native);
+    }
+    // No broker there: a note, and false or nil.
+    let dir = std::env::temp_dir().join(format!("ely-mqtt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let off = dir.join("off.ely");
+    std::fs::write(&off, "func main() {\n    print(mqtt.publish(\"127.0.0.1:1\", \"a\", \"b\"))\n    print(mqtt.receive(\"127.0.0.1:1\", \"a\", 10))\n}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium")).arg("run").arg(&off).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "false\nnil\n");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("mqtt publish to 127.0.0.1:1 failed"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The firmware for a real ESP32, where arduino-cli and its ESP32 core are
 /// installed (nothing is uploaded).
 #[test]
@@ -336,6 +498,15 @@ fn esp32_firmware() {
         .output()
         .unwrap();
     assert!(out.status.success() && light.join("build/light.ino.bin").exists(), "{}", String::from_utf8_lossy(&out.stderr));
+    // With MQTT (over the board's WiFiClient).
+    let mqtt = dir.with_file_name("mqtt");
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "arduino", "-o"])
+        .arg(&mqtt)
+        .arg(root.join("examples/iot/mqtt.ely"))
+        .output()
+        .unwrap();
+    assert!(out.status.success() && mqtt.join("build/mqtt.ino.bin").exists(), "{}", String::from_utf8_lossy(&out.stderr));
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 

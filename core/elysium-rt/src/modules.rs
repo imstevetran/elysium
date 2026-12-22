@@ -74,6 +74,7 @@ pub fn try_call(module: &str, name: &str, a: Vec<V>) -> Option<R> {
         "server" => crate::server::call_module(name, &a),
         "gpio" => crate::gpio::call(name, &a),
         "i2c" => crate::i2c::call(name, &a),
+        "mqtt" => crate::mqtt::call(name, &a),
         // A computer (or a Raspberry Pi) is on its own network already;
         // an ESP32 joins one (--target arduino).
         "wifi" => match name {

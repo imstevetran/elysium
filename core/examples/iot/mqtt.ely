@@ -1,0 +1,42 @@
+// MQTT: a board reports its temperature to a broker and takes the lamp's
+// setting from it, the way home hubs (Home Assistant, Node-RED) talk to
+// devices. The same file runs on an ESP32 (after Wi-Fi), a Raspberry Pi or
+// a computer; MQTT_BROKER names the broker (Mosquitto, HiveMQ...).
+//   ELYSIUM_GPIO=sim MQTT_BROKER=localhost elysium run examples/iot/mqtt.ely
+
+let lamp = 17
+
+/// Summary: Whether a lamp command turns it on ("on", "ON", "1", "true").
+func isOn(command: String) -> Bool {
+    let c = command.trim().toLower()
+    c == "on" || c == "1" || c == "true"
+}
+
+func main() {
+    let broker = env.get("MQTT_BROKER") ?? "192.168.1.10"
+    if !wifi.connect("my-network", "my-password") {
+        print("no Wi-Fi")
+        return
+    }
+    gpio.output(lamp)
+    // The lamp's setting, kept by the broker (retained) for whoever asks.
+    mqtt.publish(broker, "home/lamp", "on", true)
+    for reading in 1..4 {
+        let sent = mqtt.publish(broker, "home/sensor/temperature", "" + (20 + reading))
+        let command = mqtt.receive(broker, "home/lamp", 1000)
+        if command != nil {
+            gpio.write(lamp, isOn(command ?? ""))
+        }
+        print("reading " + reading + ": sent " + sent + ", lamp " + (command ?? "unchanged"))
+    }
+    let last = mqtt.receive(broker, "home/sensor/+", 200)
+    print("nothing new on home/sensor: " + (last == nil))
+}
+
+spec "lamp commands" {
+    it "reads on and off" {
+        expect isOn("ON")
+        expect isOn(" 1 ")
+        expect !isOn("off")
+    }
+}

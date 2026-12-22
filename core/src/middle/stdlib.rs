@@ -317,6 +317,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("gpio", "read", "(Int) -> Bool"),
     ("gpio", "analogRead", "(Int) -> Int"),
     ("gpio", "pwm", "(Int, Float) -> Nil"),
+    ("mqtt", "publish", "(String, String, String, Bool=) -> Bool"),
+    ("mqtt", "receive", "(String, String, Int=) -> String?"),
     ("i2c", "write", "(Int, Any) -> Nil"),
     ("i2c", "read", "(Int, Int) -> [Int]"),
     ("i2c", "readRegister", "(Int, Int, Int) -> [Int]"),

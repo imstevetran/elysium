@@ -308,6 +308,10 @@ transport.mqttDisconnect(client)</code></pre>
         <p>A sensor or a display on the I2C bus: a Raspberry Pi's <code>/dev/i2c-1</code> (turn it on in <code>raspi-config</code>; <code>ELYSIUM_I2C_BUS</code> names another), or an ESP32's Wire pins. <code>readRegister</code> names a register and reads from it in one transfer. With <code>ELYSIUM_GPIO=sim</code> each transfer is printed and reads give zeros.</p>
       </div>
       <div class="api-item">
+        <div class="signature">mqtt.publish(broker: String, topic: String, message: String, retain?: Bool) -> Bool / mqtt.receive(broker: String, topic: String, waitMs?: Int) -> String?</div>
+        <p>Messages through an MQTT broker (Mosquitto, a home hub). <code>broker</code> is <code>host</code>, <code>host:port</code> or <code>mqtt://user:password@host:port</code>. <code>receive</code> gives the topic's retained message or the next one within <code>waitMs</code> (5000), or <code>nil</code>; <code>+</code> and <code>#</code> match as MQTT says. QoS 0 over plain TCP, on every target; an ESP32 calls <code>wifi.connect</code> first. A failed call gives <code>false</code> or <code>nil</code> and a note on stderr.</p>
+      </div>
+      <div class="api-item">
         <div class="signature">wifi.connect(name: String, password?: String) -> Bool / wifi.connected() -> Bool</div>
         <p>An ESP32 (<code>--target arduino</code>) joins a Wi-Fi network, giving up after 20 seconds; then <code>http</code> works on it, HTTPS checked against the board's certificate authorities. On a computer or a Raspberry Pi both return <code>true</code>: it's on its own network already. More in <a href="../make/boards.html">Program a Raspberry Pi, an ESP32 or an Arduino</a>.</p>
       </div>

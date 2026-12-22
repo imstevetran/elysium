@@ -1549,6 +1549,275 @@ inline V http(const std::string& name, std::vector<V> a) {
     }
     panic("http." + name + " isn't available");
 }
+
+// ---------- mqtt (the same protocol as elysium-rt/src/mqtt.rs) ----------
+
+#ifdef ELYSIUM_HOST
+}  // namespace ely
+#include <netdb.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+namespace ely {
+#endif
+
+struct MqttConn {
+#ifdef ELYSIUM_HOST
+    int fd = -1;
+    ~MqttConn() {
+        if (fd >= 0) close(fd);
+    }
+#else
+    WiFiClient client;
+#endif
+};
+
+inline std::map<std::string, std::shared_ptr<MqttConn>>& mqtt_conns() {
+    static std::map<std::string, std::shared_ptr<MqttConn>> conns;
+    return conns;
+}
+
+struct MqttError {
+    std::string why;
+};
+
+inline void mqtt_send(MqttConn& c, const std::string& bytes) {
+#ifdef ELYSIUM_HOST
+    size_t sent = 0;
+    while (sent < bytes.size()) {
+        ssize_t n = ::send(c.fd, bytes.data() + sent, bytes.size() - sent, 0);
+        if (n <= 0) throw MqttError{strerror(errno)};
+        sent += static_cast<size_t>(n);
+    }
+#else
+    if (!c.client.connected() || c.client.write(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()) != bytes.size()) throw MqttError{"the connection dropped"};
+#endif
+}
+
+/// The next byte, or -1 when `until` (now_ms) has passed.
+inline int mqtt_byte(MqttConn& c, int64_t until) {
+    for (;;) {
+        int64_t left = until - now_ms();
+        if (left <= 0) return -1;
+#ifdef ELYSIUM_HOST
+        struct pollfd p = {c.fd, POLLIN, 0};
+        int r = poll(&p, 1, static_cast<int>(left));
+        if (r == 0) return -1;
+        if (r < 0) throw MqttError{strerror(errno)};
+        unsigned char ch;
+        ssize_t n = ::recv(c.fd, &ch, 1, 0);
+        if (n <= 0) throw MqttError{"the broker closed the connection"};
+        return ch;
+#else
+        if (c.client.available() > 0) return c.client.read();
+        if (!c.client.connected()) throw MqttError{"the broker closed the connection"};
+        delay(5);
+#endif
+    }
+}
+
+inline std::string mqtt_str(const std::string& s) {
+    std::string out;
+    out += static_cast<char>((s.size() >> 8) & 0xff);
+    out += static_cast<char>(s.size() & 0xff);
+    return out + s;
+}
+
+inline std::string mqtt_packet(uint8_t first, const std::string& body) {
+    std::string out(1, static_cast<char>(first));
+    size_t n = body.size();
+    do {
+        uint8_t b = n % 128;
+        n /= 128;
+        if (n > 0) b |= 0x80;
+        out += static_cast<char>(b);
+    } while (n > 0);
+    return out + body;
+}
+
+/// One packet (first byte, body), or false when the time's up.
+inline bool mqtt_read(MqttConn& c, int64_t until, uint8_t& first, std::string& body) {
+    int f = mqtt_byte(c, until);
+    if (f < 0) return false;
+    first = static_cast<uint8_t>(f);
+    int64_t rest = now_ms() + 10000;
+    size_t len = 0;
+    for (int shift = 0; shift <= 21; shift += 7) {
+        int b = mqtt_byte(c, rest);
+        if (b < 0) throw MqttError{"the broker stopped mid-message"};
+        len |= static_cast<size_t>(b & 0x7f) << shift;
+        if (!(b & 0x80)) break;
+    }
+    body.clear();
+    for (size_t k = 0; k < len; k++) {
+        int b = mqtt_byte(c, rest);
+        if (b < 0) throw MqttError{"the broker stopped mid-message"};
+        body += static_cast<char>(b);
+    }
+    return true;
+}
+
+inline bool mqtt_matches(const std::string& filter, const std::string& topic) {
+    size_t f = 0, t = 0;
+    for (;;) {
+        size_t fe = filter.find('/', f), te = topic.find('/', t);
+        std::string a = filter.substr(f, fe == std::string::npos ? std::string::npos : fe - f);
+        bool tend = t > topic.size();
+        std::string b = tend ? "" : topic.substr(t, te == std::string::npos ? std::string::npos : te - t);
+        if (a == "#") return true;
+        if (tend) return false;
+        if (a != "+" && a != b) return false;
+        bool fdone = fe == std::string::npos, tdone = te == std::string::npos;
+        if (fdone || tdone) return fdone && tdone;
+        f = fe + 1;
+        t = te + 1;
+    }
+}
+
+struct MqttBroker {
+    std::string host;
+    int port = 1883;
+    bool login = false;
+    std::string user, password;
+};
+
+inline MqttBroker mqtt_broker(std::string b) {
+    MqttBroker out;
+    if (b.rfind("mqtt://", 0) == 0) b = b.substr(7);
+    while (!b.empty() && b.back() == '/') b.pop_back();
+    size_t at = b.rfind('@');
+    if (at != std::string::npos) {
+        std::string l = b.substr(0, at);
+        size_t c = l.find(':');
+        out.login = true;
+        out.user = l.substr(0, c);
+        out.password = c == std::string::npos ? "" : l.substr(c + 1);
+        b = b.substr(at + 1);
+    }
+    size_t colon = b.rfind(':');
+    out.host = colon == std::string::npos ? b : b.substr(0, colon);
+    if (colon != std::string::npos) out.port = atoi(b.c_str() + colon + 1);
+    return out;
+}
+
+inline std::shared_ptr<MqttConn> mqtt_open(const MqttBroker& br) {
+    auto c = std::make_shared<MqttConn>();
+#ifdef ELYSIUM_HOST
+    struct addrinfo hints = {}, *res = nullptr;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(br.host.c_str(), std::to_string(br.port).c_str(), &hints, &res) != 0 || !res) throw MqttError{"can't find " + br.host};
+    c->fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    int ok = c->fd >= 0 ? ::connect(c->fd, res->ai_addr, res->ai_addrlen) : -1;
+    freeaddrinfo(res);
+    if (ok != 0) throw MqttError{strerror(errno)};
+#else
+    if (WiFi.status() != WL_CONNECTED) throw MqttError{"not connected to Wi-Fi (call wifi.connect first)"};
+    if (!c->client.connect(br.host.c_str(), static_cast<uint16_t>(br.port))) throw MqttError{"can't connect"};
+    c->client.setNoDelay(true);
+#endif
+    char client[40];
+    snprintf(client, sizeof client, "elysium-%lu", static_cast<unsigned long>(now_ms() % 1000000 + rand() % 1000));
+    std::string body = mqtt_str("MQTT");
+    body += static_cast<char>(4);
+    body += static_cast<char>(0x02 | (br.login ? 0xC0 : 0));
+    body += std::string(2, '\0');
+    body += mqtt_str(client);
+    if (br.login) body += mqtt_str(br.user) + mqtt_str(br.password);
+    mqtt_send(*c, mqtt_packet(0x10, body));
+    uint8_t first;
+    std::string reply;
+    if (!mqtt_read(*c, now_ms() + 10000, first, reply) || first != 0x20 || reply.size() < 2) throw MqttError{"the broker didn't answer"};
+    if (reply[1] == 4 || reply[1] == 5) throw MqttError{"the broker refused the user and password"};
+    if (reply[1] != 0) throw MqttError{"the broker refused the connection (code " + std::to_string(static_cast<int>(reply[1])) + ")"};
+    return c;
+}
+
+/// Do `f` with the connection to `broker`, opening it (again) as needed.
+template <typename F>
+auto mqtt_with(const std::string& broker, F f) -> decltype(f(std::declval<MqttConn&>())) {
+    MqttBroker br = mqtt_broker(broker);
+    std::string key = br.host + ":" + std::to_string(br.port);
+    for (int attempt = 0;; attempt++) {
+        auto& conns = mqtt_conns();
+        std::shared_ptr<MqttConn> c = conns.count(key) ? conns[key] : nullptr;
+        conns.erase(key);
+        try {
+            if (!c) c = mqtt_open(br);
+            auto out = f(*c);
+            mqtt_conns()[key] = c;
+            return out;
+        } catch (MqttError&) {
+            // A kept connection may have dropped: once more on a new one.
+            if (attempt > 0) throw;
+        }
+    }
+}
+
+inline uint16_t& mqtt_next_id() {
+    static uint16_t id = 1;
+    return id;
+}
+
+inline std::string mqtt_id() {
+    uint16_t id = mqtt_next_id();
+    mqtt_next_id() = id == 0xffff ? 1 : id + 1;
+    std::string out;
+    out += static_cast<char>(id >> 8);
+    out += static_cast<char>(id & 0xff);
+    return out;
+}
+
+inline V mqtt(const std::string& name, std::vector<V> a) {
+    std::string broker = show(arg(a, 0)), topic = show(arg(a, 1));
+    if (name == "publish") {
+        std::string message = show(arg(a, 2));
+        bool retain = arg(a, 3).t == T::Bool && arg(a, 3).b;
+        try {
+            return mqtt_with(broker, [&](MqttConn& c) {
+                std::string body = mqtt_str(topic) + message;
+                mqtt_send(c, mqtt_packet(0x30 | (retain ? 1 : 0), body));
+                return b(true);
+            });
+        } catch (MqttError& e) {
+            write_err("mqtt publish to " + broker + " failed: " + e.why + "\n");
+            return b(false);
+        }
+    }
+    if (name == "receive") {
+        V w = arg(a, 2);
+        int64_t wait = w.t == T::Int ? w.i : w.t == T::Float ? static_cast<int64_t>(w.f) : 5000;
+        if (wait < 0) wait = 0;
+        try {
+            return mqtt_with(broker, [&](MqttConn& c) {
+                mqtt_send(c, mqtt_packet(0x82, mqtt_id() + mqtt_str(topic) + std::string(1, '\0')));
+                int64_t until = now_ms() + wait;
+                V got = nil();
+                uint8_t first;
+                std::string body;
+                while (mqtt_read(c, until, first, body)) {
+                    if ((first & 0xF0) != 0x30 || body.size() < 2) continue;
+                    size_t n = (static_cast<uint8_t>(body[0]) << 8) | static_cast<uint8_t>(body[1]);
+                    std::string name_ = body.substr(2, n);
+                    size_t skip = 2 + n + ((first & 0x06) ? 2 : 0);
+                    if (mqtt_matches(topic, name_) && skip <= body.size()) {
+                        got = V::str(body.substr(skip));
+                        break;
+                    }
+                }
+                mqtt_send(c, mqtt_packet(0xA2, mqtt_id() + mqtt_str(topic)));
+                // Up to the UNSUBACK, so a message sent meanwhile isn't left for the next call.
+                int64_t done = now_ms() + 5000;
+                while (mqtt_read(c, done, first, body))
+                    if (first == 0xB0) break;
+                return got;
+            });
+        } catch (MqttError& e) {
+            write_err("mqtt receive from " + broker + " failed: " + e.why + "\n");
+            return nil();
+        }
+    }
+    panic("mqtt." + name + " isn't available");
+}
 #endif
 
 inline V module(const std::string& mod, const std::string& name, std::vector<V> a) {
@@ -1559,6 +1828,7 @@ inline V module(const std::string& mod, const std::string& name, std::vector<V> 
 #ifdef ELYSIUM_NET
     if (mod == "wifi") return wifi(name, std::move(a));
     if (mod == "http") return http(name, std::move(a));
+    if (mod == "mqtt") return mqtt(name, std::move(a));
 #endif
     if (mod == "math") return math(name, std::move(a));
     if (mod == "datetime" && (name == "nowMs" || name == "now")) return n(now_ms());

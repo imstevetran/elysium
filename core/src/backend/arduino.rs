@@ -62,7 +62,7 @@ const BUILTINS: &[&str] = &[
     "round", "min", "max", "typeOf", "typeof", "sum", "assert", "panic",
 ];
 
-const MODULES: &[&str] = &["gpio", "math", "datetime", "string", "console", "json", "env", "dict", "wifi", "http", "i2c"];
+const MODULES: &[&str] = &["gpio", "math", "datetime", "string", "console", "json", "env", "dict", "wifi", "http", "i2c", "mqtt"];
 
 /// The module functions a board has (the rest stop the build, saying so).
 const SUPPORTED: &[(&str, &[&str])] = &[
@@ -85,6 +85,7 @@ const SUPPORTED: &[(&str, &[&str])] = &[
     ("dict", &["create", "set", "get", "has", "delete", "keys", "values", "length", "clear", "free"]),
     ("wifi", &["connect", "connected"]),
     ("i2c", &["write", "read", "readRegister"]),
+    ("mqtt", &["publish", "receive"]),
     ("http", &["get", "post", "request"]),
 ];
 
@@ -124,7 +125,8 @@ struct ClassInfo {
 
 /// The sketch for a program; built with ELYSIUM_HOST it also runs on a computer.
 pub fn emit_program(program: &Program) -> Result<String> {
-    let net = format!("{:?}", program).contains("\"wifi\"") || format!("{:?}", program).contains("\"http\"") || format!("{:?}", program).contains("__wifi_") || format!("{:?}", program).contains("__http_");
+    let shown = format!("{:?}", program);
+    let net = ["wifi", "http", "mqtt"].iter().any(|m| shown.contains(&format!("\"{}\"", m)) || shown.contains(&format!("__{}_", m)));
     let i2c = format!("{:?}", program).contains("\"i2c\"") || format!("{:?}", program).contains("__i2c_");
     let mut e = Emitter { out: String::new(), indent: 0, fns: HashMap::new(), globals: HashSet::new(), scopes: Vec::new(), in_top: false, captured: Vec::new(), tmp: 0, classes: HashMap::new(), variants: HashMap::new(), class_fields: None };
     e.program(program)?;

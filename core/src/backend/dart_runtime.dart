@@ -1490,6 +1490,7 @@ final Map<String, Map<String, Fn>> modules = {
   'server': _server,
   'gpio': _gpio,
   'i2c': _i2c,
+  'mqtt': _mqtt,
   // A computer is on its own network already; an ESP32 joins one (--target arduino).
   'wifi': {'connect': (a) => true, 'connected': (a) => true},
   'worker': _worker,
@@ -3555,6 +3556,198 @@ int _i2cCount(dynamic n) {
 Never _i2cReal() => panic('real I2C needs the native target on a Raspberry Pi, or --target arduino for an Arduino or ESP32; ELYSIUM_GPIO=sim runs the program without it');
 
 void _i2cNote(String line) => writeErr('i2c: $line\n');
+
+// ---------- mqtt (the same protocol as elysium-rt/src/mqtt.rs) ----------
+
+class _MqttError {
+  final String why;
+  _MqttError(this.why);
+}
+
+final Map<String, io.RawSynchronousSocket> _mqttConns = {};
+var _mqttId = 1;
+
+List<int> _mqttStr(String s) {
+  final b = cv.utf8.encode(s);
+  return [b.length >> 8, b.length & 0xff, ...b];
+}
+
+List<int> _mqttPacket(int first, List<int> body) {
+  final out = [first];
+  var n = body.length;
+  do {
+    var b = n % 128;
+    n ~/= 128;
+    if (n > 0) b |= 0x80;
+    out.add(b);
+  } while (n > 0);
+  return out..addAll(body);
+}
+
+List<int> _mqttNextId() {
+  final id = _mqttId;
+  _mqttId = id == 0xffff ? 1 : id + 1;
+  return [id >> 8, id & 0xff];
+}
+
+bool _mqttMatches(String filter, String topic) {
+  final f = filter.split('/'), t = topic.split('/');
+  for (var i = 0;; i++) {
+    if (i < f.length && f[i] == '#') return true;
+    if (i >= f.length || i >= t.length) return i >= f.length && i >= t.length;
+    if (f[i] != '+' && f[i] != t[i]) return false;
+  }
+}
+
+/// The next byte, or -1 when `until` has passed.
+int _mqttByte(io.RawSynchronousSocket s, DateTime until) {
+  for (;;) {
+    final int ready;
+    try {
+      ready = s.available();
+    } catch (e) {
+      throw _MqttError('the broker closed the connection');
+    }
+    if (ready > 0) {
+      final b = s.readSync(1);
+      if (b == null || b.isEmpty) throw _MqttError('the broker closed the connection');
+      return b[0];
+    }
+    if (!DateTime.now().isBefore(until)) return -1;
+    io.sleep(const Duration(milliseconds: 2));
+  }
+}
+
+/// One packet (first byte, body), or null when the time's up.
+(int, List<int>)? _mqttRead(io.RawSynchronousSocket s, DateTime until) {
+  final first = _mqttByte(s, until);
+  if (first < 0) return null;
+  final rest = DateTime.now().add(const Duration(seconds: 10));
+  var len = 0;
+  for (var shift = 0; shift <= 21; shift += 7) {
+    final b = _mqttByte(s, rest);
+    if (b < 0) throw _MqttError('the broker stopped mid-message');
+    len |= (b & 0x7f) << shift;
+    if (b & 0x80 == 0) break;
+  }
+  final body = <int>[];
+  while (body.length < len) {
+    final b = _mqttByte(s, rest);
+    if (b < 0) throw _MqttError('the broker stopped mid-message');
+    body.add(b);
+  }
+  return (first, body);
+}
+
+void _mqttSend(io.RawSynchronousSocket s, List<int> bytes) {
+  try {
+    s.writeFromSync(bytes);
+  } catch (e) {
+    throw _MqttError('the connection dropped');
+  }
+}
+
+io.RawSynchronousSocket _mqttOpen(String host, int port, (String, String)? login) {
+  final io.RawSynchronousSocket s;
+  try {
+    s = io.RawSynchronousSocket.connectSync(host, port);
+  } on io.SocketException catch (e) {
+    throw _MqttError(e.osError?.message ?? e.message);
+  }
+  final client = 'elysium-${io.pid}-${DateTime.now().microsecondsSinceEpoch % 1000000}';
+  _mqttSend(s, _mqttPacket(0x10, [
+    ..._mqttStr('MQTT'), 4, 0x02 | (login != null ? 0xC0 : 0), 0, 0,
+    ..._mqttStr(client),
+    if (login != null) ..._mqttStr(login.$1),
+    if (login != null) ..._mqttStr(login.$2),
+  ]));
+  final reply = _mqttRead(s, DateTime.now().add(const Duration(seconds: 10)));
+  if (reply == null || reply.$1 != 0x20 || reply.$2.length < 2) throw _MqttError("the broker didn't answer");
+  final code = reply.$2[1];
+  if (code == 4 || code == 5) throw _MqttError('the broker refused the user and password');
+  if (code != 0) throw _MqttError('the broker refused the connection (code $code)');
+  return s;
+}
+
+/// Do `f` with the connection to `broker`, opening it (again) as needed.
+T _mqttWith<T>(String broker, T Function(io.RawSynchronousSocket) f) {
+  var rest = broker.startsWith('mqtt://') ? broker.substring(7) : broker;
+  while (rest.endsWith('/')) {
+    rest = rest.substring(0, rest.length - 1);
+  }
+  (String, String)? login;
+  final at = rest.lastIndexOf('@');
+  if (at >= 0) {
+    final l = rest.substring(0, at), c = l.indexOf(':');
+    login = c >= 0 ? (l.substring(0, c), l.substring(c + 1)) : (l, '');
+    rest = rest.substring(at + 1);
+  }
+  final colon = rest.lastIndexOf(':');
+  final host = colon >= 0 ? rest.substring(0, colon) : rest;
+  final port = colon >= 0 ? int.parse(rest.substring(colon + 1)) : 1883;
+  final key = '$host:$port';
+  for (var attempt = 0;; attempt++) {
+    var s = _mqttConns.remove(key);
+    try {
+      s ??= _mqttOpen(host, port, login);
+      final out = f(s);
+      _mqttConns[key] = s;
+      return out;
+    } on _MqttError {
+      // A kept connection may have dropped: once more on a new one.
+      if (attempt > 0) rethrow;
+    }
+  }
+}
+
+final Map<String, dynamic Function(List<dynamic>)> _mqtt = {
+  'publish': (a) {
+    final broker = show(a[0]), topic = show(a[1]), message = show(a[2]);
+    final retain = _arg(a, 3) == true;
+    try {
+      return _mqttWith(broker, (s) {
+        _mqttSend(s, _mqttPacket(0x30 | (retain ? 1 : 0), [..._mqttStr(topic), ...cv.utf8.encode(message)]));
+        return true;
+      });
+    } on _MqttError catch (e) {
+      writeErr('mqtt publish to $broker failed: ${e.why}\n');
+      return false;
+    }
+  },
+  'receive': (a) {
+    final broker = show(a[0]), topic = show(a[1]);
+    final w = _arg(a, 2);
+    final wait = w is num ? math_.max(0, w.toInt()) : 5000;
+    try {
+      return _mqttWith(broker, (s) {
+        _mqttSend(s, _mqttPacket(0x82, [..._mqttNextId(), ..._mqttStr(topic), 0]));
+        final until = DateTime.now().add(Duration(milliseconds: wait));
+        String? got;
+        for (var p = _mqttRead(s, until); p != null; p = _mqttRead(s, until)) {
+          final (first, body) = p;
+          if (first & 0xF0 != 0x30 || body.length < 2) continue;
+          final n = (body[0] << 8) | body[1];
+          final name = cv.utf8.decode(body.sublist(2, math_.min(2 + n, body.length)), allowMalformed: true);
+          final skip = 2 + n + (first & 0x06 != 0 ? 2 : 0);
+          if (_mqttMatches(topic, name) && skip <= body.length) {
+            got = cv.utf8.decode(body.sublist(skip), allowMalformed: true);
+            break;
+          }
+        }
+        _mqttSend(s, _mqttPacket(0xA2, [..._mqttNextId(), ..._mqttStr(topic)]));
+        // Up to the UNSUBACK, so a message sent meanwhile isn't left for the next call.
+        final done = DateTime.now().add(const Duration(seconds: 5));
+        for (var p = _mqttRead(s, done); p != null; p = _mqttRead(s, done)) {
+          if (p.$1 == 0xB0) break;
+        }
+        return got;
+      });
+    } on _MqttError catch (e) {
+      writeErr('mqtt receive from $broker failed: ${e.why}\n');
+      return null;
+    }
+  },
+};
 
 final Map<String, dynamic Function(List<dynamic>)> _i2c = {
   'write': (a) {

@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 pub const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js", "math", "env", "http",
     "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "screen", "parent", "server",
-    "gpio", "wifi", "i2c",
+    "gpio", "wifi", "i2c", "mqtt",
 ];
 
 /// The runtime crate, written next to each generated program.
@@ -30,6 +30,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("src/gltf.rs", include_str!("../../elysium-rt/src/gltf.rs")),
     ("src/gpio.rs", include_str!("../../elysium-rt/src/gpio.rs")),
     ("src/i2c.rs", include_str!("../../elysium-rt/src/i2c.rs")),
+    ("src/mqtt.rs", include_str!("../../elysium-rt/src/mqtt.rs")),
     ("src/game_window.rs", include_str!("../../elysium-rt/src/game_window.rs")),
     ("src/spawn.rs", include_str!("../../elysium-rt/src/spawn.rs")),
     ("src/jscompat.rs", include_str!("../../elysium-rt/src/jscompat.rs")),

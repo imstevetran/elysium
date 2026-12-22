@@ -18,9 +18,10 @@ description: "Elysium's gpio module drives a Raspberry Pi's pins natively and an
 > An ESP32 joins Wi-Fi (`wifi.connect`) and sends readings with `http.post`,
 > HTTPS checked against the board's own certificate list; the same program
 > runs on a computer, which is on its network already. Sensors on I2C work
-> on a Raspberry Pi and an ESP32 alike (`i2c.readRegister`). Not there yet:
-> MQTT, SPI, ready-made drivers for particular sensors, and boards with 2 KB
-> of memory (the Arduino Uno R3). For those, MicroPython, ESPHome or the
+> on a Raspberry Pi and an ESP32 alike (`i2c.readRegister`), and both talk
+> to an MQTT broker (`mqtt.publish`, `mqtt.receive`). Not there yet: SPI,
+> MQTT over TLS, ready-made drivers for particular sensors, and boards with
+> 2 KB of memory (the Arduino Uno R3). For those, MicroPython, ESPHome or the
 > Arduino language itself are the safer choice today.
 
 ## Start
@@ -227,6 +228,48 @@ func main() {
 }
 ```
 
+## MQTT: talk to a home hub
+
+Home hubs (Home Assistant, Node-RED) and most IoT clouds pass messages
+through an MQTT broker such as Mosquitto. A device publishes to a topic,
+like `home/sensor/temperature`, and whoever subscribed gets it. A message
+can be retained: the broker keeps the last one and gives it to each new
+subscriber, which is how a lamp learns its setting when it starts.
+
+- `mqtt.publish(broker, topic, message, retain?)` sends one and returns
+  whether it went.
+- `mqtt.receive(broker, topic, waitMs?)` gives the topic's retained message,
+  or the next one that arrives within `waitMs` (5 seconds by default), or
+  `nil`. `+` matches one level of the topic and `#` the rest.
+
+The broker is `host`, `host:port` or `mqtt://user:password@host:port`
+(port 1883 when none is given). The connection is kept between calls and
+made again if it drops. On an ESP32, call `wifi.connect` first. A failed
+call returns `false` or `nil` and prints why.
+
+```elysium
+func main() {
+    let broker = env.get("MQTT_BROKER") ?? "192.168.1.10"
+    if !wifi.connect("my-network", "my-password") {
+        return
+    }
+    gpio.output(17)
+    for reading in 1..4 {
+        mqtt.publish(broker, "home/sensor/temperature", "" + (20 + reading))
+        let command = mqtt.receive(broker, "home/lamp", 1000)
+        if command != nil {
+            gpio.write(17, command == "on")
+        }
+    }
+}
+```
+
+`examples/iot/mqtt.ely` is the whole program. It runs the same on an ESP32,
+a Raspberry Pi, a computer, Node and Dart, and the tests run it against a
+broker on every target. Messages go at QoS 0 (at most once), and only over
+plain TCP: a broker on the internet needs TLS (port 8883), which isn't
+there yet, so keep the broker on the home network.
+
 ## A thermostat
 
 `examples/iot/thermostat.ely` reads a temperature sensor on an analog input,
@@ -287,5 +330,6 @@ spec "thermostat" {
 | Speed on the board | Compiled C++ | Interpreted | Compiled C++ | Compiled C++ |
 | Wi-Fi and HTTP(S) | Yes (ESP32) | Yes | Yes | Yes |
 | I2C sensors | Yes (the bytes; no ready-made drivers yet) | Yes | Yes | Yes |
-| MQTT, SPI | Not yet | Yes | Yes | Yes |
+| MQTT | Yes (QoS 0, no TLS yet) | Yes | Yes | Yes |
+| SPI | Not yet | Yes | Yes | Yes |
 | Boards with 2 KB of memory | No | No | Yes | No |
