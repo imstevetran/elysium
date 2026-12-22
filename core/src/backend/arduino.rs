@@ -62,7 +62,7 @@ const BUILTINS: &[&str] = &[
     "round", "min", "max", "typeOf", "typeof", "sum", "assert", "panic",
 ];
 
-const MODULES: &[&str] = &["gpio", "math", "datetime", "string", "console", "json", "env", "dict", "wifi", "http", "i2c", "mqtt"];
+const MODULES: &[&str] = &["gpio", "math", "datetime", "string", "console", "json", "env", "dict", "wifi", "http", "i2c", "mqtt", "spi"];
 
 /// The module functions a board has (the rest stop the build, saying so).
 const SUPPORTED: &[(&str, &[&str])] = &[
@@ -86,6 +86,7 @@ const SUPPORTED: &[(&str, &[&str])] = &[
     ("wifi", &["connect", "connected"]),
     ("i2c", &["write", "read", "readRegister"]),
     ("mqtt", &["publish", "receive"]),
+    ("spi", &["transfer"]),
     ("http", &["get", "post", "request"]),
 ];
 
@@ -135,6 +136,9 @@ pub fn emit_program(program: &Program) -> Result<String> {
     }
     if i2c {
         e.out = e.out.replacen("#include \"elysium.h\"", "#define ELYSIUM_I2C\n#include \"elysium.h\"", 1);
+    }
+    if shown.contains("\"spi\"") || shown.contains("__spi_") {
+        e.out = e.out.replacen("#include \"elysium.h\"", "#define ELYSIUM_SPI\n#include \"elysium.h\"", 1);
     }
     Ok(e.out)
 }

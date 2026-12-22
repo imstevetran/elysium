@@ -1,0 +1,41 @@
+// A Raspberry Pi has no analog inputs. An MCP3008 converter on the SPI bus
+// gives it eight. This reads a dial (a potentiometer) on channel 0 and
+// sets a lamp's brightness band from it. The same file runs on an ESP32,
+// where the chip select is a pin (5) instead of the Pi's CE0 (0).
+//   ELYSIUM_GPIO=sim elysium run examples/iot/dial.ely
+
+/// Summary: The bytes that ask an MCP3008 for one channel (0 to 7), single-ended.
+func request(channel: Int) -> [Int] {
+    [1, (8 + channel) * 16, 0]
+}
+
+/// Summary: The 10-bit reading (0 to 1023) in the MCP3008's answer.
+func reading(answer: [Int]) -> Int {
+    (answer[1] % 4) * 256 + answer[2]
+}
+
+/// Summary: A reading as a share of the dial's turn, from 0 to 100.
+func percent(value: Int) -> Int {
+    value * 100 / 1023
+}
+
+func main() {
+    let chip = if env.get("BOARD") == "esp32" { 5 } else { 0 }
+    for k in 1..3 {
+        let answer = spi.transfer(chip, request(0), 1350000)
+        let value = reading(answer)
+        print("dial " + k + ": " + value + " (" + percent(value) + "%)")
+    }
+}
+
+spec "the MCP3008" {
+    it "asks for a channel" {
+        expect request(0) == [1, 128, 0]
+        expect request(7) == [1, 240, 0]
+    }
+    it "reads ten bits" {
+        expect reading([0, 3, 255]) == 1023
+        expect reading([255, 254, 0]) == 512
+        expect percent(1023) == 100
+    }
+}

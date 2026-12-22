@@ -162,6 +162,48 @@ fn an_i2c_sensor_is_the_same_everywhere() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An SPI converter (examples/iot/dial.ely, an MCP3008): each transfer
+/// printed the same on every target, zeros back; without the bus, a note
+/// on how to get one; a bad mode, a clear message.
+#[cfg(unix)]
+#[test]
+fn an_spi_device_is_the_same_everywhere() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let run = |target: &str, sim: bool| {
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(format!("\"{}\" run --target {} \"{}\" 2>&1", env!("CARGO_BIN_EXE_elysium"), target, root.join("examples/iot/dial.ely").display()))
+            .env("ELYSIUM_GPIO", if sim { "sim" } else { "" })
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string())
+    };
+    let (ok, native) = run("native", true);
+    assert!(ok, "{}", native);
+    assert!(native.contains("spi: chip 0 transfer [1, 128, 0]\ndial 1: 0 (0%)"), "{}", native);
+    if have("node") {
+        assert_eq!(run("js", true).1, native);
+    }
+    if have("c++") {
+        assert_eq!(run("arduino --board host", true).1, native);
+    }
+    if have("dart") {
+        assert_eq!(run("dart", true).1, native);
+    }
+    if !cfg!(target_os = "linux") {
+        let (ok, said) = run("native", false);
+        assert!(!ok && said.contains("this computer has no SPI bus"), "{}", said);
+    }
+    let dir = std::env::temp_dir().join(format!("ely-spi-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bad = dir.join("bad.ely");
+    std::fs::write(&bad, "func main() {\n    spi.transfer(0, [1], 1000000, 4)\n}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["run"]).arg(&bad).env("ELYSIUM_GPIO", "sim").output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(said.contains("the SPI mode is a number from 0 to 3, not 4"), "{}", said);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Every example either prints on --target arduino what it prints on the
 /// other targets, or the build says what isn't available on a board yet.
 /// (A sketch that doesn't compile, or prints something else, is a bug.)
@@ -498,6 +540,15 @@ fn esp32_firmware() {
         .output()
         .unwrap();
     assert!(out.status.success() && light.join("build/light.ino.bin").exists(), "{}", String::from_utf8_lossy(&out.stderr));
+    // With SPI (the board's SPI library).
+    let dial = dir.with_file_name("dial");
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "arduino", "-o"])
+        .arg(&dial)
+        .arg(root.join("examples/iot/dial.ely"))
+        .output()
+        .unwrap();
+    assert!(out.status.success() && dial.join("build/dial.ino.bin").exists(), "{}", String::from_utf8_lossy(&out.stderr));
     // With MQTT (over the board's WiFiClient).
     let mqtt = dir.with_file_name("mqtt");
     let out = Command::new(env!("CARGO_BIN_EXE_elysium"))

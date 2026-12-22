@@ -38,6 +38,11 @@
 #include <Wire.h>
 #endif
 
+// The sketch defines ELYSIUM_SPI when the program uses `spi`.
+#if defined(ELYSIUM_SPI) && !defined(ELYSIUM_HOST)
+#include <SPI.h>
+#endif
+
 // The sketch defines ELYSIUM_NET when the program uses `wifi` or `http`.
 #if defined(ELYSIUM_NET) && !defined(ELYSIUM_HOST)
 #if defined(ARDUINO_ARCH_ESP32)
@@ -1448,6 +1453,55 @@ inline V i2c(const std::string& name, std::vector<V> a) {
 }
 #endif
 
+// ---------- spi ----------
+
+#ifdef ELYSIUM_SPI
+inline int64_t spi_int(const V& v, int64_t low, int64_t high, const std::string& what) {
+    if (v.t != T::Int || v.i < low || v.i > high)
+        panic(what + " is a number from " + std::to_string(low) + " to " + std::to_string(high) + ", not " + (v.t == T::Nil ? std::string("nothing") : show(v)));
+    return v.i;
+}
+
+/// Select the chip (its CS pin, low), send each byte and keep the one that comes back.
+inline V spi(const std::string& name, std::vector<V> a) {
+    if (name != "transfer") panic("spi." + name + " isn't available");
+    int chip = static_cast<int>(spi_int(arg(a, 0), 0, 63, "the chip select"));
+    V given = arg(a, 1);
+    if (given.t != T::List) panic("spi.transfer sends a list of bytes, not " + (given.t == T::Nil ? std::string("nothing") : show(given)));
+    std::vector<uint8_t> data;
+    for (auto& b : given.l()) {
+        if (b.t != T::Int || b.i < 0 || b.i > 255) panic("a byte is a number from 0 to 255, not " + show(b));
+        data.push_back(static_cast<uint8_t>(b.i));
+    }
+    uint32_t speed = arg(a, 2).t == T::Nil ? 1000000 : static_cast<uint32_t>(spi_int(arg(a, 2), 1000, 80000000, "the SPI speed in Hz"));
+    int mode = arg(a, 3).t == T::Nil ? 0 : static_cast<int>(spi_int(arg(a, 3), 0, 3, "the SPI mode"));
+    std::vector<uint8_t> got(data.size(), 0);
+#ifdef ELYSIUM_HOST
+    (void)speed;
+    (void)mode;
+    std::string shown = "[";
+    for (size_t k = 0; k < data.size(); k++) shown += (k ? ", " : "") + std::to_string(data[k]);
+    write_err("spi: chip " + std::to_string(chip) + " transfer " + shown + "]\n");
+#else
+    static bool started = false;
+    if (!started) {
+        SPI.begin();
+        started = true;
+    }
+    static const uint8_t modes[] = {SPI_MODE0, SPI_MODE1, SPI_MODE2, SPI_MODE3};
+    pinMode(chip, OUTPUT);
+    SPI.beginTransaction(SPISettings(speed, MSBFIRST, modes[mode]));
+    digitalWrite(chip, LOW);
+    for (size_t k = 0; k < data.size(); k++) got[k] = SPI.transfer(data[k]);
+    digitalWrite(chip, HIGH);
+    SPI.endTransaction();
+#endif
+    List out;
+    for (uint8_t b : got) out.push_back(n(b));
+    return V::list(std::move(out));
+}
+#endif
+
 // ---------- wifi, http ----------
 
 #ifdef ELYSIUM_NET
@@ -1824,6 +1878,9 @@ inline V module(const std::string& mod, const std::string& name, std::vector<V> 
     if (mod == "gpio") return gpio(name, std::move(a));
 #ifdef ELYSIUM_I2C
     if (mod == "i2c") return i2c(name, std::move(a));
+#endif
+#ifdef ELYSIUM_SPI
+    if (mod == "spi") return spi(name, std::move(a));
 #endif
 #ifdef ELYSIUM_NET
     if (mod == "wifi") return wifi(name, std::move(a));

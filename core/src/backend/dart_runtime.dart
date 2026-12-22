@@ -1491,6 +1491,7 @@ final Map<String, Map<String, Fn>> modules = {
   'gpio': _gpio,
   'i2c': _i2c,
   'mqtt': _mqtt,
+  'spi': _spi,
   // A computer is on its own network already; an ESP32 joins one (--target arduino).
   'wifi': {'connect': (a) => true, 'connected': (a) => true},
   'worker': _worker,
@@ -3746,6 +3747,27 @@ final Map<String, dynamic Function(List<dynamic>)> _mqtt = {
       writeErr('mqtt receive from $broker failed: ${e.why}\n');
       return null;
     }
+  },
+};
+
+// spi (elysium-rt/src/spi.rs): real buses are the native target's or the
+// Arduino target's; here ELYSIUM_GPIO=sim writes each transfer and zeros come back.
+int _spiInt(dynamic v, int low, int high, String what) {
+  if (v is! int || v < low || v > high) panic('$what is a number from $low to $high, not ${v == null ? 'nothing' : show(v)}');
+  return v;
+}
+
+final Map<String, dynamic Function(List<dynamic>)> _spi = {
+  'transfer': (a) {
+    final chip = _spiInt(_arg(a, 0), 0, 63, 'the chip select');
+    final given = _arg(a, 1);
+    if (given is! List) panic('spi.transfer sends a list of bytes, not ${given == null ? 'nothing' : show(given)}');
+    final data = given.map(_i2cByte).toList();
+    if (_arg(a, 2) != null) _spiInt(_arg(a, 2), 1000, 80000000, 'the SPI speed in Hz');
+    if (_arg(a, 3) != null) _spiInt(_arg(a, 3), 0, 3, 'the SPI mode');
+    if (!_gpioSim()) panic('real SPI needs the native target on a Raspberry Pi, or --target arduino for an Arduino or ESP32; ELYSIUM_GPIO=sim runs the program without it');
+    writeErr('spi: chip $chip transfer [${data.join(', ')}]\n');
+    return List<dynamic>.filled(data.length, 0, growable: true);
   },
 };
 

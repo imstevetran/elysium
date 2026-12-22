@@ -18,9 +18,9 @@ description: "Elysium's gpio module drives a Raspberry Pi's pins natively and an
 > An ESP32 joins Wi-Fi (`wifi.connect`) and sends readings with `http.post`,
 > HTTPS checked against the board's own certificate list; the same program
 > runs on a computer, which is on its network already. Sensors on I2C work
-> on a Raspberry Pi and an ESP32 alike (`i2c.readRegister`), and both talk
-> to an MQTT broker (`mqtt.publish`, `mqtt.receive`). Not there yet: SPI,
-> MQTT over TLS, ready-made drivers for particular sensors, and boards with
+> on a Raspberry Pi and an ESP32 alike (`i2c.readRegister`), and so do SPI
+> devices (`spi.transfer`); both talk to an MQTT broker (`mqtt.publish`,
+> `mqtt.receive`). Not there yet: MQTT over TLS, ready-made drivers for particular sensors, and boards with
 > 2 KB of memory (the Arduino Uno R3). For those, MicroPython, ESPHome or the
 > Arduino language itself are the safer choice today.
 
@@ -228,6 +228,38 @@ func main() {
 }
 ```
 
+## Devices on SPI
+
+Faster devices (displays, SD cards, analog-to-digital converters) use SPI:
+a clock, a wire each way, and a chip-select wire for each device. It's
+full duplex: for each byte sent, one comes back, so
+`spi.transfer(chip, bytes, speedHz?, mode?)` sends the bytes and gives
+the same number back.
+
+- `chip` picks the device: 0 or 1 on a Raspberry Pi (its CE0 and CE1 pins,
+  `/dev/spidev0.0` and `/dev/spidev0.1`), or the chip-select pin on an
+  ESP32 (5 is the usual one).
+- `speedHz` is 1 MHz unless given. The device's datasheet says how fast it
+  can go.
+- `mode` (0 to 3) is how the device reads the clock. Most use 0, the default.
+
+On a Pi, turn SPI on first with `sudo raspi-config`, Interface Options,
+SPI. `ELYSIUM_SPI_BUS` picks another bus (1 for `/dev/spidev1.N`). With
+`ELYSIUM_GPIO=sim` each transfer is printed and zeros come back.
+
+A Raspberry Pi has no analog inputs. An MCP3008 converter on SPI gives it
+eight. Here is reading channel 0:
+
+```elysium
+func main() {
+    let answer = spi.transfer(0, [1, 128, 0], 1350000)
+    let value = (answer[1] % 4) * 256 + answer[2]
+    print("the dial reads " + value + " of 1023")
+}
+```
+
+`examples/iot/dial.ely` is the whole program, with specs for the bytes.
+
 ## MQTT: talk to a home hub
 
 Home hubs (Home Assistant, Node-RED) and most IoT clouds pass messages
@@ -331,5 +363,5 @@ spec "thermostat" {
 | Wi-Fi and HTTP(S) | Yes (ESP32) | Yes | Yes | Yes |
 | I2C sensors | Yes (the bytes; no ready-made drivers yet) | Yes | Yes | Yes |
 | MQTT | Yes (QoS 0, no TLS yet) | Yes | Yes | Yes |
-| SPI | Not yet | Yes | Yes | Yes |
+| SPI | Yes | Yes | Yes | Yes |
 | Boards with 2 KB of memory | No | No | Yes | No |

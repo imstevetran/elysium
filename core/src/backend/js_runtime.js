@@ -1229,6 +1229,25 @@ const __ely = (() => {
     },
   };
 
+  // spi (elysium-rt/src/spi.rs): real buses are the native target's or the
+  // Arduino target's; here ELYSIUM_GPIO=sim writes each transfer and zeros come back.
+  const spiInt = (v, low, high, what) => {
+    if (!Number.isInteger(v) || v < low || v > high) panic(what + " is a number from " + low + " to " + high + ", not " + (v === undefined ? "nothing" : show(v)));
+    return v;
+  };
+  const spi = {
+    transfer(chip, bytes, speed, mode) {
+      spiInt(chip, 0, 63, "the chip select");
+      if (!Array.isArray(bytes)) panic("spi.transfer sends a list of bytes, not " + (bytes === undefined ? "nothing" : show(bytes)));
+      const data = bytes.map(i2cByte);
+      if (speed != null) spiInt(speed, 1000, 80000000, "the SPI speed in Hz");
+      if (mode != null) spiInt(mode, 0, 3, "the SPI mode");
+      if (!gpioSim()) panic("real SPI needs the native target on a Raspberry Pi, or --target arduino for an Arduino or ESP32; ELYSIUM_GPIO=sim runs the program without it");
+      writeErr("spi: chip " + chip + " transfer [" + data.join(", ") + "]\n");
+      return new Array(data.length).fill(0);
+    },
+  };
+
   // gpio: a board's pins. Real pins are the native target's (a Raspberry
   // Pi) or the Arduino target's; here ELYSIUM_GPIO=sim runs a program
   // without a board, writing each change as the other targets do
@@ -2354,7 +2373,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen,
-    transport, http, server, gpio, wifi, i2c, mqtt, worker, webworker: worker, game, parent,
+    transport, http, server, gpio, wifi, i2c, mqtt, spi, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();
