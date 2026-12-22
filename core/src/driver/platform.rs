@@ -8,7 +8,7 @@ use crate::error::{CompileError, Result};
 use std::collections::HashMap;
 
 /// The targets `actual(...)` can name.
-pub const TARGETS: &[&str] = &["native", "js", "dart", "flutter"];
+pub const TARGETS: &[&str] = &["native", "js", "dart", "flutter", "arduino"];
 
 fn sig_text(t: &Option<ast::TypeExpr>) -> String {
     match t {

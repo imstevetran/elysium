@@ -29,6 +29,9 @@ pub enum Commands {
         /// Put a web page's source maps, with your source, next to the page (to show the source on purpose)
         #[arg(long)]
         source_maps: bool,
+        /// --target arduino: the board, as arduino-cli names it (default esp32:esp32:esp32; `arduino-cli board listall` lists them)
+        #[arg(long)]
+        board: Option<String>,
     },
     /// Run an Elysium source file (compile and execute)
     Run {
@@ -44,6 +47,12 @@ pub enum Commands {
         /// to replay with `elysiumReplay(...)`
         #[arg(long, value_name = "FILE")]
         record: Option<PathBuf>,
+        /// --target arduino: the board, as arduino-cli names it (esp32:esp32:esp32), or `host` to run the sketch on this computer with simulated pins
+        #[arg(long)]
+        board: Option<String>,
+        /// --target arduino: the port the board is plugged into (`arduino-cli board list` shows it)
+        #[arg(long)]
+        port: Option<String>,
         /// Arguments for the program, after `--` (`elysium run app.ely -- notes.txt -v`); it reads them with `env.args()`
         #[arg(last = true)]
         args: Vec<String>,

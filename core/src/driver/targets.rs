@@ -25,6 +25,7 @@ pub const TARGETS: &[(&str, &str)] = &[
     ("swiftui-macos", "a UI app with SwiftUI's own widgets, for this Mac (an .app)"),
     ("xcode", "a UI app with SwiftUI's own widgets as an Xcode project, to sign and run on an iPhone or iPad (or publish)"),
     ("compose", "a UI app with Jetpack Compose's own widgets: an Android project and its debug APK (arm64); run installs and opens it"),
+    ("arduino", "an Arduino sketch for an ESP32 (--board <fqbn> for another); run uploads it (--port); --board host runs it here with simulated pins"),
     ("screen", "a UI app's native core without a host: answers the host's calls on standard input (for tests)"),
 ];
 
@@ -123,6 +124,7 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
             println!("Wrote the Android project in {} and {}", dir.display(), apk.display());
             Ok(true)
         }
+        "arduino" | "esp32" => super::arduino::build(file, output, env).map(|_| true),
         "screen" => super::compile::build_screen_driver(file, output, env).map(|p| {
             println!("Wrote {} (send it `start` on standard input)", p.display());
             true
@@ -267,6 +269,7 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str, record: Option<&PathBuf>
         },
         "js" => super::run_js(file, env, false).map(|_| true),
         "dart" => super::run_dart(file, env, false).map(|_| true),
+        "arduino" | "esp32" => super::arduino::run(file, env).map(|_| true),
         "flutter" | "ios" | "android" => {
             let dir = flutter_dir(file, None);
             super::build_flutter(file, &dir, env)?;

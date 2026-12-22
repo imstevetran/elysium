@@ -10,6 +10,7 @@ turns it into each platform's own technology:
 | The web | JavaScript and the DOM (`--target web`), or WebAssembly with WebGPU for games (`--target webgpu`) |
 | iOS and Android | Flutter (Dart), or native SwiftUI and Jetpack Compose (`--target swiftui`, `--target compose`, `--target xcode`) |
 | Games (desktop, web, phones) | wgpu + winit natively, WebGPU or a canvas on the web, Flutter on phones; menus laid out with Taffy |
+| Boards (Raspberry Pi, ESP32) | Native code on a Pi (its pins through Linux's GPIO device); an Arduino sketch (C++) for an ESP32 (`--target arduino`) |
 
 The same source file gives the same output on every target, and the test
 suite checks that. Website: https://elysiumlang.github.io. Source:
@@ -74,6 +75,8 @@ elysium build --target web app.elyx -o site/    # a web page
 elysium build --target flutter app.elyx -o app/ # a Flutter app (iOS, Android, desktop)
 elysium run --target swiftui app.elyx  # native iOS UI in the Simulator
 elysium build --target webgpu game.ely -o out/  # a game as a WebGPU page
+elysium run --target arduino --port /dev/ttyUSB0 blink.ely   # an ESP32: build, upload, show its output
+ELYSIUM_GPIO=sim elysium run blink.ely  # a board's program without the board: pin changes printed
 elysium build --release ...            # optimized, obfuscated where the target can be
 elysium add date-fns                   # a library: from the registry, or ported from npm on the spot
 elysium share <name>                   # send a port for review later (when add couldn't)

@@ -2267,6 +2267,11 @@ impl Parser {
         let mut expr = self.parse_primary_expr()?;
 
         loop {
+            // A statement ends at the line: `(` or `[` that starts a line
+            // begins the next statement, not a call or an index.
+            if (self.peek_is(&Token::LParen) || self.peek_is(&Token::LBracket)) && self.newline_before() {
+                break;
+            }
             if self.peek_is(&Token::LParen) {
                 // Function call
                 self.advance(); // "("
@@ -2548,6 +2553,15 @@ impl Parser {
 
     fn advance(&mut self) {
         self.pos += 1;
+    }
+
+    /// Is there a line break between the last token and the next one?
+    fn newline_before(&self) -> bool {
+        if self.pos == 0 || self.pos >= self.tokens.len() {
+            return false;
+        }
+        let (end, start) = (self.tokens[self.pos - 1].2, self.tokens[self.pos].0);
+        start > end && self.source.get(end..start).is_some_and(|gap| gap.contains('\n'))
     }
 
     fn advance_span_start(&mut self) -> usize {
@@ -2990,6 +3004,19 @@ mod tests {
         let p = parse("func describe(n: Int) -> Int { n }\nfunc main() {\n    let it = describe(1)\n    print(it)\n}\ndescribe \"math\" {\n    it \"adds\" {\n        expect 1 + 1 == 2\n    }\n}\n");
         assert_eq!(p.items.len(), 3);
         assert!(matches!(&p.items[2].value, Item::Spec(_)), "{:?}", p.items[2].value);
+    }
+
+    /// A line that starts with `(` or `[` is a statement of its own, not a
+    /// call or an index on the line before.
+    #[test]
+    fn a_paren_on_a_new_line_starts_a_statement() {
+        let p = parse("func f(x: Float) -> Float {\n    let v = x * 2.0\n    (v - 0.5) * 100.0\n}\nfunc g() {\n    let xs = 1\n    [xs, 2]\n    h(1)\n    xs.m(2)[0]\n}\n");
+        let f = get_body_stmts(&p.items[0].value);
+        assert_eq!(f.len(), 2, "{:?}", f);
+        let g = get_body_stmts(&p.items[1].value);
+        assert_eq!(g.len(), 4, "{:?}", g);
+        assert!(matches!(&g[2].value, Stmt::Expr(e) if matches!(e.value, Expr::Call { .. })));
+        assert!(matches!(&g[3].value, Stmt::Expr(e) if matches!(e.value, Expr::Index { .. })));
     }
 
     fn parse_stmt(src: &str) -> Stmt {

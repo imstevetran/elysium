@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct BuildOptions {
     /// A build to ship: optimized, without symbols or debug info, and
     /// obfuscated where the target can be (Flutter, Android).
@@ -10,6 +10,10 @@ pub struct BuildOptions {
     /// Put a web page's source maps, with the source, next to the page (to
     /// show the source on purpose). Without it they're kept privately.
     pub source_maps: bool,
+    /// `--target arduino`: the board (arduino-cli's FQBN, or `host` for
+    /// this computer with simulated pins) and the port it's plugged into.
+    pub board: Option<String>,
+    pub port: Option<String>,
 }
 
 static OPTIONS: OnceLock<BuildOptions> = OnceLock::new();
@@ -19,5 +23,5 @@ pub fn set(o: BuildOptions) {
 }
 
 pub fn get() -> BuildOptions {
-    OPTIONS.get().copied().unwrap_or_default()
+    OPTIONS.get().cloned().unwrap_or_default()
 }

@@ -14,6 +14,17 @@ native window (wgpu), in the browser (a canvas, or WebGPU) and on iOS and
 Android (Flutter), with sound, pictures, videos, touch and background
 tasks. It's 2D, with simple 3D (shapes and OBJ models, one light).
 
+## Can it program a Raspberry Pi, an ESP32 or an Arduino?
+
+Yes. The `gpio` module reads and writes pins, dims LEDs (`pwm`) and reads
+analog inputs. On a Raspberry Pi the program is compiled natively and
+drives the pins through Linux's GPIO device. For an ESP32,
+`elysium run --target arduino --port /dev/ttyUSB0 app.ely` builds an
+Arduino sketch, uploads it and shows what it prints. `ELYSIUM_GPIO=sim`
+runs a board's program on any computer, printing each pin change. Wi-Fi,
+MQTT, I2C and boards with 2 KB of memory (the Uno R3) aren't there yet. See
+[Program a Raspberry Pi, an ESP32 or an Arduino](make/boards.html).
+
 ## How is Elysium different from Flutter or React Native?
 
 Flutter and React Native are frameworks for one language (Dart,
@@ -76,3 +87,5 @@ builds can be locked to your own domains (`ui.browser.domains` in
 
 The game module's 3D is simple (glTF models and pictures on shapes, but no shadows or animated models yet). The `server` module serves HTTPS with a certificate you give it, but not
 HTTP/2, and it doesn't get or renew certificates itself (certbot does).
+On an ESP32 (`--target arduino`) there's no Wi-Fi, HTTP or MQTT yet, and
+neither board has I2C or SPI yet.

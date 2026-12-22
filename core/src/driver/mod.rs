@@ -2,6 +2,7 @@
 
 pub mod cli;
 
+mod arduino;
 mod commands;
 mod compile;
 mod dev;

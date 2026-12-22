@@ -9,8 +9,8 @@ fn main() {
     let cli = cli::Cli::parse();
 
     let result = match &cli.command {
-        cli::Commands::Build { file, output, env, target, release, source_maps } => {
-            driver::options::set(driver::options::BuildOptions { release: *release, source_maps: *source_maps });
+        cli::Commands::Build { file, output, env, target, release, source_maps, board } => {
+            driver::options::set(driver::options::BuildOptions { release: *release, source_maps: *source_maps, board: board.clone(), port: None });
             let env = driver::resolve_env_alias(file, env);
             match driver::build_for(target, file, output.clone(), &env) {
                 Ok(true) => Ok(()),
@@ -18,7 +18,8 @@ fn main() {
                 Ok(false) => unreachable!("every target is built by build_for"),
             }
         }
-        cli::Commands::Run { file, env, target, record, args } => {
+        cli::Commands::Run { file, env, target, record, args, board, port } => {
+            driver::options::set(driver::options::BuildOptions { board: board.clone(), port: port.clone(), ..Default::default() });
             let env = driver::resolve_env_alias(file, env);
             // The program reads them with `env.args()`, on every target.
             if !args.is_empty() {

@@ -1,10 +1,12 @@
 // Blink an LED, read a button, then dim the LED: on a Raspberry Pi, an
 // Arduino or an ESP32, from this one file.
 // Wiring: an LED (with a resistor) on pin 2, a button from pin 4 to ground.
-//   ELYSIUM_GPIO=sim elysium run examples/iot/blink.ely    (no board: pin changes are printed)
-//   elysium run examples/iot/blink.ely                      (on a Raspberry Pi)
-//   elysium build --target arduino --board esp32 examples/iot/blink.ely -o blink/
-//                                                           (an ESP32: then upload it)
+//   ELYSIUM_GPIO=sim elysium run examples/iot/blink.ely      (no board: pin changes are printed)
+//   elysium run examples/iot/blink.ely                        (on a Raspberry Pi)
+//   elysium run --target arduino --port /dev/ttyUSB0 examples/iot/blink.ely
+//                                                             (an ESP32 on that port: built, uploaded, its output shown)
+//   elysium run --target arduino --board host examples/iot/blink.ely
+//                                                             (the ESP32's program, here, pins simulated)
 
 let led = 2
 let button = 4

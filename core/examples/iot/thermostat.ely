@@ -1,0 +1,60 @@
+// A thermostat for an ESP32: read a TMP36 temperature sensor, switch a
+// heater's relay, and report each reading as JSON (for a serial monitor,
+// or to send on). A Raspberry Pi has no analog inputs: there, read a
+// digital sensor instead.
+// Wiring: the TMP36's output on pin 34, the relay's input on pin 26.
+//   elysium run --target arduino --port /dev/ttyUSB0 examples/iot/thermostat.ely
+//   elysium run --target arduino --board host examples/iot/thermostat.ely   (no board)
+//   elysium test examples/iot/thermostat.ely                                (the logic, anywhere)
+
+enum Heater { On, Off }
+
+let sensor = 34
+let relay = 26
+let target = 21.0
+
+/// Summary: The temperature in °C from a TMP36 reading (an ESP32's 12-bit input, 3.3 V).
+func celsius(raw: Int) -> Float {
+    let volts = raw.toFloat() * 3.3 / 4095.0
+    (volts - 0.5) * 100.0
+}
+
+/// Summary: What the heater does next: on below the target, off above it, as it was within half a degree.
+func decide(temp: Float, now: Heater) -> Heater {
+    if temp < target - 0.5 {
+        On
+    } else if temp > target + 0.5 {
+        Off
+    } else {
+        now
+    }
+}
+
+func main() {
+    gpio.output(relay)
+    var heater = Off
+    for reading in 1..4 {
+        let temp = celsius(gpio.analogRead(sensor))
+        heater = decide(temp, heater)
+        gpio.write(relay, heater == On)
+        print(json.stringify({"reading": reading, "celsius": temp, "heater": "" + heater}))
+        wait 200
+    }
+}
+
+spec "thermostat" {
+    it "reads a TMP36" {
+        expect celsius(0) == -50.0
+        expect celsius(2048) > 114.0
+    }
+    it "heats below the target" {
+        expect decide(18.0, Off) == On
+    }
+    it "stops above it" {
+        expect decide(23.0, On) == Off
+    }
+    it "keeps on as it was near the target" {
+        expect decide(21.2, On) == On
+        expect decide(20.8, Off) == Off
+    }
+}

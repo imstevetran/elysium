@@ -128,6 +128,19 @@ needs nothing installed to run. The standard library reads and writes files
 (`fs`), makes web requests (`http`), and has strings, regex, dates, JSON,
 math and environment variables.
 
+## A Raspberry Pi, an ESP32 or an Arduino
+
+In depth: [Program a Raspberry Pi, an ESP32 or an Arduino](make/boards.html).
+
+```sh
+ELYSIUM_GPIO=sim elysium run blink.ely                     # no board: each pin change is printed
+elysium run blink.ely                                      # on a Raspberry Pi: its pins
+elysium run --target arduino --port /dev/ttyUSB0 blink.ely # an ESP32: built, uploaded, its output shown
+```
+
+The `gpio` module is the same on both. A Pi runs the program natively; an
+ESP32 runs it as an Arduino sketch (C++) that arduino-cli builds.
+
 ## Need a library Elysium doesn't have?
 
 ```sh
@@ -170,6 +183,7 @@ you already have, run `elysium agents` in it.
 ## When Elysium isn't the right choice (yet)
 
 - **A busy production API.** The `server` module runs on one thread (with `async func` handlers taking turns while they wait), so work that keeps the processor busy holds up the rest, and there's no HTTP/2.
+- **Wi-Fi, MQTT or sensors on an ESP32.** `--target arduino` has the pins, `json` and the language, but no Wi-Fi, HTTP, MQTT, I2C or SPI yet.
 - **Rich 3D games.** The game module's 3D is simple: shapes and glTF or OBJ models (with pictures on them) and one light, no shadows or animated models yet.
 - **A terminal tool with nested subcommands, generated help and shell completion.** `env.flags()` reads options, but there's nothing like cobra or clap built in yet.
 
