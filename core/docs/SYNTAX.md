@@ -235,6 +235,11 @@ class Car {
     func describe() -> String {
         make + " with " + miles + " km"
     }
+
+    func tour() -> String {
+        drive(100)            // so can the other methods (self.drive)
+        describe()
+    }
 }
 
 let car = Car("Volkswagen", 1200, "WVW...")   // without `init`, the fields in order

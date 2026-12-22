@@ -66,6 +66,8 @@ pub struct JsEmitter<'a> {
     tmp: usize,
     /// The top-level `let`s of files: emitted as assignments to module variables.
     module_lets: HashSet<*const Let>,
+    /// The names of those module variables: one named like a module (`screen`) hides the module.
+    globals: HashSet<String>,
     /// component name → prop names
     components: HashMap<String, Vec<String>>,
     /// The component being emitted, for time-travel labels.
@@ -165,6 +167,7 @@ fn new_emitter(tc: Option<&TypeChecker>) -> JsEmitter<'_> {
         in_async: false,
         tmp: 0,
         module_lets: HashSet::new(),
+            globals: HashSet::new(),
         components: HashMap::new(),
         component: String::new(),
         core: HashMap::new(),
@@ -504,6 +507,7 @@ impl<'a> JsEmitter<'a> {
                 }
             }
         }
+        self.globals.extend(module_vars.iter().cloned());
         if !module_vars.is_empty() {
             // A name set twice at the top level is one module variable.
             let mut names: Vec<String> = Vec::new();
@@ -1451,7 +1455,7 @@ impl<'a> JsEmitter<'a> {
     }
 
     fn is_module(&self, name: &str) -> bool {
-        MODULES.contains(&name) && !self.is_local(name)
+        MODULES.contains(&name) && !self.is_local(name) && !self.globals.contains(name)
     }
 
     fn expr(&mut self, e: &Expr) -> String {

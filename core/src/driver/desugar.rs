@@ -697,3 +697,28 @@ pub fn desugar_contracts(program: &mut ast::Program) {
         }
     }
 }
+
+/// Inside a class's methods, a bare call to another method of the class,
+/// `add(1)`, means `self.add(1)`, as a bare field name means `self`'s field.
+/// Written out here, so every backend sees the same call. A parameter or a
+/// local of the same name keeps the call as it is.
+pub fn desugar_implicit_self(program: &mut ast::Program) {
+    for item in &mut program.items {
+        let ast::Item::Class(c) = &mut item.value else { continue };
+        let methods: std::collections::HashSet<String> =
+            c.methods.iter().filter(|m| !m.is_getter && !m.is_setter).map(|m| m.name.clone()).collect();
+        for m in &mut c.methods {
+            let mut shadowed: std::collections::HashSet<String> = m.params.iter().map(|p| p.name.clone()).collect();
+            ast::declared_names(&m.body, &mut shadowed);
+            ast::walk_block_exprs_mut(&mut m.body, &mut |e| {
+                let ast::Expr::Call { callee, args } = e else { return };
+                let ast::Expr::Identifier(name) = &callee.value else { return };
+                if !methods.contains(name) || shadowed.contains(name) {
+                    return;
+                }
+                let object = Box::new(ast::Node::new(ast::Expr::Identifier("self".into()), callee.span.clone()));
+                *e = ast::Expr::MethodCall { object, method: name.clone(), args: std::mem::take(args) };
+            });
+        }
+    }
+}

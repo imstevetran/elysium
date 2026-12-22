@@ -74,6 +74,8 @@ pub struct DartEmitter<'a> {
     in_async: bool,
     tmp: usize,
     module_lets: HashSet<*const Let>,
+    /// The names of those module variables: one named like a module (`screen`) hides the module.
+    globals: HashSet<String>,
     /// Inside a component: its `state` names, so event handlers call `setState`.
     state_names: HashSet<String>,
     /// Inside a component: its name, for time-travel labels.
@@ -117,6 +119,7 @@ pub fn emit_program_with_core(program: &Program, tc: Option<&TypeChecker>, mode:
         in_async: false,
         tmp: 0,
         module_lets: HashSet::new(),
+        globals: HashSet::new(),
         state_names: HashSet::new(),
         component: String::new(),
         core,
@@ -170,6 +173,7 @@ pub fn emit_flutter(program: &Program, tc: Option<&TypeChecker>, core: HashMap<S
         in_async: false,
         tmp: 0,
         module_lets: HashSet::new(),
+        globals: HashSet::new(),
         state_names: HashSet::new(),
         component: String::new(),
         core,
@@ -429,6 +433,7 @@ impl<'a> DartEmitter<'a> {
             if let Item::Function(f) = &item.value {
                 if is_module_main(&f.name) {
                     module_vars.extend(module_var_names(&f.body));
+                    self.globals.extend(module_var_names(&f.body));
                     for s in &f.body.statements {
                         if let Stmt::Let(l) = &s.value {
                             self.module_lets.insert(&l.value as *const Let);
@@ -1249,7 +1254,7 @@ impl<'a> DartEmitter<'a> {
     }
 
     fn is_module(&self, name: &str) -> bool {
-        MODULES.contains(&name) && !self.is_local(name)
+        MODULES.contains(&name) && !self.is_local(name) && !self.globals.contains(name)
     }
 
     /// The class of an expression's value, when the checker knows it.

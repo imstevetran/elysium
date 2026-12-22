@@ -10,7 +10,7 @@ use crate::error;
 use crate::ownership;
 use crate::type_checker;
 
-use super::desugar::{desugar_contracts, desugar_destructuring};
+use super::desugar::{desugar_contracts, desugar_destructuring, desugar_implicit_self};
 use super::imports::load_with_imports;
 use super::source::{has_imports, read_source};
 use super::stubs::{filter_stubs, filter_stubs_raw};
@@ -27,6 +27,7 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
     };
     super::platform::select_platform(&mut program, None)?;
     desugar_destructuring(&mut program);
+    desugar_implicit_self(&mut program);
     desugar_contracts(&mut program);
 
     // Check the program as written, before the native backend's rewrites.
@@ -111,6 +112,7 @@ pub fn load_checked(file: &PathBuf, env: &str, target: &str) -> error::Result<(a
     };
     super::platform::select_platform(&mut program, Some(target))?;
     desugar_destructuring(&mut program);
+    desugar_implicit_self(&mut program);
     desugar_contracts(&mut program);
     let mut type_checker = type_checker::TypeChecker::new();
     type_checker.check_program(&program)?;

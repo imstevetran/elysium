@@ -1,0 +1,54 @@
+// Inside a class, its fields and its other methods are used by name,
+// without `self.`, the same on every target.
+
+/// Summary: A sum that's kept.
+func total(xs: [Int]) -> Int {
+    xs.reduce((s, x) -> s + x, 0)
+}
+
+class Counter {
+    var n: Int
+
+    init() {
+        n = 0
+        add(10)
+    }
+
+    /// Summary: Add k to the count.
+    func add(k: Int) {
+        n = n + k
+    }
+
+    /// Summary: Add 1, then 2, by calling add.
+    func twice() {
+        add(1)
+        add(2)
+    }
+
+    /// Summary: The count.
+    func size() -> Int {
+        n
+    }
+
+    /// Summary: A function given as a value can have a method's name: then it's that function.
+    func apply(add: (Int) -> Int) -> Int {
+        add(size())
+    }
+
+    /// Summary: A method named like a function outside the class: inside it, the method is meant.
+    func total(xs: [Int]) -> Int {
+        size() + xs.length
+    }
+
+    /// Summary: The count, said in words.
+    func report() -> String {
+        "n is " + size() + ", total " + total([1, 2]) + ", applied " + apply((x) -> x * 2)
+    }
+}
+
+func main() {
+    let c = Counter()
+    c.twice()
+    print(c.report())
+    print("outside, total is the function: " + total([1, 2]))
+}
