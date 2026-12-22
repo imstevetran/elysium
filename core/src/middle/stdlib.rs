@@ -243,6 +243,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("env", "set", "(String, String) -> Nil"),
     // the program's arguments (`elysium run app.ely -- a b`, or a built program's)
     ("env", "args", "() -> [String]"),
+    // the arguments as a record: {"_": [plain ones], "name": "value" or true/false}
+    ("env", "flags", "([String]=) -> Any"),
     // exception
     ("exception", "create", "(String) -> exception"),
     ("exception", "message", "(exception) -> String"),

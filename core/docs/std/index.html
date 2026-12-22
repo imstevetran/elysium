@@ -629,6 +629,10 @@ json.free(data)</code></pre>
         <div class="signature">env.args() -> [String]</div>
         <p>The program's arguments: those after <code>--</code> in <code>elysium run app.ely -- notes.txt -v</code>, or a built program's own (<code>./tool notes.txt -v</code>), the same on every target.</p>
       </div>
+      <div class="api-item">
+        <div class="signature">env.flags(switches?: [String]) -> Record</div>
+        <p>The arguments read as npm&#8217;s minimist reads them: <code>--out=x</code> and <code>--out x</code> give <code>"x"</code>, a lone <code>--verbose</code> gives <code>true</code>, <code>--no-color</code> gives <code>false</code>, <code>-abc</code> gives <code>a</code>, <code>b</code> and <code>c</code> true, and the plain arguments (and all after <code>--</code>) are in <code>_</code>. A name in <code>switches</code> never takes the next word as its value: <code>env.flags(["verbose"])</code> reads <code>--verbose notes.txt</code> as a switch and a file.</p>
+      </div>
 
 <pre><code><span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
     <span class="hl-kw">let</span> apiKey = env.get(<span class="hl-str">"OPENAI_API_KEY"</span>)

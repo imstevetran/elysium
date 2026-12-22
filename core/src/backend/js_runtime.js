@@ -768,6 +768,24 @@ const __ely = (() => {
     clear: (h) => { dictOf(h).clear(); return null; },
     free: (h) => { dicts.delete(h); return null; },
   };
+  // The same reading as the native runtime's `flags` (minimist's rules).
+  function envFlags(args, switches) {
+    const out = { _: [] };
+    for (let i = 0; i < args.length; i++) {
+      const a = String(args[i]);
+      if (a === "--") { out._.push(...args.slice(i + 1).map(String)); break; }
+      if (a.startsWith("--")) {
+        const name = a.slice(2), eq = name.indexOf("=");
+        if (eq >= 0) out[name.slice(0, eq)] = name.slice(eq + 1);
+        else if (name.startsWith("no-")) out[name.slice(3)] = false;
+        else if (!switches.includes(name) && i + 1 < args.length && !String(args[i + 1]).startsWith("-")) out[name] = String(args[++i]);
+        else out[name] = true;
+      } else if (a.length > 1 && a[0] === "-" && !/^[0-9]/.test(a.slice(1))) {
+        for (const c of a.slice(1)) out[c] = true;
+      } else out._.push(a);
+    }
+    return out;
+  }
   const env = {
     get: (k) => (isNode ? process.env[k] ?? null : null),
     has: (k) => (isNode ? k in process.env : false),
@@ -780,6 +798,7 @@ const __ely = (() => {
       if (given != null) { try { const xs = JSON.parse(given); if (Array.isArray(xs)) return xs.map(String); } catch {} }
       return process.argv.slice(2);
     },
+    flags: (switches) => envFlags(env.args(), switches || []),
   };
   const exception = {
     create: createException,

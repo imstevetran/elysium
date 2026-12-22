@@ -171,6 +171,6 @@ you already have, run `elysium agents` in it.
 
 - **A busy production API.** The `server` module's handler runs for one request at a time (no `async` handlers yet), so a handler that waits on a slow call holds up the rest; there's no HTTPS of its own yet.
 - **Rich 3D games.** The game module's 3D is simple: flat-shaded shapes and glTF or OBJ models (with pictures on them) and one light, no shadows or animated models yet.
-- **A terminal tool with many subcommands and flags.** Programs read their arguments and input, but there's no argument-parsing library built in yet.
+- **A terminal tool with nested subcommands, generated help and shell completion.** `env.flags()` reads options, but there's nothing like cobra or clap built in yet.
 
 For anything else on this page, one Elysium project covers every platform.

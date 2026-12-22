@@ -1,19 +1,7 @@
 // A terminal program that reads its arguments and what's typed or piped in.
-//   elysium run examples/cli/tally.ely -- --title Groceries
+//   elysium run examples/cli/tally.ely -- --title Groceries -v shop.txt
 //   printf "3 eggs\n2 milk\n" | elysium run examples/cli/tally.ely
 // Each line is "<count> <thing>"; an empty line or the end of input stops.
-
-/// Summary: The value after `name` in the arguments, or `fallback`.
-func option(args: [String], name: String, fallback: String) -> String {
-    var i = 0
-    while i < args.length - 1 {
-        if args[i] == name {
-            return args[i + 1]
-        }
-        i = i + 1
-    }
-    fallback
-}
 
 /// Summary: The count at the start of a line like "3 eggs" (0 if there's none).
 func countOf(line: String) -> Int {
@@ -21,10 +9,25 @@ func countOf(line: String) -> Int {
     string.toInt(words[0]) ?? 0
 }
 
+/// Summary: Text for an option that may be missing (nil) or given alone (true).
+func textOf(value: Any, fallback: String) -> String {
+    if value == nil || value == true {
+        return fallback
+    }
+    "" + value
+}
+
 func main() {
     let args = env.args()
-    let title = option(args, "--title", "Tally")
+    // --title Groceries gives {"title": "Groceries"}; -v gives {"v": true};
+    // the plain arguments are in "_".
+    let opts = env.flags()
+    let title = textOf(opts.title, "Tally")
+    let rest: [String] = opts._
     print(title + " (" + args.length + " arguments)")
+    if opts.v == true {
+        print("verbose, for: " + rest.join(", "))
+    }
     var total = 0
     var lines = 0
     var line = console.readLine()
@@ -37,9 +40,10 @@ func main() {
 }
 
 spec "tally" {
-    it "finds an option" {
-        expect option(["--title", "Shop"], "--title", "x") == "Shop"
-        expect option([], "--title", "x") == "x"
+    it "reads an option" {
+        expect textOf("Shop", "x") == "Shop"
+        expect textOf(nil, "x") == "x"
+        expect textOf(true, "x") == "x"
     }
     it "reads counts" {
         expect countOf("3 eggs") == 3

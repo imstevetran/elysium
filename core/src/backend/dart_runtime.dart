@@ -1455,16 +1455,8 @@ final Map<String, Map<String, Fn>> modules = {
       return null;
     },
     // `elysium run file -- a b` passes them in ELYSIUM_ARGS.
-    'args': (a) {
-      final given = io.Platform.environment['ELYSIUM_ARGS'];
-      if (given != null) {
-        try {
-          final xs = cv.jsonDecode(given);
-          if (xs is List) return [for (final x in xs) '$x'];
-        } catch (_) {}
-      }
-      return <dynamic>[];
-    },
+    'args': (a) => _envArgs(),
+    'flags': (a) => envFlags([for (final x in _envArgs()) '$x'], [for (final x in (_arg(a, 0) as List?) ?? const []) '$x']),
   },
   'exception': {
     'create': (a) => createException(_arg(a, 0)),
@@ -3052,6 +3044,49 @@ Future<void> _serverListen(dynamic port, Function handler, [Function? live]) asy
     if (req.method != 'HEAD') res.add(body);
     await res.close();
   }
+}
+
+/// The program's arguments: `elysium run file -- a b` passes them in ELYSIUM_ARGS.
+List<dynamic> _envArgs() {
+  final given = io.Platform.environment['ELYSIUM_ARGS'];
+  if (given != null) {
+    try {
+      final xs = cv.jsonDecode(given);
+      if (xs is List) return [for (final x in xs) '$x'];
+    } catch (_) {}
+  }
+  return <dynamic>[];
+}
+
+/// The arguments as a record, by the native runtime's (minimist's) rules.
+Map<String, dynamic> envFlags(List<String> args, List<String> switches) {
+  final out = <String, dynamic>{'_': <dynamic>[]};
+  for (var i = 0; i < args.length; i++) {
+    final a = args[i];
+    if (a == '--') {
+      (out['_'] as List).addAll(args.sublist(i + 1));
+      break;
+    }
+    if (a.startsWith('--')) {
+      final name = a.substring(2), eq = name.indexOf('=');
+      if (eq >= 0) {
+        out[name.substring(0, eq)] = name.substring(eq + 1);
+      } else if (name.startsWith('no-')) {
+        out[name.substring(3)] = false;
+      } else if (!switches.contains(name) && i + 1 < args.length && !args[i + 1].startsWith('-')) {
+        out[name] = args[++i];
+      } else {
+        out[name] = true;
+      }
+    } else if (a.length > 1 && a.startsWith('-') && !RegExp(r'^[0-9]').hasMatch(a.substring(1))) {
+      for (final c in a.substring(1).split('')) {
+        out[c] = true;
+      }
+    } else {
+      (out['_'] as List).add(a);
+    }
+  }
+  return out;
 }
 
 final Map<String, dynamic Function(List<dynamic>)> _server = {

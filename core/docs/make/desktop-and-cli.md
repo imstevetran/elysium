@@ -15,9 +15,10 @@ description: "Elysium compiles to native code through Rust and LLVM for macOS, L
 > `--target flutter` (macOS, Windows, Linux) or `--target swiftui-macos`
 > (native macOS). Terminal programs read their arguments (`env.args()`),
 > what's typed or piped in (`console.readLine()`, `console.readAll()`),
-> files and environment variables. There's no argument-parsing library
-> built in yet: for a tool with many subcommands and flags, Go with cobra or
-> Rust with clap has more ready-made.
+> files and environment variables; `env.flags()` reads `--out=x`, `-v`
+> and `--no-color` the way npm's minimist does. For a tool with nested
+> subcommands, generated help and shell completion, Go with cobra or Rust
+> with clap has more ready-made.
 >
 > **Missing a library?** `elysium add <npm package>` ports it to Elysium on
 > the spot (when its license allows), so the project never has to leave the

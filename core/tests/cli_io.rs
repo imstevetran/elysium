@@ -22,11 +22,11 @@ fn piped(mut cmd: Command, input: &str) -> String {
 fn run(target: &str) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_elysium"));
-    cmd.args(["run", "--target", target]).arg(root.join("examples/cli/tally.ely")).args(["--", "--title", "Groceries"]);
+    cmd.args(["run", "--target", target]).arg(root.join("examples/cli/tally.ely")).args(["--", "--title", "Groceries", "-v", "shop.txt"]);
     piped(cmd, "3 eggs\r\n2 milk\n\nignored\n")
 }
 
-const EXPECTED: &str = "Groceries (2 arguments)\n2 lines, 5 in all\n";
+const EXPECTED: &str = "Groceries (4 arguments)\nverbose, for: shop.txt\n2 lines, 5 in all\n";
 
 #[test]
 fn reads_arguments_and_lines_on_node() {

@@ -460,7 +460,7 @@ The complete list of functions and their types is in
 | `regex` | the pattern comes first: `test(p, s) → Bool`, `match(p, s) → String?`, `matchAll → [String]`, `search → Int`, `replace(p, s, with)`, `split → [String]` |
 | `math` | `abs`, `min`, `max`, `floor`, `ceil`, `round`, `sqrt`, `pow`, `log`, `log2`, `log10`, `sin`, `cos`, `random`, `sum([…])`, `mean([…])`, `dot`, `cosineSimilarity`, `euclidean` |
 | `fs` | `readFile → String?`, `writeFile`, `exists → Bool`, `remove → Bool` |
-| `env` | `get → String?`, `has → Bool`, `set`, `args → [String]` (the program's arguments: `elysium run app.ely -- a b`, or a built program's own) |
+| `env` | `get → String?`, `has → Bool`, `set`, `args → [String]` (the program's arguments: `elysium run app.ely -- a b`, or a built program's own), `flags(switches?)` (them as a record, as npm's minimist reads them: `--out=x` and `--out x` are `"x"`, a lone `--verbose` is `true`, `--no-color` is `false`, `-abc` is `a`, `b` and `c` true, plain ones are in `_`; names in `switches` never take the next word) |
 | `datetime` | `now → Int` (Unix seconds), `fromTimestamp → String`, `year`, `month`, `day`, … |
 | `set` | `create`, `add`, `has → Bool`, `delete → Bool`, `values → [String]`, `length → Int`, `union`, `intersection`, `difference`, `subset → Bool` |
 | `dict` | `create → Dict`, `set`, `get`, `has → Bool`, `delete → Bool`, `keys → [String]`, `values`, `length → Int`, `clear` |

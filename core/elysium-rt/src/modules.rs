@@ -936,6 +936,13 @@ fn env(name: &str, a: &[V]) -> Option<R> {
             Ok(V::Nil)
         }
         "args" => Ok(list(program_args().into_iter().map(string).collect())),
+        "flags" => {
+            let switches: Vec<String> = match a.first() {
+                Some(V::List(l)) => l.borrow().iter().map(show).collect(),
+                _ => Vec::new(),
+            };
+            Ok(flags(&program_args(), &switches))
+        }
         _ => return None,
     })
 }
@@ -949,6 +956,50 @@ pub fn program_args() -> Vec<String> {
         }
     }
     std::env::args().skip(1).collect()
+}
+
+/// The program's arguments as a record (as npm's minimist reads them):
+/// `--name=value` and `--name value` are text, a lone `--name` is true and
+/// `--no-name` false, `-abc` is a, b and c true, and the rest go in `_`
+/// (everything after `--` too). A name in `switches` never takes the next
+/// argument as its value.
+pub fn flags(args: &[String], switches: &[String]) -> V {
+    let mut out: Vec<(String, V)> = Vec::new();
+    let mut rest: Vec<V> = Vec::new();
+    let set = |out: &mut Vec<(String, V)>, k: &str, v: V| match out.iter_mut().find(|(n, _)| n == k) {
+        Some(slot) => slot.1 = v,
+        None => out.push((k.to_string(), v)),
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "--" {
+            rest.extend(args[i + 1..].iter().map(|x| string(x.clone())));
+            break;
+        }
+        if let Some(name) = a.strip_prefix("--") {
+            if let Some((k, v)) = name.split_once('=') {
+                set(&mut out, k, string(v.to_string()));
+            } else if let Some(k) = name.strip_prefix("no-") {
+                set(&mut out, k, V::Bool(false));
+            } else if !switches.iter().any(|s| s == name) && args.get(i + 1).is_some_and(|n| !n.starts_with('-')) {
+                set(&mut out, name, string(args[i + 1].clone()));
+                i += 1;
+            } else {
+                set(&mut out, name, V::Bool(true));
+            }
+        } else if a.len() > 1 && a.starts_with('-') && !a[1..].starts_with(|c: char| c.is_ascii_digit()) {
+            for c in a[1..].chars() {
+                set(&mut out, &c.to_string(), V::Bool(true));
+            }
+        } else {
+            rest.push(string(a.clone()));
+        }
+        i += 1;
+    }
+    let mut fields = vec![("_".to_string(), list(rest))];
+    fields.extend(out);
+    V::Rec(std::rc::Rc::new(std::cell::RefCell::new(fields.into_iter().map(|(k, v)| (std::rc::Rc::from(k.as_str()), v)).collect())))
 }
 
 /// A line typed or piped in, without its line break; nil at the end.
@@ -1254,3 +1305,23 @@ fn worker(name: &str, a: &[V]) -> Option<R> {
 
 /// Scheduled functions (`func f() schedule "every 5 seconds"`) run after main.
 pub fn run_scheduled() {}
+
+#[cfg(test)]
+mod flag_tests {
+    use super::*;
+
+    fn read(args: &[&str], switches: &[&str]) -> String {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let switches: Vec<String> = switches.iter().map(|s| s.to_string()).collect();
+        json_stringify(&flags(&args, &switches))
+    }
+
+    #[test]
+    fn flags_follow_minimist() {
+        assert_eq!(read(&["a.txt", "--out=b.txt", "--level", "3", "-xv", "--no-color", "--", "--raw"], &[]), r#"{"_":["a.txt","--raw"],"out":"b.txt","level":"3","x":true,"v":true,"color":false}"#);
+        // A switch doesn't take the next word; a name at the end is true.
+        assert_eq!(read(&["--verbose", "file", "--dry"], &["verbose"]), r#"{"_":["file"],"verbose":true,"dry":true}"#);
+        // A negative number is a plain argument.
+        assert_eq!(read(&["-5", "--n", "-2"], &[]), r#"{"_":["-5","-2"],"n":true}"#);
+    }
+}
