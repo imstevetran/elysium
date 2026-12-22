@@ -297,6 +297,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "camera", "(Num, Num, Num, Num, Num, Num, Num=) -> Nil"),
     ("game", "light", "(Num, Num, Num, Num=) -> Nil"),
     ("game", "shadows", "(Bool) -> Nil"),
+    ("game", "pose", "(String, Any, Num=) -> Nil"),
+    ("game", "animations", "(String) -> [String]"),
     ("game", "cube", "(Num, Num, Num, Num, String, Num=) -> Nil"),
     ("game", "box", "(Num, Num, Num, Num, Num, Num, String, Num=) -> Nil"),
     ("game", "sphere", "(Num, Num, Num, Num, String) -> Nil"),

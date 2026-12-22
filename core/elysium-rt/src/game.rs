@@ -619,7 +619,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "height" => Ok(V::Float(STATE.with(|s| s.borrow().size.1))),
         "time" => Ok(V::Float(STATE.with(|s| s.borrow().time))),
         "video" => video(a),
-        "camera" | "light" | "shadows" | "cube" | "box" | "sphere" | "plane" | "model" => return crate::game3d::call(name, a),
+        "camera" | "light" | "shadows" | "pose" | "animations" | "cube" | "box" | "sphere" | "plane" | "model" => return crate::game3d::call(name, a),
         "ui" => crate::game_ui::ui(a),
         "uiLayout" => crate::game_ui::ui_layout(a),
         "videoTime" => Ok(V::Float(video_clock(a).0)),

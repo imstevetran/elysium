@@ -400,9 +400,9 @@ class _Game {
     },
     for (final n in ely.scene3dNames)
       n: (a) {
-        three.call(n, a, width, height, _rgba, _model);
-        if (n != 'camera' && n != 'light' && n != 'shadows') drawn.add('$n ${a.map((x) => x is num ? _t(x.toDouble()) : '$x').join(' ')}');
-        return null;
+        final r = three.call(n, a, width, height, _rgba, _model);
+        if (!const ['camera', 'light', 'shadows', 'pose', 'animations'].contains(n)) drawn.add('$n ${a.map((x) => x is num ? _t(x.toDouble()) : '$x').join(' ')}');
+        return r;
       },
     ...ely.gameUi,
   };

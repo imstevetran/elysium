@@ -1,0 +1,33 @@
+// An animated glTF model: assets/arm.glb is an arm on three bones (a
+// skeleton) with two animations, "Wave" and "Nod". game.pose picks the
+// animation and the moment for the model's next draws; each corner of the
+// arm follows its bones. Blender and most 3D tools export characters this way.
+// `elysium run examples/game3d/arm.ely` opens a window.
+
+/// Summary: How far into its animation an arm is: each starts `delay` seconds late.
+func moment(time: Float, delay: Float) -> Float {
+    math.max(0.0, time - delay)
+}
+
+func main() {
+    game.run("Arms", 480, 360, (dt) -> {
+        let t = game.time()
+        game.clear("#9ec9f0")
+        game.camera(0.0, 2.6, 7.5, 0.0, 1.4, 0.0)
+        game.light(0.4, 1.0, 0.6)
+        game.shadows(true)
+        game.plane(0.0, 0.0, -2.0, 16.0, 12.0, "#5c9e46")
+        game.pose("arm.glb", "Wave", t)
+        game.model("arm.glb", -1.3, 0.0, 0.0)
+        game.pose("arm.glb", "Nod", moment(t, 0.25))
+        game.model("arm.glb", 1.3, 0.0, 0.0, 1.0, 0.0, "#3a86ff")
+        game.text("WAVE AND NOD", 12.0, 12.0, 18.0, "white")
+    })
+}
+
+spec "the arms" {
+    it "start late, never before zero" {
+        expect moment(0.2, 0.5) == 0.0
+        expect moment(1.5, 0.5) == 1.0
+    }
+}

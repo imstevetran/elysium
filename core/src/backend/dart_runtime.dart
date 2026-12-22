@@ -1530,7 +1530,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['camera', 'light', 'shadows', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['camera', 'light', 'shadows', 'pose', 'animations', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -1571,6 +1571,214 @@ class Part3 {
 
 /// A model's buffer or picture file that hasn't loaded yet.
 class _Pending implements Exception {}
+
+const _ident = [
+  [1.0, 0.0, 0.0, 0.0],
+  [0.0, 1.0, 0.0, 0.0],
+  [0.0, 0.0, 1.0, 0.0],
+  [0.0, 0.0, 0.0, 1.0],
+];
+
+List<List<double>> _mul4(List<List<double>> a, List<List<double>> b) => [
+      for (var r = 0; r < 4; r++) [for (var c = 0; c < 4; c++) a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + a[r][3] * b[3][c]]
+    ];
+
+/// glTF as read, posed by GltfModel.pose (the same sums as gltf.rs).
+class GltfNode {
+  final List<List<double>>? matrix;
+  final List<double> t, r, s;
+  final List<int> children;
+  final int? mesh, skin;
+  const GltfNode(this.matrix, this.t, this.r, this.s, this.children, this.mesh, this.skin);
+}
+
+class GltfPrim {
+  final List<double> pos;
+  final List<double>? normals, uv, joints, weights;
+  final List<int> order;
+  final List<double> rgba;
+  final String? file, key;
+  final Uint8List? bytes;
+  const GltfPrim(this.pos, this.normals, this.uv, this.joints, this.weights, this.order, this.rgba, this.file, this.key, this.bytes);
+}
+
+class GltfSkin {
+  final List<int> joints;
+  final List<List<List<double>>> inverse;
+  const GltfSkin(this.joints, this.inverse);
+}
+
+class GltfChannel {
+  final int node;
+  final String path, interp;
+  final List<double> times, values;
+  const GltfChannel(this.node, this.path, this.times, this.values, this.interp);
+
+  /// The value at t seconds: w numbers (4 for a rotation).
+  List<double>? sample(double t, int w) {
+    final n = times.length, cubic = interp == 'CUBICSPLINE', per = cubic ? 3 * w : w;
+    if (n == 0 || values.length < n * per) return null;
+    List<double> value(int k) => values.sublist(k * per + (cubic ? w : 0), k * per + (cubic ? w : 0) + w);
+    if (t <= times[0]) return value(0);
+    if (t >= times[n - 1]) return value(n - 1);
+    var k = 0;
+    while (k < n - 2 && times[k + 1] <= t) {
+      k++;
+    }
+    final t0 = times[k], dt = math_.max(1e-6, times[k + 1] - t0), u = ((t - t0) / dt).clamp(0.0, 1.0);
+    final a = value(k);
+    var b = value(k + 1);
+    List<double> out;
+    if (interp == 'STEP') {
+      out = a;
+    } else if (cubic) {
+      final ot = values.sublist(k * per + 2 * w, k * per + 3 * w), it = values.sublist((k + 1) * per, (k + 1) * per + w), u2 = u * u, u3 = u2 * u;
+      out = [for (var i = 0; i < w; i++) (2 * u3 - 3 * u2 + 1) * a[i] + (u3 - 2 * u2 + u) * dt * ot[i] + (-2 * u3 + 3 * u2) * b[i] + (u3 - u2) * dt * it[i]];
+    } else if (w == 4) {
+      // Rotations: the shorter way round, at an even speed.
+      var d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+      if (d < 0) {
+        d = -d;
+        b = [for (final x in b) -x];
+      }
+      if (d > 0.9995) {
+        out = [for (var i = 0; i < 4; i++) a[i] + (b[i] - a[i]) * u];
+      } else {
+        final th = math_.acos(d), sa = math_.sin((1 - u) * th) / math_.sin(th), sb = math_.sin(u * th) / math_.sin(th);
+        out = [for (var i = 0; i < 4; i++) a[i] * sa + b[i] * sb];
+      }
+    } else {
+      out = [for (var i = 0; i < w; i++) a[i] + (b[i] - a[i]) * u];
+    }
+    if (w == 4) {
+      final l = math_.sqrt(out.fold(0.0, (s, x) => s + x * x));
+      if (l > 0) out = [for (final x in out) x / l];
+    }
+    return out;
+  }
+}
+
+class GltfAnimation {
+  final String name;
+  final List<GltfChannel> channels;
+  final double length;
+  const GltfAnimation(this.name, this.channels, this.length);
+}
+
+class GltfModel {
+  final List<GltfNode> nodes;
+  final List<int> roots;
+  final List<List<GltfPrim>> meshes;
+  final List<GltfSkin> skins;
+  final List<GltfAnimation> animations;
+  const GltfModel(this.nodes, this.roots, this.meshes, this.skins, this.animations);
+
+  /// The number of the animation `which` names (its name, or its number).
+  int? animation(String which) {
+    final k = animations.indexWhere((a) => a.name == which);
+    if (k >= 0) return k;
+    final i = int.tryParse(which);
+    return i != null && i >= 0 && i < animations.length ? i : null;
+  }
+
+  /// Its parts: at rest, or `seconds` into animation `which` (round and round).
+  List<Part3> pose([int? which, double seconds = 0]) {
+    final ms = [for (final n in nodes) n.matrix];
+    final ts = [for (final n in nodes) n.t], rs = [for (final n in nodes) n.r], ss = [for (final n in nodes) n.s];
+    if (which != null && which < animations.length) {
+      final anim = animations[which];
+      final t = anim.length > 0 ? seconds % anim.length : 0.0;
+      for (final ch in anim.channels) {
+        if (ch.node >= nodes.length) continue;
+        // An animated node is moved by its parts, not a matrix.
+        ms[ch.node] = null;
+        final v = ch.sample(t, ch.path == 'rotation' ? 4 : 3);
+        if (v == null) continue;
+        if (ch.path == 'translation') ts[ch.node] = v;
+        if (ch.path == 'rotation') rs[ch.node] = v;
+        if (ch.path == 'scale') ss[ch.node] = v;
+      }
+    }
+    List<List<double>> trs(int i) {
+      final t = ts[i], r = rs[i], s = ss[i], x = r[0], y = r[1], z = r[2], w = r[3];
+      final rot = [
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+      ];
+      return [
+        for (var k = 0; k < 3; k++) [rot[k][0] * s[0], rot[k][1] * s[1], rot[k][2] * s[2], t[k]],
+        [0.0, 0.0, 0.0, 1.0],
+      ];
+    }
+
+    final world = List<List<List<double>>?>.filled(nodes.length, null);
+    final order = <int>[];
+    final walk = <(int, List<List<double>>)>[for (final r in roots) (r, _ident)];
+    for (var seen = 0; walk.isNotEmpty && seen < 100000; seen++) {
+      final (ni, parent) = walk.removeLast();
+      if (ni >= nodes.length) break;
+      final here = _mul4(parent, ms[ni] ?? trs(ni));
+      world[ni] = here;
+      order.add(ni);
+      for (final c in nodes[ni].children) {
+        walk.add((c, here));
+      }
+    }
+    final parts = <Part3>[];
+    for (final ni in order) {
+      final node = nodes[ni];
+      if (node.mesh == null || node.mesh! >= meshes.length) continue;
+      final place = world[ni] ?? _ident;
+      final sk = node.skin != null && node.skin! < skins.length ? skins[node.skin!] : null;
+      // A skinned mesh follows its joints (its own node's place doesn't count).
+      final js = sk == null ? null : [for (var k = 0; k < sk.joints.length; k++) _mul4((sk.joints[k] < world.length ? world[sk.joints[k]] : null) ?? _ident, sk.inverse[k])];
+      for (final prim in meshes[node.mesh!]) {
+        final corners = prim.pos.length ~/ 3;
+        final mats = <List<List<double>>>[];
+        for (var i = 0; i < corners; i++) {
+          if (js == null || prim.joints == null || prim.weights == null) {
+            mats.add(place);
+            continue;
+          }
+          final m = [for (var r = 0; r < 4; r++) [0.0, 0.0, 0.0, 0.0]];
+          var total = 0.0;
+          for (var k = 0; k < 4; k++) {
+            final w = prim.weights![i * 4 + k], j = prim.joints![i * 4 + k].toInt();
+            if (w == 0 || j >= js.length) continue;
+            total += w;
+            for (var r = 0; r < 4; r++) {
+              for (var c = 0; c < 4; c++) {
+                m[r][c] += js[j][r][c] * w;
+              }
+            }
+          }
+          mats.add(total == 0 ? place : m);
+        }
+        P3 p(int i) {
+          final m = mats[i], q = [prim.pos[i * 3], prim.pos[i * 3 + 1], prim.pos[i * 3 + 2]];
+          return [for (var r = 0; r < 3; r++) m[r][0] * q[0] + m[r][1] * q[1] + m[r][2] * q[2] + m[r][3]];
+        }
+
+        // A direction turns with its corner, but doesn't move.
+        P3 d(int i) {
+          final m = mats[i], ns = prim.normals!;
+          return Scene3D._norm([for (var r = 0; r < 3; r++) m[r][0] * ns[i * 3] + m[r][1] * ns[i * 3 + 1] + m[r][2] * ns[i * 3 + 2]]);
+        }
+
+        List<double> q(int i) => prim.uv != null && prim.uv!.length >= i * 2 + 2 ? [prim.uv![i * 2], prim.uv![i * 2 + 1]] : const [0.0, 0.0];
+        final tris = <Face3>[];
+        for (var k = 0; k + 2 < prim.order.length; k += 3) {
+          final t = [prim.order[k], prim.order[k + 1], prim.order[k + 2]];
+          if (t.any((i) => i >= corners)) continue;
+          tris.add(Face3([for (final i in t) p(i)], [for (final i in t) q(i)], prim.normals != null ? [for (final i in t) d(i)] : null));
+        }
+        parts.add(Part3(tris, prim.rgba, file: prim.file, key: prim.key, bytes: prim.bytes));
+      }
+    }
+    return parts;
+  }
+}
 
 /// Whether `name` is a glTF model.
 bool isGltf(String name) => RegExp(r'\.(gltf|glb)$', caseSensitive: false).hasMatch(name);
@@ -1838,7 +2046,7 @@ class Scene3D {
   /// A glTF model (.gltf or .glb) in parts: the same reading as
   /// elysium-rt/src/gltf.rs. `beside` gives a file next to it (null while it
   /// loads).
-  static List<Part3> parseGltf(String name, Uint8List bytes, Uint8List? Function(String) beside) {
+  static GltfModel loadGltf(String name, Uint8List bytes, Uint8List? Function(String) beside) {
     String json;
     Uint8List? glbBin;
     if (bytes.length >= 4 && bytes[0] == 0x67 && bytes[1] == 0x6c && bytes[2] == 0x54 && bytes[3] == 0x46) {
@@ -1885,7 +2093,7 @@ class Scene3D {
     (List<double>, int)? read(dynamic ai) {
       if (ai is! int || ai >= accs.length) return null;
       final a = accs[ai] as Map;
-      final width = const {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']];
+      final width = const {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}[a['type']];
       final t = a['componentType'] as int;
       final size = const {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}[t];
       final vb = viewBytes(a['bufferView']);
@@ -1909,78 +2117,41 @@ class Scene3D {
       return (out, width);
     }
 
-    List<List<double>> local(Map n) {
-      final m = n['matrix'];
-      if (m is List && m.length == 16) {
-        return [for (var r = 0; r < 4; r++) [for (var c = 0; c < 4; c++) (m[c * 4 + r] as num).toDouble()]];
-      }
-      List<double> nums(dynamic v, List<double> d) => v is List ? [for (final x in v) (x as num).toDouble()] : d;
-      final t = nums(n['translation'], [0, 0, 0]), r = nums(n['rotation'], [0, 0, 0, 1]), sc = nums(n['scale'], [1, 1, 1]);
-      final x = r[0], y = r[1], z = r[2], w = r[3];
-      final rot = [
-        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-      ];
-      return [
-        for (var i = 0; i < 3; i++) [rot[i][0] * sc[0], rot[i][1] * sc[1], rot[i][2] * sc[2], t[i]],
-        [0.0, 0.0, 0.0, 1.0],
-      ];
-    }
-
-    List<List<double>> mul(List<List<double>> a, List<List<double>> b) => [
-          for (var r = 0; r < 4; r++) [for (var c = 0; c < 4; c++) a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + a[r][3] * b[3][c]]
-        ];
-    final ident = [
-      [1.0, 0.0, 0.0, 0.0],
-      [0.0, 1.0, 0.0, 0.0],
-      [0.0, 0.0, 1.0, 0.0],
-      [0.0, 0.0, 0.0, 1.0],
+    final textures = l(doc['textures']), imgs = l(doc['images']), materials = l(doc['materials']);
+    List<double> nums(dynamic v, List<double> d) => v is List ? [for (final x in v) (x as num).toDouble()] : d;
+    List<List<double>> cols(List<double> m) => [for (var r = 0; r < 4; r++) [for (var c = 0; c < 4; c++) m[c * 4 + r]]];
+    final nodes = [
+      for (final n in l(doc['nodes']))
+        GltfNode(
+          (n as Map)['matrix'] is List && (n['matrix'] as List).length == 16 ? cols(nums(n['matrix'], const [])) : null,
+          nums(n['translation'], [0, 0, 0]),
+          nums(n['rotation'], [0, 0, 0, 1]),
+          nums(n['scale'], [1, 1, 1]),
+          [for (final c in l(n['children'])) c as int],
+          n['mesh'] as int?,
+          n['skin'] as int?,
+        )
     ];
-    final textures = l(doc['textures']), imgs = l(doc['images']), materials = l(doc['materials']), meshes = l(doc['meshes']), nodes = l(doc['nodes']);
-    final parts = <Part3>[];
     final scenes = l(doc['scenes']);
     final scene = scenes.isEmpty ? null : scenes[(doc['scene'] as int?) ?? 0] as Map;
-    final kids = {for (final n in nodes) ...l((n as Map)['children'])};
-    final walk = <(int, List<List<double>>)>[
-      for (final n in scene != null ? l(scene['nodes']) : [for (var i = 0; i < nodes.length; i++) if (!kids.contains(i)) i]) (n as int, ident)
-    ];
-    for (var seen = 0; walk.isNotEmpty && seen < 100000; seen++) {
-      final (ni, parent) = walk.removeLast();
-      if (ni >= nodes.length) continue;
-      final node = nodes[ni] as Map;
-      final m = mul(parent, local(node));
-      for (final c in l(node['children'])) {
-        walk.add((c as int, m));
-      }
-      final mi = node['mesh'];
-      if (mi is! int || mi >= meshes.length) continue;
-      for (final prim in l((meshes[mi] as Map)['primitives'])) {
+    final kids = {for (final n in nodes) ...n.children};
+    final roots = [for (final n in scene != null ? l(scene['nodes']) : [for (var i = 0; i < nodes.length; i++) if (!kids.contains(i)) i]) n as int];
+    List<double>? attr(Map attrs, String k, int w, [int? len]) {
+      final r = read(attrs[k]);
+      return r != null && r.$2 == w && (len == null || r.$1.length == len) ? r.$1 : null;
+    }
+
+    final meshes = <List<GltfPrim>>[];
+    for (final mesh in l(doc['meshes'])) {
+      final prims = <GltfPrim>[];
+      for (final prim in l((mesh as Map)['primitives'])) {
         if (((prim as Map)['mode'] ?? 4) != 4) continue;
         final attrs = prim['attributes'] as Map;
         final pos = read(attrs['POSITION']);
         if (pos == null || pos.$2 != 3) continue;
-        final uvr = read(attrs['TEXCOORD_0']);
-        final uv = uvr != null && uvr.$2 == 2 ? uvr.$1 : null;
-        final nr = read(attrs['NORMAL']);
-        final nrm = nr != null && nr.$2 == 3 && nr.$1.length == pos.$1.length ? nr.$1 : null;
-        // A direction turns with the node, but doesn't move.
-        P3 normalAt(int i) => _norm([for (var r = 0; r < 3; r++) m[r][0] * nrm![i * 3] + m[r][1] * nrm[i * 3 + 1] + m[r][2] * nrm[i * 3 + 2]]);
         final corners = pos.$1.length ~/ 3;
         final ix = read(prim['indices']);
         final order = ix != null && ix.$2 == 1 ? [for (final i in ix.$1) i.toInt()] : [for (var i = 0; i < corners; i++) i];
-        P3 p(int i) {
-          final q = [pos.$1[i * 3], pos.$1[i * 3 + 1], pos.$1[i * 3 + 2]];
-          return [for (var r = 0; r < 3; r++) m[r][0] * q[0] + m[r][1] * q[1] + m[r][2] * q[2] + m[r][3]];
-        }
-
-        List<double> q(int i) => uv != null && uv.length >= i * 2 + 2 ? [uv[i * 2], uv[i * 2 + 1]] : const [0.0, 0.0];
-        final tris = <Face3>[];
-        for (var k = 0; k + 2 < order.length; k += 3) {
-          final t = [order[k], order[k + 1], order[k + 2]];
-          if (t.any((i) => i >= corners)) continue;
-          tris.add(Face3([for (final i in t) p(i)], [for (final i in t) q(i)], nrm != null ? [for (final i in t) normalAt(i)] : null));
-        }
         final mat = prim['material'] is int && (prim['material'] as int) < materials.length ? materials[prim['material'] as int] as Map : const {};
         final pbr = (mat['pbrMetallicRoughness'] as Map?) ?? const {};
         final f = pbr['baseColorFactor'] is List ? [for (final x in pbr['baseColorFactor'] as List) (x as num).toDouble()] : [1.0, 1.0, 1.0, 1.0];
@@ -1999,10 +2170,37 @@ class Scene3D {
             }
           }
         }
-        parts.add(Part3(tris, f, file: file, key: data != null ? key : null, bytes: data));
+        prims.add(GltfPrim(pos.$1, attr(attrs, 'NORMAL', 3, pos.$1.length), attr(attrs, 'TEXCOORD_0', 2), attr(attrs, 'JOINTS_0', 4, corners * 4), attr(attrs, 'WEIGHTS_0', 4, corners * 4), order, f, file, data != null ? key : null, data));
       }
+      meshes.add(prims);
     }
-    return parts;
+    final skins = [
+      for (final sk in l(doc['skins']))
+        () {
+          final joints = [for (final j in l((sk as Map)['joints'])) j as int];
+          final inv = read(sk['inverseBindMatrices']);
+          return GltfSkin(joints, [for (var k = 0; k < joints.length; k++) inv != null && inv.$2 == 16 && inv.$1.length >= k * 16 + 16 ? cols(inv.$1.sublist(k * 16, k * 16 + 16)) : _ident]);
+        }()
+    ];
+    final animations = <GltfAnimation>[];
+    final anims = l(doc['animations']);
+    for (var i = 0; i < anims.length; i++) {
+      final an = anims[i] as Map, samplers = l(an['samplers']), channels = <GltfChannel>[];
+      var length = 0.0;
+      for (final c in l(an['channels'])) {
+        final tg = ((c as Map)['target'] as Map?) ?? const {}, path = tg['path'];
+        final si = c['sampler'];
+        if (tg['node'] is! int || !['translation', 'rotation', 'scale'].contains(path) || si is! int || si >= samplers.length) continue;
+        final sm = samplers[si] as Map;
+        final times = read(sm['input']), values = read(sm['output']);
+        if (times == null || times.$2 != 1 || values == null || times.$1.isEmpty) continue;
+        length = math_.max(length, times.$1.last);
+        channels.add(GltfChannel(tg['node'] as int, path as String, times.$1, values.$1, (sm['interpolation'] as String?) ?? 'LINEAR'));
+      }
+      final nm = an['name'];
+      animations.add(GltfAnimation(nm is String && nm.isNotEmpty ? nm : '$i', channels, length));
+    }
+    return GltfModel(nodes, roots, meshes, skins, animations);
   }
 
   /// Pictures inside models, by key, for the screen to decode.
@@ -2055,24 +2253,21 @@ class Scene3D {
         quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g(5), out);
         emit(out, col(5), pic(5), w, h);
         if (shadows && hw > 0 && hd > 0) _planes.add(_Plane3([x, y, z], [hw, hd], col(5), pic(5), g(5)));
+      case 'pose':
+        final file = '${a[0]}';
+        if (a.length < 2 || a[1] == null) {
+          _poses.remove(file);
+        } else {
+          _poses[file] = (show(a[1]), n(2, 0));
+        }
+      case 'animations':
+        final loaded = _load(file: '${a[0]}', model: model);
+        return [for (final an in loaded?.$2?.animations ?? const <GltfAnimation>[]) an.name];
       case 'model':
         final file = '${a[0]}';
-        var parts = _models[file];
-        if (parts == null) {
-          final src = model(file);
-          if (src == null) return null;
-          try {
-            parts = isGltf(file)
-                ? parseGltf(file, src as Uint8List, (f) => model(f) as Uint8List?)
-                : [Part3(parseObj(src as String), const [0.8, 0.8, 0.8, 1.0])];
-          } on _Pending {
-            return null;
-          }
-          _models[file] = parts;
-          for (final p in parts) {
-            if (p.key != null && p.bytes != null) embedded[p.key!] = p.bytes!;
-          }
-        }
+        final loaded = _load(file: file, model: model);
+        if (loaded == null) return null;
+        final parts = _posed(file, loaded);
         final x = n(1, 0), y = n(2, 0), z = n(3, 0), k = n(4, 1), sn = math_.sin(n(5, 0)), cs = math_.cos(n(5, 0));
         P3 place(P3 p) => [x + p[0] * k * cs + p[2] * k * sn, y + p[1] * k, z - p[0] * k * sn + p[2] * k * cs];
         // A colour (or picture) in the call is the whole model's.
@@ -2091,7 +2286,49 @@ class Scene3D {
     return null;
   }
 
-  final Map<String, List<Part3>> _models = {};
+  /// Models loaded so far: at rest, and a glTF model as read, to pose.
+  final Map<String, (List<Part3>, GltfModel?)> _models = {};
+
+  /// Each model's animation (as the program named it) and time: game.pose.
+  final Map<String, (String, double)> _poses = {};
+
+  (List<Part3>, GltfModel?)? _load({required String file, required Object? Function(String) model}) {
+    final have = _models[file];
+    if (have != null) return have;
+    final src = model(file);
+    if (src == null) return null;
+    final (List<Part3>, GltfModel?) loaded;
+    try {
+      if (isGltf(file)) {
+        final m = loadGltf(file, src as Uint8List, (f) => model(f) as Uint8List?);
+        loaded = (m.pose(), m);
+      } else {
+        loaded = ([Part3(parseObj(src as String), const [0.8, 0.8, 0.8, 1.0])], null);
+      }
+    } on _Pending {
+      return null;
+    }
+    _models[file] = loaded;
+    for (final m in loaded.$2?.meshes ?? const <List<GltfPrim>>[]) {
+      for (final p in m) {
+        if (p.key != null && p.bytes != null) embedded[p.key!] = p.bytes!;
+      }
+    }
+    return loaded;
+  }
+
+  List<Part3> _posed(String file, (List<Part3>, GltfModel?) loaded) {
+    final p = _poses[file];
+    if (p == null) return loaded.$1;
+    final m = loaded.$2;
+    if (m == null) panic("the model $file has no animations (a glTF model can have them; an OBJ file can't)");
+    final k = m.animation(p.$1);
+    if (k == null) {
+      final names = [for (final a in m.animations) a.name];
+      panic(names.isEmpty ? 'the model $file has no animations' : 'the model $file has no animation `${p.$1}` (it has ${names.join(', ')})');
+    }
+    return m.pose(k, p.$2);
+  }
 }
 
 List<dynamic> _list(dynamic v) => v is List ? v : v is Iterable ? v.toList() : (v is Map ? v.keys.toList() : [v]);

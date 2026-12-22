@@ -7,8 +7,10 @@
 //! or translation, rotation and scale), each mesh's triangles (positions,
 //! `NORMAL` for smooth lighting, `TEXCOORD_0`, indices), and each
 //! primitive's material: its base colour and its base colour picture (a
-//! file beside the model, or one inside it). Not read: skins, animations,
-//! cameras, lights, and the other material maps.
+//! file beside the model, or one inside it), and its skins and animations
+//! (translation, rotation and scale; linear, step and cubic spline), which
+//! `Model::pose` plays: each corner follows its joints by their weights.
+//! Not read: morph targets, cameras, lights, and the other material maps.
 
 use crate::game3d::Tri;
 use crate::modules::json_parse;
@@ -82,40 +84,6 @@ fn mul(a: &M4, b: &M4) -> M4 {
 
 const IDENTITY: M4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
-/// A node's own transform (rows): its matrix, or T * R * S.
-fn local(node: &V) -> M4 {
-    let m = nums(&get(node, "matrix"));
-    if m.len() == 16 {
-        // glTF lists the matrix by columns.
-        let mut out = [[0.0; 4]; 4];
-        for (c, col) in m.chunks(4).enumerate() {
-            for r in 0..4 {
-                out[r][c] = col[r];
-            }
-        }
-        return out;
-    }
-    let t = nums(&get(node, "translation"));
-    let r = nums(&get(node, "rotation"));
-    let s = nums(&get(node, "scale"));
-    let t = if t.len() == 3 { [t[0], t[1], t[2]] } else { [0.0; 3] };
-    let (x, y, z, w) = if r.len() == 4 { (r[0], r[1], r[2], r[3]) } else { (0.0, 0.0, 0.0, 1.0) };
-    let s = if s.len() == 3 { [s[0], s[1], s[2]] } else { [1.0; 3] };
-    let rot = [
-        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
-        [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
-        [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
-    ];
-    let mut out = IDENTITY;
-    for r in 0..3 {
-        for c in 0..3 {
-            out[r][c] = rot[r][c] * s[c];
-        }
-        out[r][3] = t[r];
-    }
-    out
-}
-
 fn apply(m: &M4, p: V3) -> V3 {
     let f = |r: usize| m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3];
     [f(0), f(1), f(2)]
@@ -149,9 +117,179 @@ fn data_uri(uri: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()
 }
 
+/// A node: its own transform (a matrix, or translation, rotation and
+/// scale, which animations change), its children, mesh and skin.
+#[derive(Clone)]
+struct Node {
+    matrix: Option<M4>,
+    t: V3,
+    r: [f32; 4],
+    s: V3,
+    children: Vec<usize>,
+    mesh: Option<usize>,
+    skin: Option<usize>,
+}
+
+/// One primitive as read: its corners (and their joints and weights, for a
+/// skinned mesh), its triangles' corner numbers, and its material.
+#[derive(Clone)]
+struct Prim {
+    pos: Vec<f32>,
+    normals: Option<Vec<f32>>,
+    uv: Option<Vec<f32>>,
+    joints: Option<Vec<f32>>,
+    weights: Option<Vec<f32>>,
+    order: Vec<usize>,
+    color: [f32; 4],
+    picture: Option<Picture>,
+}
+
+#[derive(Clone)]
+struct Skin {
+    joints: Vec<usize>,
+    inverse: Vec<M4>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Path {
+    Translation,
+    Rotation,
+    Scale,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Interp {
+    Linear,
+    Step,
+    Cubic,
+}
+
+#[derive(Clone)]
+struct Channel {
+    node: usize,
+    path: Path,
+    times: Vec<f32>,
+    values: Vec<f32>,
+    interp: Interp,
+}
+
+/// An animation: its name (or its number, when it has none) and how long
+/// it lasts, in seconds.
+#[derive(Clone)]
+pub struct Animation {
+    pub name: String,
+    channels: Vec<Channel>,
+    pub length: f32,
+}
+
+/// A glTF model as read: posed at rest, or at a moment of an animation.
+#[derive(Clone)]
+pub struct Model {
+    nodes: Vec<Node>,
+    roots: Vec<usize>,
+    meshes: Vec<Vec<Prim>>,
+    skins: Vec<Skin>,
+    pub animations: Vec<Animation>,
+}
+
+fn quat_matrix(t: V3, r: [f32; 4], s: V3) -> M4 {
+    let (x, y, z, w) = (r[0], r[1], r[2], r[3]);
+    let rot = [
+        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+        [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+        [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+    ];
+    let mut out = IDENTITY;
+    for row in 0..3 {
+        for c in 0..3 {
+            out[row][c] = rot[row][c] * s[c];
+        }
+        out[row][3] = t[row];
+    }
+    out
+}
+
+/// A matrix from glTF's 16 numbers, which go column by column.
+fn columns(m: &[f32]) -> M4 {
+    let mut out = [[0.0; 4]; 4];
+    for (c, col) in m.chunks(4).enumerate().take(4) {
+        for r in 0..4 {
+            out[r][c] = col[r];
+        }
+    }
+    out
+}
+
+/// The animated value of `ch` at `t` seconds: `w` numbers (3, or 4 for a
+/// rotation).
+fn sample(ch: &Channel, t: f32, w: usize) -> Option<Vec<f32>> {
+    let n = ch.times.len();
+    let per = if ch.interp == Interp::Cubic { 3 * w } else { w };
+    if n == 0 || ch.values.len() < n * per {
+        return None;
+    }
+    // A cubic spline keeps (in-tangent, value, out-tangent) for each key.
+    let value = |k: usize| -> &[f32] {
+        let at = k * per + if ch.interp == Interp::Cubic { w } else { 0 };
+        &ch.values[at..at + w]
+    };
+    if t <= ch.times[0] {
+        return Some(value(0).to_vec());
+    }
+    if t >= ch.times[n - 1] {
+        return Some(value(n - 1).to_vec());
+    }
+    let k = ch.times.partition_point(|&x| x <= t).saturating_sub(1).min(n - 2);
+    let (t0, t1) = (ch.times[k], ch.times[k + 1]);
+    let dt = (t1 - t0).max(1e-6);
+    let u = ((t - t0) / dt).clamp(0.0, 1.0);
+    let (a, b) = (value(k), value(k + 1));
+    let mut out: Vec<f32> = match ch.interp {
+        Interp::Step => a.to_vec(),
+        Interp::Linear if w == 4 => {
+            // Rotations: the shorter way round, at an even speed.
+            let mut d: f32 = (0..4).map(|i| a[i] * b[i]).sum();
+            let b: Vec<f32> = if d < 0.0 {
+                d = -d;
+                b.iter().map(|x| -x).collect()
+            } else {
+                b.to_vec()
+            };
+            if d > 0.9995 {
+                (0..4).map(|i| a[i] + (b[i] - a[i]) * u).collect()
+            } else {
+                let th = d.acos();
+                let (sa, sb) = (((1.0 - u) * th).sin() / th.sin(), (u * th).sin() / th.sin());
+                (0..4).map(|i| a[i] * sa + b[i] * sb).collect()
+            }
+        }
+        Interp::Linear => (0..w).map(|i| a[i] + (b[i] - a[i]) * u).collect(),
+        Interp::Cubic => {
+            let out_t = &ch.values[k * per + 2 * w..k * per + 3 * w];
+            let in_t = &ch.values[(k + 1) * per..(k + 1) * per + w];
+            let (u2, u3) = (u * u, u * u * u);
+            (0..w)
+                .map(|i| (2.0 * u3 - 3.0 * u2 + 1.0) * a[i] + (u3 - 2.0 * u2 + u) * dt * out_t[i] + (-2.0 * u3 + 3.0 * u2) * b[i] + (u3 - u2) * dt * in_t[i])
+                .collect()
+        }
+    };
+    if w == 4 {
+        let l = out.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if l > 0.0 {
+            out.iter_mut().for_each(|x| *x /= l);
+        }
+    }
+    Some(out)
+}
+
+/// The model `name` from its bytes, at rest (as `load`, then `pose`).
+pub fn parse(name: &str, bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<Part>, String> {
+    Ok(load(name, bytes, beside)?.pose(None))
+}
+
 /// The model `name` from its bytes; `beside` reads a file next to it (by its
 /// name in the assets).
-pub fn parse(name: &str, bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<Part>, String> {
+pub fn load(name: &str, bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Model, String> {
     let (json, glb_bin) = if bytes.starts_with(b"glTF") { split_glb(bytes)? } else { (String::from_utf8_lossy(bytes).into_owned(), None) };
     let doc = json_parse(&json);
     if !matches!(doc, V::Rec(_)) {
@@ -190,6 +328,7 @@ pub fn parse(name: &str, bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>)
             "VEC2" => 2,
             "VEC3" => 3,
             "VEC4" => 4,
+            "MAT4" => 16,
             _ => return None,
         };
         let kind = int(&get(a, "componentType"))?;
@@ -247,83 +386,215 @@ pub fn parse(name: &str, bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>)
         let (bytes, _) = view_bytes(int(&get(img, "bufferView"))?)?;
         Some(Picture::Bytes { key: format!("{}#image{}", name, ii), bytes: bytes.to_vec() })
     };
-    let meshes = items(&get(&doc, "meshes"));
-    let nodes = items(&get(&doc, "nodes"));
-    let mut parts = Vec::new();
-    let mut walk: Vec<(usize, M4)> = Vec::new();
+    let nodes_v = items(&get(&doc, "nodes"));
+    let nodes: Vec<Node> = nodes_v
+        .iter()
+        .map(|node| {
+            let m = nums(&get(node, "matrix"));
+            let t = nums(&get(node, "translation"));
+            let r = nums(&get(node, "rotation"));
+            let s = nums(&get(node, "scale"));
+            Node {
+                matrix: (m.len() == 16).then(|| columns(&m)),
+                t: if t.len() == 3 { [t[0], t[1], t[2]] } else { [0.0; 3] },
+                r: if r.len() == 4 { [r[0], r[1], r[2], r[3]] } else { [0.0, 0.0, 0.0, 1.0] },
+                s: if s.len() == 3 { [s[0], s[1], s[2]] } else { [1.0; 3] },
+                children: items(&get(node, "children")).iter().filter_map(int).collect(),
+                mesh: int(&get(node, "mesh")),
+                skin: int(&get(node, "skin")),
+            }
+        })
+        .collect();
     let scenes = items(&get(&doc, "scenes"));
-    let scene = scenes.get(int(&get(&doc, "scene")).unwrap_or(0)).cloned();
-    match scene {
-        Some(s) => {
-            for n in items(&get(&s, "nodes")).iter().filter_map(int) {
-                walk.push((n, IDENTITY));
-            }
-        }
-        None => {
-            // No scene: every node that isn't another's child.
-            let children: Vec<usize> = nodes.iter().flat_map(|n| items(&get(n, "children")).iter().filter_map(int).collect::<Vec<_>>()).collect();
-            for n in 0..nodes.len() {
-                if !children.contains(&n) {
-                    walk.push((n, IDENTITY));
-                }
-            }
-        }
-    }
-    let mut seen = 0;
-    while let Some((ni, parent)) = walk.pop() {
-        seen += 1;
-        if seen > 100_000 {
-            return Err("its nodes go round in a loop".into());
-        }
-        let Some(node) = nodes.get(ni) else { continue };
-        let m = mul(&parent, &local(node));
-        for c in items(&get(node, "children")).iter().filter_map(int) {
-            walk.push((c, m));
-        }
-        let Some(mesh) = int(&get(node, "mesh")).and_then(|i| meshes.get(i)) else { continue };
-        for prim in items(&get(mesh, "primitives")) {
-            let mode = int(&get(&prim, "mode")).unwrap_or(4);
-            if mode != 4 {
+    let roots: Vec<usize> = match scenes.get(int(&get(&doc, "scene")).unwrap_or(0)) {
+        Some(s) => items(&get(s, "nodes")).iter().filter_map(int).collect(),
+        // No scene: every node that isn't another's child.
+        None => (0..nodes.len()).filter(|n| !nodes.iter().any(|m| m.children.contains(n))).collect(),
+    };
+    let mut meshes = Vec::new();
+    for mesh in items(&get(&doc, "meshes")) {
+        let mut prims = Vec::new();
+        for prim in items(&get(&mesh, "primitives")) {
+            if int(&get(&prim, "mode")).unwrap_or(4) != 4 {
                 continue;
             }
             let attrs = get(&prim, "attributes");
             let Some((pos, 3)) = int(&get(&attrs, "POSITION")).and_then(read) else { continue };
+            let corners = pos.len() / 3;
             let uv = int(&get(&attrs, "TEXCOORD_0")).and_then(read).filter(|(_, w)| *w == 2).map(|(u, _)| u);
             let normals = int(&get(&attrs, "NORMAL")).and_then(read).filter(|(n, w)| *w == 3 && n.len() == pos.len()).map(|(n, _)| n);
-            let corners = pos.len() / 3;
+            let joints = int(&get(&attrs, "JOINTS_0")).and_then(read).filter(|(j, w)| *w == 4 && j.len() == corners * 4).map(|(j, _)| j);
+            let weights = int(&get(&attrs, "WEIGHTS_0")).and_then(read).filter(|(j, w)| *w == 4 && j.len() == corners * 4).map(|(j, _)| j);
             let order: Vec<usize> = match int(&get(&prim, "indices")).and_then(read) {
                 Some((ix, 1)) => ix.iter().map(|&i| i as usize).collect(),
                 _ => (0..corners).collect(),
             };
-            let mut tris = Vec::with_capacity(order.len() / 3);
-            for t in order.chunks_exact(3) {
-                if t.iter().any(|&i| i >= corners) {
-                    continue;
-                }
-                let p = |i: usize| apply(&m, [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]);
-                let q = |i: usize| match &uv {
-                    Some(u) if u.len() >= i * 2 + 2 => [u[i * 2], u[i * 2 + 1]],
-                    _ => [0.0, 0.0],
-                };
-                // A direction turns with the node, but doesn't move.
-                let d = |i: usize, ns: &Vec<f32>| -> V3 {
-                    let v = [ns[i * 3], ns[i * 3 + 1], ns[i * 3 + 2]];
-                    let r = [0, 1, 2].map(|k| m[k][0] * v[0] + m[k][1] * v[1] + m[k][2] * v[2]);
-                    let l = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
-                    if l == 0.0 { [0.0, 1.0, 0.0] } else { [r[0] / l, r[1] / l, r[2] / l] }
-                };
-                let n = normals.as_ref().map(|ns| [d(t[0], ns), d(t[1], ns), d(t[2], ns)]);
-                tris.push(Tri { p: [p(t[0]), p(t[1]), p(t[2])], uv: [q(t[0]), q(t[1]), q(t[2])], n });
-            }
             let mat = int(&get(&prim, "material")).and_then(|i| materials.get(i).cloned()).unwrap_or(V::Nil);
             let pbr = get(&mat, "pbrMetallicRoughness");
             let f = nums(&get(&pbr, "baseColorFactor"));
             let color = if f.len() == 4 { [f[0], f[1], f[2], f[3]] } else { [1.0, 1.0, 1.0, 1.0] };
             let picture = int(&get(&get(&pbr, "baseColorTexture"), "index")).and_then(picture);
-            parts.push(Part { tris, color, picture });
+            prims.push(Prim { pos, normals, uv, joints, weights, order, color, picture });
         }
+        meshes.push(prims);
     }
-    Ok(parts)
+    let skins = items(&get(&doc, "skins"))
+        .iter()
+        .map(|s| {
+            let joints: Vec<usize> = items(&get(s, "joints")).iter().filter_map(int).collect();
+            let inverse = match int(&get(s, "inverseBindMatrices")).and_then(read) {
+                Some((m, 16)) => m.chunks_exact(16).map(columns).collect(),
+                _ => vec![IDENTITY; joints.len()],
+            };
+            Skin { joints, inverse }
+        })
+        .collect();
+    let mut animations = Vec::new();
+    for (i, a) in items(&get(&doc, "animations")).iter().enumerate() {
+        let samplers = items(&get(a, "samplers"));
+        let mut channels = Vec::new();
+        let mut length = 0.0f32;
+        for c in items(&get(a, "channels")) {
+            let target = get(&c, "target");
+            let Some(node) = int(&get(&target, "node")) else { continue };
+            let path = match text(&get(&target, "path")).as_deref() {
+                Some("translation") => Path::Translation,
+                Some("rotation") => Path::Rotation,
+                Some("scale") => Path::Scale,
+                // Morph target weights aren't read.
+                _ => continue,
+            };
+            let Some(sm) = int(&get(&c, "sampler")).and_then(|k| samplers.get(k)) else { continue };
+            let Some((times, 1)) = int(&get(sm, "input")).and_then(read) else { continue };
+            let Some((values, _)) = int(&get(sm, "output")).and_then(read) else { continue };
+            let interp = match text(&get(sm, "interpolation")).as_deref() {
+                Some("STEP") => Interp::Step,
+                Some("CUBICSPLINE") => Interp::Cubic,
+                _ => Interp::Linear,
+            };
+            length = length.max(times.last().copied().unwrap_or(0.0));
+            channels.push(Channel { node, path, times, values, interp });
+        }
+        let name = text(&get(a, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| i.to_string());
+        animations.push(Animation { name, channels, length });
+    }
+    Ok(Model { nodes, roots, meshes, skins, animations })
+}
+
+impl Model {
+    /// Its parts, placed in the model's space: at rest, or at `seconds` into
+    /// animation `which` (round and round).
+    pub fn pose(&self, at: Option<(usize, f32)>) -> Vec<Part> {
+        let mut trs: Vec<(Option<M4>, V3, [f32; 4], V3)> = self.nodes.iter().map(|n| (n.matrix, n.t, n.r, n.s)).collect();
+        if let Some(anim) = at.and_then(|(k, _)| self.animations.get(k)) {
+            let secs = at.map_or(0.0, |a| a.1);
+            let t = if anim.length > 0.0 { secs.rem_euclid(anim.length) } else { 0.0 };
+            for ch in &anim.channels {
+                let Some(n) = trs.get_mut(ch.node) else { continue };
+                // An animated node is moved by its parts, not a matrix.
+                n.0 = None;
+                match ch.path {
+                    Path::Translation => {
+                        if let Some(v) = sample(ch, t, 3) {
+                            n.1 = [v[0], v[1], v[2]];
+                        }
+                    }
+                    Path::Rotation => {
+                        if let Some(v) = sample(ch, t, 4) {
+                            n.2 = [v[0], v[1], v[2], v[3]];
+                        }
+                    }
+                    Path::Scale => {
+                        if let Some(v) = sample(ch, t, 3) {
+                            n.3 = [v[0], v[1], v[2]];
+                        }
+                    }
+                }
+            }
+        }
+        // Each node's place in the model, from the roots down.
+        let mut world: Vec<Option<M4>> = vec![None; self.nodes.len()];
+        let mut walk: Vec<(usize, M4)> = self.roots.iter().map(|&r| (r, IDENTITY)).collect();
+        let mut seen = 0;
+        let mut order = Vec::new();
+        while let Some((ni, parent)) = walk.pop() {
+            seen += 1;
+            if seen > 100_000 || ni >= self.nodes.len() {
+                break;
+            }
+            let (m, t, r, s) = trs[ni];
+            let here = mul(&parent, &m.unwrap_or_else(|| quat_matrix(t, r, s)));
+            world[ni] = Some(here);
+            order.push(ni);
+            for &c in &self.nodes[ni].children {
+                walk.push((c, here));
+            }
+        }
+        let mut parts = Vec::new();
+        for ni in order {
+            let node = &self.nodes[ni];
+            let Some(prims) = node.mesh.and_then(|m| self.meshes.get(m)) else { continue };
+            let place = world[ni].unwrap_or(IDENTITY);
+            // A skinned mesh follows its joints (its own node's place doesn't count).
+            let joints: Option<Vec<M4>> = node.skin.and_then(|k| self.skins.get(k)).map(|sk| {
+                sk.joints.iter().zip(sk.inverse.iter().chain(std::iter::repeat(&IDENTITY))).map(|(&j, inv)| mul(&world.get(j).copied().flatten().unwrap_or(IDENTITY), inv)).collect()
+            });
+            for prim in prims {
+                let corners = prim.pos.len() / 3;
+                // Each corner's matrix: the node's, or its joints' by their weights.
+                let mats: Vec<M4> = match (&joints, &prim.joints, &prim.weights) {
+                    (Some(js), Some(jn), Some(wt)) => (0..corners)
+                        .map(|i| {
+                            let mut m = [[0.0; 4]; 4];
+                            let mut total = 0.0;
+                            for k in 0..4 {
+                                let w = wt[i * 4 + k];
+                                let Some(jm) = js.get(jn[i * 4 + k] as usize) else { continue };
+                                if w == 0.0 {
+                                    continue;
+                                }
+                                total += w;
+                                for r in 0..4 {
+                                    for c in 0..4 {
+                                        m[r][c] += jm[r][c] * w;
+                                    }
+                                }
+                            }
+                            if total == 0.0 { place } else { m }
+                        })
+                        .collect(),
+                    _ => vec![place; corners],
+                };
+                let mut tris = Vec::with_capacity(prim.order.len() / 3);
+                for t in prim.order.chunks_exact(3) {
+                    if t.iter().any(|&i| i >= corners) {
+                        continue;
+                    }
+                    let p = |i: usize| apply(&mats[i], [prim.pos[i * 3], prim.pos[i * 3 + 1], prim.pos[i * 3 + 2]]);
+                    let q = |i: usize| match &prim.uv {
+                        Some(u) if u.len() >= i * 2 + 2 => [u[i * 2], u[i * 2 + 1]],
+                        _ => [0.0, 0.0],
+                    };
+                    // A direction turns with its corner, but doesn't move.
+                    let d = |i: usize, ns: &Vec<f32>| -> V3 {
+                        let (m, v) = (&mats[i], [ns[i * 3], ns[i * 3 + 1], ns[i * 3 + 2]]);
+                        let r = [0, 1, 2].map(|k| m[k][0] * v[0] + m[k][1] * v[1] + m[k][2] * v[2]);
+                        let l = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+                        if l == 0.0 { [0.0, 1.0, 0.0] } else { [r[0] / l, r[1] / l, r[2] / l] }
+                    };
+                    let n = prim.normals.as_ref().map(|ns| [d(t[0], ns), d(t[1], ns), d(t[2], ns)]);
+                    tris.push(Tri { p: [p(t[0]), p(t[1]), p(t[2])], uv: [q(t[0]), q(t[1]), q(t[2])], n });
+                }
+                parts.push(Part { tris, color: prim.color, picture: prim.picture.clone() });
+            }
+        }
+        parts
+    }
+
+    /// The number of the animation `which` names (its name, or its number).
+    pub fn animation(&self, which: &str) -> Option<usize> {
+        self.animations.iter().position(|a| a.name == which).or_else(|| which.parse::<usize>().ok().filter(|&i| i < self.animations.len()))
+    }
 }
 
 /// Whether `name` is a glTF model.
@@ -374,6 +645,62 @@ mod tests {
         tops.sort_by(|a, b| a.partial_cmp(b).unwrap());
         assert_eq!(tops, vec![1.0, 7.0]);
         assert_eq!(parts[0].tris[0].uv, [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+    }
+
+    /// The middle of the arm's top (its last four corners, the cap).
+    fn tip(parts: &[Part]) -> V3 {
+        let top: Vec<V3> = parts[0].tris.iter().rev().take(2).flat_map(|t| t.p).collect();
+        let n = top.len() as f32;
+        [0, 1, 2].map(|k| top.iter().map(|p| p[k]).sum::<f32>() / n)
+    }
+
+    #[test]
+    fn a_skinned_arm_follows_its_joints() {
+        let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/game3d/assets/arm.glb")).unwrap();
+        let model = load("arm.glb", &bytes, &|_| None).unwrap();
+        let names: Vec<&str> = model.animations.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Wave", "Nod"]);
+        assert_eq!(model.animation("Nod"), Some(1));
+        assert_eq!(model.animation("1"), Some(1));
+        assert_eq!(model.animation("Run"), None);
+        assert_eq!(model.animations[0].length, 2.0);
+        // At rest it stands straight, 3 tall.
+        let rest = tip(&model.pose(None));
+        assert!(rest[0].abs() < 1e-4 && (rest[1] - 3.0).abs() < 1e-4, "{:?}", rest);
+        // Half a second into Wave the elbow and the wrist have each turned
+        // 0.6 radians (round z): the tip swings left.
+        let at = tip(&model.pose(Some((0, 0.5))));
+        let want = [-(0.6f32.sin() + 1.2f32.sin()), 1.0 + 0.6f32.cos() + 1.2f32.cos()];
+        assert!((at[0] - want[0]).abs() < 1e-3 && (at[1] - want[1]).abs() < 1e-3, "{:?} {:?}", at, want);
+        // It goes round: 2.5 s is 0.5 s.
+        let again = tip(&model.pose(Some((0, 2.5))));
+        assert!((again[0] - at[0]).abs() < 1e-4);
+        // Nod steps: still at 0.4 s, tipped forward (round x) from 0.5 s.
+        let still = tip(&model.pose(Some((1, 0.4))));
+        assert!(still[2].abs() < 1e-4, "{:?}", still);
+        let tipped = tip(&model.pose(Some((1, 0.6))));
+        assert!((tipped[2] - 3.0 * 0.5f32.sin()).abs() < 1e-3, "{:?}", tipped);
+        // The base doesn't move with the upper joints.
+        let base = model.pose(Some((0, 0.5)))[0].tris[0].p[0];
+        assert!(base[1].abs() < 1e-4 && (base[0].abs() - 0.2).abs() < 1e-4, "{:?}", base);
+    }
+
+    #[test]
+    fn a_cubic_spline_follows_its_tangents() {
+        // From 0 to 1 in a second, leaving at speed 1 and arriving at rest:
+        // halfway it's ahead of a straight line by an eighth.
+        let ch = Channel {
+            node: 0,
+            path: Path::Translation,
+            times: vec![0.0, 1.0],
+            values: vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            interp: Interp::Cubic,
+        };
+        let v = super::sample(&ch, 0.5, 3).unwrap();
+        assert!((v[0] - 0.625).abs() < 1e-5, "{:?}", v);
+        assert_eq!(super::sample(&ch, 5.0, 3).unwrap(), vec![1.0, 0.0, 0.0]);
+        let step = Channel { interp: Interp::Step, values: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], ..ch };
+        assert_eq!(super::sample(&step, 0.99, 3).unwrap(), vec![0.0, 0.0, 0.0]);
     }
 
     #[test]

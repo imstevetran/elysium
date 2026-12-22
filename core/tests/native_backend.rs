@@ -279,6 +279,28 @@ fn a_3d_scene_draws_with_depth_and_a_hud() {
     assert!(gg > 110 && sg > 35 && (sg as u32) < gg as u32 * 3 / 5 && sg > sr && sg > sb, "the shadow {:?}, the ground {:?}", (sr, sg, sb), (gr, gg, gb));
 }
 
+/// An animated glTF model (assets/arm.glb, on three bones): game.pose
+/// bends it as the animation runs, and each arm follows its own.
+#[test]
+fn animated_models_follow_their_bones() {
+    if !have_cargo() {
+        return;
+    }
+    let Some(start) = capture("game3d/arm", 1, 480, 360) else { return };
+    let orange = |(r, g, b): (u8, u8, u8)| r > 130 && g > 60 && g < 110 && b < 40;
+    let sky = |(r, g, b): (u8, u8, u8)| b > 220 && r < 170 && g > 190;
+    // At the start the left arm stands straight.
+    assert!(orange(start(185, 120)) && sky(start(130, 150)), "{:?} {:?}", start(185, 120), start(130, 150));
+    // Half a second into "Wave" it bends left at the elbow and the wrist.
+    let wave = capture("game3d/arm", 30, 480, 360).unwrap();
+    assert!(orange(wave(130, 150)) && sky(wave(185, 120)), "{:?} {:?}", wave(130, 150), wave(185, 120));
+    // The right arm plays "Nod" a quarter second late: by frame 60 it has
+    // stepped forward, its face turned from the light.
+    let nod = capture("game3d/arm", 60, 480, 360).unwrap();
+    assert!((nod(300, 130).2 as i32) < start(300, 130).2 as i32 - 40, "{:?} {:?}", nod(300, 130), start(300, 130));
+    assert_eq!(wave(300, 130), start(300, 130), "it hasn't moved yet");
+}
+
 /// Build `examples/<name>.ely`, run `frames` frames offscreen, and
 /// give the frame's pixels as (red, green, blue). None without a GPU.
 fn capture(name: &str, frames: u32, w: usize, h: usize) -> Option<impl Fn(usize, usize) -> (u8, u8, u8)> {

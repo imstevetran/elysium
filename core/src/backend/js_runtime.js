@@ -1740,7 +1740,7 @@ const __ely = (() => {
       return out;
     }
     // glTF (.gltf, .glb): the same reading as elysium-rt/src/gltf.rs.
-    function parseGltf(name, bytes, beside) {
+    function loadGltf(name, bytes, beside) {
       const u8 = new Uint8Array(bytes);
       let json, glbBin = null;
       if (u8[0] === 0x67 && u8[1] === 0x6c && u8[2] === 0x54 && u8[3] === 0x46) {
@@ -1760,7 +1760,7 @@ const __ely = (() => {
       const viewBytes = (vi) => { const v = views[vi], buf = v && buffers[v.buffer]; return buf ? [buf.subarray(v.byteOffset || 0, (v.byteOffset || 0) + v.byteLength), v.byteStride || 0] : null; };
       const read = (ai) => {
         const a = accs[ai]; if (!a) return null;
-        const width = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type], size = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 }[a.componentType];
+        const width = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[a.type], size = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 }[a.componentType];
         const vb = viewBytes(a.bufferView); if (!width || !size || !vb) return null;
         const [b, st] = vb, stride = st || size * width, dv = new DataView(b.buffer, b.byteOffset, b.byteLength), out = [];
         for (let e = 0; e < a.count; e++) for (let k = 0; k < width; k++) {
@@ -1768,12 +1768,6 @@ const __ely = (() => {
           out.push(t === 5126 ? dv.getFloat32(i, true) : t === 5125 ? dv.getUint32(i, true) : t === 5123 ? (nz ? dv.getUint16(i, true) / 65535 : dv.getUint16(i, true)) : t === 5122 ? (nz ? Math.max(-1, dv.getInt16(i, true) / 32767) : dv.getInt16(i, true)) : t === 5121 ? (nz ? dv.getUint8(i) / 255 : dv.getUint8(i)) : (nz ? Math.max(-1, dv.getInt8(i) / 127) : dv.getInt8(i)));
         }
         return [out, width];
-      };
-      const local = (n) => {
-        if (n.matrix && n.matrix.length === 16) { const m = n.matrix; return [0, 1, 2, 3].map((r) => [m[r], m[4 + r], m[8 + r], m[12 + r]]); }
-        const [tx, ty, tz] = n.translation || [0, 0, 0], [x, y, z, w] = n.rotation || [0, 0, 0, 1], sc = n.scale || [1, 1, 1];
-        const rot = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]];
-        return [[rot[0][0] * sc[0], rot[0][1] * sc[1], rot[0][2] * sc[2], tx], [rot[1][0] * sc[0], rot[1][1] * sc[1], rot[1][2] * sc[2], ty], [rot[2][0] * sc[0], rot[2][1] * sc[1], rot[2][2] * sc[2], tz], [0, 0, 0, 1]];
       };
       const mul = (a, b) => a.map((row) => [0, 1, 2, 3].map((c) => row.reduce((sum, x, k) => sum + x * b[k][c], 0)));
       const ident = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
@@ -1784,31 +1778,131 @@ const __ely = (() => {
         const data = img.uri ? dataUri(img.uri) : (viewBytes(img.bufferView) || [null])[0];
         return data ? { key: `${name}#image${ii}`, data, mime: img.mimeType || "image/png" } : null;
       };
-      const nodes = doc.nodes || [], parts = [];
+      // The model as read (game3d.rs's Model): nodes, meshes, skins and
+      // animations, posed by poseGltf.
+      const nodes = (doc.nodes || []).map((n) => ({
+        matrix: n.matrix && n.matrix.length === 16 ? [0, 1, 2, 3].map((r) => [n.matrix[r], n.matrix[4 + r], n.matrix[8 + r], n.matrix[12 + r]]) : null,
+        t: n.translation || [0, 0, 0], r: n.rotation || [0, 0, 0, 1], s: n.scale || [1, 1, 1],
+        children: n.children || [], mesh: n.mesh, skin: n.skin,
+      }));
       const scene = (doc.scenes || [])[doc.scene || 0];
-      const kids = new Set(nodes.flatMap((n) => n.children || []));
-      const walk = (scene ? scene.nodes || [] : nodes.map((_, i) => i).filter((i) => !kids.has(i))).map((n) => [n, ident]);
+      const kids = new Set(nodes.flatMap((n) => n.children));
+      const roots = scene ? scene.nodes || [] : nodes.map((_, i) => i).filter((i) => !kids.has(i));
+      const attr = (prim, k, w, len) => { if (prim.attributes[k] == null) return null; const r = read(prim.attributes[k]); return r && r[1] === w && (len == null || r[0].length === len) ? r[0] : null; };
+      const meshes = (doc.meshes || []).map((mesh) => (mesh.primitives || []).flatMap((prim) => {
+        if ((prim.mode ?? 4) !== 4) return [];
+        const pos = read(prim.attributes.POSITION); if (!pos || pos[1] !== 3) return [];
+        const corners = pos[0].length / 3, ix = prim.indices != null ? read(prim.indices) : null;
+        const pbr = ((doc.materials || [])[prim.material] || {}).pbrMetallicRoughness || {};
+        const f = pbr.baseColorFactor || [1, 1, 1, 1];
+        return [{
+          pos: pos[0], uv: attr(prim, "TEXCOORD_0", 2), nrm: attr(prim, "NORMAL", 3, pos[0].length),
+          joints: attr(prim, "JOINTS_0", 4, corners * 4), weights: attr(prim, "WEIGHTS_0", 4, corners * 4),
+          order: ix && ix[1] === 1 ? ix[0] : [...Array(corners).keys()],
+          rgba: f.map((x) => Math.round(x * 255)), picture: pbr.baseColorTexture ? picture(pbr.baseColorTexture.index) : null,
+        }];
+      }));
+      const cols = (m) => [0, 1, 2, 3].map((r) => [m[r], m[4 + r], m[8 + r], m[12 + r]]);
+      const skins = (doc.skins || []).map((sk) => {
+        const joints = sk.joints || [], inv = sk.inverseBindMatrices != null ? read(sk.inverseBindMatrices) : null;
+        return { joints, inverse: inv && inv[1] === 16 ? joints.map((_, k) => cols(inv[0].slice(k * 16, k * 16 + 16))) : joints.map(() => ident) };
+      });
+      const animations = (doc.animations || []).map((an, i) => {
+        const channels = [];
+        let length = 0;
+        for (const c of an.channels || []) {
+          const tg = c.target || {}, path = tg.path, sm = (an.samplers || [])[c.sampler];
+          if (tg.node == null || !["translation", "rotation", "scale"].includes(path) || !sm) continue;
+          const times = read(sm.input), values = read(sm.output);
+          if (!times || times[1] !== 1 || !values) continue;
+          length = Math.max(length, times[0][times[0].length - 1] || 0);
+          channels.push({ node: tg.node, path, times: times[0], values: values[0], interp: sm.interpolation || "LINEAR" });
+        }
+        return { name: an.name ? an.name : String(i), channels, length };
+      });
+      return { nodes, roots, meshes, skins, animations, mul, ident };
+    }
+    // The animated value of a channel at t seconds: w numbers (as game3d.rs).
+    function sampleGltf(ch, t, w) {
+      const n = ch.times.length, cubic = ch.interp === "CUBICSPLINE", per = cubic ? 3 * w : w;
+      if (!n || ch.values.length < n * per) return null;
+      const value = (k) => ch.values.slice(k * per + (cubic ? w : 0), k * per + (cubic ? w : 0) + w);
+      if (t <= ch.times[0]) return value(0);
+      if (t >= ch.times[n - 1]) return value(n - 1);
+      let k = 0;
+      while (k < n - 2 && ch.times[k + 1] <= t) k++;
+      const t0 = ch.times[k], dt = Math.max(1e-6, ch.times[k + 1] - t0), u = Math.min(1, Math.max(0, (t - t0) / dt));
+      const a = value(k);
+      let b = value(k + 1), out;
+      if (ch.interp === "STEP") out = a;
+      else if (ch.interp === "CUBICSPLINE") {
+        const ot = ch.values.slice(k * per + 2 * w, k * per + 3 * w), it = ch.values.slice((k + 1) * per, (k + 1) * per + w), u2 = u * u, u3 = u2 * u;
+        out = a.map((x, i) => (2 * u3 - 3 * u2 + 1) * x + (u3 - 2 * u2 + u) * dt * ot[i] + (-2 * u3 + 3 * u2) * b[i] + (u3 - u2) * dt * it[i]);
+      } else if (w === 4) {
+        // Rotations: the shorter way round, at an even speed.
+        let d = a.reduce((s, x, i) => s + x * b[i], 0);
+        if (d < 0) { d = -d; b = b.map((x) => -x); }
+        if (d > 0.9995) out = a.map((x, i) => x + (b[i] - x) * u);
+        else { const th = Math.acos(d), sa = Math.sin((1 - u) * th) / Math.sin(th), sb = Math.sin(u * th) / Math.sin(th); out = a.map((x, i) => x * sa + b[i] * sb); }
+      } else out = a.map((x, i) => x + (b[i] - x) * u);
+      if (w === 4) { const l = Math.hypot(...out); if (l > 0) out = out.map((x) => x / l); }
+      return out;
+    }
+    // A glTF model's parts: at rest, or `at` = [animation, seconds] (round and round).
+    function poseGltf(model, at) {
+      const { nodes, roots, meshes, skins, mul, ident } = model;
+      const trs = nodes.map((n) => ({ matrix: n.matrix, t: n.t, r: n.r, s: n.s }));
+      const anim = at ? model.animations[at[0]] : null;
+      if (anim) {
+        const t = anim.length > 0 ? ((at[1] % anim.length) + anim.length) % anim.length : 0;
+        for (const ch of anim.channels) {
+          const n = trs[ch.node]; if (!n) continue;
+          n.matrix = null;
+          const v = sampleGltf(ch, t, ch.path === "rotation" ? 4 : 3);
+          if (v) n[ch.path === "translation" ? "t" : ch.path === "rotation" ? "r" : "s"] = v;
+        }
+      }
+      const trsMatrix = ({ t, r, s }) => {
+        const [x, y, z, w] = r;
+        const rot = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]];
+        return [0, 1, 2].map((row) => [rot[row][0] * s[0], rot[row][1] * s[1], rot[row][2] * s[2], t[row]]).concat([[0, 0, 0, 1]]);
+      };
+      const world = new Array(nodes.length).fill(null), order = [], walk = roots.map((r) => [r, ident]);
       for (let seen = 0; walk.length && seen < 100000; seen++) {
-        const [ni, parent] = walk.pop(), node = nodes[ni]; if (!node) continue;
-        const m = mul(parent, local(node));
-        for (const c of node.children || []) walk.push([c, m]);
-        const mesh = (doc.meshes || [])[node.mesh]; if (!mesh) continue;
-        for (const prim of mesh.primitives || []) {
-          if ((prim.mode ?? 4) !== 4) continue;
-          const pos = read(prim.attributes.POSITION); if (!pos || pos[1] !== 3) continue;
-          const uvr = prim.attributes.TEXCOORD_0 != null ? read(prim.attributes.TEXCOORD_0) : null, uv = uvr && uvr[1] === 2 ? uvr[0] : null;
-          const nr = prim.attributes.NORMAL != null ? read(prim.attributes.NORMAL) : null, nrm = nr && nr[1] === 3 && nr[0].length === pos[0].length ? nr[0] : null;
-          // A direction turns with the node, but doesn't move.
-          const D = (i) => norm3([0, 1, 2].map((r) => m[r][0] * nrm[i * 3] + m[r][1] * nrm[i * 3 + 1] + m[r][2] * nrm[i * 3 + 2]));
-          const corners = pos[0].length / 3, ix = prim.indices != null ? read(prim.indices) : null;
-          const order = ix && ix[1] === 1 ? ix[0] : [...Array(corners).keys()];
-          const P = (i) => { const p = [pos[0][i * 3], pos[0][i * 3 + 1], pos[0][i * 3 + 2]]; return [0, 1, 2].map((r) => m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3]); };
-          const Q = (i) => (uv && uv.length >= i * 2 + 2 ? [uv[i * 2], uv[i * 2 + 1]] : [0, 0]);
-          const tris = [];
-          for (let k = 0; k + 2 < order.length; k += 3) { const t = [order[k], order[k + 1], order[k + 2]]; if (t.some((i) => i >= corners)) continue; tris.push({ p: t.map(P), uv: t.map(Q), n: nrm ? t.map(D) : null }); }
-          const pbr = ((doc.materials || [])[prim.material] || {}).pbrMetallicRoughness || {};
-          const f = pbr.baseColorFactor || [1, 1, 1, 1];
-          parts.push({ tris, rgba: f.map((x) => Math.round(x * 255)), picture: pbr.baseColorTexture ? picture(pbr.baseColorTexture.index) : null });
+        const [ni, parent] = walk.pop(); if (!nodes[ni]) break;
+        const here = mul(parent, trs[ni].matrix || trsMatrix(trs[ni]));
+        world[ni] = here;
+        order.push(ni);
+        for (const c of nodes[ni].children) walk.push([c, here]);
+      }
+      const parts = [];
+      for (const ni of order) {
+        const node = nodes[ni], prims = meshes[node.mesh]; if (!prims) continue;
+        const place = world[ni] || ident, sk = skins[node.skin];
+        // A skinned mesh follows its joints (its own node's place doesn't count).
+        const js = sk ? sk.joints.map((j, k) => mul(world[j] || ident, sk.inverse[k] || ident)) : null;
+        for (const prim of prims) {
+          const corners = prim.pos.length / 3;
+          const mats = [];
+          for (let i = 0; i < corners; i++) {
+            if (!js || !prim.joints || !prim.weights) { mats.push(place); continue; }
+            const m = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+            let total = 0;
+            for (let k = 0; k < 4; k++) {
+              const w = prim.weights[i * 4 + k], jm = js[prim.joints[i * 4 + k]];
+              if (!jm || w === 0) continue;
+              total += w;
+              for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) m[r][c] += jm[r][c] * w;
+            }
+            mats.push(total === 0 ? place : m);
+          }
+          const P = (i) => { const m = mats[i], p = [prim.pos[i * 3], prim.pos[i * 3 + 1], prim.pos[i * 3 + 2]]; return [0, 1, 2].map((r) => m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3]); };
+          // A direction turns with its corner, but doesn't move.
+          const D = (i) => { const m = mats[i], v = [prim.nrm[i * 3], prim.nrm[i * 3 + 1], prim.nrm[i * 3 + 2]]; return norm3([0, 1, 2].map((r) => m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])); };
+          const Q = (i) => (prim.uv && prim.uv.length >= i * 2 + 2 ? [prim.uv[i * 2], prim.uv[i * 2 + 1]] : [0, 0]);
+          const tris = [], o = prim.order;
+          for (let k = 0; k + 2 < o.length; k += 3) { const t = [o[k], o[k + 1], o[k + 2]]; if (t.some((i) => i >= corners)) continue; tris.push({ p: t.map(P), uv: t.map(Q), n: prim.nrm ? t.map(D) : null }); }
+          parts.push({ tris, rgba: prim.rgba, picture: prim.picture });
         }
       }
       return parts;
@@ -1819,10 +1913,48 @@ const __ely = (() => {
       const img = images.get(p.key);
       return img.complete && img.naturalWidth ? img : null;
     }
+    // Start loading a model from the assets (once); models.get(name) has it when it's in.
+    function loadModel(name) {
+      if (!models.has(name)) {
+        models.set(name, null);
+        const fail = () => writeErr(`can't load the model assets/${name}\n`);
+        if (/\.(gltf|glb)$/i.test(name)) {
+          fetch("assets/" + name).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))).then(async (bytes) => {
+            // Buffers in files beside it are fetched first.
+            const dir = name.includes("/") ? name.slice(0, name.lastIndexOf("/") + 1) : "", side = new Map();
+            const u8 = new Uint8Array(bytes);
+            if (!(u8[0] === 0x67 && u8[1] === 0x6c)) {
+              for (const b of JSON.parse(new TextDecoder().decode(u8)).buffers || []) {
+                if (b.uri && !b.uri.startsWith("data:")) { const f = dir + decodeURIComponent(b.uri), r = await fetch("assets/" + f); side.set(f, new Uint8Array(await r.arrayBuffer())); }
+              }
+            }
+            const model = loadGltf(name, bytes, (f) => side.get(f) || null);
+            models.set(name, { rest: poseGltf(model, null), model });
+          }).catch(fail);
+        } else {
+          fetch("assets/" + name).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => models.set(name, { rest: [{ tris: parseObj(t), rgba: [204, 204, 204, 255], picture: null }], model: null }), fail);
+        }
+      }
+    }
+    // Each model's animation (as the program named it) and time: game.pose.
+    const poses = new Map();
+    function posed(name, loaded) {
+      const p = poses.get(name);
+      if (!p) return loaded.rest;
+      if (!loaded.model) panic(`the model ${name} has no animations (a glTF model can have them; an OBJ file can't)`);
+      const names = loaded.model.animations.map((a) => a.name);
+      let k = names.indexOf(p[0]);
+      if (k < 0 && /^\d+$/.test(p[0]) && +p[0] < names.length) k = +p[0];
+      if (k < 0) panic(names.length ? `the model ${name} has no animation \`${p[0]}\` (it has ${names.join(", ")})` : `the model ${name} has no animations`);
+      return poseGltf(loaded.model, [k, p[1]]);
+    }
     const num = (x, d) => (x == null ? d : Number(x));
     const three = {
       camera: (x, y, z, lx, ly, lz, fov) => { scene.eye = [x, y, z]; scene.look = [lx, ly, lz]; scene.fov = Math.min(170, Math.max(1, num(fov, 60))); return null; },
       light: (x, y, z, ambient) => { scene.light = norm3([x, y, z]); scene.ambient = Math.min(1, Math.max(0, num(ambient, 0.35))); return null; },
+      pose: (name, which, secs) => { if (which == null) poses.delete(String(name)); else poses.set(String(name), [show(which), num(secs, 0)]); return null; },
+      // The names, once the model has loaded (in a page that's a moment).
+      animations: (name) => { if (ctx) loadModel(name); const l = models.get(name); return l && l.model ? l.model.animations.map((a) => a.name) : []; },
       shadows: (on) => { scene.shadows = on !== false && on != null; if (!scene.shadows) { scene.planes = []; scene.casters = []; } return null; },
       cube: (x, y, z, s, c, spin) => { const t = boxTris([x, y, z], [s, s, s], num(spin, 0), grid(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
       box: (x, y, z, w, h, d, c, spin) => { const t = boxTris([x, y, z], [w, h, d], num(spin, 0), grid(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
@@ -1838,27 +1970,10 @@ const __ely = (() => {
       // own colours and pictures); drawn once it has loaded.
       model: (name, x, y, z, scale, spin, c) => {
         if (!ctx) return null;
-        if (!models.has(name)) {
-          models.set(name, null);
-          const fail = () => writeErr(`can't load the model assets/${name}\n`);
-          if (/\.(gltf|glb)$/i.test(name)) {
-            fetch("assets/" + name).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))).then(async (bytes) => {
-              // Buffers in files beside it are fetched first.
-              const dir = name.includes("/") ? name.slice(0, name.lastIndexOf("/") + 1) : "", side = new Map();
-              const u8 = new Uint8Array(bytes);
-              if (!(u8[0] === 0x67 && u8[1] === 0x6c)) {
-                for (const b of JSON.parse(new TextDecoder().decode(u8)).buffers || []) {
-                  if (b.uri && !b.uri.startsWith("data:")) { const f = dir + decodeURIComponent(b.uri), r = await fetch("assets/" + f); side.set(f, new Uint8Array(await r.arrayBuffer())); }
-                }
-              }
-              models.set(name, parseGltf(name, bytes, (f) => side.get(f) || null));
-            }).catch(fail);
-          } else {
-            fetch("assets/" + name).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => models.set(name, [{ tris: parseObj(t), rgba: [204, 204, 204, 255], picture: null }]), fail);
-          }
-        }
-        const parts = models.get(name);
-        if (!parts) return null;
+        loadModel(name);
+        const loaded = models.get(name);
+        if (!loaded) return null;
+        const parts = posed(name, loaded);
         const k = num(scale, 1), sn = Math.sin(num(spin, 0)), cs = Math.cos(num(spin, 0));
         const place = (p) => { const px = p[0] * k, py = p[1] * k, pz = p[2] * k; return [x + px * cs + pz * sn, y + py, z - px * sn + pz * cs]; };
         for (const part of parts) {

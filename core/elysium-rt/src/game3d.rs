@@ -16,6 +16,10 @@
 //! - In place of a colour, an image in the assets (`"crate.png"`) covers
 //!   the shape: each face of a cube or box, the plane, the sphere around,
 //!   or a model by its own texture coordinates (`vt`).
+//! - `game.pose(model, animation, seconds)`: from then on `game.model`
+//!   draws that model (glTF, with a skeleton or moving parts) at `seconds`
+//!   into its animation (by name, or number), round and round; `nil` puts
+//!   it back at rest. `game.animations(model)` lists their names.
 //! - `game.shadows(on)`: shapes and models cast shadows on the planes (the
 //!   ground) from then on. At the end of a frame each triangle that faces
 //!   the light is pushed along it onto each plane under it, cut to the
@@ -56,8 +60,11 @@ struct Scene {
     fov: f32,
     light: V3,
     ambient: f32,
-    /// Models loaded so far, in parts (an OBJ file is one).
-    models: HashMap<String, Option<Vec<crate::gltf::Part>>>,
+    /// Models loaded so far: at rest, in parts (an OBJ file is one), and a
+    /// glTF model as read, to pose.
+    models: HashMap<String, Option<Loaded>>,
+    /// Each model's animation (as the program named it) and time.
+    poses: HashMap<String, (String, f32)>,
     shadows: bool,
     /// This frame's planes, and the triangles that cast shadows on them.
     planes: Vec<Plane>,
@@ -86,6 +93,7 @@ thread_local! {
         light: norm([0.5, 1.0, 0.3]),
         ambient: 0.35,
         models: HashMap::new(),
+        poses: HashMap::new(),
         shadows: false,
         planes: Vec::new(),
         casters: Vec::new(),
@@ -470,12 +478,18 @@ fn paint(a: &[V], i: usize) -> Result<([f32; 4], i32), Ctl> {
     })
 }
 
-/// A model from the assets, in parts; None when it can't be read (said once).
-fn load_model(name: &str) -> Option<Vec<crate::gltf::Part>> {
+#[derive(Clone)]
+struct Loaded {
+    rest: Vec<crate::gltf::Part>,
+    model: Option<std::rc::Rc<crate::gltf::Model>>,
+}
+
+/// A model from the assets; None when it can't be read (said once).
+fn load_model(name: &str) -> Option<Loaded> {
     if crate::gltf::is_gltf(name) {
         let bytes = crate::game::asset_bytes(name)?;
-        match crate::gltf::parse(name, &bytes, &|f| crate::game::asset_bytes(f)) {
-            Ok(parts) => Some(parts),
+        match crate::gltf::load(name, &bytes, &|f| crate::game::asset_bytes(f)) {
+            Ok(model) => Some(Loaded { rest: model.pose(None), model: Some(std::rc::Rc::new(model)) }),
             Err(e) => {
                 write_err(&format!("can't read the model assets/{}: {}\n", name, e));
                 None
@@ -483,7 +497,34 @@ fn load_model(name: &str) -> Option<Vec<crate::gltf::Part>> {
         }
     } else {
         let tris = parse_obj(&crate::game::asset_text(name)?);
-        Some(vec![crate::gltf::Part { tris, color: [0.8, 0.8, 0.8, 1.0], picture: None }])
+        Some(Loaded { rest: vec![crate::gltf::Part { tris, color: [0.8, 0.8, 0.8, 1.0], picture: None }], model: None })
+    }
+}
+
+/// The model `name`, loaded the first time it's asked for.
+fn model_named(name: &str) -> Option<Loaded> {
+    SCENE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.models.entry(name.to_string()).or_insert_with(|| load_model(name)).clone()
+    })
+}
+
+/// The parts of `name` as posed (`game.pose`), or at rest.
+fn posed(name: &str, loaded: &Loaded) -> Result<Vec<crate::gltf::Part>, Ctl> {
+    let Some((which, secs)) = SCENE.with(|s| s.borrow().poses.get(name).cloned()) else { return Ok(loaded.rest.clone()) };
+    let Some(model) = &loaded.model else {
+        return Err(Ctl::Panic(format!("the model {} has no animations (a glTF model can have them; an OBJ file can't)", name)));
+    };
+    match model.animation(&which) {
+        Some(k) => Ok(model.pose(Some((k, secs)))),
+        None => {
+            let names: Vec<&str> = model.animations.iter().map(|a| a.name.as_str()).collect();
+            Err(Ctl::Panic(if names.is_empty() {
+                format!("the model {} has no animations", name)
+            } else {
+                format!("the model {} has no animation `{}` (it has {})", name, which, names.join(", "))
+            }))
+        }
     }
 }
 
@@ -549,12 +590,29 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             });
             Ok(V::Nil)
         }
+        "pose" => {
+            let name = a.first().map(show).unwrap_or_default();
+            match a.get(1) {
+                None | Some(V::Nil) => SCENE.with(|s| s.borrow_mut().poses.remove(&name)),
+                Some(which) => {
+                    let secs = n(a, 2, 0.0);
+                    SCENE.with(|s| s.borrow_mut().poses.insert(name, (show(which), secs)))
+                }
+            };
+            Ok(V::Nil)
+        }
+        "animations" => {
+            let name = a.first().map(show).unwrap_or_default();
+            let names = model_named(&name).and_then(|l| l.model).map(|m| m.animations.iter().map(|a| V::Str(a.name.as_str().into())).collect()).unwrap_or_default();
+            Ok(list(names))
+        }
         "model" => {
             let name = a.first().map(show).unwrap_or_default();
-            let parts = SCENE.with(|s| {
-                let mut s = s.borrow_mut();
-                s.models.entry(name.clone()).or_insert_with(|| load_model(&name)).clone()
-            });
+            let parts = match model_named(&name).map(|l| posed(&name, &l)) {
+                Some(Ok(p)) => Some(p),
+                Some(Err(e)) => return Some(Err(e)),
+                None => None,
+            };
             if let Some(parts) = parts {
                 let (at, scale, spin) = ([n(a, 1, 0.0), n(a, 2, 0.0), n(a, 3, 0.0)], n(a, 4, 1.0), n(a, 5, 0.0));
                 let (sn, cs) = spin.sin_cos();
