@@ -106,7 +106,7 @@ fn the_thermostat_is_the_same_everywhere() {
             .env("ELYSIUM_GPIO", "sim")
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let text: String = String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with("Downloading the Rust crates")).map(|l| format!("{}\n", l)).collect();
         assert!(out.status.success(), "{}: {}", target, text);
         text
     };
@@ -320,7 +320,7 @@ fn reports_over_http() {
             .env("REPORT_URL", format!("http://127.0.0.1:{}/readings", port))
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let text: String = String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with("Downloading the Rust crates")).map(|l| format!("{}\n", l)).collect();
         assert!(out.status.success(), "{}: {}", target, text);
         text
     };
@@ -530,7 +530,8 @@ fn mqtt_over_tls() {
             cmd.env("ELYSIUM_CA_FILE", &ca);
         }
         let out = cmd.output().unwrap();
-        String::from_utf8_lossy(&out.stdout).to_string()
+        // A first build may say it's fetching crates (the TLS ones): not the program's output.
+        String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with("Downloading the Rust crates")).map(|l| format!("{}\n", l)).collect::<String>()
     };
     let native = run("native", true);
     assert!(native.contains("reading 3: sent true, lamp on") && native.contains("nothing new on home/sensor: true"), "{}", native);
@@ -561,7 +562,7 @@ fn mqtt_through_a_broker() {
             .env("MQTT_BROKER", format!("mqtt://127.0.0.1:{}", port))
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let text: String = String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with("Downloading the Rust crates")).map(|l| format!("{}\n", l)).collect();
         assert!(out.status.success(), "{}: {}", target, text);
         text
     };
