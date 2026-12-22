@@ -12,7 +12,7 @@ npm install -g elysium-lang
 
 ## An app for iPhone and Android (and desktop, and the web)
 
-In depth, with a comparison: [Make an app for iPhone and Android](make/mobile-app.md).
+In depth, with a comparison: [Make an app for iPhone and Android](make/mobile-app.html).
 
 ```sh
 elysium new app my-app
@@ -45,7 +45,7 @@ Your logic is written once and runs the same on both.
 
 ## A web app
 
-In depth, with a comparison: [Make a web app](make/web-app.md).
+In depth, with a comparison: [Make a web app](make/web-app.html).
 
 ```sh
 elysium new web my-site
@@ -60,7 +60,7 @@ left out, it's minified, and parts can load later.
 
 ## A game
 
-In depth, with a comparison: [Make a game for every platform](make/game.md).
+In depth, with a comparison: [Make a game for every platform](make/game.html).
 
 ```sh
 elysium new game my-game
@@ -99,7 +99,7 @@ browser. [Play some](https://elysiumlang.github.io/play/), including
 
 ## A tool for the terminal
 
-In depth: [Make a desktop app or a command-line tool](make/desktop-and-cli.md).
+In depth: [Make a desktop app or a command-line tool](make/desktop-and-cli.html).
 
 ```sh
 elysium new cli my-tool

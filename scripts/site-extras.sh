@@ -19,8 +19,13 @@ TODAY="$(date -u +%Y-%m-%d)"
         */index.html) url="$BASE/${f%index.html}" ;;
         *) url="$BASE/$f" ;;
       esac
+      # GitHub Pages shows each Markdown file as a page; one with front
+      # matter only as that page, not as the file itself.
+      if [[ "$f" == *.md ]] && head -1 "$SITE/$f" | grep -q '^---$'; then
+        echo "  <url><loc>$BASE/${f%.md}.html</loc><lastmod>$TODAY</lastmod></url>"
+        continue
+      fi
       echo "  <url><loc>$url</loc><lastmod>$TODAY</lastmod></url>"
-      # GitHub Pages also shows each Markdown file as a page.
       if [[ "$f" == *.md ]]; then echo "  <url><loc>$BASE/${f%.md}.html</loc><lastmod>$TODAY</lastmod></url>"; fi
     done
   echo '</urlset>'
@@ -30,7 +35,7 @@ TODAY="$(date -u +%Y-%m-%d)"
   echo "# Elysium: the full guide for AI assistants"
   echo
   echo "Made from $BASE on $TODAY. Start with the first part; the language reference and the UI guide follow."
-  for doc in ai.md build.md faq.md SYNTAX.md UI.md PORT.md; do
+  for doc in ai.md build.md faq.md make/game.md make/mobile-app.md make/web-app.md make/desktop-and-cli.md SYNTAX.md UI.md PORT.md; do
     if [[ -f "$SITE/$doc" ]]; then
       printf '\n\n---\n\n<!-- %s/%s -->\n\n' "$BASE" "$doc"
       cat "$SITE/$doc"
