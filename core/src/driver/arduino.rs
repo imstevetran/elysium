@@ -72,6 +72,22 @@ fn hint(e: CompileError, fqbn: &str) -> CompileError {
     ))
 }
 
+/// Wi-Fi and HTTPS take most of an ESP32's default 1.3 MB for the program:
+/// a sketch that uses them gets the 1.9 MB layout (still with over-the-air
+/// updates), unless the board was named with its options.
+fn board_options(fqbn: &str, ino: &Path) -> Vec<String> {
+    let net = std::fs::read_to_string(ino).is_ok_and(|s| s.contains("#define ELYSIUM_NET"));
+    if !net || !fqbn.starts_with("esp32:") || fqbn.split(':').count() != 3 {
+        return Vec::new();
+    }
+    let details = Command::new("arduino-cli").args(["board", "details", "-b", fqbn]).output();
+    if details.is_ok_and(|d| String::from_utf8_lossy(&d.stdout).contains("PartitionScheme=min_spiffs")) {
+        println!("Wi-Fi and HTTPS need room: the program gets 1.9 MB of flash (PartitionScheme=min_spiffs; `--board {}:PartitionScheme=...` picks another)", fqbn);
+        return vec!["--board-options".into(), "PartitionScheme=min_spiffs".into()];
+    }
+    Vec::new()
+}
+
 fn has_arduino_cli() -> bool {
     Command::new("arduino-cli").arg("version").output().map(|o| o.status.success()).unwrap_or(false)
 }
@@ -119,7 +135,11 @@ pub fn build(file: &PathBuf, output: Option<PathBuf>, env: &str) -> Result<()> {
     let build = dir.join("build");
     let d = dir.to_string_lossy().to_string();
     let b = build.to_string_lossy().to_string();
-    arduino_cli(&["compile", "--fqbn", &fqbn, "--output-dir", &b, &d]).map_err(|e| hint(e, &fqbn))?;
+    let options = board_options(&fqbn, &ino);
+    let mut args: Vec<&str> = vec!["compile", "--fqbn", &fqbn];
+    args.extend(options.iter().map(String::as_str));
+    args.extend(["--output-dir", &b, &d]);
+    arduino_cli(&args).map_err(|e| hint(e, &fqbn))?;
     println!("Wrote the sketch {} and its firmware in {} (for {})", ino.display(), build.display(), fqbn);
     Ok(())
 }
@@ -147,9 +167,13 @@ pub fn run(file: &PathBuf, env: &str) -> Result<()> {
         )
     })?;
     let dir = sketch_dir(file, None);
-    write_sketch(file, &dir, env)?;
+    let ino = write_sketch(file, &dir, env)?;
     let d = dir.to_string_lossy().to_string();
-    arduino_cli(&["compile", "--fqbn", &fqbn, "--upload", "-p", &port, &d]).map_err(|e| hint(e, &fqbn))?;
+    let options = board_options(&fqbn, &ino);
+    let mut args: Vec<&str> = vec!["compile", "--fqbn", &fqbn];
+    args.extend(options.iter().map(String::as_str));
+    args.extend(["--upload", "-p", &port, &d]);
+    arduino_cli(&args).map_err(|e| hint(e, &fqbn))?;
     // What the program prints, until Ctrl-C.
     arduino_cli(&["monitor", "-p", &port, "-c", "baudrate=115200"])
 }

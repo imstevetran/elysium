@@ -1,0 +1,26 @@
+// Send a sensor's readings to a server, as JSON. An ESP32 joins the Wi-Fi
+// network named here; a computer or a Raspberry Pi is on its own network
+// already, so the same program runs there too.
+// Wiring: a sensor's output on pin 34 (an analog input).
+//   elysium run --target arduino --port /dev/ttyUSB0 examples/iot/report.ely
+//   REPORT_URL=http://localhost:8080/readings elysium run examples/iot/report.ely
+// The server can be an Elysium one too: examples/server/ has some.
+
+let network = "my-network"
+let password = "my-password"
+let sensor = 34
+
+func main() {
+    // A board has no environment, so it uses the address written here.
+    let url = env.get("REPORT_URL") ?? "http://192.168.1.10:8080/readings"
+    if !wifi.connect(network, password) {
+        print("couldn't join " + network)
+        return
+    }
+    for reading in 1..4 {
+        let body = json.stringify({"reading": reading, "raw": gpio.analogRead(sensor)})
+        let reply = http.post(url, body, {"content-type": "application/json"})
+        print("sent " + reading + ": " + (reply ?? "no answer"))
+        wait 200
+    }
+}

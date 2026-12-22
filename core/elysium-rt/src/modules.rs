@@ -73,6 +73,12 @@ pub fn try_call(module: &str, name: &str, a: Vec<V>) -> Option<R> {
         "game" => crate::game::call(name, &a),
         "server" => crate::server::call_module(name, &a),
         "gpio" => crate::gpio::call(name, &a),
+        // A computer (or a Raspberry Pi) is on its own network already;
+        // an ESP32 joins one (--target arduino).
+        "wifi" => match name {
+            "connect" | "connected" => Some(Ok(V::Bool(true))),
+            _ => None,
+        },
         "parent" => crate::spawn::parent(name, &a),
         "transport" => match name {
             "get" | "delete" => Some(http_sync(&name.to_uppercase(), &text(&a, 0), None, opt(&a, 1))),

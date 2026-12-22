@@ -15,9 +15,12 @@ description: "Elysium's gpio module drives a Raspberry Pi's pins natively and an
 > (`elysium run --target arduino --port /dev/ttyUSB0 app.ely`). Without a
 > board, `ELYSIUM_GPIO=sim` (or `--board host` for the ESP32's own program)
 > runs it on a computer and prints each pin change, so it's tested anywhere.
-> Not there yet: Wi-Fi, HTTP and MQTT on the ESP32, I2C and SPI, and boards
-> with 2 KB of memory (the Arduino Uno R3). For those, MicroPython, ESPHome
-> or the Arduino language itself are the safer choice today.
+> An ESP32 joins Wi-Fi (`wifi.connect`) and sends readings with `http.post`,
+> HTTPS checked against the board's own certificate list; the same program
+> runs on a computer, which is on its network already. Not there yet: MQTT,
+> I2C and SPI, and boards with 2 KB of memory (the Arduino Uno R3). For
+> those, MicroPython, ESPHome or the Arduino language itself are the safer
+> choice today.
 
 ## Start
 
@@ -136,14 +139,47 @@ of memory) doesn't, and the build says so.
 
 On the board the program is the same language: functions, lambdas, classes,
 enums and `match`, Results and `?`, `try`/`catch`, lists, records, text,
-`json`, `math` and `wait`. The test suite runs every example program as a
-sketch and checks it prints what it prints on the other targets. A part a
-board doesn't have yet (`async`, workers, files, HTTP, regex) stops the
-build with a message naming it.
+`json`, `math`, `wait`, and on an ESP32 `wifi` and `http`. The test suite
+runs every example program as a sketch and checks it prints what it prints
+on the other targets. A part a board doesn't have yet (`async`, workers,
+files, regex) stops the build with a message naming it.
 
 `--board host` builds the same sketch with this computer's C++ compiler and
 runs it with simulated pins, so the ESP32's own program is tested without
 one.
+
+## Wi-Fi: send readings to a server
+
+`wifi.connect(name, password)` joins a network and says whether it did
+(it gives up after 20 seconds). Then `http.get`, `http.post` and
+`http.request` work as on the other targets: the reply's text, or `nil`
+when there's none (with a note why on the serial port). An `https://`
+address is checked against the certificate authorities the ESP32 carries,
+as a browser would. On a computer or a Raspberry Pi, `wifi.connect` returns
+`true` at once: it's on its own network already.
+
+```elysium
+let network = "my-network"
+let password = "my-password"
+
+func main() {
+    if !wifi.connect(network, password) {
+        print("couldn't join " + network)
+        return
+    }
+    for reading in 1..4 {
+        let body = json.stringify({"reading": reading, "raw": gpio.analogRead(34)})
+        let reply = http.post("http://192.168.1.10:8080/readings", body, {"content-type": "application/json"})
+        print("sent " + reading + ": " + (reply ?? "no answer"))
+        wait 1000
+    }
+}
+```
+
+The server can be written in Elysium too ([a web service](web-service.html)),
+so the board, the server and the app that shows the readings are one
+language. Wi-Fi and HTTPS take room: a sketch that uses them gets the
+ESP32's 1.9 MB layout for the program (it keeps over-the-air updates).
 
 ## A thermostat
 
@@ -203,5 +239,6 @@ spec "thermostat" {
 | Runs and is tested without a board | Yes (simulated pins, specs) | Partly | No | No |
 | The app, the server and the board in one language | Yes | No | No | No (YAML) |
 | Speed on the board | Compiled C++ | Interpreted | Compiled C++ | Compiled C++ |
-| Wi-Fi, MQTT, sensors' libraries | Not yet | Yes | Yes | Yes |
+| Wi-Fi and HTTP(S) | Yes (ESP32) | Yes | Yes | Yes |
+| MQTT, sensors' libraries | Not yet | Yes | Yes | Yes |
 | Boards with 2 KB of memory | No | No | Yes | No |

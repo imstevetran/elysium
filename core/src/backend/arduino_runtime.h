@@ -33,6 +33,16 @@
 #include <Arduino.h>
 #endif
 
+// The sketch defines ELYSIUM_NET when the program uses `wifi` or `http`.
+#if defined(ELYSIUM_NET) && !defined(ELYSIUM_HOST)
+#if defined(ARDUINO_ARCH_ESP32)
+#include <HTTPClient.h>
+#include <WiFi.h>
+#else
+#error "Wi-Fi and HTTP (the wifi and http modules) need an ESP32 board on --target arduino"
+#endif
+#endif
+
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -1332,8 +1342,115 @@ inline V json_parse(const std::string& text) {
     }
 }
 
+// ---------- wifi, http ----------
+
+#ifdef ELYSIUM_NET
+/// Join a Wi-Fi network (an ESP32); a computer is on its own already.
+inline V wifi(const std::string& name, std::vector<V> a) {
+#ifdef ELYSIUM_HOST
+    (void)a;
+    if (name == "connect" || name == "connected") return b(true);
+#else
+    if (name == "connected") return b(WiFi.status() == WL_CONNECTED);
+    if (name == "connect") {
+        if (WiFi.status() == WL_CONNECTED) return b(true);
+        WiFi.mode(WIFI_STA);
+        std::string ssid = show(arg(a, 0)), password = arg(a, 1).nil() ? "" : show(arg(a, 1));
+        WiFi.begin(ssid.c_str(), password.empty() ? nullptr : password.c_str());
+        // Up to 20 seconds: a network that doesn't answer is a false, not a hang.
+        for (int k = 0; k < 200 && WiFi.status() != WL_CONNECTED; k++) delay(100);
+        return b(WiFi.status() == WL_CONNECTED);
+    }
+#endif
+    panic("wifi." + name + " isn't available");
+}
+
+#ifdef ELYSIUM_HOST
+inline std::string shell_quote(const std::string& t) {
+    std::string out = "'";
+    for (char c : t) {
+        if (c == '\'') out += "'\\''";
+        else out += c;
+    }
+    return out + "'";
+}
+#endif
+
+/// A request: the reply's body, or nil (and a note why) when there's none.
+inline V http_request(const std::string& method, const std::string& url, const V& body, const V& headers) {
+    auto failed = [&](const std::string& why) {
+        write_err("http " + method + " " + url + " failed: " + why + "\n");
+        return nil();
+    };
+#ifdef ELYSIUM_HOST
+    // As the native target does: with curl.
+    std::string cmd = "curl -sS -X " + shell_quote(method) + " " + shell_quote(url);
+    if (headers.t == T::Rec)
+        for (auto& kv : headers.r()) cmd += " -H " + shell_quote(kv.first + ": " + show(kv.second));
+    std::string file;
+    if (!body.nil()) {
+        char name[] = "/tmp/elysium-body-XXXXXX";
+        int fd = mkstemp(name);
+        if (fd < 0) return failed("couldn't write the body");
+        std::string text = show(body);
+        FILE* f = fdopen(fd, "w");
+        fwrite(text.data(), 1, text.size(), f);
+        fclose(f);
+        file = name;
+        cmd += " --data-binary @" + shell_quote(file);
+    }
+    cmd += " 2>&1";
+    FILE* p = popen(cmd.c_str(), "r");
+    if (!p) return failed("couldn't start curl");
+    std::string out;
+    char buf[4096];
+    size_t got;
+    while ((got = fread(buf, 1, sizeof buf, p)) > 0) out.append(buf, got);
+    int status = pclose(p);
+    if (!file.empty()) remove(file.c_str());
+    if (status != 0) {
+        while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
+        return failed(out);
+    }
+    return V::str(out);
+#else
+    if (WiFi.status() != WL_CONNECTED) return failed("not on a Wi-Fi network (call wifi.connect first)");
+    HTTPClient client;
+    // HTTPS is checked against the board's own list of certificate authorities.
+    if (url.rfind("https://", 0) == 0) client.useBuiltinCACertBundle();
+    if (!client.begin(String(url.c_str()))) return failed("not a URL it can reach");
+    if (headers.t == T::Rec)
+        for (auto& kv : headers.r()) client.addHeader(String(kv.first.c_str()), String(show(kv.second).c_str()));
+    int code = body.nil() ? client.sendRequest(method.c_str()) : client.sendRequest(method.c_str(), String(show(body).c_str()));
+    if (code <= 0) {
+        std::string why = client.errorToString(code).c_str();
+        client.end();
+        return failed(why);
+    }
+    String reply = client.getString();
+    client.end();
+    return V::str(std::string(reply.c_str(), reply.length()));
+#endif
+}
+
+inline V http(const std::string& name, std::vector<V> a) {
+    if (name == "get") return http_request("GET", show(arg(a, 0)), nil(), arg(a, 1));
+    if (name == "post") return http_request("POST", show(arg(a, 0)), arg(a, 1), arg(a, 2));
+    if (name == "request") {
+        std::string m = show(arg(a, 0));
+        for (auto& c : m) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+        return http_request(m, show(arg(a, 1)), arg(a, 2), arg(a, 3));
+    }
+    panic("http." + name + " isn't available");
+}
+#endif
+
 inline V module(const std::string& mod, const std::string& name, std::vector<V> a) {
     if (mod == "gpio") return gpio(name, std::move(a));
+#ifdef ELYSIUM_NET
+    if (mod == "wifi") return wifi(name, std::move(a));
+    if (mod == "http") return http(name, std::move(a));
+#endif
     if (mod == "math") return math(name, std::move(a));
     if (mod == "datetime" && (name == "nowMs" || name == "now")) return n(now_ms());
     if (mod == "string") {

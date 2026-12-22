@@ -128,6 +128,12 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             if simulated() {
                 return Ok(V::Int(0));
             }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = pin;
+                return hw::none();
+            }
+            #[cfg(target_os = "linux")]
             Err(Ctl::Panic(format!("pin {}: this board has no analog inputs (a Raspberry Pi needs an ADC chip; Arduino and ESP32 have them)", pin)))
         })(),
         "pwm" => (|| {
@@ -142,6 +148,12 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
                 note(&format!("pin {} pwm {}%", pin, (duty * 100.0).round() as i64));
                 return Ok(V::Nil);
             }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = pin;
+                return hw::none();
+            }
+            #[cfg(target_os = "linux")]
             Err(Ctl::Panic(format!("pin {}: pwm isn't available on this board yet (it is on Arduino and ESP32)", pin)))
         })(),
         _ => return None,
@@ -341,7 +353,7 @@ mod hw {
     use super::Mode;
     use crate::value::Ctl;
 
-    fn none<T>() -> Result<T, Ctl> {
+    pub fn none<T>() -> Result<T, Ctl> {
         Err(Ctl::Panic(
             "this computer has no GPIO pins (they're on a Raspberry Pi, or an Arduino or ESP32 with --target arduino); ELYSIUM_GPIO=sim runs the program without them".to_string(),
         ))

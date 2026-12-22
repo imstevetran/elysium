@@ -1116,6 +1116,9 @@ const __ely = (() => {
   };
   const http = { request: (m, u, b, h) => httpSync(String(m).toUpperCase(), u, b, h), get: transport.get, post: transport.post };
 
+  // A computer is on its own network already; an ESP32 joins one (--target arduino).
+  const wifi = { connect: () => true, connected: () => true };
+
   // gpio: a board's pins. Real pins are the native target's (a Raspberry
   // Pi) or the Arduino target's; here ELYSIUM_GPIO=sim runs a program
   // without a board, writing each change as the other targets do
@@ -2053,7 +2056,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen,
-    transport, http, server, gpio, worker, webworker: worker, game, parent,
+    transport, http, server, gpio, wifi, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();

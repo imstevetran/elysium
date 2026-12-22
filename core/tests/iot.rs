@@ -187,6 +187,69 @@ fn examples_as_arduino_sketches() {
     }
 }
 
+/// A server for the report example: it answers each POST with what it got.
+fn echo_server() -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            // Headers, then as much body as content-length says.
+            let (head, body) = loop {
+                let Ok(n) = s.read(&mut buf) else { break (String::new(), String::new()) };
+                if n == 0 {
+                    break (String::new(), String::new());
+                }
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got).to_string();
+                if let Some(at) = text.find("\r\n\r\n") {
+                    let head = text[..at].to_lowercase();
+                    let want: usize = head.lines().find_map(|l| l.strip_prefix("content-length:")).map(|v| v.trim().parse().unwrap_or(0)).unwrap_or(0);
+                    if got.len() >= at + 4 + want {
+                        break (head, text[at + 4..at + 4 + want].to_string());
+                    }
+                }
+            };
+            let kind = head.lines().find_map(|l| l.strip_prefix("content-type:")).unwrap_or("").trim().to_string();
+            let reply = format!("got {} as {}", body, kind);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", reply.len(), reply);
+        }
+    });
+    port
+}
+
+/// The report example posts JSON: natively, and as the ESP32's sketch
+/// (which uses curl on a computer, as the native target does).
+#[cfg(unix)]
+#[test]
+fn reports_over_http() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let port = echo_server();
+    let run = |target: &str| {
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(format!("\"{}\" run --target {} \"{}\" 2>&1", env!("CARGO_BIN_EXE_elysium"), target, root.join("examples/iot/report.ely").display()))
+            .env("ELYSIUM_GPIO", "sim")
+            .env("REPORT_URL", format!("http://127.0.0.1:{}/readings", port))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success(), "{}: {}", target, text);
+        text
+    };
+    let native = run("native");
+    assert!(native.contains("sent 3: got {\"reading\":3,\"raw\":0} as application/json"), "{}", native);
+    if have("c++") {
+        assert_eq!(run("arduino --board host"), native);
+    }
+    if have("node") {
+        assert_eq!(run("js"), native);
+    }
+}
+
 /// The firmware for a real ESP32, where arduino-cli and its ESP32 core are
 /// installed (nothing is uploaded).
 #[test]
@@ -211,6 +274,17 @@ fn esp32_firmware() {
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(dir.join("blink.ino").exists() && dir.join("elysium.h").exists());
     assert!(dir.join("build/blink.ino.bin").exists(), "no firmware in {}", dir.join("build").display());
+    // With Wi-Fi and HTTPS: the larger layout leaves the program room.
+    let net = dir.with_file_name("report");
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "arduino", "-o"])
+        .arg(&net)
+        .arg(root.join("examples/iot/report.ely"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "{}{}", said, String::from_utf8_lossy(&out.stderr));
+    assert!(said.contains("PartitionScheme=min_spiffs") && net.join("build/report.ino.bin").exists(), "{}", said);
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 

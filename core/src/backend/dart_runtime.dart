@@ -1489,6 +1489,8 @@ final Map<String, Map<String, Fn>> modules = {
   },
   'server': _server,
   'gpio': _gpio,
+  // A computer is on its own network already; an ESP32 joins one (--target arduino).
+  'wifi': {'connect': (a) => true, 'connected': (a) => true},
   'worker': _worker,
   'webworker': _worker,
   'game': _headlessGame,
