@@ -20,7 +20,9 @@ func main() {
     }
     gpio.output(lamp)
     // The lamp's setting, kept by the broker (retained) for whoever asks.
-    mqtt.publish(broker, "home/lamp", "on", true)
+    // QoS 1: true only once the broker says it has it.
+    let kept = mqtt.publish(broker, "home/lamp", "on", true, 1)
+    print("the broker has the lamp's setting: " + kept)
     for reading in 1..4 {
         let sent = mqtt.publish(broker, "home/sensor/temperature", "" + (20 + reading))
         let command = mqtt.receive(broker, "home/lamp", 1000)

@@ -1124,7 +1124,7 @@ const __ely = (() => {
   // `mqttChild` runs there on its own: it reads its job from argv and
   // writes the result as JSON.
   function mqttChild() {
-    const [op, broker, topic, message, retain, wait] = JSON.parse(process.argv[1]);
+    const [op, broker, topic, message, retain, wait, qos] = JSON.parse(process.argv[1]);
     const net = require("net"), tls = require("tls");
     const secure = broker.startsWith("mqtts://");
     let rest = broker.replace(/^mqtts?:\/\//, "").replace(/\/+$/, ""), login = null;
@@ -1165,12 +1165,23 @@ const __ely = (() => {
           if (body[1] === 4 || body[1] === 5) fail("the broker refused the user and password");
           if (body[1] !== 0) fail("the broker refused the connection (code " + body[1] + ")");
           s.setTimeout(0);
-          if (op === "publish") {
+          if (op === "publish" && qos === 1) {
+            // QoS 1: the broker gives the packet number back in a PUBACK;
+            // without one in 3 seconds, it's sent once more, marked DUP.
+            const p = (again) => packet(0x32 | (retain ? 1 : 0) | (again ? 8 : 0), Buffer.concat([str(topic), id(1), Buffer.from(message, "utf8")]));
+            s.write(p(false));
+            setTimeout(() => {
+              s.write(p(true));
+              setTimeout(() => fail("the broker didn't confirm the message (QoS 1)"), 3000);
+            }, 3000);
+          } else if (op === "publish") {
             s.end(Buffer.concat([packet(0x30 | (retain ? 1 : 0), Buffer.concat([str(topic), Buffer.from(message, "utf8")])), Buffer.from([0xe0, 0])]), () => done(true));
           } else {
             s.write(packet(0x82, Buffer.concat([id(1), str(topic), Buffer.from([0])])));
             setTimeout(() => done(got), wait);
           }
+        } else if (first === 0x40 && op === "publish" && body.readUInt16BE(0) === 1) {
+          s.end(Buffer.from([0xe0, 0]), () => done(true));
         } else if ((first & 0xf0) === 0x30 && op === "receive") {
           const n = body.readUInt16BE(0), name = body.subarray(2, 2 + n).toString("utf8"), skip = 2 + n + (first & 0x06 ? 2 : 0);
           if (matches(topic, name)) done(body.subarray(skip).toString("utf8"));
@@ -1178,11 +1189,11 @@ const __ely = (() => {
       }
     });
   }
-  function mqttSync(op, broker, topic, message, retain, wait) {
+  function mqttSync(op, broker, topic, message, retain, wait, qos) {
     needNode("mqtt");
     const cp = nodeRequire("child_process");
     try {
-      const out = cp.execFileSync(process.execPath, ["-e", "(" + mqttChild.toString() + ")()", JSON.stringify([op, String(broker), String(topic), message == null ? "" : String(message), retain === true, wait])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      const out = cp.execFileSync(process.execPath, ["-e", "(" + mqttChild.toString() + ")()", JSON.stringify([op, String(broker), String(topic), message == null ? "" : String(message), retain === true, wait, qos == null ? 0 : Number(qos)])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
       return JSON.parse(out);
     } catch (e) {
       writeErr("mqtt " + op + (op === "publish" ? " to " : " from ") + broker + " failed: " + String(e.stderr || e.message).trim() + "\n");
@@ -1190,7 +1201,13 @@ const __ely = (() => {
     }
   }
   const mqtt = {
-    publish: (broker, topic, message, retain) => mqttSync("publish", broker, topic, show(message), retain, 0),
+    publish: (broker, topic, message, retain, qos) => {
+      if (qos != null && qos !== 0 && qos !== 1) {
+        writeErr("mqtt publish to " + broker + " failed: QoS " + qos + " isn't supported (0 or 1)\n");
+        return false;
+      }
+      return mqttSync("publish", broker, topic, show(message), retain, 0, qos);
+    },
     receive: (broker, topic, wait) => mqttSync("receive", broker, topic, null, false, wait == null ? 5000 : Math.max(0, Number(wait))),
   };
 

@@ -300,7 +300,22 @@ func main() {
 
 `examples/iot/mqtt.ely` is the whole program. It runs the same on an ESP32,
 a Raspberry Pi, a computer, Node and Dart, and the tests run it against a
-broker on every target. Messages go at QoS 0 (at most once).
+broker on every target. Messages go at QoS 0 (at most once) unless the
+fifth value says 1: then `publish` waits for the broker to confirm it has
+the message, sends it once more if no answer comes within 3 seconds, and
+gives `true` only once the broker has confirmed. Use QoS 1 for a message
+that matters, such as a setting the broker keeps:
+
+```elysium
+func main() {
+    let kept = mqtt.publish("localhost", "home/lamp", "on", true, 1)
+    if !kept {
+        print("the broker didn't confirm the lamp's setting")
+    }
+}
+```
+
+QoS 2 (exactly once) isn't there.
 
 A broker on the internet takes TLS: write `mqtts://host` (port 8883 unless
 given). Its certificate is checked against the usual certificate
@@ -420,6 +435,6 @@ spec "thermostat" {
 | Speed on the board | Compiled C++ | Interpreted | Compiled C++ | Compiled C++ |
 | Wi-Fi and HTTP(S) | Yes (ESP32) | Yes | Yes | Yes |
 | I2C sensors | Yes (drivers for a few parts) | Yes | Yes | Yes |
-| MQTT | Yes (QoS 0, TLS) | Yes | Yes | Yes |
+| MQTT | Yes (QoS 0 and 1, TLS) | Yes | Yes | Yes |
 | SPI | Yes | Yes | Yes | Yes |
 | Boards with 2 KB of memory | No | No | Yes | No |

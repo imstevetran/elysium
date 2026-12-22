@@ -473,7 +473,7 @@ The complete list of functions and their types is in
 | `http`, `transport` | `request(method, url, headers?, body?) → String?`, `get`, `post`, …; `nil` when the request fails |
 | `gpio` | a board's pins: `output(pin)`, `input(pin, pull?)`, `write(pin, on)`, `read(pin) → Bool`, `analogRead(pin) → Int`, `pwm(pin, duty)`; a Raspberry Pi's natively (Linux's GPIO device), an ESP32's with `--target arduino`, `ELYSIUM_GPIO=sim` to run without a board |
 | `wifi` | `connect(name, password?) → Bool`, `connected() → Bool`: an ESP32 joins Wi-Fi (`--target arduino`); a computer is on its own network, so both are `true` there |
-| `mqtt` | `publish(broker, topic, message, retain?) → Bool`, `receive(broker, topic, waitMs?) → String?`: messages through an MQTT broker (QoS 0; `mqtts://` for TLS), on every target |
+| `mqtt` | `publish(broker, topic, message, retain?, qos?) → Bool`, `receive(broker, topic, waitMs?) → String?`: messages through an MQTT broker (QoS 0, or 1 to wait for the broker to confirm; `mqtts://` for TLS), on every target |
 | `bits` | `and(a, b)`, `or(a, b)`, `xor(a, b)`, `not(a)`, `shiftLeft(a, n)`, `shiftRight(a, n)` (keeps the sign), `signed(value, width)` (a two's-complement number of `width` bits): an Int's bits, 64 of them, on every target |
 | `spi` | `transfer(chip, bytes, speedHz?, mode?) → [Int]`: a device on a Raspberry Pi's or an ESP32's SPI bus (one byte back for each sent) |
 | `i2c` | `write(address, bytes)`, `read(address, count) → [Int]`, `readRegister(address, register, count) → [Int]`: sensors on a Raspberry Pi's or an ESP32's I2C bus |

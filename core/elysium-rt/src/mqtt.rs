@@ -284,6 +284,35 @@ pub fn publish_packet(topic: &str, message: &[u8], retain: bool) -> Vec<u8> {
     packet(0x30 | retain as u8, &body)
 }
 
+/// A PUBLISH at QoS 1: it carries a packet number, which the broker's
+/// PUBACK gives back. `again` marks it as sent before (DUP).
+pub fn publish_packet_qos1(topic: &str, message: &[u8], retain: bool, id: u16, again: bool) -> Vec<u8> {
+    let mut body = Vec::new();
+    put_str(&mut body, topic.as_bytes());
+    body.extend_from_slice(&id.to_be_bytes());
+    body.extend_from_slice(message);
+    packet(0x32 | retain as u8 | if again { 0x08 } else { 0 }, &body)
+}
+
+/// How long a QoS 1 message waits for the broker's PUBACK, each time it's sent.
+const CONFIRM_WAIT: Duration = Duration::from_secs(3);
+
+/// Send a QoS 1 message and wait for the broker to confirm it, sending it
+/// once more (marked DUP) if no PUBACK comes. Ok(false): not confirmed.
+fn publish_confirmed(s: &mut Conn, topic: &str, message: &[u8], retain: bool) -> Result<bool, String> {
+    let id = next_id();
+    for again in [false, true] {
+        s.write_all(&publish_packet_qos1(topic, message, retain, id, again)).map_err(|e| e.to_string())?;
+        let until = Instant::now() + CONFIRM_WAIT;
+        while let Some((first, body)) = read_packet(s, until)? {
+            if first & 0xF0 == 0x40 && body.len() >= 2 && u16::from_be_bytes([body[0], body[1]]) == id {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn next_id() -> u16 {
     NEXT_ID.with(|n| {
         let mut n = n.borrow_mut();
@@ -338,8 +367,28 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "publish" => {
             let (broker, topic, message) = (text(a.first()), text(a.get(1)), text(a.get(2)));
             let retain = matches!(a.get(3), Some(V::Bool(true)));
-            match with(&broker, &|s| s.write_all(&publish_packet(&topic, message.as_bytes(), retain)).map_err(|e| e.to_string())) {
-                Ok(()) => Ok(V::Bool(true)),
+            let qos = match a.get(4) {
+                Some(V::Int(n)) => *n,
+                Some(V::Float(f)) => *f as i64,
+                _ => 0,
+            };
+            if qos != 0 && qos != 1 {
+                write_err(&format!("mqtt publish to {} failed: QoS {} isn't supported (0 or 1)\n", broker, qos));
+                return Some(Ok(V::Bool(false)));
+            }
+            let sent = with(&broker, &|s| {
+                if qos == 1 {
+                    publish_confirmed(s, &topic, message.as_bytes(), retain)
+                } else {
+                    s.write_all(&publish_packet(&topic, message.as_bytes(), retain)).map(|_| true).map_err(|e| e.to_string())
+                }
+            });
+            match sent {
+                Ok(true) => Ok(V::Bool(true)),
+                Ok(false) => {
+                    write_err(&format!("mqtt publish to {} failed: the broker didn't confirm the message (QoS 1)\n", broker));
+                    Ok(V::Bool(false))
+                }
                 Err(e) => {
                     write_err(&format!("mqtt publish to {} failed: {}\n", broker, e));
                     Ok(V::Bool(false))
@@ -369,6 +418,12 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_qos_1_message_carries_its_number() {
+        let p = publish_packet_qos1("a/b", b"hi", true, 0x1234, true);
+        assert_eq!(p, vec![0x3B, 9, 0, 3, b'a', b'/', b'b', 0x12, 0x34, b'h', b'i']);
+    }
 
     #[test]
     fn brokers_topics_and_packets() {
