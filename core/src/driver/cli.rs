@@ -88,6 +88,8 @@ pub enum Commands {
         /// The project folder (default: here)
         dir: Option<PathBuf>,
     },
+    /// Empty Elysium's build cache, to free disk space (the next build of each program takes longer, as the cache fills again)
+    Clean,
     /// Build, serve and rebuild on every save; the page reloads itself
     Dev {
         /// Path to the .ely or .elyx source file

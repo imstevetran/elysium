@@ -7,6 +7,7 @@ mod commands;
 mod compile;
 mod dev;
 pub use dev::dev;
+pub use compile::clean_cache;
 mod native_ui;
 pub mod new_project;
 pub mod options;

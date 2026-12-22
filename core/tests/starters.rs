@@ -134,3 +134,28 @@ fn add_ports_a_package_into_the_project() {
     assert!(!dir.join("elysium_modules/closed").exists());
     std::fs::remove_dir_all(&work).unwrap();
 }
+
+/// `elysium clean` empties the build cache and says how much it freed.
+/// (A home folder of its own here, so the real cache isn't touched.)
+#[cfg(unix)]
+#[test]
+fn clean_empties_the_cache() {
+    let home = std::env::temp_dir().join(format!("ely-clean-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    // Where the cache is on macOS, and on Linux.
+    let caches = [home.join("Library/Caches/elysium"), home.join(".cache/elysium")];
+    for c in &caches {
+        std::fs::create_dir_all(c.join("native/target/debug")).unwrap();
+        std::fs::write(c.join("native/target/debug/big"), vec![0u8; 2_000_000]).unwrap();
+    }
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .arg("clean")
+        .env("HOME", &home)
+        .env_remove("XDG_CACHE_HOME")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains("2.0 MB freed"), "{}{}", said, String::from_utf8_lossy(&out.stderr));
+    assert!(caches.iter().filter(|c| !c.exists()).count() == 1, "one of {:?} is the cache, and it's gone", caches);
+    std::fs::remove_dir_all(&home).unwrap();
+}

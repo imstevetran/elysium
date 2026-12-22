@@ -74,6 +74,11 @@ guide for assistants is [ai.md](ai.md).
 needs that platform's tools: Xcode for iOS, the Android SDK for Android,
 Flutter for Flutter apps, Rust for native programs.
 
+Native builds share a cache, so the second program builds much faster than
+the first. It lives in your cache folder (`~/Library/Caches/elysium` on a
+Mac, `~/.cache/elysium` on Linux) and grows with the programs you build;
+`elysium clean` empties it.
+
 ## How do I test my code?
 
 Write `spec` blocks next to the code and run `elysium test file.ely`. The

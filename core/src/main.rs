@@ -109,6 +109,9 @@ fn main() {
                 }
             })
         }
+        cli::Commands::Clean => elysium::driver::clean_cache().map(|(dir, bytes)| {
+            println!("Emptied {}: {:.1} MB freed. The next build of each program takes longer while it fills again.", dir.display(), bytes as f64 / 1_000_000.0);
+        }),
         cli::Commands::Install { package } => install::cmd_install(package.as_deref()),
         cli::Commands::Publish { path } => publish::cmd_publish(path.as_deref()),
         cli::Commands::PortJs { file, output, lang } => driver::port_js_file(file, output, lang),

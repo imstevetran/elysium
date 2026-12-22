@@ -169,7 +169,30 @@ fn with_exe(path: PathBuf, exe: &str) -> PathBuf {
 }
 
 pub(crate) fn native_cache() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("elysium").join("native")
+    elysium_cache().join("native")
+}
+
+/// Where Elysium keeps what it builds and downloads to go faster next time.
+pub fn elysium_cache() -> PathBuf {
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("elysium")
+}
+
+/// `elysium clean`: empty the cache (it fills again as programs are built).
+/// The folder, and how many bytes it held.
+pub fn clean_cache() -> error::Result<(PathBuf, u64)> {
+    fn size(p: &Path) -> u64 {
+        match fs::symlink_metadata(p) {
+            Ok(m) if m.is_dir() => fs::read_dir(p).map(|es| es.flatten().map(|e| size(&e.path())).sum()).unwrap_or(0),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        }
+    }
+    let dir = elysium_cache();
+    let bytes = size(&dir);
+    if dir.exists() {
+        fs::remove_dir_all(&dir).map_err(|e| error::CompileError::new(format!("couldn't empty {}: {}", dir.display(), e)))?;
+    }
+    Ok((dir, bytes))
 }
 
 /// Write a file only when its text changed, so Cargo doesn't rebuild it.
@@ -530,6 +553,13 @@ fn cargo_build_once(dir: &std::path::Path, triple: Option<&str>, release: bool, 
                 None => envs.push(("RUSTFLAGS".to_string(), remap)),
             }
         }
+    }
+    // Incremental compilation saves nothing on these programs (a rebuild of
+    // a 350-line game takes the same second either way, most of it linking),
+    // but its cache grows with every program built: 11 GB after a while.
+    // Off, unless you set CARGO_INCREMENTAL yourself.
+    if std::env::var_os("CARGO_INCREMENTAL").is_none() {
+        cmd.env("CARGO_INCREMENTAL", "0");
     }
     let out = cmd
         .current_dir(dir)
