@@ -76,6 +76,17 @@ fn main() {
             author.as_deref(),
             repository.as_deref(),
         ),
+        cli::Commands::Add { package, private, force } => {
+            let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            elysium::epm::add::add(package, &here, &elysium::epm::add::AddOptions { private: *private, force: *force })
+        }
+        cli::Commands::Share { name } => {
+            let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let root = elysium::epm::manifest::find_project_root(&here).unwrap_or(here);
+            elysium::epm::share::share(&root.join("elysium_modules").join(name))
+                .map(|link| println!("Shared for review: {}", link))
+                .map_err(|why| elysium::error::CompileError::new(format!("couldn't share `{}`: {}", name, why)))
+        }
         cli::Commands::New { kind, name, dir } => elysium::driver::new_project::new_project(kind, name, dir.as_deref()).map(|d| {
             println!("Made {} ({}). Next:\n  cd {}\n  cat README.md", d.display(), kind, d.display());
         }),

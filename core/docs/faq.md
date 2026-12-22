@@ -37,11 +37,14 @@ Native builds go through Rust and LLVM. Web builds are small, minified
 JavaScript with unused code left out, or WebAssembly for games. Mobile apps
 are Flutter or the platform's own toolkit.
 
-## Can I use npm packages?
+## Can I use npm packages? What if Elysium doesn't have a library?
 
-Yes, by porting them: `elysium port <package folder>` turns a JavaScript
-package into an Elysium package, with its tests, and it runs with no edits
-by hand. Once ported, it works on every target.
+Yes. `elysium add <npm package>` ports it to Elysium on the spot when its
+license allows (any open-source license does). It keeps the license, ports
+and runs the package's tests, and installs it. Once ported, it runs on
+every target: native, web, phones. Coding agents do this by themselves when
+they need something. Ports are shared for review in the Elysium registry,
+so the next project gets them ready-made (`--private` keeps one local).
 
 ## Does it work with AI coding assistants?
 

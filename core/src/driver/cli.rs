@@ -45,6 +45,22 @@ pub enum Commands {
         #[arg(long, value_name = "FILE")]
         record: Option<PathBuf>,
     },
+    /// Get a library into the project, now: from the Elysium registry, or by porting the npm package of that name when its license allows (then shared for review unless --private)
+    Add {
+        /// The package: `name` or `name@version` (an npm name works)
+        package: String,
+        /// Keep the port in this project: don't share it for review
+        #[arg(long)]
+        private: bool,
+        /// Port it again even if it's there
+        #[arg(long)]
+        force: bool,
+    },
+    /// Send a package that `elysium add` ported to the Elysium registry for review (a pull request with only that package)
+    Share {
+        /// The package's name in elysium_modules/
+        name: String,
+    },
     /// Start a project: app, web, game or cli (`elysium new game my-game`)
     New {
         /// What to make: app (iOS, Android, desktop, web), web, game, or cli

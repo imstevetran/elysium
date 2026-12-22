@@ -3,5 +3,5 @@ In this repository the compiler and runtimes (core/src, core/elysium-rt, core/ep
 <!-- elysium:start (written by `elysium agents`; it replaces this part) -->
 @AGENTS.md
 
-This project is written in Elysium: write new code in Elysium (`.ely`, `.elyx`), not in a lower-level language. AGENTS.md says how.
+This project is written in Elysium: write new code in Elysium (`.ely`, `.elyx`), not in a lower-level language. Missing a library? `elysium add <npm package>` ports it to Elysium on the spot. AGENTS.md says how.
 <!-- elysium:end -->

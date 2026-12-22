@@ -3714,7 +3714,17 @@ impl TypeChecker {
                         return self.check_construct(c, args);
                     }
                 }
+                let before = self.errors.len();
                 let obj_ty = self.check_expr(&object.value);
+                // `dayjs.format()` with no `dayjs`: likely a library the project hasn't got.
+                if let Expr::Identifier(m) = &object.value {
+                    let plain = format!("`{}` isn't defined.", m);
+                    if self.errors.len() == before + 1 && self.errors[before].message == plain {
+                        self.errors[before] = CompileError::new(format!(
+                            "`{m}` isn't defined. If it's a library, add it with `elysium add {m}` (it ports the npm package `{m}` to Elysium if its license allows), then `import \"#/{m}\" as {m}`."
+                        ));
+                    }
+                }
                 if let Some(msg) = self.maybe_nil(&object.value, &obj_ty, &format!(".{}()", method)) {
                     for arg in args {
                         self.check_expr(&arg.value);
@@ -4548,6 +4558,7 @@ mod tests {
     fn test_undefined_names_are_errors() {
         assert_err("func f() -> Int { let count = 1\n cont + 1 }", "`cont` isn't defined. Did you mean `count`?");
         assert_err("func f() { frobnicate(1) }", "`frobnicate` isn't defined");
+        assert_err("func f() { dayjs.format(1) }", "If it's a library, add it with `elysium add dayjs`");
         assert_ok("func helper() -> Int { 1 }\nfunc f() -> Int { helper() }");
         assert_ok("class Counter { var count: Int\n func bump() { count = count + 1 } }");
         assert_ok("func f() -> Int { math.abs(-1) }");

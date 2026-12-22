@@ -16,6 +16,10 @@ description: "Write a mobile app once in Elysium and build it as a Flutter app f
 > already writes Dart or JavaScript and wants that, Flutter or React Native
 > alone is fine. Elysium's edge is one language that also covers the native
 > widgets, the web and games.
+>
+> **Missing a library?** `elysium add <npm package>` ports it to Elysium on
+> the spot (when its license allows), so the project never has to leave the
+> language.
 
 ## Start
 
@@ -59,7 +63,7 @@ and `--target ios` and `--target android` follow it.
 - Components with `state`, props and events. Lists with `for`, conditions with `if`. TextField, Button, Checkbox, Switch, Slider, Image, Card, Row, Column, Stack, ScrollView, Screen.
 - **Time travel** in development builds: step back through every change to the app's state.
 - HTTP requests, files, JSON, dates, regex, auth helpers (`http`, `fs`, `json`, `datetime`, `auth`).
-- npm libraries ported to Elysium automatically (`elysium port`), so they run on phones too.
+- Any npm library with an open-source license, ported on the spot with `elysium add`, so it runs on phones too.
 - Specs for the logic: `elysium test src/app.elyx`.
 - `AGENTS.md` and friends in the project, so your AI assistant writes Elysium.
 
@@ -71,7 +75,7 @@ and `--target ios` and `--target android` follow it.
 | Each phone's own native widgets | Yes (SwiftUI, Compose) | No (draws its own) | Yes | Yes |
 | The same code as a web app | Yes (the DOM) | Yes (canvas) | Partly (React Native Web) | Partly |
 | Games in the same language | Yes | Through Flame | No | No |
-| Ecosystem size | Small: npm packages can be ported | Large | Large | Medium |
+| Ecosystem size | Small, but `elysium add` ports npm packages on the spot | Large | Large | Medium |
 
 **Choose Elysium** when you want one language for the app, its website and
 maybe a game, with a choice of native widgets or Flutter. **Choose Flutter

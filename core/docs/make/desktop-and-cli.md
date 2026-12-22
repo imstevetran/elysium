@@ -16,6 +16,10 @@ description: "Elysium compiles to native code through Rust and LLVM for macOS, L
 > (native macOS). Today, terminal programs read files and environment
 > variables, but not command-line arguments or typed input. For a tool that
 > must parse arguments now, Go or Rust with clap is the safer choice.
+>
+> **Missing a library?** `elysium add <npm package>` ports it to Elysium on
+> the spot (when its license allows), so the project never has to leave the
+> language.
 
 ## Start
 

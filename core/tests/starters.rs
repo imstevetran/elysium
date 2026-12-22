@@ -68,3 +68,52 @@ fn the_guides_code_type_checks() {
     assert!(n >= 5, "found only {} blocks", n);
     std::fs::remove_dir_all(&work).unwrap();
 }
+
+/// `elysium add` with a package folder (no network): the port is installed
+/// with its license, its own tests run on it, the project can use it, and
+/// sharing is prepared. A package with no license is refused with why.
+#[test]
+fn add_ports_a_package_into_the_project() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-add-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    assert!(elysium(&["new", "cli", "tool"], &work).0);
+    let dir = work.join("tool");
+    let ms = root.join("tests/porter/ms");
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["add", ms.to_str().unwrap()])
+        .env("ELYSIUM_SHARE_DRY_RUN", "1")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{}", text);
+    assert!(text.contains("import \"#/ms\" as ms"), "{}", text);
+    assert!(text.contains("ms.ms(val: Any, options_: Any)   (throws"), "{}", text);
+    assert!(text.contains("Its own tests pass on the port"), "{}", text);
+    assert!(text.contains("(dry run) a pull request"), "{}", text);
+    assert!(dir.join("elysium_modules/ms/license.md").is_file());
+    let manifest = std::fs::read_to_string(dir.join("elysium.json")).unwrap();
+    assert!(manifest.contains("\"ms\": \"^2.1.3\""), "{}", manifest);
+
+    std::fs::write(
+        dir.join("src/main.ely"),
+        "import \"#/ms\" as ms\n\nfunc main() {\n    try {\n        print(ms.ms(\"2 days\", nil))\n    } catch e {\n        print(e)\n    }\n}\n",
+    )
+    .unwrap();
+    let (ok, text) = elysium(&["run", "--target", "js", "src/main.ely"], &dir);
+    assert!(ok && text.contains("172800000"), "{}", text);
+    // Again: it's there already.
+    let (ok, text) = elysium(&["add", ms.to_str().unwrap(), "--private"], &dir);
+    assert!(ok && text.contains("already in the project"), "{}", text);
+
+    let closed = work.join("closed");
+    std::fs::create_dir_all(&closed).unwrap();
+    std::fs::write(closed.join("package.json"), r#"{"name": "closed", "version": "1.0.0", "license": "UNLICENSED"}"#).unwrap();
+    std::fs::write(closed.join("index.js"), "module.exports = function () { return 1 }\n").unwrap();
+    let (ok, text) = elysium(&["add", closed.to_str().unwrap()], &dir);
+    assert!(!ok && text.contains("can't be ported") && text.contains("UNLICENSED"), "{}", text);
+    assert!(!dir.join("elysium_modules/closed").exists());
+    std::fs::remove_dir_all(&work).unwrap();
+}

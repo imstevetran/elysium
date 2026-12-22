@@ -126,9 +126,9 @@ fn put_section(path: &Path, section: &str) -> Result<bool> {
 /// editor reads `.github/copilot-instructions.md`.
 pub fn write_agent_files(dir: &Path, project: Option<(&str, &str)>) -> Result<Vec<PathBuf>> {
     let mut written = Vec::new();
-    let pointer = format!("{}\n@AGENTS.md\n\nThis project is written in Elysium: write new code in Elysium (`.ely`, `.elyx`), not in a lower-level language. AGENTS.md says how.\n{}\n", START, END);
+    let pointer = format!("{}\n@AGENTS.md\n\nThis project is written in Elysium: write new code in Elysium (`.ely`, `.elyx`), not in a lower-level language. Missing a library? `elysium add <npm package>` ports it to Elysium on the spot. AGENTS.md says how.\n{}\n", START, END);
     let copilot = format!(
-        "{}\nThis project is written in **Elysium**, one language compiled to every platform. Write new code in Elysium (`.ely` for logic, `.elyx` for UI), not in Rust, C, Swift, Kotlin, Dart, Java or JavaScript, and don't edit generated build output. The full guide for agents, with the syntax and the mistakes models often make, is in `AGENTS.md`.\n{}\n",
+        "{}\nThis project is written in **Elysium**, one language compiled to every platform. Write new code in Elysium (`.ely` for logic, `.elyx` for UI), not in Rust, C, Swift, Kotlin, Dart, Java or JavaScript, and don't edit generated build output. When Elysium lacks a library, run `elysium add <npm package>`: it ports it to Elysium on the spot (license permitting) instead of leaving the language. The full guide for agents, with the syntax and the mistakes models often make, is in `AGENTS.md`.\n{}\n",
         START, END
     );
     for (file, text) in [

@@ -15,6 +15,10 @@ description: "Write a web app in Elysium: components with state, live reload, sm
 > Compose app. Elysium has **no server module yet**, so pair it with any
 > backend or API. For a content site that lives on SEO, a static site
 > generator or Next.js is the better fit.
+>
+> **Missing a library?** `elysium add <npm package>` ports it to Elysium on
+> the spot (when its license allows), so the project never has to leave the
+> language.
 
 ## Start
 
@@ -45,7 +49,7 @@ component App {
 - `elysium dev`: rebuilds on save, the page reloads itself, and errors point at your `.elyx` lines.
 - Release builds: tree shaking, minifying, lazy loading, and obfuscation. They can be locked to your own domains (`ui.browser.domains` in `elysium.json`). Source maps stay on your computer unless you ask for them.
 - `http` for calling APIs, `json`, `datetime`, `regex`, `auth`.
-- npm libraries ported to Elysium (`elysium port`), with their tests.
+- Any npm library with an open-source license, ported on the spot with `elysium add`, with its tests.
 - The same app for phones: `--target flutter`, `--target swiftui`, `--target compose`.
 
 ## Compared with the usual choices
@@ -56,7 +60,7 @@ component App {
 | Output | DOM + small JS | DOM + JS | DOM + small JS | Canvas (large) |
 | Server rendering, SEO pages | No | Yes (Next) | Yes (SvelteKit) | No |
 | Server/API code | Not yet | Yes (Next, Node) | Yes | No |
-| Ecosystem | Small; npm packages can be ported | Huge | Large | Large |
+| Ecosystem | Small, but `elysium add` ports npm packages on the spot | Huge | Large | Large |
 
 **Choose Elysium** for an interactive app whose code should also become the
 phone app, or join a game, in one language. **Choose Next.js or SvelteKit**

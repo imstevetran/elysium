@@ -1,3 +1,4 @@
+pub mod add;
 pub mod extension;
 pub mod init;
 pub mod install;
@@ -7,4 +8,5 @@ pub mod module;
 pub mod port_exact;
 pub mod port_js;
 pub mod publish;
+pub mod share;
 pub mod update;

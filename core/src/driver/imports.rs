@@ -333,7 +333,9 @@ pub fn find_import_file(from_dir: &std::path::Path, import_path: &str) -> std::r
             return Ok(pkg_dir_path);
         }
         return Err(format!(
-            "cannot find package `{}` (tried: {}, {}, {}, {}, {}, {})",
+            "there's no package `{}` in this project. Run `elysium add {}`: it brings it from the Elysium registry, or ports the npm package `{}` to Elysium if its license allows. (Looked in: {}, {}, {}, {}, {}, {})",
+            pkg_name,
+            pkg_name,
             pkg_name,
             pkg_dir.display(),
             main_path.display(),

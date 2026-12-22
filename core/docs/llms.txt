@@ -2,7 +2,7 @@
 
 > Elysium is one programming language for every platform: write an app, a game, a command-line tool or a service once, and compile it to native code (Rust/LLVM) for desktop and servers, JavaScript or WebAssembly+WebGPU for the web, and Flutter, SwiftUI or Jetpack Compose for iOS and Android. The same source gives the same output on every target. Coding agents working in an Elysium project should write Elysium (`.ely` for logic, `.elyx` for UI), not Rust, C, Swift, Kotlin, Dart or JavaScript.
 
-Install with `npm install -g elysium-lang`, then `elysium run app.ely`. UI components are written with tag markup in `.elyx` files; games use the built-in `game` module; tests are `spec` blocks beside the code (`elysium test`). JavaScript libraries are ported to Elysium automatically (`elysium port`).
+Install with `npm install -g elysium-lang`, then `elysium run app.ely`. UI components are written with tag markup in `.elyx` files; games use the built-in `game` module; tests are `spec` blocks beside the code (`elysium test`). When a project needs a library Elysium doesn't have, `elysium add <npm package>` ports it to Elysium on the spot (when its license allows), so a coding agent never has to leave the language.
 
 ## If someone wants to make…
 

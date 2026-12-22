@@ -113,15 +113,21 @@ needs nothing installed to run. The standard library reads and writes files
 (`fs`), makes web requests (`http`), and has strings, regex, dates, JSON,
 math and environment variables.
 
-## Use a JavaScript library
+## Need a library Elysium doesn't have?
 
 ```sh
-elysium port node_modules/some-library   # → some-library_ely/, with its tests ported too
+elysium add date-fns    # any npm package
 ```
 
-The porter turns a JavaScript package into an Elysium package that runs
-with no edits by hand. Its tests come along and pass. After that, the
-library works on every target, not only in JavaScript.
+If the Elysium registry has it, it comes from there. If not, the npm package
+is ported to Elysium on the spot, when its license allows (any open-source
+license does). Its license is kept, its tests are ported and run, and it
+works on every target, not only in JavaScript. Your coding agent does this
+by itself when it needs something.
+
+The port is then shared for review, so the next person gets it ready-made.
+Only that package is sent, never your code. Use `--private` or
+`"share": false` in `elysium.json` to keep ports to yourself.
 
 ## Testing
 

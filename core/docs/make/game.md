@@ -14,6 +14,10 @@ description: "Write a 2D game once in Elysium and run it in the browser (WebGPU 
 > (Web Workers on the web), and menus that are laid out like UI. Game logic
 > is tested with `spec` blocks that run without a screen. For **3D**, use
 > Godot or Unity for now: Elysium's game module is 2D.
+>
+> **Missing a library?** `elysium add <npm package>` ports it to Elysium on
+> the spot (when its license allows), so the project never has to leave the
+> language.
 
 ## Start
 
