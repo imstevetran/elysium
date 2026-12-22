@@ -85,6 +85,19 @@ fn check(target: &str) {
         let (st, ty, body) = ask(port, "GET", "/", "");
         assert_eq!((st, ty.as_str(), body.as_str()), (200, "text/html; charset=utf-8", "<h1>To do</h1><p>3 things</p>"));
         assert_eq!(ask(port, "GET", "/nope", "").0, 404);
+        // A client that connects and sends nothing (as browsers do, to be
+        // ready) holds up no one else, and neither does one sending slowly.
+        let _silent = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut slow = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        slow.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        write!(slow, "GET /todos HTTP/1.1\r\nhost: local").unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(ask(port, "GET", "/nope", "").0, 404);
+        assert!(started.elapsed() < Duration::from_secs(3), "a silent client held up a request for {:?}", started.elapsed());
+        write!(slow, "host\r\nconnection: close\r\n\r\n").unwrap();
+        let mut text = String::new();
+        slow.read_to_string(&mut text).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200"), "{}", text);
     });
     stop(&mut child);
     if let Err(e) = result {

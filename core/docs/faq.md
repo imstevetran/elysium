@@ -74,5 +74,6 @@ builds can be locked to your own domains (`ui.browser.domains` in
 
 ## What can't it do yet?
 
-The game module's 3D is simple (glTF models and pictures on shapes, but no shadows or animated models yet). The `server` module answers one HTTP request at a time
-per process (WebSockets stay open alongside) and has no HTTPS of its own yet.
+The game module's 3D is simple (glTF models and pictures on shapes, but no shadows or animated models yet). The `server` module keeps many connections open, but its handler runs for one
+request at a time (as JavaScript does in Node, without `async` handlers yet),
+and it has no HTTPS of its own yet.

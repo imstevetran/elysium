@@ -18,7 +18,7 @@
 
 use crate::modules::{json_parse, json_stringify};
 use crate::value::*;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::rc::Rc;
 
@@ -181,34 +181,37 @@ fn reason(status: i64) -> &'static str {
 }
 
 /// Read one request from the connection: the request record.
-fn read_request(stream: &TcpStream) -> Option<V> {
-    let mut r = BufReader::new(stream);
-    let mut line = String::new();
-    r.read_line(&mut line).ok()?;
-    let mut parts = line.split_whitespace();
-    let method = parts.next()?.to_string();
-    let target = parts.next()?.to_string();
+/// What a connection has sent so far: a whole request (and how many bytes
+/// it took), nothing yet (`Ok(None)`), or something that isn't HTTP.
+pub fn parse_request(buf: &[u8]) -> Result<Option<(V, usize)>, ()> {
+    let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+        // Headers larger than this aren't a request we answer.
+        return if buf.len() > 64 << 10 { Err(()) } else { Ok(None) };
+    };
+    let head = String::from_utf8_lossy(&buf[..end]);
+    let mut lines = head.split("\r\n");
+    let mut parts = lines.next().ok_or(())?.split_whitespace();
+    let method = parts.next().ok_or(())?.to_string();
+    let target = parts.next().ok_or(())?.to_string();
     let mut headers = Vec::new();
     let mut length = 0usize;
-    loop {
-        let mut h = String::new();
-        if r.read_line(&mut h).ok()? == 0 {
-            break;
-        }
-        let h = h.trim_end();
-        if h.is_empty() {
-            break;
-        }
+    for h in lines {
         if let Some((k, v)) = h.split_once(':') {
             let k = k.trim().to_ascii_lowercase();
             if k == "content-length" {
-                length = v.trim().parse().unwrap_or(0);
+                length = v.trim().parse().map_err(|_| ())?;
             }
             headers.push((k, s(v.trim())));
         }
     }
-    let mut body = vec![0u8; length.min(64 << 20)];
-    r.read_exact(&mut body).ok()?;
+    if length > 64 << 20 {
+        return Err(());
+    }
+    let start = end + 4;
+    if buf.len() < start + length {
+        return Ok(None);
+    }
+    let body = &buf[start..start + length];
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     let query: Vec<(String, V)> = query
         .split('&')
@@ -218,14 +221,26 @@ fn read_request(stream: &TcpStream) -> Option<V> {
             (decode(k), s(&decode(v)))
         })
         .collect();
-    Some(rec(vec![
+    let req = rec(vec![
         ("method", s(&method)),
         ("path", s(&decode(path))),
         ("query", dyn_rec(query)),
         ("headers", dyn_rec(headers)),
-        ("body", string(String::from_utf8_lossy(&body).into_owned())),
-    ]))
+        ("body", string(String::from_utf8_lossy(body).into_owned())),
+    ]);
+    Ok(Some((req, start + length)))
 }
+
+/// A connection whose request is still arriving. Each is read when it has
+/// something, so a slow or silent one holds up no other.
+struct Pending {
+    stream: TcpStream,
+    buf: Vec<u8>,
+    since: std::time::Instant,
+}
+
+/// How long a connection may take to send its request.
+const REQUEST_TIME: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn write_reply(mut stream: &TcpStream, method: &str, (status, headers, body): (i64, Vec<(String, String)>, Vec<u8>)) {
     let mut head = format!("HTTP/1.1 {} {}\r\n", status, reason(status));
@@ -484,54 +499,98 @@ fn listen(a: &[V]) -> R {
     print(vec![s(&format!("Listening on http://localhost:{}", port))])?;
     let _ = std::io::stdout().flush();
     let _ = listener.set_nonblocking(true);
+    let mut pending: Vec<Pending> = Vec::new();
     loop {
         let mut busy = serve_sockets(&live)?;
-        match listener.accept() {
-            Ok((stream, _)) => {
-                busy = true;
-                let _ = stream.set_nonblocking(false);
-                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
-                let Some(req) = read_request(&stream) else { continue };
-                let method = text_of(&field(&req, "method"));
-                let headers = field(&req, "headers");
-                let upgrade = text_of(&field(&headers, "upgrade")).eq_ignore_ascii_case("websocket");
-                if upgrade && !matches!(live, V::Nil) {
-                    let key = text_of(&field(&headers, "sec-websocket-key"));
-                    let head = format!(
-                        "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {}\r\n\r\n",
-                        accept_key(&key)
-                    );
-                    if (&stream).write_all(head.as_bytes()).is_err() {
-                        continue;
-                    }
+        // New connections: kept until their request has arrived.
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    busy = true;
                     let _ = stream.set_nonblocking(true);
-                    let id = NEXT_ID.with(|n| {
-                        let id = n.get();
-                        n.set(id + 1);
-                        id
-                    });
-                    let path = text_of(&field(&req, "path"));
-                    SOCKETS.with(|ss| ss.borrow_mut().push(Socket { id, path: path.clone(), stream, pending: Vec::new(), parts: Vec::new(), closed: false }));
-                    live_event(&live, "open", id, &path, "")?;
+                    pending.push(Pending { stream, buf: Vec::new(), since: std::time::Instant::now() });
+                }
+                Err(_) => break,
+            }
+        }
+        let mut ready = Vec::new();
+        let mut i = 0;
+        while i < pending.len() {
+            let p = &mut pending[i];
+            let mut chunk = [0u8; 16384];
+            let mut gone = false;
+            loop {
+                match (&p.stream).read(&mut chunk) {
+                    Ok(0) => {
+                        gone = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        busy = true;
+                        p.buf.extend_from_slice(&chunk[..n]);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => {
+                        gone = true;
+                        break;
+                    }
+                }
+            }
+            match parse_request(&p.buf) {
+                Ok(Some((req, _))) => ready.push((pending.swap_remove(i), req)),
+                Ok(None) if !gone && p.since.elapsed() < REQUEST_TIME => i += 1,
+                Ok(None) => {
+                    pending.swap_remove(i);
+                }
+                Err(()) => {
+                    let bad = pending.swap_remove(i);
+                    let _ = bad.stream.set_nonblocking(false);
+                    write_reply(&bad.stream, "GET", (400, vec![("content-type".into(), "text/plain; charset=utf-8".into())], b"Bad request".to_vec()));
+                }
+            }
+        }
+        for (conn, req) in ready {
+            let stream = conn.stream;
+            let method = text_of(&field(&req, "method"));
+            let headers = field(&req, "headers");
+            let upgrade = text_of(&field(&headers, "upgrade")).eq_ignore_ascii_case("websocket");
+            if upgrade && !matches!(live, V::Nil) {
+                let key = text_of(&field(&headers, "sec-websocket-key"));
+                let head = format!(
+                    "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {}\r\n\r\n",
+                    accept_key(&key)
+                );
+                let _ = stream.set_nonblocking(false);
+                if (&stream).write_all(head.as_bytes()).is_err() {
                     continue;
                 }
-                let out = match call(&handler, vec![req]) {
-                    Ok(v) => to_reply(&v),
-                    Err(Ctl::Panic(msg)) => {
-                        write_err(&format!("error in the handler: {}\n", msg));
-                        (500, vec![("content-type".into(), "text/plain; charset=utf-8".into())], format!("Server error: {}", msg).into_bytes())
-                    }
-                    Err(Ctl::Thrown(v)) => {
-                        let msg = show(&v);
-                        write_err(&format!("error in the handler: {}\n", msg));
-                        (500, vec![("content-type".into(), "text/plain; charset=utf-8".into())], format!("Server error: {}", msg).into_bytes())
-                    }
-                    Err(other) => return Err(other),
-                };
-                write_reply(&stream, &method, out);
+                let _ = stream.set_nonblocking(true);
+                let id = NEXT_ID.with(|n| {
+                    let id = n.get();
+                    n.set(id + 1);
+                    id
+                });
+                let path = text_of(&field(&req, "path"));
+                SOCKETS.with(|ss| ss.borrow_mut().push(Socket { id, path: path.clone(), stream, pending: Vec::new(), parts: Vec::new(), closed: false }));
+                live_event(&live, "open", id, &path, "")?;
+                continue;
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(_) => {}
+            let out = match call(&handler, vec![req]) {
+                Ok(v) => to_reply(&v),
+                Err(Ctl::Panic(msg)) => {
+                    write_err(&format!("error in the handler: {}\n", msg));
+                    (500, vec![("content-type".into(), "text/plain; charset=utf-8".into())], format!("Server error: {}", msg).into_bytes())
+                }
+                Err(Ctl::Thrown(v)) => {
+                    let msg = show(&v);
+                    write_err(&format!("error in the handler: {}\n", msg));
+                    (500, vec![("content-type".into(), "text/plain; charset=utf-8".into())], format!("Server error: {}", msg).into_bytes())
+                }
+                Err(other) => return Err(other),
+            };
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(30)));
+            write_reply(&stream, &method, out);
         }
         if !busy {
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -607,6 +666,21 @@ mod tests {
         assert_eq!(route("/files/*", "/files/a/b.txt"), Some(vec![("*".into(), "a/b.txt".into())]));
         assert_eq!(route("/a/:x", "/a/hello%20there?x=1"), Some(vec![("x".into(), "hello there".into())]));
         assert_eq!(decode("a+b%2Fc%"), "a b/c%");
+    }
+
+    #[test]
+    fn requests_arrive_in_pieces() {
+        let whole = b"POST /a%20b?x=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhello";
+        for cut in [0, 10, 40, whole.len() - 1] {
+            assert!(matches!(parse_request(&whole[..cut]), Ok(None)), "{}", cut);
+        }
+        let (req, used) = parse_request(whole).unwrap().unwrap();
+        assert_eq!(used, whole.len());
+        assert_eq!(text_of(&field(&req, "path")), "/a b");
+        assert_eq!(text_of(&field(&req, "body")), "hello");
+        assert_eq!(text_of(&field(&field(&req, "query"), "x")), "1");
+        assert!(parse_request(b"\r\n\r\n").is_err());
+        assert!(parse_request(b"GET / HTTP/1.1\r\ncontent-length: x\r\n\r\n").is_err());
     }
 
     #[test]

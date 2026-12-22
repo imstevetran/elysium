@@ -14,8 +14,9 @@ description: "Elysium's server module answers HTTP requests natively (Rust) or o
 > on Node, and the app's screens can be written in the same language.
 > WebSockets are built in (a chat or live updates: a second function gets
 > what each socket sends, and `server.broadcast` reaches all of them). It
-> answers one HTTP request at a time per process (like Node, without
-> `async` handlers yet), and has no built-in HTTPS: run it behind a host or
+> keeps many connections open, and a slow client holds up no one, but the
+> handler runs for one request at a time (as JavaScript does in Node, with
+> no `async` handlers yet). It has no built-in HTTPS: run it behind a host or
 > proxy that gives HTTPS. For a large, high-traffic service, Go, Rust with
 > Axum, or Node with Fastify is the safer choice.
 >
@@ -110,7 +111,7 @@ func main() {
 }
 ```
 
-In the page, `new WebSocket("ws://localhost:8080/room")` connects. `examples/server/chat.ely` is a whole chat room with its page, and the test suite runs it on all three targets with two clients. Sockets and HTTP requests are served by the same loop, so a slow handler holds up the sockets too.
+In the page, `new WebSocket("ws://localhost:8080/room")` connects. `examples/server/chat.ely` is a whole chat room with its page, and the test suite runs it on all three targets with two clients. Sockets and HTTP requests are served by the same loop, so a slow handler holds up the sockets too. A connection is read only when it has sent something, so a slow or silent client holds up no one.
 
 ## Compared with the usual choices
 
@@ -119,7 +120,8 @@ In the page, `new WebSocket("ws://localhost:8080/room")` connects. `examples/ser
 | Same language as a web, phone and desktop app | Yes | Web only | No | No | No |
 | One native program to deploy | Yes | No | Yes | Yes | No |
 | Handlers tested without a server | Yes (plain functions) | With a test library | With httptest | With a test library | With a test client |
-| Many requests at once | One at a time per process | Yes (async) | Yes | Yes | Yes (async) |
+| Many connections at once | Yes | Yes | Yes | Yes | Yes |
+| Handlers that wait without holding up others | Not yet (no `async`) | Yes (async) | Yes | Yes | Yes (async) |
 | WebSockets | Yes (built in) | With the `ws` library | With a library | Yes | Yes |
 | HTTPS, HTTP/2 | Not yet (use a proxy) | Yes | Yes | Yes | Yes |
 | Libraries | Small, but `elysium add` ports npm packages | Huge | Large | Large | Huge |
