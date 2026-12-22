@@ -92,7 +92,7 @@ builds can be locked to your own domains (`ui.browser.domains` in
 
 ## What can't it do yet?
 
-The game module's 3D is simple (animated glTF models, with bones and morph targets, pictures on shapes and shadows on the ground, but shadows from the main light only and only on planes, and no physics or scene editor). The `server` module serves HTTPS with a certificate you give it, but not
+The game module's 3D is simple (animated glTF models, with bones and morph targets, pictures on shapes and shadows on the ground, but shadows only on planes, the added lights' and lamps' soft and coarse, and no physics or scene editor). The `server` module serves HTTPS with a certificate you give it, but not
 HTTP/2, and it doesn't get or renew certificates itself (certbot does).
 On boards there are drivers for only a few sensors so far (BME280, SHT31,
 BH1750, MCP3008) and one display (SSD1306), and MQTT sends at QoS 0 or 1 (not 2).

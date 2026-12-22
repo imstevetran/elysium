@@ -55,6 +55,15 @@ pub struct Tri {
 const GRID: usize = 4;
 /// Pieces a side for a plane while a lamp is on.
 const LAMP_GRID: usize = 16;
+/// Pieces a side for a plane with shadows from other lights (and no lamp).
+const SOFT_GRID: usize = 8;
+
+/// The pieces a side its shadows are worked out in, for a plane drawn in
+/// `g`: at most SOFT_GRID, since more pieces make many more shadow
+/// triangles for a canvas to fill (a lamp's plane is drawn in 16).
+fn shadow_grid(g: usize) -> usize {
+    g.clamp(1, SOFT_GRID)
+}
 
 struct Scene {
     eye: V3,
@@ -63,12 +72,12 @@ struct Scene {
     light: V3,
     ambient: f32,
     /// More lights (`game.addLight`): a direction and a strength each. They
-    /// light faces as the main light does, but cast no shadows.
+    /// light faces as the main light does; their shadows are soft (`Vis`).
     lights: Vec<(V3, f32, [f32; 3])>,
     /// The main light's colour (white unless game.light gives one).
     tint: [f32; 3],
     /// Lamps (`game.lamp`): lights at a point, each with how far it reaches
-    /// and its colour. No shadows.
+    /// and its colour. Their shadows are soft, as the added lights'.
     lamps: Vec<(V3, f32, [f32; 3])>,
     /// Models loaded so far: at rest, in parts (an OBJ file is one), and a
     /// glTF model as read, to pose.
@@ -79,6 +88,9 @@ struct Scene {
     /// This frame's planes, and the triangles that cast shadows on them.
     planes: Vec<Plane>,
     casters: Vec<[V3; 3]>,
+    /// Every triangle, to block the other lights and lamps (when there are
+    /// any): each shape's, with a ball around them.
+    blockers: Vec<Blocker>,
 }
 
 /// A plane as drawn: its middle, half its width and depth, its paint and
@@ -110,6 +122,7 @@ thread_local! {
         shadows: false,
         planes: Vec::new(),
         casters: Vec::new(),
+        blockers: Vec::new(),
     });
 }
 
@@ -186,6 +199,11 @@ fn cast(tris: &[Tri], closed: Option<V3>) {
             return;
         }
         let light = s.light;
+        // Other lights and lamps shade the ground through any face, so
+        // with them every triangle blocks them.
+        if (!s.lights.is_empty() || !s.lamps.is_empty()) && !tris.is_empty() {
+            s.blockers.push(Blocker::new(tris.iter().map(|t| t.p).collect()));
+        }
         for tri in tris {
             let t = &tri.p;
             if let Some(mid) = closed {
@@ -207,6 +225,7 @@ pub fn forget_frame() {
         let mut s = s.borrow_mut();
         s.planes.clear();
         s.casters.clear();
+        s.blockers.clear();
     });
 }
 
@@ -267,7 +286,7 @@ fn shadow_tris(planes: &[Plane], casters: &[[V3; 3]], light: V3) -> Vec<(usize, 
                 (pts, b)
             })
             .collect();
-        let g = pl.g.max(1);
+        let g = shadow_grid(pl.g);
         for i in 0..g {
             for j in 0..g {
                 // The piece quad() cuts at (i, j): u across, v from near to far.
@@ -279,6 +298,11 @@ fn shadow_tris(planes: &[Plane], casters: &[[V3; 3]], light: V3) -> Vec<(usize, 
                         continue;
                     }
                     let poly = clip_rect(pts.clone(), x0, x1, z0, z1);
+                    // One that only touches the piece's edge leaves nothing to draw.
+                    let area: f32 = (0..poly.len()).map(|i| poly[i][0] * poly[(i + 1) % poly.len()][1] - poly[(i + 1) % poly.len()][0] * poly[i][1]).sum();
+                    if area.abs() < 1e-9 {
+                        continue;
+                    }
                     let at = |q: [f32; 2]| -> (V3, UV) { ([q[0], h + LIFT, q[1]], [(q[0] - left) / w, 1.0 - (near - q[1]) / d]) };
                     for m in 1..poly.len().saturating_sub(1) {
                         let (a, b, c) = (at(poly[0]), at(poly[m]), at(poly[m + 1]));
@@ -296,21 +320,180 @@ fn shadow_tris(planes: &[Plane], casters: &[[V3; 3]], light: V3) -> Vec<(usize, 
 
 /// Draw the frame's shadows (before its triangles go to the GPU).
 pub fn finish_frame() {
-    let (planes, casters, light, ambient) = SCENE.with(|s| {
+    let (planes, casters, blockers, light, lights, lamps) = SCENE.with(|s| {
         let mut s = s.borrow_mut();
-        (std::mem::take(&mut s.planes), std::mem::take(&mut s.casters), s.light, s.ambient)
+        (std::mem::take(&mut s.planes), std::mem::take(&mut s.casters), std::mem::take(&mut s.blockers), s.light, s.lights.clone(), s.lamps.clone())
     });
-    if planes.is_empty() || casters.is_empty() {
+    if planes.is_empty() || (casters.is_empty() && blockers.is_empty()) {
         return;
     }
+    // Other lights and lamps: soft shadows. Which of them reach each
+    // corner of a plane's pieces; each piece with a corner one of them
+    // can't reach is drawn again, just above, lit at each corner by the
+    // ones that do.
+    let vis: Vec<Option<Vis>> = planes
+        .iter()
+        .map(|pl| {
+            if blockers.is_empty() {
+                return None;
+            }
+            let g = shadow_grid(pl.g);
+            let (w, d) = (pl.half[0] * 2.0, pl.half[1] * 2.0);
+            let (left, near) = (pl.at[0] - pl.half[0], pl.at[2] + pl.half[1]);
+            let h = pl.at[1] + LIFT / 2.0;
+            let mut seen = Vec::with_capacity((lights.len() + lamps.len()) * (g + 1) * (g + 1));
+            for to in lights.iter().map(|l| Err(l.0)).chain(lamps.iter().map(|l| Ok(l.0))) {
+                for i in 0..=g {
+                    for j in 0..=g {
+                        let at = [left + w * i as f32 / g as f32, h, near - d * j as f32 / g as f32];
+                        // A light's direction goes on and on; the way to a lamp stops at it.
+                        let (way, upto) = match to {
+                            Err(dir) => (dir, f32::INFINITY),
+                            Ok(lamp) => (sub(lamp, at), 1.0),
+                        };
+                        seen.push(if blocked(at, way, upto, &blockers) { 0.0 } else { 1.0 });
+                    }
+                }
+            }
+            Some(Vis { left, near, w, d, g, seen })
+        })
+        .collect();
+    let others = lights.len() + lamps.len();
+    for (pl, v) in planes.iter().zip(&vis) {
+        let Some(v) = v else { continue };
+        // Drawn in the plane's own pieces (a lamp's are finer than the grid
+        // the shadows are worked out in), so the lamp's light matches.
+        let g = pl.g.max(1);
+        let h = pl.at[1] + LIFT / 2.0;
+        let point = |i: usize, j: usize| -> (V3, UV) {
+            let (x, z) = (v.left + v.w * i as f32 / g as f32, v.near - v.d * j as f32 / g as f32);
+            ([x, h, z], [(x - v.left) / v.w, 1.0 - (v.near - z) / v.d])
+        };
+        let dark = |i: usize, j: usize| {
+            let at = point(i, j).0;
+            (0..others).any(|k| v.at(at, k) < 1.0)
+        };
+        let mut tris = Vec::new();
+        for i in 0..g {
+            for j in 0..g {
+                if !(dark(i, j) || dark(i + 1, j) || dark(i + 1, j + 1) || dark(i, j + 1)) {
+                    continue;
+                }
+                let (p00, p10, p11, p01) = (point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1));
+                tris.push(Tri { p: [p00.0, p10.0, p11.0], uv: [p00.1, p10.1, p11.1], n: None });
+                tris.push(Tri { p: [p00.0, p11.0, p01.0], uv: [p00.1, p11.1, p01.1], n: None });
+            }
+        }
+        if !tris.is_empty() {
+            emit_lit(&tris, pl.c, pl.image, None, Some(Ground { main: true, vis: Some(v) }));
+        }
+    }
+    // The main light's shadows: lit by the other lights that reach them.
     for (k, tris) in shadow_tris(&planes, &casters, light) {
         let pl = &planes[k];
-        emit_lit(&tris, pl.c, pl.image, None, Some(ambient));
+        emit_lit(&tris, pl.c, pl.image, None, Some(Ground { main: false, vis: vis[k].as_ref() }));
     }
 }
 
-/// `emit`, or with `shade` every corner gets that light (a shadow's).
-fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, shade: Option<f32>) {
+/// How the ground is lit where shadows fall: with the main light or
+/// without it (inside its shadow), and which other lights reach it.
+#[derive(Clone, Copy)]
+struct Ground<'a> {
+    main: bool,
+    vis: Option<&'a Vis>,
+}
+
+/// Which of the other lights, then the lamps, reach each corner of a
+/// plane's pieces (1 or 0), corner (i, j) at `i * (g + 1) + j`.
+struct Vis {
+    left: f32,
+    near: f32,
+    w: f32,
+    d: f32,
+    g: usize,
+    seen: Vec<f32>,
+}
+
+impl Vis {
+    /// How much of light `k` reaches `at` on the plane: its piece's
+    /// corners, blended (so shadows from these lights are soft).
+    fn at(&self, at: V3, k: usize) -> f32 {
+        let g = self.g;
+        let corner = (g + 1) * (g + 1);
+        let Some(s) = self.seen.get(k * corner..(k + 1) * corner) else { return 1.0 };
+        let u = ((at[0] - self.left) / self.w * g as f32).clamp(0.0, g as f32);
+        let v = ((self.near - at[2]) / self.d * g as f32).clamp(0.0, g as f32);
+        let (i, j) = ((u as usize).min(g - 1), (v as usize).min(g - 1));
+        let (fu, fv) = (u - i as f32, v - j as f32);
+        let c = |a: usize, b: usize| s[a * (g + 1) + b];
+        c(i, j) * (1.0 - fu) * (1.0 - fv) + c(i + 1, j) * fu * (1.0 - fv) + c(i + 1, j + 1) * fu * fv + c(i, j + 1) * (1.0 - fu) * fv
+    }
+}
+
+/// One shape's triangles, and a ball around them: a ray that misses the
+/// ball misses them all.
+struct Blocker {
+    tris: Vec<[V3; 3]>,
+    centre: V3,
+    radius: f32,
+}
+
+impl Blocker {
+    fn new(tris: Vec<[V3; 3]>) -> Blocker {
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for p in tris.iter().flatten() {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+        let radius = tris.iter().flatten().map(|p| dot(sub(*p, centre), sub(*p, centre))).fold(0.0f32, f32::max).sqrt() + 1e-3;
+        Blocker { tris, centre, radius }
+    }
+}
+
+/// Whether a triangle of `blockers` is in the way from `at` along `to`, up
+/// to `upto` times `to` (a light's direction, on and on; the way to a lamp, 1).
+fn blocked(at: V3, to: V3, upto: f32, blockers: &[Blocker]) -> bool {
+    blockers.iter().any(|b| {
+        // The nearest the ray comes to the ball's centre.
+        let oc = sub(b.centre, at);
+        let k = (dot(oc, to) / dot(to, to).max(1e-12)).max(0.0);
+        let near = sub(oc, [to[0] * k, to[1] * k, to[2] * k]);
+        dot(near, near) <= b.radius * b.radius && hits(at, to, upto, &b.tris)
+    })
+}
+
+/// Whether the ray from `at` along `to` crosses one of `tris` before `upto`.
+fn hits(at: V3, to: V3, upto: f32, tris: &[[V3; 3]]) -> bool {
+    // Möller–Trumbore: where the ray crosses each triangle's plane, and
+    // whether that's inside it.
+    tris.iter().any(|t| {
+        let (e1, e2) = (sub(t[1], t[0]), sub(t[2], t[0]));
+        let p = cross(to, e2);
+        let det = dot(e1, p);
+        if det.abs() < 1e-9 {
+            return false;
+        }
+        let s = sub(at, t[0]);
+        let u = dot(s, p) / det;
+        if !(0.0..=1.0).contains(&u) {
+            return false;
+        }
+        let q = cross(s, e1);
+        let v = dot(to, q) / det;
+        if v < 0.0 || u + v > 1.0 {
+            return false;
+        }
+        let k = dot(e2, q) / det;
+        k > 1e-4 && k < upto
+    })
+}
+
+/// `emit`, or for `ground` (shadows on a plane): without the main light
+/// where it's in the way, and only the other lights that reach each corner.
+fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, ground: Option<Ground>) {
     let (m, light, ambient, eye, lights, tint, lamps) = SCENE.with(|s| {
         let s = s.borrow();
         let size = STATE.with(|st| st.borrow().size);
@@ -324,19 +507,23 @@ fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, shade: Op
     // square of the way to the edge of its reach.
     let shine = |d: V3, flat: bool, at: V3| -> [f32; 3] {
         let by = |l: V3| if flat { dot(d, l).abs() } else { dot(d, l).max(0.0) };
-        let main = by(light);
+        // On the ground: how much of other light (or lamp) k reaches `at`.
+        let reaches = |k: usize| ground.and_then(|g| g.vis).map_or(1.0, |v| v.at(at, k));
+        let main = if ground.is_some_and(|g| !g.main) { 0.0 } else { by(light) };
         let near: Vec<(f32, [f32; 3])> = lamps
             .iter()
-            .map(|(p, reach, c)| {
+            .enumerate()
+            .map(|(k, (p, reach, c))| {
                 let to = sub(*p, at);
                 let fade = (1.0 - dot(to, to).sqrt() / reach).max(0.0);
-                (fade * fade * by(norm(to)), *c)
+                (if fade > 0.0 { fade * fade * by(norm(to)) * reaches(lights.len() + k) } else { 0.0 }, *c)
             })
             .collect();
+        let through: Vec<f32> = lights.iter().enumerate().map(|(k, (l, _, _))| by(*l) * reaches(k)).collect();
         let mut out = [0.0; 3];
         for (ch, o) in out.iter_mut().enumerate() {
             let sum = main * tint[ch]
-                + lights.iter().map(|(l, s, c)| s * c[ch] * by(*l)).sum::<f32>()
+                + lights.iter().zip(&through).map(|((_, s, c), b)| s * c[ch] * b).sum::<f32>()
                 + near.iter().map(|(k, c)| k * c[ch]).sum::<f32>();
             *o = ambient + (1.0 - ambient) * sum.min(1.0);
         }
@@ -360,10 +547,9 @@ fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, shade: Op
             // doesn't matter; a rounded one by its corners' directions.
             // Each corner is lit where it is (it matters for lamps), a flat
             // face by its own direction and a rounded one by its corner's.
-            let lit = |k: usize| match (shade, &tri.n) {
-                (Some(s), _) => [s; 3],
-                (None, Some(ns)) => shine(ns[k], false, t[k]),
-                (None, None) => shine(n, true, t[k]),
+            let lit = |k: usize| match &tri.n {
+                Some(ns) if ground.is_none() => shine(ns[k], false, t[k]),
+                _ => shine(n, true, t[k]),
             };
             for (k, (p, uv)) in t.iter().zip(&tri.uv).enumerate() {
                 let l = lit(k);
@@ -657,8 +843,13 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             // The picture's top is the far side (towards -z).
             let mut tris = Vec::new();
             // A lamp's pool of light needs the plane in small pieces to show.
-            let lamps = SCENE.with(|s| !s.borrow().lamps.is_empty());
-            let g = if lamps { LAMP_GRID } else if image >= 0 { GRID } else { 1 };
+            // A lamp's pool of light, and soft shadows from other lights,
+            // need the plane in small pieces to show.
+            let (lamps, soft) = SCENE.with(|s| {
+                let s = s.borrow();
+                (!s.lamps.is_empty(), s.shadows && !s.lights.is_empty())
+            });
+            let g = if lamps { LAMP_GRID } else if soft { SOFT_GRID } else if image >= 0 { GRID } else { 1 };
             quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g, &mut tris);
             emit_lit(&tris, c, image, None, None);
             SCENE.with(|s| {
@@ -746,6 +937,18 @@ mod tests {
         // Further away is deeper.
         let far: Vec<f32> = m.iter().map(|r| r[2] * -10.0 + r[3]).collect();
         assert!(far[2] / far[3] > depth);
+    }
+
+    #[test]
+    fn a_lamp_is_hidden_only_by_what_is_between() {
+        // A small roof over (0, 0, 0) at height 1, and a lamp at height 2 or 0.5.
+        let roof = Blocker::new(vec![[[-1.0, 1.0, -1.0], [1.0, 1.0, -1.0], [0.0, 1.0, 1.0]]]);
+        let at = [0.0, 0.0, 0.0];
+        assert!(blocked(at, sub([0.0, 2.0, 0.0], at), 1.0, std::slice::from_ref(&roof)));
+        assert!(!blocked(at, sub([0.0, 0.5, 0.0], at), 1.0, std::slice::from_ref(&roof)));
+        // A light from straight above is blocked; one from the side isn't.
+        assert!(blocked(at, [0.0, 1.0, 0.0], f32::INFINITY, std::slice::from_ref(&roof)));
+        assert!(!blocked(at, norm([1.0, 0.2, 0.0]), f32::INFINITY, std::slice::from_ref(&roof)));
     }
 
     #[test]

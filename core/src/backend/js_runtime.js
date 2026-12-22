@@ -1655,7 +1655,7 @@ const __ely = (() => {
     // The same sums as the native runtime (elysium-rt/src/game3d.rs): each
     // shape is lit flat and put through the camera here. A canvas has no
     // depth buffer, so a frame's triangles are drawn far to near.
-    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, tint: [1, 1, 1], lights: [], lamps: [], shadows: false, planes: [], casters: [] };
+    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, tint: [1, 1, 1], lights: [], lamps: [], shadows: false, planes: [], casters: [], blockers: [] };
     let tris3 = [];
     const models = new Map();
     function norm3(a) { const l = Math.hypot(a[0], a[1], a[2]); return l === 0 ? [0, 1, 0] : [a[0] / l, a[1] / l, a[2] / l]; }
@@ -1684,7 +1684,7 @@ const __ely = (() => {
     // Triangles are {p: three corners, uv: where each is on the picture}.
     // A closed shape gives its middle: faces turned away from the eye are left out.
     // `own` is a model part's own colour (0–255) and picture, for no `c`.
-    // `opts.shade`: one light for every corner (a shadow's); `opts.key`: where
+    // `opts.ground`: lit as the ground under shadows (see shine); `opts.key`: where
     // the triangles go in the far-to-near order (a shadow's, just after its
     // piece of the plane).
     function emit(tris, c, mid, own, opts) {
@@ -1705,21 +1705,27 @@ const __ely = (() => {
         // Each light by how squarely it falls, up to full (game3d.rs's sums).
         // In red, green and blue: each light in its colour.
         // A lamp's light at `at` fades with the square of the way to its reach.
+        // On the ground (opts.ground): without the main light inside its
+        // shadow, and only the other lights that reach each corner.
+        const ground = opts && opts.ground;
         const shine = (d, flat, at) => {
           const by = (l) => (flat ? Math.abs(dot3(d, l)) : Math.max(0, dot3(d, l)));
-          const main = by(scene.light);
-          const near = scene.lamps.map(([p, reach, c]) => {
+          // How much of other light (or lamp) k reaches `at`.
+          const reaches = (k) => (ground && ground.vis ? visAt(ground.vis, at, k) : 1);
+          const main = ground && !ground.main ? 0 : by(scene.light);
+          const near = scene.lamps.map(([p, reach, c], k) => {
             const to = sub3(p, at), fade = Math.max(0, 1 - Math.hypot(to[0], to[1], to[2]) / reach);
-            return [fade * fade * by(norm3(to)), c];
+            return [fade > 0 ? fade * fade * by(norm3(to)) * reaches(scene.lights.length + k) : 0, c];
           });
+          const through = scene.lights.map(([l], k) => by(l) * reaches(k));
           return [0, 1, 2].map((ch) => {
             let sum = main * scene.tint[ch];
-            for (const [l, s, c] of scene.lights) sum += s * c[ch] * by(l);
+            scene.lights.forEach(([, s, c], k) => { sum += s * c[ch] * through[k]; });
             for (const [k, c] of near) sum += k * c[ch];
             return scene.ambient + (1 - scene.ambient) * Math.min(1, sum);
           });
         };
-        const lit = opts ? [opts.shade, opts.shade, opts.shade] : tri.n
+        const lit = tri.n && !ground
           ? (() => { const each = tri.n.map((d, k) => shine(d, false, t[k])); return [0, 1, 2].map((ch) => (each[0][ch] + each[1][ch] + each[2][ch]) / 3); })()
           : (() => { const each = t.map((p) => shine(n, true, p)); return [0, 1, 2].map((ch) => (each[0][ch] + each[1][ch] + each[2][ch]) / 3); })();
         const clip = t.map((p) => m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]));
@@ -1766,6 +1772,15 @@ const __ely = (() => {
     // face the light (all of an open model's) are kept to cast this frame.
     function cast(tris, mid) {
       if (!scene.shadows) return;
+      // Other lights and lamps shade the ground through any face, so with
+      // them every triangle blocks them.
+      // Each shape's, with a ball around them (game3d.rs's Blocker).
+      if ((scene.lights.length || scene.lamps.length) && tris.length) {
+        const pts = tris.flatMap((t) => t.p), lo = [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k]))), hi = [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k])));
+        const centre = [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2);
+        const radius = Math.sqrt(Math.max(...pts.map((p) => dot3(sub3(p, centre), sub3(p, centre))))) + 1e-3;
+        scene.blockers.push({ tris: tris.map((t) => t.p), centre, radius });
+      }
       for (const tri of tris) {
         const t = tri.p;
         if (mid) {
@@ -1791,15 +1806,96 @@ const __ely = (() => {
       }
       return out;
     }
+    // Whether a triangle of `blockers` is in the way from `at` along `to` (game3d.rs's blocked).
+    function blocked(at, to, upto, blockers) {
+      for (const b of blockers) {
+        const oc = sub3(b.centre, at), k = Math.max(0, dot3(oc, to) / Math.max(1e-12, dot3(to, to)));
+        const near = [oc[0] - to[0] * k, oc[1] - to[1] * k, oc[2] - to[2] * k];
+        if (dot3(near, near) <= b.radius * b.radius && hits(at, to, upto, b.tris)) return true;
+      }
+      return false;
+    }
+    function hits(at, to, upto, tris) {
+      for (const t of tris) {
+        const e1 = sub3(t[1], t[0]), e2 = sub3(t[2], t[0]), p = cross3(to, e2), det = dot3(e1, p);
+        if (Math.abs(det) < 1e-9) continue;
+        const s = sub3(at, t[0]), u = dot3(s, p) / det;
+        if (u < 0 || u > 1) continue;
+        const q = cross3(s, e1), v = dot3(to, q) / det;
+        if (v < 0 || u + v > 1) continue;
+        const k = dot3(e2, q) / det;
+        if (k > 1e-4 && k < upto) return true;
+      }
+      return false;
+    }
     const LIFT = 0.01;
+    // The pieces a side a plane's shadows are worked out in (game3d.rs's shadow_grid).
+    const shadowGrid = (g) => Math.min(8, Math.max(1, g));
+    // How much of other light (or lamp) k reaches `at` on a plane: its
+    // piece's corners, blended (game3d.rs's Vis::at).
+    function visAt(v, at, k) {
+      const g = v.g, corner = (g + 1) * (g + 1), s = v.seen.subarray(k * corner, (k + 1) * corner);
+      if (s.length < corner) return 1;
+      const u = Math.min(g, Math.max(0, ((at[0] - v.left) / v.w) * g)), w = Math.min(g, Math.max(0, ((v.near - at[2]) / v.d) * g));
+      const i = Math.min(g - 1, Math.floor(u)), j = Math.min(g - 1, Math.floor(w)), fu = u - i, fv = w - j, c = (a, b) => s[a * (g + 1) + b];
+      return c(i, j) * (1 - fu) * (1 - fv) + c(i + 1, j) * fu * (1 - fv) + c(i + 1, j + 1) * fu * fv + c(i, j + 1) * (1 - fu) * fv;
+    }
     function shadows3() {
-      const { planes, casters, light } = scene;
+      const { planes, casters, blockers, light } = scene;
       scene.planes = [];
       scene.casters = [];
-      if (!planes.length || !casters.length || light[1] < 0.05) return;
+      scene.blockers = [];
+      if (!planes.length || (!casters.length && !blockers.length)) return;
       const m = cameraMatrix();
       const depthOf = (p) => { const q = m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]); return q[2] / q[3]; };
-      for (const pl of planes) {
+      // Just after a plane's piece in the far-to-near order.
+      const pieceKey = (x0, x1, z0, z1, h) => {
+        const c00 = depthOf([x0, h, z1]), c10 = depthOf([x1, h, z1]), c11 = depthOf([x1, h, z0]), c01 = depthOf([x0, h, z0]);
+        return Math.min(Math.max(c00, c10, c11), Math.max(c00, c11, c01));
+      };
+      // A shadow cell can hold several of the plane's (finer) pieces: after all of them.
+      const cellKey = (pl, x0, x1, z0, z1) => {
+        const r = Math.max(1, Math.round(pl.g / shadowGrid(pl.g)));
+        let key = Infinity;
+        for (let a = 0; a < r; a++) for (let b = 0; b < r; b++) {
+          const fx0 = x0 + ((x1 - x0) * a) / r, fx1 = x0 + ((x1 - x0) * (a + 1)) / r, fz0 = z0 + ((z1 - z0) * b) / r, fz1 = z0 + ((z1 - z0) * (b + 1)) / r;
+          key = Math.min(key, pieceKey(fx0, fx1, fz0, fz1, pl.at[1]));
+        }
+        return key;
+      };
+      // Other lights and lamps: soft shadows (as game3d.rs's finish_frame).
+      const vis = planes.map((pl) => {
+        if (!blockers.length) return null;
+        const g = shadowGrid(pl.g), w = pl.half[0] * 2, d = pl.half[1] * 2, left = pl.at[0] - pl.half[0], near = pl.at[2] + pl.half[1], h = pl.at[1] + LIFT / 2;
+        // A light's direction goes on and on; the way to a lamp stops at it.
+        const ways = [...scene.lights.map(([l]) => () => [l, Infinity]), ...scene.lamps.map(([p]) => (at) => [sub3(p, at), 1])];
+        const seen = new Float32Array(ways.length * (g + 1) * (g + 1));
+        let n = 0;
+        for (const way of ways) for (let i = 0; i <= g; i++) for (let j = 0; j <= g; j++) {
+          const at = [left + (w * i) / g, h, near - (d * j) / g];
+          const [to, upto] = way(at);
+          seen[n++] = blocked(at, to, upto, blockers) ? 0 : 1;
+        }
+        return { left, near, w, d, g, seen };
+      });
+      planes.forEach((pl, k) => {
+        const v = vis[k];
+        if (!v) return;
+        // Drawn in the plane's own pieces (a lamp's are finer than the grid
+        // the shadows are worked out in), so the lamp's light matches.
+        const g = pl.g, h = pl.at[1] + LIFT / 2, others = scene.lights.length + scene.lamps.length;
+        const point = (i, j) => { const x = v.left + (v.w * i) / g, z = v.near - (v.d * j) / g; return [[x, h, z], [(x - v.left) / v.w, 1 - (v.near - z) / v.d]]; };
+        const dark = (i, j) => { const at = point(i, j)[0]; for (let k = 0; k < others; k++) if (visAt(v, at, k) < 1) return true; return false; };
+        for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
+          if (!(dark(i, j) || dark(i + 1, j) || dark(i + 1, j + 1) || dark(i, j + 1))) continue;
+          const [p00, p10, p11, p01] = [point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1)];
+          const tris = [{ p: [p00[0], p10[0], p11[0]], uv: [p00[1], p10[1], p11[1]] }, { p: [p00[0], p11[0], p01[0]], uv: [p00[1], p11[1], p01[1]] }];
+          const key = pieceKey(v.left + (v.w * i) / g, v.left + (v.w * (i + 1)) / g, v.near - (v.d * (j + 1)) / g, v.near - (v.d * j) / g, pl.at[1]) - 1e-7;
+          emit(tris, pl.c, null, null, { ground: { main: true, vis: v }, key });
+        }
+      });
+      if (light[1] < 0.05) return;
+      planes.forEach((pl, k) => {
         const h = pl.at[1], w = pl.half[0] * 2, d = pl.half[1] * 2, left = pl.at[0] - pl.half[0], near = pl.at[2] + pl.half[1];
         const flat = [];
         for (const t of casters) {
@@ -1807,13 +1903,17 @@ const __ely = (() => {
           const pts = t.map((p) => { const s = Math.max(0, (p[1] - h) / light[1]); return [p[0] - light[0] * s, p[2] - light[2] * s]; });
           flat.push([pts, [Math.min(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[1]))]]);
         }
-        const g = pl.g;
+        const g = shadowGrid(pl.g);
         for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
           const x0 = left + (w * i) / g, x1 = left + (w * (i + 1)) / g, z1 = near - (d * j) / g, z0 = near - (d * (j + 1)) / g;
           const tris = [];
           for (const [pts, b] of flat) {
             if (b[1] < x0 || b[0] > x1 || b[3] < z0 || b[2] > z1) continue;
             const poly = clipRect(pts, x0, x1, z0, z1);
+            // One that only touches the piece's edge leaves nothing to draw.
+            let area = 0;
+            for (let i = 0; i < poly.length; i++) area += poly[i][0] * poly[(i + 1) % poly.length][1] - poly[(i + 1) % poly.length][0] * poly[i][1];
+            if (Math.abs(area) < 1e-9) continue;
             const at = (q) => [[q[0], h + LIFT, q[1]], [(q[0] - left) / w, 1 - (near - q[1]) / d]];
             for (let k = 1; k + 1 < poly.length; k++) {
               const a = at(poly[0]), b2 = at(poly[k]), c = at(poly[k + 1]);
@@ -1821,12 +1921,11 @@ const __ely = (() => {
             }
           }
           if (!tris.length) continue;
-          // Just after the piece of the plane it lies on.
-          const c00 = depthOf([x0, h, z1]), c10 = depthOf([x1, h, z1]), c11 = depthOf([x1, h, z0]), c01 = depthOf([x0, h, z0]);
-          const key = Math.min(Math.max(c00, c10, c11), Math.max(c00, c11, c01)) - 1e-7;
-          emit(tris, pl.c, null, null, { shade: scene.ambient, key });
+          // Just after the piece of the plane it lies on (and its soft shadow).
+          const key = cellKey(pl, x0, x1, z0, z1) - 2e-7;
+          emit(tris, pl.c, null, null, { ground: { main: false, vis: vis[k] }, key });
         }
-      }
+      });
     }
     function flush3() {
       shadows3();
@@ -1854,7 +1953,8 @@ const __ely = (() => {
     }
     // How many pieces a textured face is cut into, each way (as natively).
     // A lamp's pool of light needs a plane in small pieces to show.
-    const grid = (c) => (scene.lamps.length ? 16 : isPicture(c) ? 4 : 1);
+    // (And soft shadows from other lights: 8 pieces a side.)
+    const grid = (c) => (scene.lamps.length ? 16 : scene.shadows && scene.lights.length ? 8 : isPicture(c) ? 4 : 1);
     function boxTris(at, size, spin, g) {
       const [hx, hy, hz] = size.map((v) => v / 2), sn = Math.sin(spin), cs = Math.cos(spin);
       const p = (x, y, z) => [at[0] + x * cs + z * sn, at[1] + y, at[2] - x * sn + z * cs];
@@ -2149,7 +2249,7 @@ const __ely = (() => {
       pose: (name, which, secs) => { if (which == null) poses.delete(String(name)); else poses.set(String(name), [show(which), num(secs, 0)]); return null; },
       // The names, once the model has loaded (in a page that's a moment).
       animations: (name) => { if (ctx) loadModel(name); const l = models.get(name); return l && l.model ? l.model.animations.map((a) => a.name) : []; },
-      shadows: (on) => { scene.shadows = on !== false && on != null; if (!scene.shadows) { scene.planes = []; scene.casters = []; } return null; },
+      shadows: (on) => { scene.shadows = on !== false && on != null; if (!scene.shadows) { scene.planes = []; scene.casters = []; scene.blockers = []; } return null; },
       cube: (x, y, z, s, c, spin) => { const t = boxTris([x, y, z], [s, s, s], num(spin, 0), grid(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
       box: (x, y, z, w, h, d, c, spin) => { const t = boxTris([x, y, z], [w, h, d], num(spin, 0), grid(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
       sphere: (x, y, z, r, c) => { const t = sphereTris([x, y, z], r); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },

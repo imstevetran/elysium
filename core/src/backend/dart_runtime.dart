@@ -1831,14 +1831,55 @@ class _Plane3 {
   _Plane3(this.at, this.half, this.c, this.image, this.g);
 }
 
+/// One shape's triangles, and a ball around them (game3d.rs's Blocker).
+class _Blocker {
+  final List<List<P3>> tris;
+  late final P3 centre;
+  late final double radius;
+  _Blocker(this.tris) {
+    final pts = [for (final t in tris) ...t];
+    centre = [for (var k = 0; k < 3; k++) (pts.map((p) => p[k]).reduce(math_.min) + pts.map((p) => p[k]).reduce(math_.max)) / 2];
+    radius = math_.sqrt(pts.map((p) => Scene3D._dot(Scene3D._sub(p, centre), Scene3D._sub(p, centre))).reduce(math_.max)) + 1e-3;
+  }
+}
+
+/// Which of the other lights, then the lamps, reach each corner of a
+/// plane's pieces (game3d.rs's Vis).
+class Vis3 {
+  final double left, near, w, d;
+  final int g;
+  final List<double> seen;
+  Vis3(this.left, this.near, this.w, this.d, this.g, this.seen);
+
+  /// How much of light `k` reaches `at`: its piece's corners, blended.
+  double at(P3 at, int k) {
+    final corner = (g + 1) * (g + 1);
+    if (seen.length < (k + 1) * corner) return 1;
+    final u = ((at[0] - left) / w * g).clamp(0.0, g.toDouble()), v = ((near - at[2]) / d * g).clamp(0.0, g.toDouble());
+    final i = math_.min(g - 1, u.floor()), j = math_.min(g - 1, v.floor()), fu = u - i, fv = v - j;
+    double c(int a, int b) => seen[k * corner + a * (g + 1) + b];
+    return c(i, j) * (1 - fu) * (1 - fv) + c(i + 1, j) * fu * (1 - fv) + c(i + 1, j + 1) * fu * fv + c(i, j + 1) * (1 - fu) * fv;
+  }
+}
+
+/// How the ground is lit where shadows fall (game3d.rs's Ground).
+class Ground3 {
+  final bool main;
+  final Vis3? vis;
+  const Ground3(this.main, this.vis);
+}
+
+/// The pieces a side a plane's shadows are worked out in (game3d.rs's shadow_grid).
+int _shadowGrid(int g) => g.clamp(1, 8);
+
 class Scene3D {
   P3 eye = [0, 2, 6], look = [0, 0, 0], light = _norm([0.5, 1, 0.3]);
   double fov = 60, ambient = 0.35;
-  // More lights (game.addLight): a direction and a strength; no shadows.
+  // More lights (game.addLight): a direction and a strength; soft shadows.
   List<(P3, double, P3)> lights = [];
   // The main light's colour (white unless game.light gives one).
   P3 tint = [1, 1, 1];
-  // Lamps (game.lamp): a point, how far it reaches, a colour; no shadows.
+  // Lamps (game.lamp): a point, how far it reaches, a colour; soft shadows.
   List<(P3, double, P3)> lamps = [];
   List<Tri3> pending = [];
   // Shadows (game.shadows), the same sums as game3d.rs: this frame's planes
@@ -1846,6 +1887,8 @@ class Scene3D {
   bool shadows = false;
   List<_Plane3> _planes = [];
   List<List<P3>> _casters = [];
+  // Every triangle, to block the other lights and lamps (when there are any).
+  List<_Blocker> _blockers = [];
   double _w = 0, _h = 0;
 
   static P3 _norm(P3 a) {
@@ -1881,10 +1924,10 @@ class Scene3D {
   }
 
   /// A closed shape gives its middle: faces turned away from the eye are left out.
-  /// `shade`: one light for every corner (a shadow's); `key`: where the
+  /// `ground`: lit as the ground under shadows (see shine); `key`: where the
   /// triangles go in the far-to-near order (a shadow's, just after its
   /// piece of the plane).
-  void emit(List<Face3> tris, List<double> c, String? image, double w, double h, [P3? mid, double? shade, double? key]) {
+  void emit(List<Face3> tris, List<double> c, String? image, double w, double h, [P3? mid, Ground3? ground, double? key]) {
     _w = w;
     _h = h;
     final m = _matrix(w, h);
@@ -1899,35 +1942,45 @@ class Scene3D {
       // Each light in its colour by how squarely it falls, up to full, in
       // red, green and blue (game3d.rs's sums).
       // A lamp's light at `at` fades with the square of the way to its reach.
+      // On the ground: without the main light inside its shadow, and only
+      // as much of each other light (and lamp) as reaches the corner.
       List<double> shine(P3 d, bool flat, P3 at) {
         double by(P3 l) => flat ? _dot(d, l).abs() : math_.max(0.0, _dot(d, l));
-        final main = by(light);
+        double reaches(int k) => ground?.vis?.at(at, k) ?? 1.0;
+        final main = ground != null && !ground.main ? 0.0 : by(light);
         final near = [
-          for (final (p, reach, c) in lamps)
+          for (var k = 0; k < lamps.length; k++)
             (() {
+              final (p, reach, c) = lamps[k];
               final to = _sub(p, at);
               final fade = math_.max(0.0, 1 - math_.sqrt(_dot(to, to)) / reach);
-              return (fade * fade * by(_norm(to)), c);
+              return (fade > 0 ? fade * fade * by(_norm(to)) * reaches(lights.length + k) : 0.0, c);
             })()
         ];
+        final through = [for (var k = 0; k < lights.length; k++) by(lights[k].$1) * reaches(k)];
+        double others(int ch) {
+          var sum = 0.0;
+          for (var k = 0; k < lights.length; k++) {
+            sum += lights[k].$2 * lights[k].$3[ch] * through[k];
+          }
+          return sum;
+        }
+
         return [
-          for (var ch = 0; ch < 3; ch++)
-            ambient +
-                (1 - ambient) *
-                    math_.min(1.0, main * tint[ch] + lights.fold(0.0, (sum, x) => sum + x.$2 * x.$3[ch] * by(x.$1)) + near.fold(0.0, (sum, x) => sum + x.$1 * x.$2[ch]))
+          for (var ch = 0; ch < 3; ch++) ambient + (1 - ambient) * math_.min(1.0, main * tint[ch] + others(ch) + near.fold(0.0, (sum, x) => sum + x.$1 * x.$2[ch]))
         ];
       }
-      // Each corner is lit where it is (it matters for lamps), a flat face by
-      // its own direction and a rounded one by its corner's.
+      // Each corner is lit where it is (it matters for lamps and shadows), a
+      // flat face by its own direction and a rounded one by its corner's.
       final middle = [for (var k = 0; k < 3; k++) (t[0][k] + t[1][k] + t[2][k]) / 3];
-      final flat = shade != null ? [shade, shade, shade] : shine(n, true, middle);
-      List<double> lit(int k) => shade != null ? flat : face.n == null ? shine(n, true, t[k]) : shine(face.n![k], false, t[k]);
+      final flat = shine(n, true, middle);
+      List<double> lit(int k) => face.n == null || ground != null ? shine(n, true, t[k]) : shine(face.n![k], false, t[k]);
       final clip = [for (final p in t) [for (final row in m) row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]]];
       // Corners behind the eye: leave the triangle out.
       if (clip.any((q) => q[3] < 0.1)) continue;
       final pts = <double>[for (final q in clip) ...[(q[0] / q[3] + 1) / 2 * w, (1 - q[1] / q[3]) / 2 * h]];
       final depth = key ?? clip.map((q) => q[2] / q[3]).reduce(math_.max);
-      final rgba = (face.n == null && lamps.isEmpty) || shade != null ? [c[0] * flat[0], c[1] * flat[1], c[2] * flat[2], c[3]] : [for (var k = 0; k < 3; k++) ...[c[0] * lit(k)[0], c[1] * lit(k)[1], c[2] * lit(k)[2], c[3]]];
+      final rgba = face.n == null && lamps.isEmpty && ground == null ? [c[0] * flat[0], c[1] * flat[1], c[2] * flat[2], c[3]] : [for (var k = 0; k < 3; k++) ...[c[0] * lit(k)[0], c[1] * lit(k)[1], c[2] * lit(k)[2], c[3]]];
       pending.add(Tri3(pts, depth, rgba, image, [for (final q in face.uv) ...q]));
     }
   }
@@ -1936,6 +1989,9 @@ class Scene3D {
   /// shape; every one of an open model) to cast this frame.
   void cast(List<Face3> tris, [P3? mid]) {
     if (!shadows) return;
+    // Other lights and lamps shade the ground through any face, so with
+    // them every triangle blocks them.
+    if ((lights.isNotEmpty || lamps.isNotEmpty) && tris.isNotEmpty) _blockers.add(_Blocker([for (final f in tris) f.p]));
     for (final face in tris) {
       final t = face.p;
       if (mid != null) {
@@ -1968,18 +2024,108 @@ class Scene3D {
     return out;
   }
 
+  /// Whether a triangle of `blockers` is in the way from `at` along `to`,
+  /// up to `upto` times `to` (game3d.rs's blocked).
+  static bool _blocked(P3 at, P3 to, double upto, List<_Blocker> blockers) {
+    for (final b in blockers) {
+      final oc = _sub(b.centre, at), k = math_.max(0.0, _dot(oc, to) / math_.max(1e-12, _dot(to, to)));
+      final near = [oc[0] - to[0] * k, oc[1] - to[1] * k, oc[2] - to[2] * k];
+      if (_dot(near, near) > b.radius * b.radius) continue;
+      for (final t in b.tris) {
+        final e1 = _sub(t[1], t[0]), e2 = _sub(t[2], t[0]), p = _cross(to, e2), det = _dot(e1, p);
+        if (det.abs() < 1e-9) continue;
+        final s = _sub(at, t[0]), u = _dot(s, p) / det;
+        if (u < 0 || u > 1) continue;
+        final q = _cross(s, e1), v = _dot(to, q) / det;
+        if (v < 0 || u + v > 1) continue;
+        final r = _dot(e2, q) / det;
+        if (r > 1e-4 && r < upto) return true;
+      }
+    }
+    return false;
+  }
+
   void _shadows() {
-    final ps = _planes, cs = _casters;
+    final ps = _planes, cs = _casters, bs = _blockers;
     _planes = [];
     _casters = [];
-    if (ps.isEmpty || cs.isEmpty || light[1] < 0.05) return;
+    _blockers = [];
+    if (ps.isEmpty || (cs.isEmpty && bs.isEmpty)) return;
     final m = _matrix(_w, _h);
     double depthOf(P3 p) {
       final q = [for (final row in m) row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]];
       return q[2] / q[3];
     }
 
+    // Just after a plane's piece in the far-to-near order; a shadow cell
+    // can hold several of the plane's (finer) pieces: after all of them.
+    double pieceKey(double x0, double x1, double z0, double z1, double h) {
+      final c00 = depthOf([x0, h, z1]), c10 = depthOf([x1, h, z1]), c11 = depthOf([x1, h, z0]), c01 = depthOf([x0, h, z0]);
+      return math_.min(math_.max(c00, math_.max(c10, c11)), math_.max(c00, math_.max(c11, c01)));
+    }
+
+    double cellKey(_Plane3 pl, double x0, double x1, double z0, double z1) {
+      final r = math_.max(1, (pl.g / _shadowGrid(pl.g)).round());
+      var key = double.infinity;
+      for (var a = 0; a < r; a++) {
+        for (var b = 0; b < r; b++) {
+          key = math_.min(key, pieceKey(x0 + (x1 - x0) * a / r, x0 + (x1 - x0) * (a + 1) / r, z0 + (z1 - z0) * b / r, z0 + (z1 - z0) * (b + 1) / r, pl.at[1]));
+        }
+      }
+      return key;
+    }
+
+    // Other lights and lamps: soft shadows (as game3d.rs's finish_frame).
+    final vis = <Vis3?>[];
     for (final pl in ps) {
+      if (bs.isEmpty) {
+        vis.add(null);
+        continue;
+      }
+      final g = _shadowGrid(pl.g), w = pl.half[0] * 2, d = pl.half[1] * 2, left = pl.at[0] - pl.half[0], near = pl.at[2] + pl.half[1], h = pl.at[1] + 0.005;
+      // A light's direction goes on and on; the way to a lamp stops at it.
+      final ways = <(P3, double) Function(P3)>[for (final l in lights) (_) => (l.$1, double.infinity), for (final l in lamps) (at) => (_sub(l.$1, at), 1.0)];
+      final seen = <double>[];
+      for (final way in ways) {
+        for (var i = 0; i <= g; i++) {
+          for (var j = 0; j <= g; j++) {
+            final P3 at = [left + w * i / g, h, near - d * j / g];
+            final (to, upto) = way(at);
+            seen.add(_blocked(at, to, upto, bs) ? 0 : 1);
+          }
+        }
+      }
+      final v = Vis3(left, near, w, d, g, seen);
+      vis.add(v);
+      // Drawn in the plane's own pieces (a lamp's are finer than the grid
+      // the shadows are worked out in), so the lamp's light matches.
+      final fg = math_.max(1, pl.g);
+      (P3, List<double>) point(int i, int j) {
+        final x = left + w * i / fg, z = near - d * j / fg;
+        return ([x, h, z], [(x - left) / w, 1 - (near - z) / d]);
+      }
+
+      bool dark(int i, int j) {
+        final at = point(i, j).$1;
+        for (var k = 0; k < ways.length; k++) {
+          if (v.at(at, k) < 1) return true;
+        }
+        return false;
+      }
+
+      for (var i = 0; i < fg; i++) {
+        for (var j = 0; j < fg; j++) {
+          if (!(dark(i, j) || dark(i + 1, j) || dark(i + 1, j + 1) || dark(i, j + 1))) continue;
+          final (p00, p10, p11, p01) = (point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1));
+          final tris = [Face3([p00.$1, p10.$1, p11.$1], [p00.$2, p10.$2, p11.$2]), Face3([p00.$1, p11.$1, p01.$1], [p00.$2, p11.$2, p01.$2])];
+          final key = pieceKey(left + w * i / fg, left + w * (i + 1) / fg, near - d * (j + 1) / fg, near - d * j / fg, pl.at[1]) - 1e-7;
+          emit(tris, pl.c, pl.image, _w, _h, null, Ground3(true, v), key);
+        }
+      }
+    }
+    if (light[1] < 0.05) return;
+    for (var pk = 0; pk < ps.length; pk++) {
+      final pl = ps[pk];
       final h = pl.at[1], w = pl.half[0] * 2, d = pl.half[1] * 2, left = pl.at[0] - pl.half[0], near = pl.at[2] + pl.half[1];
       final flat = <(List<List<double>>, List<double>)>[];
       for (final t in cs) {
@@ -1989,7 +2135,7 @@ class Scene3D {
         ];
         flat.add((pts, [pts.map((p) => p[0]).reduce(math_.min), pts.map((p) => p[0]).reduce(math_.max), pts.map((p) => p[1]).reduce(math_.min), pts.map((p) => p[1]).reduce(math_.max)]));
       }
-      final g = pl.g;
+      final g = _shadowGrid(pl.g);
       for (var i = 0; i < g; i++) {
         for (var j = 0; j < g; j++) {
           final x0 = left + w * i / g, x1 = left + w * (i + 1) / g, z1 = near - d * j / g, z0 = near - d * (j + 1) / g;
@@ -1997,6 +2143,12 @@ class Scene3D {
           for (final (pts, b) in flat) {
             if (b[1] < x0 || b[0] > x1 || b[3] < z0 || b[2] > z1) continue;
             final poly = _clipRect(pts, x0, x1, z0, z1);
+            // One that only touches the piece's edge leaves nothing to draw.
+            var area = 0.0;
+            for (var i = 0; i < poly.length; i++) {
+              area += poly[i][0] * poly[(i + 1) % poly.length][1] - poly[(i + 1) % poly.length][0] * poly[i][1];
+            }
+            if (area.abs() < 1e-9) continue;
             P3 at(List<double> q) => [q[0], h + 0.01, q[1]];
             List<double> uv(List<double> q) => [(q[0] - left) / w, 1 - (near - q[1]) / d];
             for (var k = 1; k + 1 < poly.length; k++) {
@@ -2004,10 +2156,8 @@ class Scene3D {
             }
           }
           if (tris.isEmpty) continue;
-          // Just after the piece of the plane it lies on.
-          final c00 = depthOf([x0, h, z1]), c10 = depthOf([x1, h, z1]), c11 = depthOf([x1, h, z0]), c01 = depthOf([x0, h, z0]);
-          final key = math_.min(math_.max(c00, math_.max(c10, c11)), math_.max(c00, math_.max(c11, c01))) - 1e-7;
-          emit(tris, pl.c, pl.image, _w, _h, null, ambient, key);
+          // Just after the piece of the plane it lies on (and its soft shadow).
+          emit(tris, pl.c, pl.image, _w, _h, null, Ground3(false, vis[pk]), cellKey(pl, x0, x1, z0, z1) - 2e-7);
         }
       }
     }
@@ -2288,7 +2438,8 @@ class Scene3D {
     List<double> col(int i) => i < a.length && a[i] != null && !isPicture(a[i]) ? rgba(a[i]) : (i < a.length && isPicture(a[i]) ? const [1.0, 1.0, 1.0, 1.0] : const [0.8, 0.8, 0.8, 1.0]);
     String? pic(int i) => i < a.length && isPicture(a[i]) ? '${a[i]}' : null;
     // A lamp's pool of light needs a plane in small pieces to show.
-    int g(int i) => lamps.isNotEmpty ? 16 : pic(i) != null ? 4 : 1;
+    // (And soft shadows from other lights: 8 pieces a side.)
+    int g(int i) => lamps.isNotEmpty ? 16 : shadows && lights.isNotEmpty ? 8 : pic(i) != null ? 4 : 1;
     switch (name) {
       case 'camera':
         eye = [n(0, 0), n(1, 2), n(2, 6)];
@@ -2309,6 +2460,7 @@ class Scene3D {
         if (!shadows) {
           _planes = [];
           _casters = [];
+          _blockers = [];
         }
       case 'cube':
         final s = n(3, 1);

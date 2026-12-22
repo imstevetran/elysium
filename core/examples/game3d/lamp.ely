@@ -2,7 +2,8 @@
 // from a direction like the sun. A lamp lights what's near it, fading to
 // nothing at its reach. Here a dim moon (game.light), a warm lamp by the
 // cube and a blue one over on the right: the ground is bright under each
-// lamp and dark between them. Lamps cast no shadows.
+// lamp and dark between them. With game.shadows(true) the cube and the
+// ball cast soft shadows away from each lamp.
 // `elysium run examples/game3d/lamp.ely` opens a window.
 
 var t = 0.0
@@ -15,6 +16,7 @@ func main() {
         game.light(-0.3, 1.0, 0.2, 0.05, "#303a58")
         game.lamp(-1.5, 1.2, 0.5, 6.0, "#ffc070")
         game.lamp(3.0, 1.0, -0.5, 4.5, "#5080ff")
+        game.shadows(true)
         game.plane(0.0, 0.0, 0.0, 12.0, 10.0, "#9a9a9a")
         game.cube(-2.2, 0.5, -0.3, 1.0, "#d8d8d8")
         game.sphere(1.0, 0.6, 0.6, 0.6, "#e8e8e8")

@@ -302,7 +302,8 @@ fn added_lights_light_the_faces_they_reach() {
 }
 
 /// game.lamp: lights at a point. The ground is bright, in the lamp's
-/// colour, near each lamp, and stays dark (the dim moon) away from both.
+/// colour, near each lamp, and stays dark (the dim moon) away from both;
+/// the cube's shadow from the warm lamp falls behind it.
 #[test]
 fn lamps_light_what_is_near_them() {
     if !have_cargo() {
@@ -315,6 +316,11 @@ fn lamps_light_what_is_near_them() {
     assert!(b > 110 && b > r + 50, "under the blue lamp {:?}", (r, b));
     let (r, g, b) = px(320, 340);
     assert!(r < 60 && g < 60 && b < 75, "away from both {:?}", (r, g, b));
+    // With shadows on, the cube hides the ground behind it from the warm
+    // lamp (69 without shadows), but not the ground as far on the other side.
+    let (r, _, _) = px(205, 195);
+    assert!(r < 45, "behind the cube {:?}", px(205, 195));
+    assert!(px(295, 195).0 > 80, "the other side {:?}", px(295, 195));
 }
 
 /// Morph targets (assets/morph.gltf): the left box is posed by "Stretch",

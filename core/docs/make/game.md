@@ -13,7 +13,7 @@ description: "Write a 2D or simple 3D game once in Elysium and run it in the bro
 > sprite sheets, video, keyboard, mouse and multi-touch, background threads
 > (Web Workers on the web), and menus that are laid out like UI. Game logic
 > is tested with `spec` blocks that run without a screen. Its **3D** is
-> simple: a camera, lights (the main one casts shadows), cubes, boxes, spheres, planes and
+> simple: a camera, lights and lamps (with shadows), cubes, boxes, spheres, planes and
 > glTF or OBJ models (as Blender exports them), plain or with pictures on
 > them, animated characters (glTF skeletons), shadows on the ground, and 2D
 > menus on top. For physics, shadows on everything, many lights or a scene
