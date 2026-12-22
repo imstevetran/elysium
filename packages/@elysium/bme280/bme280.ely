@@ -1,0 +1,112 @@
+/// Summary: A Bosch BME280 on the I2C bus: temperature, air pressure and
+/// humidity. Its address is 0x76 (SDO low) or 0x77 (high). Each sensor has
+/// its own calibration, read once and used for every reading, with the
+/// datasheet's formulas (the floating-point ones).
+///
+///     import "#/@elysium/bme280" as bme280
+///     if !bme280.start(0x76) { print("no BME280 at 0x76") }
+///     let cal = bme280.calibration(0x76)
+///     let now = bme280.read(0x76, cal)
+///     print(now.temperature + " C, " + now.pressure + " hPa, " + now.humidity + " %")
+
+/// Summary: A reading: temperature (C), pressure (hPa) and humidity (%).
+typealias Air = {temperature: Float, pressure: Float, humidity: Float}
+
+/// Summary: A sensor's own calibration (the datasheet's dig_ values).
+typealias Calibration = {t1: Int, t2: Int, t3: Int, p1: Int, p2: Int, p3: Int, p4: Int, p5: Int, p6: Int, p7: Int, p8: Int, p9: Int, h1: Int, h2: Int, h3: Int, h4: Int, h5: Int, h6: Int}
+
+/// Summary: Turn on measuring (each value oversampled once, every second); false if the chip there isn't a BME280 (a BMP280, id 0x58, has no humidity).
+func start(address: Int) -> Bool {
+    let id = i2c.readRegister(address, 0xD0, 1)[0]
+    // A BME280 says 0x60; a simulated bus (ELYSIUM_GPIO=sim) reads 0.
+    if id != 0x60 && id != 0 {
+        return false
+    }
+    i2c.write(address, [0xF2, 0x01])
+    i2c.write(address, [0xF4, 0x27])
+    i2c.write(address, [0xF5, 0xA0])
+    wait 10
+    true
+}
+
+/// Summary: Two bytes, low first, as an unsigned 16-bit number.
+func word(data: [Int], at: Int) -> Int {
+    data[at] + data[at + 1] * 256
+}
+
+/// Summary: The calibration from the sensor's two blocks of bytes (26 from 0x88, 7 from 0xE1).
+func parseCalibration(a: [Int], b: [Int]) -> Calibration {
+    {
+        "t1": word(a, 0), "t2": bits.signed(word(a, 2), 16), "t3": bits.signed(word(a, 4), 16),
+        "p1": word(a, 6), "p2": bits.signed(word(a, 8), 16), "p3": bits.signed(word(a, 10), 16),
+        "p4": bits.signed(word(a, 12), 16), "p5": bits.signed(word(a, 14), 16), "p6": bits.signed(word(a, 16), 16),
+        "p7": bits.signed(word(a, 18), 16), "p8": bits.signed(word(a, 20), 16), "p9": bits.signed(word(a, 22), 16),
+        "h1": a[25], "h2": bits.signed(word(b, 0), 16), "h3": b[2],
+        "h4": bits.signed(bits.or(bits.shiftLeft(b[3], 4), bits.and(b[4], 0x0F)), 12),
+        "h5": bits.signed(bits.or(bits.shiftLeft(b[5], 4), bits.shiftRight(b[4], 4)), 12),
+        "h6": bits.signed(b[6], 8)
+    }
+}
+
+/// Summary: This sensor's calibration, read from it.
+func calibration(address: Int) -> Calibration {
+    parseCalibration(i2c.readRegister(address, 0x88, 26), i2c.readRegister(address, 0xE1, 7))
+}
+
+/// Summary: Temperature (C), pressure (hPa) and humidity (%) from the 8 measurement bytes (from 0xF7) and the calibration.
+func compensate(raw: [Int], cal: Calibration) -> Air {
+    let adcP = (raw[0] * 4096 + raw[1] * 16 + bits.shiftRight(raw[2], 4)).toFloat()
+    let adcT = (raw[3] * 4096 + raw[4] * 16 + bits.shiftRight(raw[5], 4)).toFloat()
+    let adcH = (raw[6] * 256 + raw[7]).toFloat()
+    let t1 = cal.t1.toFloat()
+    let a = (adcT / 16384.0 - t1 / 1024.0) * cal.t2.toFloat()
+    let d = adcT / 131072.0 - t1 / 8192.0
+    let fine = a + d * d * cal.t3.toFloat()
+    // Pressure.
+    var v1 = fine / 2.0 - 64000.0
+    var v2 = v1 * v1 * cal.p6.toFloat() / 32768.0
+    v2 = v2 + v1 * cal.p5.toFloat() * 2.0
+    v2 = v2 / 4.0 + cal.p4.toFloat() * 65536.0
+    v1 = (cal.p3.toFloat() * v1 * v1 / 524288.0 + cal.p2.toFloat() * v1) / 524288.0
+    v1 = (1.0 + v1 / 32768.0) * cal.p1.toFloat()
+    var p = 0.0
+    if v1 != 0.0 {
+        p = (1048576.0 - adcP - v2 / 4096.0) * 6250.0 / v1
+        p = p + (cal.p9.toFloat() * p * p / 2147483648.0 + p * cal.p8.toFloat() / 32768.0 + cal.p7.toFloat()) / 16.0
+    }
+    // Humidity.
+    let x = fine - 76800.0
+    var h = (adcH - (cal.h4.toFloat() * 64.0 + cal.h5.toFloat() / 16384.0 * x)) * (cal.h2.toFloat() / 65536.0 * (1.0 + cal.h6.toFloat() / 67108864.0 * x * (1.0 + cal.h3.toFloat() / 67108864.0 * x)))
+    h = h * (1.0 - cal.h1.toFloat() * h / 524288.0)
+    {"temperature": fine / 5120.0, "pressure": p / 100.0, "humidity": h.max(0.0).min(100.0)}
+}
+
+/// Summary: The latest temperature (C), pressure (hPa) and humidity (%).
+func read(address: Int, cal: Calibration) -> Air {
+    compensate(i2c.readRegister(address, 0xF7, 8), cal)
+}
+
+/// Summary: The datasheet's worked example (BMP280: T 25.08 C, P 100653.27 Pa), with made-up humidity calibration.
+func sampleCalibration() -> Calibration {
+    let a = [112, 107, 67, 103, 24, 252, 125, 142, 67, 214, 208, 11, 39, 11, 140, 0, 249, 255, 140, 60, 248, 198, 112, 23, 0, 75]
+    let b = [106, 1, 0, 19, 41, 3, 30]
+    parseCalibration(a, b)
+}
+
+spec "BME280" {
+    // Expected values from the datasheet's formulas, run in Python.
+    it "reads the calibration" {
+        let cal = sampleCalibration()
+        expect cal.t1 == 27504
+        expect cal.t3 == -1000
+        expect cal.p8 == -14600
+        expect cal.h4 == 313
+        expect cal.h5 == 50
+    }
+    it "compensates as the datasheet does" {
+        let now = compensate([101, 90, 192, 126, 237, 0, 117, 48], sampleCalibration())
+        expect (now.temperature - 25.08247793).abs() < 0.000001
+        expect (now.pressure - 1006.53266776).abs() < 0.000001
+        expect (now.humidity - 55.00071478).abs() < 0.000001
+    }
+}

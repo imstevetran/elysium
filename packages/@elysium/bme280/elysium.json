@@ -1,0 +1,10 @@
+{
+  "name": "@elysium/bme280",
+  "version": "0.1.0",
+  "description": "BME280 sensor (I2C): temperature, pressure and humidity, with Bosch's compensation",
+  "entry": "bme280.ely",
+  "license": "MIT",
+  "author": "Elysium Team",
+  "repository": "https://github.com/imstevetran/elysium",
+  "dependencies": {}
+}

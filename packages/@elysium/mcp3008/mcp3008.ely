@@ -1,0 +1,38 @@
+/// Summary: An MCP3008 analog-to-digital converter on the SPI bus: eight
+/// inputs of 10 bits (0 to 1023) for a board with none, like a Raspberry Pi.
+/// `chip` is 0 or 1 on a Pi (CE0, CE1), or the chip-select pin on an ESP32.
+///
+///     import "#/@elysium/mcp3008" as adc
+///     print(adc.read(0, 0))
+
+/// Summary: The three bytes that ask for one channel (0 to 7; only its low three bits count), single-ended.
+func request(channel: Int) -> [Int] {
+    [1, bits.shiftLeft(8 + bits.and(channel, 7), 4), 0]
+}
+
+/// Summary: The 10-bit reading in the converter's answer.
+func fromBytes(answer: [Int]) -> Int {
+    bits.or(bits.shiftLeft(bits.and(answer[1], 3), 8), answer[2])
+}
+
+/// Summary: One channel's reading, 0 to 1023 (1.35 MHz, the fastest at 3.3 V).
+func read(chip: Int, channel: Int) -> Int {
+    fromBytes(spi.transfer(chip, request(channel), 1350000))
+}
+
+/// Summary: A reading as volts, for the converter's reference voltage (3.3 on a Pi).
+func volts(reading: Int, reference: Float) -> Float {
+    reading.toFloat() * reference / 1023.0
+}
+
+spec "MCP3008" {
+    it "asks for a channel" {
+        expect request(0) == [1, 128, 0]
+        expect request(7) == [1, 240, 0]
+    }
+    it "reads ten bits, ignoring the rest" {
+        expect fromBytes([0, 3, 255]) == 1023
+        expect fromBytes([255, 254, 0]) == 512
+        expect volts(1023, 3.3) == 3.3
+    }
+}

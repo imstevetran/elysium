@@ -1,0 +1,10 @@
+{
+  "name": "@elysium/bh1750",
+  "version": "0.1.0",
+  "description": "BH1750 light sensor (I2C): lux, on a Raspberry Pi or an ESP32",
+  "entry": "bh1750.ely",
+  "license": "MIT",
+  "author": "Elysium Team",
+  "repository": "https://github.com/imstevetran/elysium",
+  "dependencies": {}
+}

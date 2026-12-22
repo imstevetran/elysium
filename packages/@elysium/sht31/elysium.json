@@ -1,0 +1,10 @@
+{
+  "name": "@elysium/sht31",
+  "version": "0.1.0",
+  "description": "SHT31 sensor (I2C): temperature and humidity, checksums checked",
+  "entry": "sht31.ely",
+  "license": "MIT",
+  "author": "Elysium Team",
+  "repository": "https://github.com/imstevetran/elysium",
+  "dependencies": {}
+}

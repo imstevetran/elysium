@@ -1,0 +1,26 @@
+// A weather station from ready-made drivers: a BME280 (temperature,
+// pressure, humidity) and a BH1750 (light) on I2C, and a rain sensor on an
+// MCP3008's channel 0 over SPI. The drivers are Elysium packages in
+// packages/@elysium. The same file runs on a Raspberry Pi and an ESP32 (on
+// an ESP32 the MCP3008's chip select is pin 5).
+//   ELYSIUM_GPIO=sim elysium run examples/iot/weather.ely
+
+import "#/@elysium/bme280" as bme280
+import "#/@elysium/bh1750" as bh1750
+import "#/@elysium/mcp3008" as adc
+
+func main() {
+    if !bme280.start(0x76) {
+        print("there's no BME280 at 0x76")
+        return
+    }
+    let cal = bme280.calibration(0x76)
+    bh1750.start(0x23)
+    for k in 1..3 {
+        let air = bme280.read(0x76, cal)
+        let light = bh1750.lux(0x23)
+        let rain = adc.read(0, 0)
+        print("reading " + k + ": " + air.temperature + " C, " + air.pressure + " hPa, " + air.humidity + " %, " + light + " lux, rain " + rain + " of 1023")
+        wait 1000
+    }
+}

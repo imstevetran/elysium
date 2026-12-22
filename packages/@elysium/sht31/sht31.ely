@@ -1,0 +1,59 @@
+/// Summary: An SHT31 temperature and humidity sensor on the I2C bus. Its
+/// address is 0x44 (ADDR low) or 0x45 (high). Each reading carries a
+/// checksum, and one that doesn't match gives nil.
+///
+///     import "#/@elysium/sht31" as sht31
+///     let now = sht31.read(0x44)
+///     if now != nil { print(now.temperature + " C, " + now.humidity + " %") }
+
+/// Summary: A reading: temperature (C) and humidity (%).
+typealias Reading = {temperature: Float, humidity: Float}
+
+/// Summary: The sensor's CRC-8 (polynomial 0x31, starting at 0xFF) of two bytes.
+func checksum(high: Int, low: Int) -> Int {
+    var crc = 0xFF
+    for b in [high, low] {
+        crc = bits.xor(crc, b)
+        for k in 0..8 {
+            if bits.and(crc, 0x80) != 0 {
+                crc = bits.and(bits.xor(bits.shiftLeft(crc, 1), 0x31), 0xFF)
+            } else {
+                crc = bits.and(bits.shiftLeft(crc, 1), 0xFF)
+            }
+        }
+    }
+    crc
+}
+
+/// Summary: Temperature (C) and humidity (%) from the six bytes the sensor sends, or nil if a checksum is wrong.
+func fromBytes(data: [Int]) -> Reading? {
+    if checksum(data[0], data[1]) != data[2] || checksum(data[3], data[4]) != data[5] {
+        return nil
+    }
+    let t = (data[0] * 256 + data[1]).toFloat()
+    let h = (data[3] * 256 + data[4]).toFloat()
+    {"temperature": -45.0 + 175.0 * t / 65535.0, "humidity": 100.0 * h / 65535.0}
+}
+
+/// Summary: Measure once (high repeatability, about 15 ms): temperature and humidity, or nil.
+func read(address: Int) -> Reading? {
+    i2c.write(address, [0x24, 0x00])
+    wait 16
+    fromBytes(i2c.read(address, 6))
+}
+
+spec "SHT31" {
+    it "checks the datasheet's checksum" {
+        expect checksum(0xBE, 0xEF) == 0x92
+    }
+    it "reads temperature and humidity" {
+        let got = fromBytes([0x66, 0x66, checksum(0x66, 0x66), 0x80, 0x00, checksum(0x80, 0x00)])
+        expect got != nil
+        let r = got ?? {"temperature": 0.0, "humidity": 0.0}
+        expect (r.temperature - 25.0).abs() < 0.01
+        expect (r.humidity - 50.0).abs() < 0.01
+    }
+    it "turns down a bad checksum" {
+        expect fromBytes([0, 0, 0, 0, 0, 0]) == nil
+    }
+}

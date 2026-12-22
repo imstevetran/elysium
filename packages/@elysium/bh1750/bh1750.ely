@@ -1,0 +1,31 @@
+/// Summary: A BH1750 ambient light sensor on the I2C bus. Its address is
+/// 0x23 (its ADDR pin low) or 0x5c (high).
+///
+///     import "#/@elysium/bh1750" as bh1750
+///     bh1750.start(0x23)
+///     print(bh1750.lux(0x23))
+
+/// Summary: Turn the sensor on and start measuring continuously at 1 lux resolution.
+func start(address: Int) {
+    i2c.write(address, [0x01])
+    i2c.write(address, [0x10])
+    // The first measurement takes up to 180 ms.
+    wait 180
+}
+
+/// Summary: The light in lux from the two bytes the sensor sends.
+func fromBytes(data: [Int]) -> Float {
+    (data[0] * 256 + data[1]).toFloat() / 1.2
+}
+
+/// Summary: The light now, in lux.
+func lux(address: Int) -> Float {
+    fromBytes(i2c.read(address, 2))
+}
+
+spec "BH1750" {
+    it "turns two bytes into lux" {
+        expect (fromBytes([0x83, 0x90]) - 28066.667).abs() < 0.001
+        expect fromBytes([0, 0]) == 0.0
+    }
+}

@@ -204,6 +204,55 @@ fn an_spi_device_is_the_same_everywhere() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The sensor drivers in packages/@elysium pass their specs (the datasheets'
+/// worked examples) on Node and Dart, and the weather station built from
+/// them talks to the buses the same way on every target.
+#[cfg(unix)]
+#[test]
+fn sensor_drivers_are_the_same_everywhere() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let packages = root.parent().unwrap().join("packages/@elysium");
+    for name in ["bh1750", "bme280", "sht31", "mcp3008"] {
+        let file = packages.join(name).join(format!("{}.ely", name));
+        let mut targets = vec!["js"];
+        if have("dart") {
+            targets.push("dart");
+        }
+        for target in targets {
+            let out = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["test", "--target", target]).arg(&file).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success() && said.contains("ALL TESTS PASSED"), "{} on {}: {}", name, target, said);
+        }
+    }
+    let run = |target: &str| {
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(format!("\"{}\" run --target {} \"{}\" 2>&1", env!("CARGO_BIN_EXE_elysium"), target, root.join("examples/iot/weather.ely").display()))
+            .env("ELYSIUM_GPIO", "sim")
+            .output()
+            .unwrap();
+        let text: String = String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with("Downloading the Rust crates")).map(|l| format!("{}\n", l)).collect();
+        assert!(out.status.success(), "{}: {}", target, text);
+        text
+    };
+    let native = run("native");
+    assert!(
+        native.contains("i2c: 0x76 read 26 from register 136\ni2c: 0x76 read 7 from register 225")
+            && native.contains("spi: chip 0 transfer [1, 128, 0]\nreading 1: 0.0 C, 0.0 hPa, 0.0 %, 0.0 lux, rain 0 of 1023"),
+        "{}",
+        native
+    );
+    if have("node") {
+        assert_eq!(run("js"), native);
+    }
+    if have("c++") {
+        assert_eq!(run("arduino --board host"), native);
+    }
+    if have("dart") {
+        assert_eq!(run("dart"), native);
+    }
+}
+
 /// Every example either prints on --target arduino what it prints on the
 /// other targets, or the build says what isn't available on a board yet.
 /// (A sketch that doesn't compile, or prints something else, is a bug.)
@@ -641,6 +690,15 @@ fn esp32_firmware() {
         .output()
         .unwrap();
     assert!(out.status.success() && dial.join("build/dial.ino.bin").exists(), "{}", String::from_utf8_lossy(&out.stderr));
+    // Built from driver packages (their imports, and their record types).
+    let weather = dir.with_file_name("weather");
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--target", "arduino", "-o"])
+        .arg(&weather)
+        .arg(root.join("examples/iot/weather.ely"))
+        .output()
+        .unwrap();
+    assert!(out.status.success() && weather.join("build/weather.ino.bin").exists(), "{}", String::from_utf8_lossy(&out.stderr));
     // With MQTT (over the board's WiFiClient).
     let mqtt = dir.with_file_name("mqtt");
     let out = Command::new(env!("CARGO_BIN_EXE_elysium"))

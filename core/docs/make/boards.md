@@ -20,9 +20,11 @@ description: "Elysium's gpio module drives a Raspberry Pi's pins natively and an
 > runs on a computer, which is on its network already. Sensors on I2C work
 > on a Raspberry Pi and an ESP32 alike (`i2c.readRegister`), and so do SPI
 > devices (`spi.transfer`); both talk to an MQTT broker (`mqtt.publish`,
-> `mqtt.receive`), over TLS too. Not there yet: ready-made drivers for particular sensors, and boards with
-> 2 KB of memory (the Arduino Uno R3). For those, MicroPython, ESPHome or the
-> Arduino language itself are the safer choice today.
+> `mqtt.receive`), over TLS too. Drivers for a few common sensors (BME280,
+> SHT31, BH1750, MCP3008) are Elysium packages. Not there yet: drivers for
+> most other parts, and boards with 2 KB of memory (the Arduino Uno R3). For
+> those, MicroPython, ESPHome or the Arduino language itself are the safer
+> choice today.
 
 ## Start
 
@@ -316,6 +318,44 @@ TLS works natively (a Pi, a computer), on Node and on an ESP32, and the
 tests run the example over it. The Dart target and `--board host` don't
 have it yet: they say so.
 
+## Ready-made drivers
+
+A driver turns a sensor's bytes into readings, so a program asks for a
+temperature instead of reading registers. These are written in Elysium, in
+`packages/@elysium` of the Elysium repository, each with specs from its
+datasheet's worked example:
+
+| Package | Part | What it gives |
+| --- | --- | --- |
+| `@elysium/bme280` | Bosch BME280 (I2C, 0x76 or 0x77) | `start`, `calibration`, `read` → temperature (C), pressure (hPa), humidity (%) |
+| `@elysium/sht31` | Sensirion SHT31 (I2C, 0x44 or 0x45) | `read` → temperature and humidity, or `nil` if a checksum is wrong |
+| `@elysium/bh1750` | BH1750 light sensor (I2C, 0x23 or 0x5c) | `start`, `lux` |
+| `@elysium/mcp3008` | MCP3008 converter (SPI) | `read(chip, channel)` → 0 to 1023, `volts` |
+
+To use one in a project, copy its folder into the project's
+`packages/@elysium/` and import it:
+
+```elysium
+import "#/@elysium/bme280" as bme280
+
+func main() {
+    if !bme280.start(0x76) {
+        print("there's no BME280 at 0x76")
+        return
+    }
+    let cal = bme280.calibration(0x76)
+    let air = bme280.read(0x76, cal)
+    print(air.temperature + " C, " + air.pressure + " hPa, " + air.humidity + " %")
+}
+```
+
+`examples/iot/weather.ely` uses three of them together, and runs the same
+on every target. Writing a driver of your own takes the `i2c` or `spi`
+calls and the `bits` module, which handles the bit work datasheets ask for:
+`bits.and`, `or`, `xor`, `not`, `shiftLeft`, `shiftRight`, and
+`bits.signed(value, width)` for a register that holds a signed number
+(`bits.signed(0xFF38, 16)` is -200).
+
 ## A thermostat
 
 `examples/iot/thermostat.ely` reads a temperature sensor on an analog input,
@@ -375,7 +415,7 @@ spec "thermostat" {
 | The app, the server and the board in one language | Yes | No | No | No (YAML) |
 | Speed on the board | Compiled C++ | Interpreted | Compiled C++ | Compiled C++ |
 | Wi-Fi and HTTP(S) | Yes (ESP32) | Yes | Yes | Yes |
-| I2C sensors | Yes (the bytes; no ready-made drivers yet) | Yes | Yes | Yes |
+| I2C sensors | Yes (drivers for a few parts) | Yes | Yes | Yes |
 | MQTT | Yes (QoS 0, TLS) | Yes | Yes | Yes |
 | SPI | Yes | Yes | Yes | Yes |
 | Boards with 2 KB of memory | No | No | Yes | No |

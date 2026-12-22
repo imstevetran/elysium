@@ -1,0 +1,10 @@
+{
+  "name": "@elysium/mcp3008",
+  "version": "0.1.0",
+  "description": "MCP3008 converter (SPI): eight analog inputs for a Raspberry Pi",
+  "entry": "mcp3008.ely",
+  "license": "MIT",
+  "author": "Elysium Team",
+  "repository": "https://github.com/imstevetran/elysium",
+  "dependencies": {}
+}

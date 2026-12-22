@@ -44,6 +44,22 @@ fn the_guides_code_type_checks() {
     let work = std::env::temp_dir().join(format!("ely-guides-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).unwrap();
+    // A project with the repository's packages, so a block that imports one
+    // (`import "#/@elysium/bme280"`) is checked against the real package.
+    std::fs::write(work.join("elysium.json"), "{\"name\": \"guides\", \"version\": \"0.1.0\"}\n").unwrap();
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let path = e.path();
+            if path.is_dir() {
+                copy(&path, &to.join(e.file_name()));
+            } else if path.extension().is_some_and(|x| x == "ely" || x == "json") {
+                std::fs::copy(&path, to.join(e.file_name())).unwrap();
+            }
+        }
+    }
+    copy(&root.parent().unwrap().join("packages/@elysium"), &work.join("packages/@elysium"));
     let mut n = 0;
     let mut guides = vec!["docs/ai.md".to_string(), "docs/build.md".to_string()];
     for e in std::fs::read_dir(root.join("docs/make")).unwrap() {

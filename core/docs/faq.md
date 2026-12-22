@@ -89,5 +89,5 @@ builds can be locked to your own domains (`ui.browser.domains` in
 
 The game module's 3D is simple (animated glTF models, pictures on shapes and shadows on the ground, but one light, shadows only on planes, and no physics or scene editor). The `server` module serves HTTPS with a certificate you give it, but not
 HTTP/2, and it doesn't get or renew certificates itself (certbot does).
-On boards there are no ready-made drivers for particular sensors yet (a
-program sends the sensor's bytes itself), and MQTT sends at QoS 0 only.
+On boards there are drivers for only a few sensors so far (BME280, SHT31,
+BH1750, MCP3008), and MQTT sends at QoS 0 only.
