@@ -3726,10 +3726,58 @@ void _mqttSend(io.RawSynchronousSocket s, List<int> bytes) {
   }
 }
 
-io.RawSynchronousSocket _mqttOpen(String host, int port, (String, String)? login) {
+// TLS (mqtts://). Dart has no synchronous TLS socket, so a helper isolate
+// (which runs its own event loop while this one waits) makes the TLS
+// connection to the broker and passes the bytes both ways through a plain
+// socket on this machine's loopback, which the synchronous code below uses.
+// It tells this side its port (or why it couldn't connect) in a file.
+void _mqttTlsBridge(List<String> job) async {
+  final file = job[0], host = job[1], port = int.parse(job[2]), ca = job[3];
+  void tell(String what) {
+    io.File('$file.part').writeAsStringSync(what);
+    io.File('$file.part').renameSync(file);
+  }
+
+  // The system's root certificates and the one in ELYSIUM_CA_FILE (as
+  // natively). On macOS and iOS the system checks them, and it refuses a
+  // server certificate that lasts more than 825 days.
+  final io.SecureSocket secure;
+  try {
+    final context = io.SecurityContext(withTrustedRoots: true);
+    if (ca.isNotEmpty) context.setTrustedCertificates(ca);
+    secure = await io.SecureSocket.connect(host, port, context: context, timeout: const Duration(seconds: 10));
+  } catch (e) {
+    tell('!${(e is io.TlsException ? (e.osError?.message ?? e.message) : e is io.SocketException ? (e.osError?.message ?? e.message) : '$e').trim()}');
+    return;
+  }
+  final server = await io.ServerSocket.bind(io.InternetAddress.loopbackIPv4, 0);
+  tell('${server.port}');
+  final plain = await server.first;
+  await server.close();
+  plain.setOption(io.SocketOption.tcpNoDelay, true);
+  secure.listen(plain.add, onDone: () => plain.destroy(), onError: (_) => plain.destroy());
+  plain.listen(secure.add, onDone: () => secure.destroy(), onError: (_) => secure.destroy());
+}
+
+/// A TLS connection to `host`:`port`, as a synchronous socket.
+io.RawSynchronousSocket _mqttTls(String host, int port) {
+  final file = '${io.Directory.systemTemp.path}/elysium-mqtts-${io.pid}-${DateTime.now().microsecondsSinceEpoch}';
+  Isolate.spawn(_mqttTlsBridge, [file, host, '$port', io.Platform.environment['ELYSIUM_CA_FILE'] ?? '']);
+  final f = io.File(file), until = DateTime.now().add(const Duration(seconds: 15));
+  while (!f.existsSync()) {
+    if (DateTime.now().isAfter(until)) throw _MqttError('no TLS connection in 15 seconds');
+    io.sleep(const Duration(milliseconds: 2));
+  }
+  final said = f.readAsStringSync();
+  f.deleteSync();
+  if (said.startsWith('!')) throw _MqttError('TLS: ${said.substring(1)}');
+  return io.RawSynchronousSocket.connectSync('127.0.0.1', int.parse(said));
+}
+
+io.RawSynchronousSocket _mqttOpen(String host, int port, (String, String)? login, [bool secure = false]) {
   final io.RawSynchronousSocket s;
   try {
-    s = io.RawSynchronousSocket.connectSync(host, port);
+    s = secure ? _mqttTls(host, port) : io.RawSynchronousSocket.connectSync(host, port);
   } on io.SocketException catch (e) {
     throw _MqttError(e.osError?.message ?? e.message);
   }
@@ -3750,8 +3798,8 @@ io.RawSynchronousSocket _mqttOpen(String host, int port, (String, String)? login
 
 /// Do `f` with the connection to `broker`, opening it (again) as needed.
 T _mqttWith<T>(String broker, T Function(io.RawSynchronousSocket) f) {
-  if (broker.startsWith('mqtts://')) throw _MqttError("mqtts:// (TLS) isn't available on the Dart target yet; the native, Node and ESP32 builds have it");
-  var rest = broker.startsWith('mqtt://') ? broker.substring(7) : broker;
+  final secure = broker.startsWith('mqtts://');
+  var rest = secure ? broker.substring(8) : broker.startsWith('mqtt://') ? broker.substring(7) : broker;
   while (rest.endsWith('/')) {
     rest = rest.substring(0, rest.length - 1);
   }
@@ -3764,12 +3812,12 @@ T _mqttWith<T>(String broker, T Function(io.RawSynchronousSocket) f) {
   }
   final colon = rest.lastIndexOf(':');
   final host = colon >= 0 ? rest.substring(0, colon) : rest;
-  final port = colon >= 0 ? int.parse(rest.substring(colon + 1)) : 1883;
-  final key = '$host:$port';
+  final port = colon >= 0 ? int.parse(rest.substring(colon + 1)) : secure ? 8883 : 1883;
+  final key = '${secure ? 's' : ''}$host:$port';
   for (var attempt = 0;; attempt++) {
     var s = _mqttConns.remove(key);
     try {
-      s ??= _mqttOpen(host, port, login);
+      s ??= _mqttOpen(host, port, login, secure);
       final out = f(s);
       _mqttConns[key] = s;
       return out;

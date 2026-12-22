@@ -527,14 +527,41 @@ fn mqtt_broker() -> u16 {
 /// A TLS front for `broker` (as a broker on port 8883 has), with a broker
 /// certificate for localhost and 127.0.0.1 signed by the tests' own CA (tests/tls).
 fn tls_front(broker: u16) -> u16 {
+    let tls = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tls");
+    tls_front_with(broker, &tls.join("mqtt-broker.pem"), &tls.join("mqtt-broker-key.pem"))
+}
+
+/// A test CA and a broker certificate it signs (for localhost), lasting 800
+/// days, made now with openssl in `dir`: macOS and iOS refuse a server
+/// certificate that lasts longer (tests/tls's lasts a century), so Dart,
+/// which asks the system there, needs these. The CA's path, or None
+/// without openssl.
+fn short_lived_certs(dir: &Path) -> Option<std::path::PathBuf> {
+    Command::new("openssl").arg("version").output().ok()?;
+    std::fs::create_dir_all(dir).ok()?;
+    std::fs::write(dir.join("ext.cnf"), "basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n").ok()?;
+    let steps: [&[&str]; 3] = [
+        &["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "800", "-subj", "/CN=Elysium short-lived test CA", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
+        &["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "broker.key", "-out", "broker.csr", "-subj", "/CN=localhost"],
+        &["x509", "-req", "-in", "broker.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", "broker.pem", "-days", "800", "-extfile", "ext.cnf"],
+    ];
+    for step in steps {
+        if !Command::new("openssl").args(step).current_dir(dir).output().ok()?.status.success() {
+            return None;
+        }
+    }
+    Some(dir.join("ca.pem"))
+}
+
+/// A TLS front for `broker` with this certificate and key.
+fn tls_front_with(broker: u16, cert: &Path, key: &Path) -> u16 {
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
     use std::io::{ErrorKind, Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::time::Duration;
-    let tls = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tls");
-    let certs: Vec<CertificateDer> = CertificateDer::pem_file_iter(tls.join("mqtt-broker.pem")).unwrap().map(|c| c.unwrap()).collect();
-    let key = PrivateKeyDer::from_pem_file(tls.join("mqtt-broker-key.pem")).unwrap();
+    let certs: Vec<CertificateDer> = CertificateDer::pem_file_iter(cert).unwrap().map(|c| c.unwrap()).collect();
+    let key = PrivateKeyDer::from_pem_file(key).unwrap();
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let config = std::sync::Arc::new(
         rustls::ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(certs, key).unwrap(),
@@ -580,7 +607,7 @@ fn tls_front(broker: u16) -> u16 {
     port
 }
 
-/// mqtts://: the same example over TLS, natively and on Node, trusting the
+/// mqtts://: the same example over TLS, natively, on Node and on Dart, trusting the
 /// broker's own certificate through ELYSIUM_CA_FILE; without it, refused.
 #[cfg(unix)]
 #[test]
@@ -588,25 +615,37 @@ fn mqtt_over_tls() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let port = tls_front(mqtt_broker());
     let ca = root.join("tests/tls/mqtt-ca.pem");
-    let run = |target: &str, trust: bool| {
+    let run_at = |target: &str, port: u16, ca: Option<&Path>| {
         let mut cmd = Command::new("sh");
         cmd.arg("-c")
             .arg(format!("\"{}\" run --target {} \"{}\" 2>&1", env!("CARGO_BIN_EXE_elysium"), target, root.join("examples/iot/mqtt.ely").display()))
             .env("ELYSIUM_GPIO", "sim")
             .env("MQTT_BROKER", format!("mqtts://localhost:{}", port))
             .env_remove("ELYSIUM_CA_FILE");
-        if trust {
-            cmd.env("ELYSIUM_CA_FILE", &ca);
+        if let Some(ca) = ca {
+            cmd.env("ELYSIUM_CA_FILE", ca);
         }
         let out = cmd.output().unwrap();
         // A first build may say it's fetching crates (the TLS ones): not the program's output.
         String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with("Downloading the Rust crates")).map(|l| format!("{}\n", l)).collect::<String>()
     };
+    let run = |target: &str, trust: bool| run_at(target, port, trust.then_some(ca.as_path()));
     let native = run("native", true);
     assert!(native.contains("the broker has the lamp's setting: true\n") && native.contains("reading 3: sent true, lamp on") && native.contains("nothing new on home/sensor: true"), "{}", native);
     if have("node") {
         assert_eq!(run("js", true), native);
     }
+    // Dart: a helper isolate makes the TLS connection (Dart has no synchronous
+    // TLS), with certificates that macOS accepts (see short_lived_certs).
+    let certs = std::env::temp_dir().join(format!("ely-mqtts-{}", std::process::id()));
+    let dart = if have("dart") { short_lived_certs(&certs) } else { None };
+    if let Some(short_ca) = &dart {
+        let front = tls_front_with(mqtt_broker(), &certs.join("broker.pem"), &certs.join("broker.key"));
+        assert_eq!(run_at("dart", front, Some(short_ca)), native);
+        let refused = run_at("dart", front, None);
+        assert!(refused.contains("mqtt publish to mqtts://localhost") && refused.contains("TLS:") && refused.contains("reading 1: sent false"), "{}", refused);
+    }
+    let _ = std::fs::remove_dir_all(&certs);
     // A certificate nobody said to trust: the call fails and says why.
     let refused = run("native", false);
     assert!(refused.contains("mqtt publish to mqtts://localhost") && refused.contains("isn't signed by an authority this computer trusts") && refused.contains("reading 1: sent false"), "{}", refused);

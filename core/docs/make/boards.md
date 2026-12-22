@@ -329,9 +329,12 @@ when the firmware is built and goes into it:
 ELYSIUM_CA_FILE=ca.crt elysium run --target arduino --port /dev/ttyUSB0 sensor.ely
 ```
 
-TLS works natively (a Pi, a computer), on Node and on an ESP32, and the
-tests run the example over it. The Dart target and `--board host` don't
-have it yet: they say so.
+TLS works natively (a Pi, a computer), on Node, on Dart and Flutter
+(phones too) and on an ESP32, and the tests run the example over it.
+`--board host` (the sketch run on a computer) doesn't have it yet, and says
+so. On a Mac or an iPhone the system checks the certificate, and refuses
+one that lasts more than 825 days: a public broker's lasts a year, but make
+a home broker's (and not just its CA's) with `-days 825` or less.
 
 ## Ready-made drivers
 
