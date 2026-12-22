@@ -1415,7 +1415,11 @@ const __ely = (() => {
           const out = dot3(n, sub3(centre, mid)) < 0 ? n.map((x) => -x) : n;
           if (dot3(out, sub3(scene.eye, centre)) <= 0) continue;
         }
-        const lit = scene.ambient + (1 - scene.ambient) * Math.abs(dot3(n, scene.light));
+        // A rounded shape is lit by its corners' directions; a canvas fills a
+        // triangle with one colour, so it takes their average.
+        const lit = tri.n
+          ? tri.n.reduce((sum, d) => sum + scene.ambient + (1 - scene.ambient) * Math.max(0, dot3(d, scene.light)), 0) / 3
+          : scene.ambient + (1 - scene.ambient) * Math.abs(dot3(n, scene.light));
         const clip = t.map((p) => m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]));
         // Corners behind the eye: leave the triangle out.
         if (clip.some((q) => q[3] < 0.1)) continue;
@@ -1489,27 +1493,34 @@ const __ely = (() => {
       const uv = (i, j) => [1 - j / segs, i / rings];
       for (let i = 0; i < rings; i++) for (let j = 0; j < segs; j++) {
         const a = p(i, j), b = p(i + 1, j), c = p(i + 1, j + 1), d = p(i, j + 1);
-        if (i > 0) out.push({ p: [a, b, d], uv: [uv(i, j), uv(i + 1, j), uv(i, j + 1)] });
-        if (i < rings - 1) out.push({ p: [b, c, d], uv: [uv(i + 1, j), uv(i + 1, j + 1), uv(i, j + 1)] });
+        // On a sphere the surface faces straight out from the middle.
+        const out_ = (q) => norm3(sub3(q, at));
+        if (i > 0) out.push({ p: [a, b, d], uv: [uv(i, j), uv(i + 1, j), uv(i, j + 1)], n: [a, b, d].map(out_) });
+        if (i < rings - 1) out.push({ p: [b, c, d], uv: [uv(i + 1, j), uv(i + 1, j + 1), uv(i, j + 1)], n: [b, c, d].map(out_) });
       }
       return out;
     }
     function parseObj(text) {
-      const vs = [], ts = [], out = [];
+      const vs = [], ts = [], ns = [], out = [];
       const index = (x, len) => { const i = parseInt(x, 10); if (isNaN(i)) return -1; const k = i < 0 ? len + i : i - 1; return k >= 0 && k < len ? k : -1; };
       for (const line of String(text).split("\n")) {
         const w = line.trim().split(/\s+/);
         if (w[0] === "v" && w.length >= 4) vs.push([+w[1] || 0, +w[2] || 0, +w[3] || 0]);
         else if (w[0] === "vt") ts.push([+w[1] || 0, 1 - (+w[2] || 0)]);
+        else if (w[0] === "vn" && w.length >= 4) ns.push(norm3([+w[1] || 0, +w[2] || 0, +w[3] || 0]));
         else if (w[0] === "f") {
           const corners = [];
           for (const x of w.slice(1)) {
             const parts = x.split("/"), v = index(parts[0], vs.length);
             if (v < 0) continue;
             const t = parts.length > 1 ? index(parts[1], ts.length) : -1;
-            corners.push([vs[v], t >= 0 ? ts[t] : [0, 0]]);
+            const nn = parts.length > 2 ? index(parts[2], ns.length) : -1;
+            corners.push([vs[v], t >= 0 ? ts[t] : [0, 0], nn >= 0 ? ns[nn] : null]);
           }
-          for (let k = 1; k + 1 < corners.length; k++) out.push({ p: [corners[0][0], corners[k][0], corners[k + 1][0]], uv: [corners[0][1], corners[k][1], corners[k + 1][1]] });
+          for (let k = 1; k + 1 < corners.length; k++) {
+            const c3 = [corners[0], corners[k], corners[k + 1]];
+            out.push({ p: c3.map((c) => c[0]), uv: c3.map((c) => c[1]), n: c3.every((c) => c[2]) ? c3.map((c) => c[2]) : null });
+          }
         }
       }
       return out;
@@ -1572,12 +1583,15 @@ const __ely = (() => {
           if ((prim.mode ?? 4) !== 4) continue;
           const pos = read(prim.attributes.POSITION); if (!pos || pos[1] !== 3) continue;
           const uvr = prim.attributes.TEXCOORD_0 != null ? read(prim.attributes.TEXCOORD_0) : null, uv = uvr && uvr[1] === 2 ? uvr[0] : null;
+          const nr = prim.attributes.NORMAL != null ? read(prim.attributes.NORMAL) : null, nrm = nr && nr[1] === 3 && nr[0].length === pos[0].length ? nr[0] : null;
+          // A direction turns with the node, but doesn't move.
+          const D = (i) => norm3([0, 1, 2].map((r) => m[r][0] * nrm[i * 3] + m[r][1] * nrm[i * 3 + 1] + m[r][2] * nrm[i * 3 + 2]));
           const corners = pos[0].length / 3, ix = prim.indices != null ? read(prim.indices) : null;
           const order = ix && ix[1] === 1 ? ix[0] : [...Array(corners).keys()];
           const P = (i) => { const p = [pos[0][i * 3], pos[0][i * 3 + 1], pos[0][i * 3 + 2]]; return [0, 1, 2].map((r) => m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3]); };
           const Q = (i) => (uv && uv.length >= i * 2 + 2 ? [uv[i * 2], uv[i * 2 + 1]] : [0, 0]);
           const tris = [];
-          for (let k = 0; k + 2 < order.length; k += 3) { const t = [order[k], order[k + 1], order[k + 2]]; if (t.some((i) => i >= corners)) continue; tris.push({ p: t.map(P), uv: t.map(Q) }); }
+          for (let k = 0; k + 2 < order.length; k += 3) { const t = [order[k], order[k + 1], order[k + 2]]; if (t.some((i) => i >= corners)) continue; tris.push({ p: t.map(P), uv: t.map(Q), n: nrm ? t.map(D) : null }); }
           const pbr = ((doc.materials || [])[prim.material] || {}).pbrMetallicRoughness || {};
           const f = pbr.baseColorFactor || [1, 1, 1, 1];
           parts.push({ tris, rgba: f.map((x) => Math.round(x * 255)), picture: pbr.baseColorTexture ? picture(pbr.baseColorTexture.index) : null });
@@ -1632,7 +1646,8 @@ const __ely = (() => {
         const k = num(scale, 1), sn = Math.sin(num(spin, 0)), cs = Math.cos(num(spin, 0));
         const place = (p) => { const px = p[0] * k, py = p[1] * k, pz = p[2] * k; return [x + px * cs + pz * sn, y + py, z - px * sn + pz * cs]; };
         for (const part of parts) {
-          const moved = part.tris.map((t) => ({ p: t.p.map(place), uv: t.uv }));
+          const turn = (v) => [v[0] * cs + v[2] * sn, v[1], -v[0] * sn + v[2] * cs];
+          const moved = part.tris.map((t) => ({ p: t.p.map(place), uv: t.uv, n: t.n ? t.n.map(turn) : null }));
           // A colour (or picture) in the call is the whole model's.
           if (c != null) { emit(moved, c); continue; }
           const img = part.picture ? (part.picture.file ? picture(part.picture.file) : pictureBytes(part.picture)) : null;

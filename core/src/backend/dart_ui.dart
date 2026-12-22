@@ -250,8 +250,11 @@ class _Game {
       for (var i = 0; i < run.length; i++) {
         final t = run[i];
         pos.setRange(i * 6, i * 6 + 6, t.pts);
-        final argb = Color.from(alpha: t.rgba[3], red: t.rgba[0].clamp(0, 1), green: t.rgba[1].clamp(0, 1), blue: t.rgba[2].clamp(0, 1)).toARGB32();
-        colors.fillRange(i * 3, i * 3 + 3, argb);
+        // One colour for the triangle, or one for each corner (a rounded shape).
+        for (var k = 0; k < 3; k++) {
+          final o = t.rgba.length >= 12 ? k * 4 : 0;
+          colors[i * 3 + k] = Color.from(alpha: t.rgba[o + 3], red: t.rgba[o].clamp(0, 1), green: t.rgba[o + 1].clamp(0, 1), blue: t.rgba[o + 2].clamp(0, 1)).toARGB32();
+        }
       }
       if (image == null) {
         final vertices = ui.Vertices.raw(ui.VertexMode.triangles, pos, colors: colors);

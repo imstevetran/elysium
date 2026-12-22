@@ -257,6 +257,11 @@ fn a_3d_scene_draws_with_depth_and_a_hud() {
     assert!(r > 130 && g > 95 && b < 100 && r > b + 50, "the crate's wood {:?}", (r, g, b));
     let (r, g, b) = px(258, 195);
     assert!(r < 90 && g < 70 && b < 60, "the crate's border {:?}", (r, g, b));
+    // The ball is lit smoothly, corner by corner: bright towards the light,
+    // dark below, with no step between neighbouring pixels down its middle.
+    let column: Vec<i32> = (180..218).step_by(2).map(|y| px(392, y).0 as i32).collect();
+    assert!(column[0] - column[column.len() - 1] > 80, "{:?}", column);
+    assert!(column.windows(2).all(|w| (w[0] - w[1]).abs() < 25), "steps on the ball {:?}", column);
     // The tree is glTF (assets/tree.glb): bark and leaves in their own
     // colours, and a sign turned by its node, with the picture inside the file.
     let (r, g, b) = px(125, 150);

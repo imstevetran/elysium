@@ -1529,8 +1529,9 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 const scene3dNames = ['camera', 'light', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
-/// (0 near to 1 far), its lit colour (0–1), and the picture on it with each
-/// corner's place there (u, v, u, v, u, v from 0 to 1), if it has one.
+/// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
+/// corner, on a rounded shape), and the picture on it with each corner's
+/// place there (u, v, u, v, u, v from 0 to 1), if it has one.
 class Tri3 {
   final List<double> pts;
   final double depth;
@@ -1547,7 +1548,10 @@ typedef P3 = List<double>;
 class Face3 {
   final List<P3> p;
   final List<List<double>> uv;
-  const Face3(this.p, this.uv);
+
+  /// The surface's direction at each corner, on a rounded shape.
+  final List<P3>? n;
+  const Face3(this.p, this.uv, [this.n]);
 }
 
 /// One part of a model: its triangles, its own colour (0–1), and its
@@ -1618,13 +1622,15 @@ class Scene3D {
         final out = _dot(n, _sub(centre, mid)) < 0 ? [-n[0], -n[1], -n[2]] : n;
         if (_dot(out, _sub(eye, centre)) <= 0) continue;
       }
-      final lit = ambient + (1 - ambient) * _dot(n, light).abs();
+      final flat = ambient + (1 - ambient) * _dot(n, light).abs();
+      double lit(int k) => face.n == null ? flat : ambient + (1 - ambient) * math_.max(0.0, _dot(face.n![k], light));
       final clip = [for (final p in t) [for (final row in m) row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]]];
       // Corners behind the eye: leave the triangle out.
       if (clip.any((q) => q[3] < 0.1)) continue;
       final pts = <double>[for (final q in clip) ...[(q[0] / q[3] + 1) / 2 * w, (1 - q[1] / q[3]) / 2 * h]];
       final depth = clip.map((q) => q[2] / q[3]).reduce(math_.max);
-      pending.add(Tri3(pts, depth, [c[0] * lit, c[1] * lit, c[2] * lit, c[3]], image, [for (final q in face.uv) ...q]));
+      final rgba = face.n == null ? [c[0] * flat, c[1] * flat, c[2] * flat, c[3]] : [for (var k = 0; k < 3; k++) ...[c[0] * lit(k), c[1] * lit(k), c[2] * lit(k), c[3]]];
+      pending.add(Tri3(pts, depth, rgba, image, [for (final q in face.uv) ...q]));
     }
   }
 
@@ -1676,8 +1682,10 @@ class Scene3D {
     for (var i = 0; i < rings; i++) {
       for (var j = 0; j < segs; j++) {
         final a = p(i, j), b = p(i + 1, j), c = p(i + 1, j + 1), d = p(i, j + 1);
-        if (i > 0) out.add(Face3([a, b, d], [uv(i, j), uv(i + 1, j), uv(i, j + 1)]));
-        if (i < rings - 1) out.add(Face3([b, c, d], [uv(i + 1, j), uv(i + 1, j + 1), uv(i, j + 1)]));
+        // On a sphere the surface faces straight out from the middle.
+        P3 o(P3 q) => _norm(_sub(q, at));
+        if (i > 0) out.add(Face3([a, b, d], [uv(i, j), uv(i + 1, j), uv(i, j + 1)], [o(a), o(b), o(d)]));
+        if (i < rings - 1) out.add(Face3([b, c, d], [uv(i + 1, j), uv(i + 1, j + 1), uv(i, j + 1)], [o(b), o(c), o(d)]));
       }
     }
     return out;
@@ -1686,7 +1694,7 @@ class Scene3D {
   /// A Wavefront OBJ file's faces, as triangles (fans for bigger faces), with
   /// their texture coordinates (`vt`, the picture's bottom at 0) where given.
   static List<Face3> parseObj(String text) {
-    final vs = <P3>[], ts = <List<double>>[], out = <Face3>[];
+    final vs = <P3>[], ts = <List<double>>[], ns = <P3>[], out = <Face3>[];
     int index(String x, int len) {
       final i = int.tryParse(x);
       if (i == null) return -1;
@@ -1700,17 +1708,22 @@ class Scene3D {
         vs.add([for (final x in w.sublist(1, 4)) double.tryParse(x) ?? 0]);
       } else if (w[0] == 'vt' && w.length >= 2) {
         ts.add([double.tryParse(w[1]) ?? 0, 1 - (w.length > 2 ? double.tryParse(w[2]) ?? 0 : 0)]);
+      } else if (w[0] == 'vn' && w.length >= 4) {
+        ns.add(_norm([for (final x in w.sublist(1, 4)) double.tryParse(x) ?? 0]));
       } else if (w[0] == 'f') {
-        final corners = <(P3, List<double>)>[];
+        final corners = <(P3, List<double>, P3?)>[];
         for (final x in w.skip(1)) {
           final parts = x.split('/');
           final v = index(parts[0], vs.length);
           if (v < 0) continue;
           final t = parts.length > 1 ? index(parts[1], ts.length) : -1;
-          corners.add((vs[v], t >= 0 ? ts[t] : const [0.0, 0.0]));
+          final nn = parts.length > 2 ? index(parts[2], ns.length) : -1;
+          corners.add((vs[v], t >= 0 ? ts[t] : const [0.0, 0.0], nn >= 0 ? ns[nn] : null));
         }
         for (var k = 1; k + 1 < corners.length; k++) {
-          out.add(Face3([corners[0].$1, corners[k].$1, corners[k + 1].$1], [corners[0].$2, corners[k].$2, corners[k + 1].$2]));
+          final c3 = [corners[0], corners[k], corners[k + 1]];
+          final smooth = c3.every((c) => c.$3 != null);
+          out.add(Face3([for (final c in c3) c.$1], [for (final c in c3) c.$2], smooth ? [for (final c in c3) c.$3!] : null));
         }
       }
     }
@@ -1844,6 +1857,10 @@ class Scene3D {
         if (pos == null || pos.$2 != 3) continue;
         final uvr = read(attrs['TEXCOORD_0']);
         final uv = uvr != null && uvr.$2 == 2 ? uvr.$1 : null;
+        final nr = read(attrs['NORMAL']);
+        final nrm = nr != null && nr.$2 == 3 && nr.$1.length == pos.$1.length ? nr.$1 : null;
+        // A direction turns with the node, but doesn't move.
+        P3 normalAt(int i) => _norm([for (var r = 0; r < 3; r++) m[r][0] * nrm![i * 3] + m[r][1] * nrm[i * 3 + 1] + m[r][2] * nrm[i * 3 + 2]]);
         final corners = pos.$1.length ~/ 3;
         final ix = read(prim['indices']);
         final order = ix != null && ix.$2 == 1 ? [for (final i in ix.$1) i.toInt()] : [for (var i = 0; i < corners; i++) i];
@@ -1857,7 +1874,7 @@ class Scene3D {
         for (var k = 0; k + 2 < order.length; k += 3) {
           final t = [order[k], order[k + 1], order[k + 2]];
           if (t.any((i) => i >= corners)) continue;
-          tris.add(Face3([for (final i in t) p(i)], [for (final i in t) q(i)]));
+          tris.add(Face3([for (final i in t) p(i)], [for (final i in t) q(i)], nrm != null ? [for (final i in t) normalAt(i)] : null));
         }
         final mat = prim['material'] is int && (prim['material'] as int) < materials.length ? materials[prim['material'] as int] as Map : const {};
         final pbr = (mat['pbrMetallicRoughness'] as Map?) ?? const {};
@@ -1940,7 +1957,8 @@ class Scene3D {
         // A colour (or picture) in the call is the whole model's.
         final given = a.length > 6 && a[6] != null;
         for (final part in parts) {
-          final moved = [for (final t in part.tris) Face3([for (final p in t.p) place(p)], t.uv)];
+          P3 turn(P3 v) => [v[0] * cs + v[2] * sn, v[1], -v[0] * sn + v[2] * cs];
+          final moved = [for (final t in part.tris) Face3([for (final p in t.p) place(p)], t.uv, t.n == null ? null : [for (final v in t.n!) turn(v)])];
           if (given) {
             emit(moved, col(6), pic(6), w, h);
           } else {

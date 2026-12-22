@@ -5,10 +5,10 @@
 //!
 //! What's read: the default scene's nodes with their transforms (a matrix,
 //! or translation, rotation and scale), each mesh's triangles (positions,
-//! `TEXCOORD_0`, indices), and each primitive's material: its base colour
-//! and its base colour picture (a file beside the model, or one inside it).
-//! Not read: normals (faces are lit flat), skins, animations, cameras,
-//! lights, and the other material maps.
+//! `NORMAL` for smooth lighting, `TEXCOORD_0`, indices), and each
+//! primitive's material: its base colour and its base colour picture (a
+//! file beside the model, or one inside it). Not read: skins, animations,
+//! cameras, lights, and the other material maps.
 
 use crate::game3d::Tri;
 use crate::modules::json_parse;
@@ -289,6 +289,7 @@ pub fn parse(name: &str, bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>)
             let attrs = get(&prim, "attributes");
             let Some((pos, 3)) = int(&get(&attrs, "POSITION")).and_then(read) else { continue };
             let uv = int(&get(&attrs, "TEXCOORD_0")).and_then(read).filter(|(_, w)| *w == 2).map(|(u, _)| u);
+            let normals = int(&get(&attrs, "NORMAL")).and_then(read).filter(|(n, w)| *w == 3 && n.len() == pos.len()).map(|(n, _)| n);
             let corners = pos.len() / 3;
             let order: Vec<usize> = match int(&get(&prim, "indices")).and_then(read) {
                 Some((ix, 1)) => ix.iter().map(|&i| i as usize).collect(),
@@ -304,7 +305,15 @@ pub fn parse(name: &str, bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>)
                     Some(u) if u.len() >= i * 2 + 2 => [u[i * 2], u[i * 2 + 1]],
                     _ => [0.0, 0.0],
                 };
-                tris.push(Tri { p: [p(t[0]), p(t[1]), p(t[2])], uv: [q(t[0]), q(t[1]), q(t[2])] });
+                // A direction turns with the node, but doesn't move.
+                let d = |i: usize, ns: &Vec<f32>| -> V3 {
+                    let v = [ns[i * 3], ns[i * 3 + 1], ns[i * 3 + 2]];
+                    let r = [0, 1, 2].map(|k| m[k][0] * v[0] + m[k][1] * v[1] + m[k][2] * v[2]);
+                    let l = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+                    if l == 0.0 { [0.0, 1.0, 0.0] } else { [r[0] / l, r[1] / l, r[2] / l] }
+                };
+                let n = normals.as_ref().map(|ns| [d(t[0], ns), d(t[1], ns), d(t[2], ns)]);
+                tris.push(Tri { p: [p(t[0]), p(t[1]), p(t[2])], uv: [q(t[0]), q(t[1]), q(t[2])], n });
             }
             let mat = int(&get(&prim, "material")).and_then(|i| materials.get(i).cloned()).unwrap_or(V::Nil);
             let pbr = get(&mat, "pbrMetallicRoughness");

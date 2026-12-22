@@ -36,6 +36,9 @@ type UV = [f32; 2];
 pub struct Tri {
     pub p: [V3; 3],
     pub uv: [UV; 3],
+    /// The surface's direction at each corner, for a rounded shape (a
+    /// sphere, a model with normals): lit per corner, so it looks smooth.
+    pub n: Option<[V3; 3]>,
 }
 
 /// How many pieces a textured face is cut into, each way.
@@ -131,10 +134,16 @@ fn emit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>) {
                     continue;
                 }
             }
-            // Faces lit from either side, so a shape's winding doesn't matter.
-            let lit = ambient + (1.0 - ambient) * dot(n, light).abs();
-            let col = [c[0] * lit, c[1] * lit, c[2] * lit, c[3]];
-            for (p, uv) in t.iter().zip(&tri.uv) {
+            // Flat faces are lit from either side, so a shape's winding
+            // doesn't matter; a rounded one by its corners' directions.
+            let flat = ambient + (1.0 - ambient) * dot(n, light).abs();
+            let lit = |k: usize| match &tri.n {
+                Some(ns) => ambient + (1.0 - ambient) * dot(ns[k], light).max(0.0),
+                None => flat,
+            };
+            for (k, (p, uv)) in t.iter().zip(&tri.uv).enumerate() {
+                let l = lit(k);
+                let col = [c[0] * l, c[1] * l, c[2] * l, c[3]];
                 for row in &m {
                     out.push(row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]);
                 }
@@ -162,8 +171,8 @@ fn quad(a: V3, b: V3, c: V3, d: V3, g: usize, out: &mut Vec<Tri>) {
             let (u0, u1, v0, v1) = (i as f32 / g as f32, (i + 1) as f32 / g as f32, j as f32 / g as f32, (j + 1) as f32 / g as f32);
             let (p00, p10, p11, p01) = (at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1));
             let (t00, t10, t11, t01) = ([u0, 1.0 - v0], [u1, 1.0 - v0], [u1, 1.0 - v1], [u0, 1.0 - v1]);
-            out.push(Tri { p: [p00, p10, p11], uv: [t00, t10, t11] });
-            out.push(Tri { p: [p00, p11, p01], uv: [t00, t11, t01] });
+            out.push(Tri { p: [p00, p10, p11], uv: [t00, t10, t11], n: None });
+            out.push(Tri { p: [p00, p11, p01], uv: [t00, t11, t01], n: None });
         }
     }
 }
@@ -200,11 +209,14 @@ fn sphere_tris(at: V3, r: f32) -> Vec<Tri> {
             // Around the sphere left to right, top to bottom on the picture.
             let uv = |i: usize, j: usize| -> UV { [1.0 - j as f32 / segs as f32, i as f32 / rings as f32] };
             let (ta, tb, tc, td) = (uv(i, j), uv(i + 1, j), uv(i + 1, j + 1), uv(i, j + 1));
+            // On a sphere the surface faces straight out from the middle.
+            let out_of = |q: V3| norm(sub(q, at));
+            let (na, nb, nc, nd) = (out_of(a), out_of(b), out_of(c), out_of(d));
             if i > 0 {
-                out.push(Tri { p: [a, b, d], uv: [ta, tb, td] });
+                out.push(Tri { p: [a, b, d], uv: [ta, tb, td], n: Some([na, nb, nd]) });
             }
             if i < rings - 1 {
-                out.push(Tri { p: [b, c, d], uv: [tb, tc, td] });
+                out.push(Tri { p: [b, c, d], uv: [tb, tc, td], n: Some([nb, nc, nd]) });
             }
         }
     }
@@ -216,6 +228,7 @@ fn sphere_tris(at: V3, r: f32) -> Vec<Tri> {
 pub fn parse_obj(text: &str) -> Vec<Tri> {
     let mut vs: Vec<V3> = Vec::new();
     let mut ts: Vec<UV> = Vec::new();
+    let mut ns: Vec<V3> = Vec::new();
     let mut out = Vec::new();
     let index = |x: &str, len: usize| -> Option<usize> {
         let i = x.parse::<i64>().ok()?;
@@ -231,22 +244,33 @@ pub fn parse_obj(text: &str) -> Vec<Tri> {
                     vs.push([n[0], n[1], n[2]]);
                 }
             }
+            Some("vn") => {
+                let n: Vec<f32> = it.take(3).map(|x| x.parse().unwrap_or(0.0)).collect();
+                if n.len() == 3 {
+                    ns.push(norm([n[0], n[1], n[2]]));
+                }
+            }
             Some("vt") => {
                 let n: Vec<f32> = it.take(2).map(|x| x.parse().unwrap_or(0.0)).collect();
                 ts.push([n.first().copied().unwrap_or(0.0), 1.0 - n.get(1).copied().unwrap_or(0.0)]);
             }
             Some("f") => {
-                let corners: Vec<(V3, UV)> = it
+                let corners: Vec<(V3, UV, Option<V3>)> = it
                     .filter_map(|x| {
                         let mut parts = x.split('/');
                         let v = index(parts.next()?, vs.len())?;
                         let t = parts.next().and_then(|t| index(t, ts.len())).map(|t| ts[t]).unwrap_or([0.0, 0.0]);
-                        Some((vs[v], t))
+                        let n = parts.next().and_then(|n| index(n, ns.len())).map(|n| ns[n]);
+                        Some((vs[v], t, n))
                     })
                     .collect();
                 for k in 1..corners.len().saturating_sub(1) {
                     let (a, b, c) = (corners[0], corners[k], corners[k + 1]);
-                    out.push(Tri { p: [a.0, b.0, c.0], uv: [a.1, b.1, c.1] });
+                    let n = match (a.2, b.2, c.2) {
+                        (Some(x), Some(y), Some(z)) => Some([x, y, z]),
+                        _ => None,
+                    };
+                    out.push(Tri { p: [a.0, b.0, c.0], uv: [a.1, b.1, c.1], n });
                 }
             }
             _ => {}
@@ -364,7 +388,13 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
                     Some(_) => match paint(a, 6) { Ok(p) => Some(p), Err(e) => return Some(Err(e)) },
                 };
                 for part in &parts {
-                    let moved: Vec<Tri> = part.tris.iter().map(|t| Tri { p: [place(t.p[0]), place(t.p[1]), place(t.p[2])], uv: t.uv }).collect();
+                    // Normals turn with the model (its scale is the same every way).
+                    let turn = |v: V3| -> V3 { [v[0] * cs + v[2] * sn, v[1], -v[0] * sn + v[2] * cs] };
+                    let moved: Vec<Tri> = part
+                        .tris
+                        .iter()
+                        .map(|t| Tri { p: [place(t.p[0]), place(t.p[1]), place(t.p[2])], uv: t.uv, n: t.n.map(|n| [turn(n[0]), turn(n[1]), turn(n[2])]) })
+                        .collect();
                     let (c, image) = match given {
                         Some(g) => g,
                         None => {
