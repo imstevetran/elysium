@@ -50,7 +50,8 @@ fn the_guides_code_type_checks() {
         guides.push(format!("docs/make/{}", e.unwrap().file_name().to_string_lossy()));
     }
     for guide in &guides {
-        let text = std::fs::read_to_string(root.join(guide.as_str())).unwrap();
+        // Windows checkouts may have CRLF line ends.
+        let text = std::fs::read_to_string(root.join(guide.as_str())).unwrap().replace("\r\n", "\n");
         for block in text.split("```elysium\n").skip(1) {
             let code = block.split("```").next().unwrap();
             // A spec block on its own needs the code it tests: those are shown, not checked.
