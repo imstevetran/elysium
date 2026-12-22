@@ -449,6 +449,7 @@ impl App {
             self.fail(event_loop, e);
             return;
         }
+        crate::game3d::finish_frame();
         let (verts, verts3, runs, runs3, clear) = STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.pressed.clear();
@@ -742,6 +743,7 @@ fn capture(path: &str, frames: u32, w: f64, h: f64, frame: &V) -> R {
         });
         call(frame, vec![V::Float(1.0 / 60.0)])?;
     }
+    crate::game3d::finish_frame();
     let (verts, verts3, runs, runs3, clear) = STATE.with(|s| {
         let s = s.borrow();
         (s.verts.clone(), s.verts3.clone(), s.runs.clone(), s.runs3.clone(), s.clear)

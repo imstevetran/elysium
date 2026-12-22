@@ -296,6 +296,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     // 3D: a camera and a light, then shapes; 2D drawing goes on top
     ("game", "camera", "(Num, Num, Num, Num, Num, Num, Num=) -> Nil"),
     ("game", "light", "(Num, Num, Num, Num=) -> Nil"),
+    ("game", "shadows", "(Bool) -> Nil"),
     ("game", "cube", "(Num, Num, Num, Num, String, Num=) -> Nil"),
     ("game", "box", "(Num, Num, Num, Num, Num, Num, String, Num=) -> Nil"),
     ("game", "sphere", "(Num, Num, Num, Num, String) -> Nil"),

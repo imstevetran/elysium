@@ -184,7 +184,7 @@ you already have, run `elysium agents` in it.
 
 - **A busy production API.** The `server` module runs on one thread (with `async func` handlers taking turns while they wait), so work that keeps the processor busy holds up the rest, and there's no HTTP/2.
 - **MQTT or SPI on an ESP32.** `--target arduino` has the pins, I2C, Wi-Fi, `http`, `json` and the language, but no MQTT or SPI yet.
-- **Rich 3D games.** The game module's 3D is simple: shapes and glTF or OBJ models (with pictures on them) and one light, no shadows or animated models yet.
+- **Rich 3D games.** The game module's 3D is simple: shapes and glTF or OBJ models (with pictures on them), one light, and shadows on the ground, but no animated models yet.
 - **A terminal tool with nested subcommands, generated help and shell completion.** `env.flags()` reads options, but there's nothing like cobra or clap built in yet.
 
 For anything else on this page, one Elysium project covers every platform.

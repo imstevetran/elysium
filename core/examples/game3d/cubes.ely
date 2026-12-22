@@ -1,7 +1,7 @@
 // A small 3D scene: a ground, a spinning cube, a ball, a crate (its picture
 // is assets/crate.png), a pyramid (a model from assets/pyramid.obj) and a tree
 // (assets/tree.glb, glTF: its own colours and a sign with a picture), with the
-// camera circling them and a 2D bar on top. Arrow keys move the ball.
+// camera circling them, their shadows on the ground and a 2D bar on top. Arrow keys move the ball.
 // `elysium run examples/game3d/cubes.ely` opens a window;
 // `elysium build --target webgpu examples/game3d/cubes.ely -o out/` makes a page.
 
@@ -29,6 +29,7 @@ func main() {
         game.clear("#9ec9f0")
         game.camera(7.0 * math.sin(t * 0.3), 4.0, 7.0 * math.cos(t * 0.3), 0.0, 0.5, 0.0)
         game.light(0.4, 1.0, 0.6)
+        game.shadows(true)
         game.plane(0.0, 0.0, 0.0, 10.0, 10.0, "#5c9e46")
         game.cube(0.0, 1.0, 0.0, 1.5, "#e53935", t)
         game.sphere(ballX, 0.6, ballZ, 0.6, "#fdd835")

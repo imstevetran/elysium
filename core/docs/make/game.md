@@ -15,8 +15,8 @@ description: "Write a 2D or simple 3D game once in Elysium and run it in the bro
 > is tested with `spec` blocks that run without a screen. Its **3D** is
 > simple: a camera, one light, cubes, boxes, spheres, planes and
 > glTF or OBJ models (as Blender exports them), plain or with pictures on
-> them, with 2D menus on top. For 3D with shadows, skinned animation or a
-> scene editor, use Godot or Unity.
+> them, shadows on the ground, and 2D menus on top. For skinned animation,
+> shadows on everything or a scene editor, use Godot or Unity.
 >
 > **Missing a library?** `elysium add <npm package>` ports it to Elysium on
 > the spot (when its license allows), so the project never has to leave the
@@ -60,7 +60,7 @@ func main() {
 ## What the game module has
 
 - Shapes, text, PNG pictures, sprite sheets, MP4 video (with sound), all drawn in order.
-- 3D: `game.camera`, `game.light`, `game.cube`, `game.box`, `game.sphere`, `game.plane` and `game.model` (glTF or OBJ files), in a colour or with a picture on them, drawn on the GPU natively and with WebGPU, with 2D on top.
+- 3D: `game.camera`, `game.light`, `game.cube`, `game.box`, `game.sphere`, `game.plane` and `game.model` (glTF or OBJ files), in a colour or with a picture on them, and `game.shadows(true)` for their shadows on the ground, drawn on the GPU natively and with WebGPU, with 2D on top.
 - WAV sounds and generated tones, mixed together.
 - Keys, the mouse, and every finger on a touch screen.
 - Menus, scores and dialogs written as components (`game.ui`). Buttons take clicks and taps, and the layout is the same on every target (Taffy natively).

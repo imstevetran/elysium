@@ -60,6 +60,7 @@ pub(crate) const STRIDE3: usize = 10;
 impl State {
     /// Start a frame: nothing drawn yet.
     pub fn reset(&mut self) {
+        crate::game3d::forget_frame();
         self.verts.clear();
         self.runs.clear();
         self.verts3.clear();
@@ -618,7 +619,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "height" => Ok(V::Float(STATE.with(|s| s.borrow().size.1))),
         "time" => Ok(V::Float(STATE.with(|s| s.borrow().time))),
         "video" => video(a),
-        "camera" | "light" | "cube" | "box" | "sphere" | "plane" | "model" => return crate::game3d::call(name, a),
+        "camera" | "light" | "shadows" | "cube" | "box" | "sphere" | "plane" | "model" => return crate::game3d::call(name, a),
         "ui" => crate::game_ui::ui(a),
         "uiLayout" => crate::game_ui::ui_layout(a),
         "videoTime" => Ok(V::Float(video_clock(a).0)),

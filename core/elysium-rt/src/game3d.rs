@@ -16,6 +16,12 @@
 //! - In place of a colour, an image in the assets (`"crate.png"`) covers
 //!   the shape: each face of a cube or box, the plane, the sphere around,
 //!   or a model by its own texture coordinates (`vt`).
+//! - `game.shadows(on)`: shapes and models cast shadows on the planes (the
+//!   ground) from then on. At the end of a frame each triangle that faces
+//!   the light is pushed along it onto each plane under it, cut to the
+//!   plane's pieces, and drawn a hair above the plane in the plane's own
+//!   colour or picture, lit only by the ambient light: where shadows
+//!   overlap they don't get darker. Shadows don't fall on other shapes.
 //!
 //! Each shape is lit and put through the camera here, on the CPU: the GPU
 //! gets triangles in clip space (x, y, z, w) with a picture position and a
@@ -52,7 +58,25 @@ struct Scene {
     ambient: f32,
     /// Models loaded so far, in parts (an OBJ file is one).
     models: HashMap<String, Option<Vec<crate::gltf::Part>>>,
+    shadows: bool,
+    /// This frame's planes, and the triangles that cast shadows on them.
+    planes: Vec<Plane>,
+    casters: Vec<[V3; 3]>,
 }
+
+/// A plane as drawn: its middle, half its width and depth, its paint and
+/// how many pieces it's cut into each way.
+#[derive(Clone)]
+struct Plane {
+    at: V3,
+    half: [f32; 2],
+    c: [f32; 4],
+    image: i32,
+    g: usize,
+}
+
+/// How far above its plane a shadow is drawn, so the depth test keeps it.
+const LIFT: f32 = 0.01;
 
 thread_local! {
     static SCENE: RefCell<Scene> = RefCell::new(Scene {
@@ -62,6 +86,9 @@ thread_local! {
         light: norm([0.5, 1.0, 0.3]),
         ambient: 0.35,
         models: HashMap::new(),
+        shadows: false,
+        planes: Vec::new(),
+        casters: Vec::new(),
     });
 }
 
@@ -114,6 +141,144 @@ fn camera_matrix(eye: V3, look: V3, fov: f32, aspect: f32) -> [[f32; 4]; 4] {
 /// middle: faces turned away from the eye are left out (targets without a
 /// depth buffer would show them).
 fn emit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>) {
+    cast(tris, closed);
+    emit_lit(tris, c, image, closed, None);
+}
+
+/// With shadows on, keep the triangles of `tris` that face the light (for
+/// a closed shape; every one of an open model) to cast this frame.
+fn cast(tris: &[Tri], closed: Option<V3>) {
+    SCENE.with(|s| {
+        let mut s = s.borrow_mut();
+        if !s.shadows {
+            return;
+        }
+        let light = s.light;
+        for tri in tris {
+            let t = &tri.p;
+            if let Some(mid) = closed {
+                let n = norm(cross(sub(t[1], t[0]), sub(t[2], t[0])));
+                let centre = [(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0, (t[0][2] + t[1][2] + t[2][2]) / 3.0];
+                let out = if dot(n, sub(centre, mid)) < 0.0 { [-n[0], -n[1], -n[2]] } else { n };
+                if dot(out, light) <= 0.0 {
+                    continue;
+                }
+            }
+            s.casters.push(*t);
+        }
+    });
+}
+
+/// Forget the frame's planes and shadow casters (a new frame, or a clear).
+pub fn forget_frame() {
+    SCENE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.planes.clear();
+        s.casters.clear();
+    });
+}
+
+/// Points of a polygon (x, z) inside the rectangle [x0, x1] by [z0, z1].
+fn clip_rect(poly: Vec<[f32; 2]>, x0: f32, x1: f32, z0: f32, z1: f32) -> Vec<[f32; 2]> {
+    // One edge at a time (Sutherland–Hodgman): keep the inside, add where
+    // the outline crosses the edge.
+    let edges: [(usize, f32, bool); 4] = [(0, x0, true), (0, x1, false), (1, z0, true), (1, z1, false)];
+    let mut out = poly;
+    for (axis, at, low) in edges {
+        if out.is_empty() {
+            break;
+        }
+        let inside = |p: &[f32; 2]| if low { p[axis] >= at } else { p[axis] <= at };
+        let mut next = Vec::with_capacity(out.len() + 2);
+        for i in 0..out.len() {
+            let (a, b) = (out[i], out[(i + 1) % out.len()]);
+            let (ia, ib) = (inside(&a), inside(&b));
+            if ia {
+                next.push(a);
+            }
+            if ia != ib {
+                let t = (at - a[axis]) / (b[axis] - a[axis]);
+                next.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+        out = next;
+    }
+    out
+}
+
+/// The frame's shadows, as triangles on each plane's pieces: for each piece
+/// (in the order `quad` makes them) the triangles that cover it. The same
+/// sums on every target.
+fn shadow_tris(planes: &[Plane], casters: &[[V3; 3]], light: V3) -> Vec<(usize, Vec<Tri>)> {
+    let mut out = Vec::new();
+    // Light from below the horizon (or level with it) casts none.
+    if light[1] < 0.05 {
+        return out;
+    }
+    for (k, pl) in planes.iter().enumerate() {
+        let h = pl.at[1];
+        let (w, d) = (pl.half[0] * 2.0, pl.half[1] * 2.0);
+        let (left, near) = (pl.at[0] - pl.half[0], pl.at[2] + pl.half[1]);
+        // Each caster on the plane, as an outline (x, z), and its extent.
+        let flat: Vec<(Vec<[f32; 2]>, [f32; 4])> = casters
+            .iter()
+            .filter(|t| t.iter().any(|p| p[1] > h + 1e-4))
+            .map(|t| {
+                let pts: Vec<[f32; 2]> = t
+                    .iter()
+                    .map(|p| {
+                        let s = ((p[1] - h) / light[1]).max(0.0);
+                        [p[0] - light[0] * s, p[2] - light[2] * s]
+                    })
+                    .collect();
+                let b = pts.iter().fold([f32::MAX, f32::MIN, f32::MAX, f32::MIN], |b, p| [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])]);
+                (pts, b)
+            })
+            .collect();
+        let g = pl.g.max(1);
+        for i in 0..g {
+            for j in 0..g {
+                // The piece quad() cuts at (i, j): u across, v from near to far.
+                let (x0, x1) = (left + w * i as f32 / g as f32, left + w * (i + 1) as f32 / g as f32);
+                let (z1, z0) = (near - d * j as f32 / g as f32, near - d * (j + 1) as f32 / g as f32);
+                let mut tris = Vec::new();
+                for (pts, b) in &flat {
+                    if b[1] < x0 || b[0] > x1 || b[3] < z0 || b[2] > z1 {
+                        continue;
+                    }
+                    let poly = clip_rect(pts.clone(), x0, x1, z0, z1);
+                    let at = |q: [f32; 2]| -> (V3, UV) { ([q[0], h + LIFT, q[1]], [(q[0] - left) / w, 1.0 - (near - q[1]) / d]) };
+                    for m in 1..poly.len().saturating_sub(1) {
+                        let (a, b, c) = (at(poly[0]), at(poly[m]), at(poly[m + 1]));
+                        tris.push(Tri { p: [a.0, b.0, c.0], uv: [a.1, b.1, c.1], n: None });
+                    }
+                }
+                if !tris.is_empty() {
+                    out.push((k, tris));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Draw the frame's shadows (before its triangles go to the GPU).
+pub fn finish_frame() {
+    let (planes, casters, light, ambient) = SCENE.with(|s| {
+        let mut s = s.borrow_mut();
+        (std::mem::take(&mut s.planes), std::mem::take(&mut s.casters), s.light, s.ambient)
+    });
+    if planes.is_empty() || casters.is_empty() {
+        return;
+    }
+    for (k, tris) in shadow_tris(&planes, &casters, light) {
+        let pl = &planes[k];
+        emit_lit(&tris, pl.c, pl.image, None, Some(ambient));
+    }
+}
+
+/// `emit`, or with `shade` every corner gets that light (a shadow's).
+fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, shade: Option<f32>) {
     let (m, light, ambient, eye) = SCENE.with(|s| {
         let s = s.borrow();
         let size = STATE.with(|st| st.borrow().size);
@@ -136,10 +301,10 @@ fn emit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>) {
             }
             // Flat faces are lit from either side, so a shape's winding
             // doesn't matter; a rounded one by its corners' directions.
-            let flat = ambient + (1.0 - ambient) * dot(n, light).abs();
+            let flat = shade.unwrap_or(ambient + (1.0 - ambient) * dot(n, light).abs());
             let lit = |k: usize| match &tri.n {
-                Some(ns) => ambient + (1.0 - ambient) * dot(ns[k], light).max(0.0),
-                None => flat,
+                Some(ns) if shade.is_none() => ambient + (1.0 - ambient) * dot(ns[k], light).max(0.0),
+                _ => flat,
             };
             for (k, (p, uv)) in t.iter().zip(&tri.uv).enumerate() {
                 let l = lit(k);
@@ -341,6 +506,14 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             });
             Ok(V::Nil)
         }
+        "shadows" => {
+            let on = !matches!(a.first(), Some(V::Bool(false)) | Some(V::Nil));
+            SCENE.with(|s| s.borrow_mut().shadows = on);
+            if !on {
+                forget_frame();
+            }
+            Ok(V::Nil)
+        }
         "cube" => {
             let s = n(a, 3, 1.0);
             let at = [n(a, 0, 0.0), n(a, 1, 0.0), n(a, 2, 0.0)];
@@ -365,8 +538,15 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             let (c, image) = match paint(a, 5) { Ok(p) => p, Err(e) => return Some(Err(e)) };
             // The picture's top is the far side (towards -z).
             let mut tris = Vec::new();
-            quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], if image >= 0 { GRID } else { 1 }, &mut tris);
-            emit(&tris, c, image, None);
+            let g = if image >= 0 { GRID } else { 1 };
+            quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g, &mut tris);
+            emit_lit(&tris, c, image, None, None);
+            SCENE.with(|s| {
+                let mut s = s.borrow_mut();
+                if s.shadows && hw > 0.0 && hd > 0.0 {
+                    s.planes.push(Plane { at: [x, y, z], half: [hw, hd], c, image, g });
+                }
+            });
             Ok(V::Nil)
         }
         "model" => {
@@ -429,6 +609,34 @@ mod tests {
         // Further away is deeper.
         let far: Vec<f32> = m.iter().map(|r| r[2] * -10.0 + r[3]).collect();
         assert!(far[2] / far[3] > depth);
+    }
+
+    #[test]
+    fn a_cube_in_the_sun_shades_the_ground_under_it() {
+        // A unit cube on the ground, light straight down: the shadow is its
+        // footprint, a unit square at the ground (and a hair above it).
+        let cube = box_tris([0.0, 0.5, 0.0], [1.0; 3], 0.0, 1);
+        let up: Vec<[V3; 3]> = cube.iter().map(|t| t.p).filter(|t| t.iter().all(|p| p[1] > 0.99)).collect();
+        assert_eq!(up.len(), 2, "the top faces the light");
+        let plane = Plane { at: [0.0; 3], half: [5.0, 5.0], c: [1.0; 4], image: -1, g: 1 };
+        let out = shadow_tris(&[plane.clone()], &up, [0.0, 1.0, 0.0]);
+        let area: f32 = out.iter().flat_map(|(_, ts)| ts).map(|t| cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0]))[1].abs() / 2.0).sum();
+        assert!((area - 1.0).abs() < 1e-4, "{}", area);
+        assert!(out[0].1.iter().all(|t| t.p.iter().all(|p| (p[1] - LIFT).abs() < 1e-6)));
+        // Slanting light moves it; a plane cut 4 by 4 gets it in pieces that
+        // still add up, and none falls off the plane's edge.
+        let l = norm([1.0, 1.0, 0.0]);
+        let cut = Plane { g: 4, half: [1.0, 1.0], ..plane };
+        let pieces = shadow_tris(&[cut], &up, l);
+        assert!(pieces.len() > 1);
+        for (_, ts) in &pieces {
+            for t in ts {
+                assert!(t.p.iter().all(|p| p[0] >= -1.0 - 1e-4 && p[0] <= 1.0 + 1e-4 && p[2].abs() <= 1.0 + 1e-4));
+                assert!(t.uv.iter().all(|q| (-1e-4..=1.0 + 1e-4).contains(&q[0]) && (-1e-4..=1.0 + 1e-4).contains(&q[1])));
+            }
+        }
+        // The light from below casts none.
+        assert!(shadow_tris(&[Plane { at: [0.0; 3], half: [5.0, 5.0], c: [1.0; 4], image: -1, g: 1 }], &up, [0.0, -1.0, 0.0]).is_empty());
     }
 
     #[test]

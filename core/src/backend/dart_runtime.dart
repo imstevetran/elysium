@@ -1530,7 +1530,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['camera', 'light', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['camera', 'light', 'shadows', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -1578,10 +1578,24 @@ bool isGltf(String name) => RegExp(r'\.(gltf|glb)$', caseSensitive: false).hasMa
 /// Whether a colour argument names a picture (`"crate.png"`).
 bool isPicture(dynamic c) => c is String && RegExp(r'\.(png|jpe?g|bmp|gif|webp)$', caseSensitive: false).hasMatch(c);
 
+class _Plane3 {
+  final P3 at;
+  final List<double> half, c;
+  final String? image;
+  final int g;
+  _Plane3(this.at, this.half, this.c, this.image, this.g);
+}
+
 class Scene3D {
   P3 eye = [0, 2, 6], look = [0, 0, 0], light = _norm([0.5, 1, 0.3]);
   double fov = 60, ambient = 0.35;
   List<Tri3> pending = [];
+  // Shadows (game.shadows), the same sums as game3d.rs: this frame's planes
+  // and the triangles that face the light, cast at the end of the frame.
+  bool shadows = false;
+  List<_Plane3> _planes = [];
+  List<List<P3>> _casters = [];
+  double _w = 0, _h = 0;
 
   static P3 _norm(P3 a) {
     final l = math_.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
@@ -1616,7 +1630,12 @@ class Scene3D {
   }
 
   /// A closed shape gives its middle: faces turned away from the eye are left out.
-  void emit(List<Face3> tris, List<double> c, String? image, double w, double h, [P3? mid]) {
+  /// `shade`: one light for every corner (a shadow's); `key`: where the
+  /// triangles go in the far-to-near order (a shadow's, just after its
+  /// piece of the plane).
+  void emit(List<Face3> tris, List<double> c, String? image, double w, double h, [P3? mid, double? shade, double? key]) {
+    _w = w;
+    _h = h;
     final m = _matrix(w, h);
     for (final face in tris) {
       final t = face.p;
@@ -1626,20 +1645,102 @@ class Scene3D {
         final out = _dot(n, _sub(centre, mid)) < 0 ? [-n[0], -n[1], -n[2]] : n;
         if (_dot(out, _sub(eye, centre)) <= 0) continue;
       }
-      final flat = ambient + (1 - ambient) * _dot(n, light).abs();
-      double lit(int k) => face.n == null ? flat : ambient + (1 - ambient) * math_.max(0.0, _dot(face.n![k], light));
+      final flat = shade ?? ambient + (1 - ambient) * _dot(n, light).abs();
+      double lit(int k) => face.n == null || shade != null ? flat : ambient + (1 - ambient) * math_.max(0.0, _dot(face.n![k], light));
       final clip = [for (final p in t) [for (final row in m) row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]]];
       // Corners behind the eye: leave the triangle out.
       if (clip.any((q) => q[3] < 0.1)) continue;
       final pts = <double>[for (final q in clip) ...[(q[0] / q[3] + 1) / 2 * w, (1 - q[1] / q[3]) / 2 * h]];
-      final depth = clip.map((q) => q[2] / q[3]).reduce(math_.max);
-      final rgba = face.n == null ? [c[0] * flat, c[1] * flat, c[2] * flat, c[3]] : [for (var k = 0; k < 3; k++) ...[c[0] * lit(k), c[1] * lit(k), c[2] * lit(k), c[3]]];
+      final depth = key ?? clip.map((q) => q[2] / q[3]).reduce(math_.max);
+      final rgba = face.n == null || shade != null ? [c[0] * flat, c[1] * flat, c[2] * flat, c[3]] : [for (var k = 0; k < 3; k++) ...[c[0] * lit(k), c[1] * lit(k), c[2] * lit(k), c[3]]];
       pending.add(Tri3(pts, depth, rgba, image, [for (final q in face.uv) ...q]));
+    }
+  }
+
+  /// With shadows on, keep the triangles that face the light (for a closed
+  /// shape; every one of an open model) to cast this frame.
+  void cast(List<Face3> tris, [P3? mid]) {
+    if (!shadows) return;
+    for (final face in tris) {
+      final t = face.p;
+      if (mid != null) {
+        final n = _norm(_cross(_sub(t[1], t[0]), _sub(t[2], t[0])));
+        final centre = [for (var k = 0; k < 3; k++) (t[0][k] + t[1][k] + t[2][k]) / 3];
+        final out = _dot(n, _sub(centre, mid)) < 0 ? [-n[0], -n[1], -n[2]] : n;
+        if (_dot(out, light) <= 0) continue;
+      }
+      _casters.add(t);
+    }
+  }
+
+  static List<List<double>> _clipRect(List<List<double>> poly, double x0, double x1, double z0, double z1) {
+    var out = poly;
+    for (final (axis, at, low) in [(0, x0, true), (0, x1, false), (1, z0, true), (1, z1, false)]) {
+      if (out.isEmpty) break;
+      bool inside(List<double> p) => low ? p[axis] >= at : p[axis] <= at;
+      final next = <List<double>>[];
+      for (var i = 0; i < out.length; i++) {
+        final a = out[i], b = out[(i + 1) % out.length];
+        final ia = inside(a), ib = inside(b);
+        if (ia) next.add(a);
+        if (ia != ib) {
+          final t = (at - a[axis]) / (b[axis] - a[axis]);
+          next.add([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+      }
+      out = next;
+    }
+    return out;
+  }
+
+  void _shadows() {
+    final ps = _planes, cs = _casters;
+    _planes = [];
+    _casters = [];
+    if (ps.isEmpty || cs.isEmpty || light[1] < 0.05) return;
+    final m = _matrix(_w, _h);
+    double depthOf(P3 p) {
+      final q = [for (final row in m) row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]];
+      return q[2] / q[3];
+    }
+
+    for (final pl in ps) {
+      final h = pl.at[1], w = pl.half[0] * 2, d = pl.half[1] * 2, left = pl.at[0] - pl.half[0], near = pl.at[2] + pl.half[1];
+      final flat = <(List<List<double>>, List<double>)>[];
+      for (final t in cs) {
+        if (!t.any((p) => p[1] > h + 1e-4)) continue;
+        final pts = [
+          for (final p in t) [p[0] - light[0] * math_.max(0.0, (p[1] - h) / light[1]), p[2] - light[2] * math_.max(0.0, (p[1] - h) / light[1])]
+        ];
+        flat.add((pts, [pts.map((p) => p[0]).reduce(math_.min), pts.map((p) => p[0]).reduce(math_.max), pts.map((p) => p[1]).reduce(math_.min), pts.map((p) => p[1]).reduce(math_.max)]));
+      }
+      final g = pl.g;
+      for (var i = 0; i < g; i++) {
+        for (var j = 0; j < g; j++) {
+          final x0 = left + w * i / g, x1 = left + w * (i + 1) / g, z1 = near - d * j / g, z0 = near - d * (j + 1) / g;
+          final tris = <Face3>[];
+          for (final (pts, b) in flat) {
+            if (b[1] < x0 || b[0] > x1 || b[3] < z0 || b[2] > z1) continue;
+            final poly = _clipRect(pts, x0, x1, z0, z1);
+            P3 at(List<double> q) => [q[0], h + 0.01, q[1]];
+            List<double> uv(List<double> q) => [(q[0] - left) / w, 1 - (near - q[1]) / d];
+            for (var k = 1; k + 1 < poly.length; k++) {
+              tris.add(Face3([at(poly[0]), at(poly[k]), at(poly[k + 1])], [uv(poly[0]), uv(poly[k]), uv(poly[k + 1])]));
+            }
+          }
+          if (tris.isEmpty) continue;
+          // Just after the piece of the plane it lies on.
+          final c00 = depthOf([x0, h, z1]), c10 = depthOf([x1, h, z1]), c11 = depthOf([x1, h, z0]), c01 = depthOf([x0, h, z0]);
+          final key = math_.min(math_.max(c00, math_.max(c10, c11)), math_.max(c00, math_.max(c11, c01))) - 1e-7;
+          emit(tris, pl.c, pl.image, _w, _h, null, ambient, key);
+        }
+      }
     }
   }
 
   /// The frame's triangles so far, far to near; none are left.
   List<Tri3> take() {
+    _shadows();
     final out = pending..sort((a, b) => b.depth.compareTo(a.depth));
     pending = [];
     return out;
@@ -1925,19 +2026,35 @@ class Scene3D {
       case 'light':
         light = _norm([n(0, 0.5), n(1, 1), n(2, 0.3)]);
         ambient = n(3, 0.35).clamp(0, 1).toDouble();
+      case 'shadows':
+        shadows = a.isNotEmpty && a[0] != null && a[0] != false;
+        if (!shadows) {
+          _planes = [];
+          _casters = [];
+        }
       case 'cube':
         final s = n(3, 1);
-        emit(boxTris([n(0, 0), n(1, 0), n(2, 0)], [s, s, s], n(5, 0), g(4)), col(4), pic(4), w, h, [n(0, 0), n(1, 0), n(2, 0)]);
+        final mid = [n(0, 0), n(1, 0), n(2, 0)];
+        final t = boxTris(mid, [s, s, s], n(5, 0), g(4));
+        cast(t, mid);
+        emit(t, col(4), pic(4), w, h, mid);
       case 'box':
-        emit(boxTris([n(0, 0), n(1, 0), n(2, 0)], [n(3, 1), n(4, 1), n(5, 1)], n(7, 0), g(6)), col(6), pic(6), w, h, [n(0, 0), n(1, 0), n(2, 0)]);
+        final mid = [n(0, 0), n(1, 0), n(2, 0)];
+        final t = boxTris(mid, [n(3, 1), n(4, 1), n(5, 1)], n(7, 0), g(6));
+        cast(t, mid);
+        emit(t, col(6), pic(6), w, h, mid);
       case 'sphere':
-        emit(sphereTris([n(0, 0), n(1, 0), n(2, 0)], n(3, 1)), col(4), pic(4), w, h, [n(0, 0), n(1, 0), n(2, 0)]);
+        final mid = [n(0, 0), n(1, 0), n(2, 0)];
+        final t = sphereTris(mid, n(3, 1));
+        cast(t, mid);
+        emit(t, col(4), pic(4), w, h, mid);
       case 'plane':
         final x = n(0, 0), y = n(1, 0), z = n(2, 0), hw = n(3, 10) / 2, hd = n(4, 10) / 2;
         // The picture's top is the far side (towards -z).
         final out = <Face3>[];
         quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g(5), out);
         emit(out, col(5), pic(5), w, h);
+        if (shadows && hw > 0 && hd > 0) _planes.add(_Plane3([x, y, z], [hw, hd], col(5), pic(5), g(5)));
       case 'model':
         final file = '${a[0]}';
         var parts = _models[file];
@@ -1963,6 +2080,7 @@ class Scene3D {
         for (final part in parts) {
           P3 turn(P3 v) => [v[0] * cs + v[2] * sn, v[1], -v[0] * sn + v[2] * cs];
           final moved = [for (final t in part.tris) Face3([for (final p in t.p) place(p)], t.uv, t.n == null ? null : [for (final v in t.n!) turn(v)])];
+          cast(moved);
           if (given) {
             emit(moved, col(6), pic(6), w, h);
           } else {

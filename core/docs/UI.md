@@ -333,6 +333,7 @@ func main() {
         game.clear("#9ec9f0")
         game.camera(0.0, 4.0, 7.0, 0.0, 0.5, 0.0)
         game.light(0.4, 1.0, 0.6)
+        game.shadows(true)
         game.plane(0.0, 0.0, 0.0, 10.0, 10.0, "#5c9e46")
         game.cube(0.0, 1.0, 0.0, 1.5, "#e53935", game.time())
         game.sphere(1.6, 0.6, 0.0, 0.6, "#fdd835")
@@ -342,7 +343,9 @@ func main() {
 }
 ```
 
-Each runtime puts the shapes through the camera with the same sums. Natively and with `--target webgpu` the GPU draws them with a depth buffer. On the web canvas and on Flutter, the triangles of a frame are drawn far to near. On every target, the faces of a cube, box or sphere that turn away from the eye are left out, and a face with a picture is cut into a 4 by 4 grid, because the canvas and Flutter put pictures on triangles without perspective. `examples/game3d/cubes.ely` is a scene with all of them (its tree is `assets/tree.glb`), tested by its pixels natively and by what it draws on Flutter. Not yet: shadows, more than one light, and animated (skinned) models.
+Each runtime puts the shapes through the camera with the same sums. Natively and with `--target webgpu` the GPU draws them with a depth buffer. On the web canvas and on Flutter, the triangles of a frame are drawn far to near. On every target, the faces of a cube, box or sphere that turn away from the eye are left out, and a face with a picture is cut into a 4 by 4 grid, because the canvas and Flutter put pictures on triangles without perspective. `examples/game3d/cubes.ely` is a scene with all of them (its tree is `assets/tree.glb`), tested by its pixels natively and by what it draws on Flutter. Not yet: more than one light, and animated (skinned) models.
+
+**Shadows.** `game.shadows(true)` turns them on (they stay on until `game.shadows(false)`): cubes, boxes, spheres and models cast shadows on the planes under them, along the light. A shadow is the plane's own colour, or its picture, lit only by the ambient light, so where two shadows overlap they're no darker, as in sunlight. Shadows fall on planes (the ground, a floor, a table top made with `game.plane`), not on other shapes. They're worked out at the end of each frame with the same sums on every target: each triangle that faces the light is pushed along it onto each plane, cut to the plane's edges. On the GPU they're drawn a hundredth of a unit above the plane; on the canvas and on Flutter, just after the piece of the plane they lie on.
 
 **Menus and scores in a game.** A game writes its menus, scores and dialogs as components, in `.elyx` like any screen, and shows one with `game.ui("Menu", x, y)` in its frame function. The game draws it, over what it drew before and under what it draws after, with its own shapes and font; a click or a tap on a button runs its `onClick` (one press, one click: the innermost view under the pointer answers it, and a second `game.ui` in the same frame doesn't see it). A component keeps its `state` from frame to frame, as on a screen; `props` is a record of its parameters (`{"bounces": bounces}`). A program that calls `game.ui` is a game: its components are drawn by it, not made into screens.
 

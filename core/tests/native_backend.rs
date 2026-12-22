@@ -272,6 +272,11 @@ fn a_3d_scene_draws_with_depth_and_a_hud() {
     assert!(b > 130 && r < 60 && g < 100, "the sign's blue {:?}", (r, g, b));
     let (r, g, b) = px(140, 226);
     assert!(r > 150 && g > 150 && b > 150, "the sign's white {:?}", (r, g, b));
+    // game.shadows(true): the cube's shadow on the ground, in the ground's
+    // own green lit only by the ambient light; open ground stays lit.
+    let (sr, sg, sb) = px(280, 220);
+    let (gr, gg, gb) = px(450, 250);
+    assert!(gg > 110 && sg > 35 && (sg as u32) < gg as u32 * 3 / 5 && sg > sr && sg > sb, "the shadow {:?}, the ground {:?}", (sr, sg, sb), (gr, gg, gb));
 }
 
 /// Build `examples/<name>.ely`, run `frames` frames offscreen, and

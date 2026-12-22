@@ -1519,7 +1519,7 @@ const __ely = (() => {
     // The same sums as the native runtime (elysium-rt/src/game3d.rs): each
     // shape is lit flat and put through the camera here. A canvas has no
     // depth buffer, so a frame's triangles are drawn far to near.
-    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35 };
+    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, shadows: false, planes: [], casters: [] };
     let tris3 = [];
     const models = new Map();
     function norm3(a) { const l = Math.hypot(a[0], a[1], a[2]); return l === 0 ? [0, 1, 0] : [a[0] / l, a[1] / l, a[2] / l]; }
@@ -1546,7 +1546,10 @@ const __ely = (() => {
     // Triangles are {p: three corners, uv: where each is on the picture}.
     // A closed shape gives its middle: faces turned away from the eye are left out.
     // `own` is a model part's own colour (0–255) and picture, for no `c`.
-    function emit(tris, c, mid, own) {
+    // `opts.shade`: one light for every corner (a shadow's); `opts.key`: where
+    // the triangles go in the far-to-near order (a shadow's, just after its
+    // piece of the plane).
+    function emit(tris, c, mid, own, opts) {
       if (!ctx) return;
       const m = cameraMatrix();
       const img = own ? own.img : isPicture(c) ? picture(c) : null;
@@ -1561,14 +1564,14 @@ const __ely = (() => {
         }
         // A rounded shape is lit by its corners' directions; a canvas fills a
         // triangle with one colour, so it takes their average.
-        const lit = tri.n
+        const lit = opts ? opts.shade : tri.n
           ? tri.n.reduce((sum, d) => sum + scene.ambient + (1 - scene.ambient) * Math.max(0, dot3(d, scene.light)), 0) / 3
           : scene.ambient + (1 - scene.ambient) * Math.abs(dot3(n, scene.light));
         const clip = t.map((p) => m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]));
         // Corners behind the eye: leave the triangle out.
         if (clip.some((q) => q[3] < 0.1)) continue;
         const pts = clip.map((q) => [((q[0] / q[3] + 1) / 2) * W, ((1 - q[1] / q[3]) / 2) * H]);
-        const depth = Math.max(...clip.map((q) => q[2] / q[3]));
+        const depth = opts ? opts.key : Math.max(...clip.map((q) => q[2] / q[3]));
         const fill = `rgba(${Math.round(r * lit)},${Math.round(g * lit)},${Math.round(b * lit)},${a / 255})`;
         tris3.push(img ? { pts, depth, img, uv: tri.uv, shade: 1 - lit } : { pts, depth, fill });
       }
@@ -1598,7 +1601,74 @@ const __ely = (() => {
       // The light: darker where the face turns away.
       if (t.shade > 0.002) { ctx.save(); path3(wide); ctx.clip(); ctx.fillStyle = `rgba(0,0,0,${t.shade})`; path3(t.pts); ctx.fill(); ctx.restore(); }
     }
+    // Shadows (game.shadows): the same sums as game3d.rs. Triangles that
+    // face the light (all of an open model's) are kept to cast this frame.
+    function cast(tris, mid) {
+      if (!scene.shadows) return;
+      for (const tri of tris) {
+        const t = tri.p;
+        if (mid) {
+          const n = norm3(cross3(sub3(t[1], t[0]), sub3(t[2], t[0])));
+          const centre = [0, 1, 2].map((k) => (t[0][k] + t[1][k] + t[2][k]) / 3);
+          const out = dot3(n, sub3(centre, mid)) < 0 ? n.map((x) => -x) : n;
+          if (dot3(out, scene.light) <= 0) continue;
+        }
+        scene.casters.push(t);
+      }
+    }
+    function clipRect(poly, x0, x1, z0, z1) {
+      let out = poly;
+      for (const [axis, at, low] of [[0, x0, true], [0, x1, false], [1, z0, true], [1, z1, false]]) {
+        if (!out.length) break;
+        const inside = (p) => (low ? p[axis] >= at : p[axis] <= at), next = [];
+        for (let i = 0; i < out.length; i++) {
+          const a = out[i], b = out[(i + 1) % out.length], ia = inside(a), ib = inside(b);
+          if (ia) next.push(a);
+          if (ia !== ib) { const t = (at - a[axis]) / (b[axis] - a[axis]); next.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+        }
+        out = next;
+      }
+      return out;
+    }
+    const LIFT = 0.01;
+    function shadows3() {
+      const { planes, casters, light } = scene;
+      scene.planes = [];
+      scene.casters = [];
+      if (!planes.length || !casters.length || light[1] < 0.05) return;
+      const m = cameraMatrix();
+      const depthOf = (p) => { const q = m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]); return q[2] / q[3]; };
+      for (const pl of planes) {
+        const h = pl.at[1], w = pl.half[0] * 2, d = pl.half[1] * 2, left = pl.at[0] - pl.half[0], near = pl.at[2] + pl.half[1];
+        const flat = [];
+        for (const t of casters) {
+          if (!t.some((p) => p[1] > h + 1e-4)) continue;
+          const pts = t.map((p) => { const s = Math.max(0, (p[1] - h) / light[1]); return [p[0] - light[0] * s, p[2] - light[2] * s]; });
+          flat.push([pts, [Math.min(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[1]))]]);
+        }
+        const g = pl.g;
+        for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
+          const x0 = left + (w * i) / g, x1 = left + (w * (i + 1)) / g, z1 = near - (d * j) / g, z0 = near - (d * (j + 1)) / g;
+          const tris = [];
+          for (const [pts, b] of flat) {
+            if (b[1] < x0 || b[0] > x1 || b[3] < z0 || b[2] > z1) continue;
+            const poly = clipRect(pts, x0, x1, z0, z1);
+            const at = (q) => [[q[0], h + LIFT, q[1]], [(q[0] - left) / w, 1 - (near - q[1]) / d]];
+            for (let k = 1; k + 1 < poly.length; k++) {
+              const a = at(poly[0]), b2 = at(poly[k]), c = at(poly[k + 1]);
+              tris.push({ p: [a[0], b2[0], c[0]], uv: [a[1], b2[1], c[1]] });
+            }
+          }
+          if (!tris.length) continue;
+          // Just after the piece of the plane it lies on.
+          const c00 = depthOf([x0, h, z1]), c10 = depthOf([x1, h, z1]), c11 = depthOf([x1, h, z0]), c01 = depthOf([x0, h, z0]);
+          const key = Math.min(Math.max(c00, c10, c11), Math.max(c00, c11, c01)) - 1e-7;
+          emit(tris, pl.c, null, null, { shade: scene.ambient, key });
+        }
+      }
+    }
     function flush3() {
+      shadows3();
       if (!ctx || !tris3.length) return;
       tris3.sort((p, q) => q.depth - p.depth);
       for (const t of tris3) {
@@ -1753,13 +1823,15 @@ const __ely = (() => {
     const three = {
       camera: (x, y, z, lx, ly, lz, fov) => { scene.eye = [x, y, z]; scene.look = [lx, ly, lz]; scene.fov = Math.min(170, Math.max(1, num(fov, 60))); return null; },
       light: (x, y, z, ambient) => { scene.light = norm3([x, y, z]); scene.ambient = Math.min(1, Math.max(0, num(ambient, 0.35))); return null; },
-      cube: (x, y, z, s, c, spin) => { emit(boxTris([x, y, z], [s, s, s], num(spin, 0), grid(c)), c, [x, y, z]); return null; },
-      box: (x, y, z, w, h, d, c, spin) => { emit(boxTris([x, y, z], [w, h, d], num(spin, 0), grid(c)), c, [x, y, z]); return null; },
-      sphere: (x, y, z, r, c) => { emit(sphereTris([x, y, z], r), c, [x, y, z]); return null; },
+      shadows: (on) => { scene.shadows = on !== false && on != null; if (!scene.shadows) { scene.planes = []; scene.casters = []; } return null; },
+      cube: (x, y, z, s, c, spin) => { const t = boxTris([x, y, z], [s, s, s], num(spin, 0), grid(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
+      box: (x, y, z, w, h, d, c, spin) => { const t = boxTris([x, y, z], [w, h, d], num(spin, 0), grid(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
+      sphere: (x, y, z, r, c) => { const t = sphereTris([x, y, z], r); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
       plane: (x, y, z, w, d, c) => {
         const hw = w / 2, hd = d / 2;
         // The picture's top is the far side (towards -z).
         emit(quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], grid(c), []), c);
+        if (scene.shadows && hw > 0 && hd > 0) scene.planes.push({ at: [x, y, z], half: [hw, hd], c, g: grid(c) });
         return null;
       },
       // A model from the assets (Wavefront OBJ, or glTF in parts with their
@@ -1792,6 +1864,7 @@ const __ely = (() => {
         for (const part of parts) {
           const turn = (v) => [v[0] * cs + v[2] * sn, v[1], -v[0] * sn + v[2] * cs];
           const moved = part.tris.map((t) => ({ p: t.p.map(place), uv: t.uv, n: t.n ? t.n.map(turn) : null }));
+          cast(moved, null);
           // A colour (or picture) in the call is the whole model's.
           if (c != null) { emit(moved, c); continue; }
           const img = part.picture ? (part.picture.file ? picture(part.picture.file) : pictureBytes(part.picture)) : null;
