@@ -618,6 +618,7 @@ const __ely = (() => {
   function encodeKept(v, classes) {
     if (v === null || v === undefined || ["number", "string", "boolean"].includes(typeof v)) return v ?? null;
     if (Array.isArray(v)) return v.map((x) => encodeKept(x, classes));
+    if (v instanceof Set) return { [CLASS]: "\u0000set", items: [...v].map((x) => encodeKept(x, classes)) };
     if (typeof v === "object") {
       const proto = Object.getPrototypeOf(v);
       const fields = {};
@@ -628,9 +629,14 @@ const __ely = (() => {
     }
     throw new Error("can't keep");
   }
+  // A dict is a handle ("dict_2") into the runtime's table, which a reload
+  // starts afresh: the kept dicts get new handles, and `handles` says which.
+  let handles = new Map();
   function decodeKept(v, classes) {
+    if (typeof v === "string") return handles.has(v) ? handles.get(v) : v;
     if (v === null || typeof v !== "object") return v;
     if (Array.isArray(v)) return v.map((x) => decodeKept(x, classes));
+    if (v[CLASS] === "\u0000set") return new Set(v.items.map((x) => decodeKept(x, classes)));
     if (CLASS in v) {
       const cls = classes[v[CLASS]];
       if (!cls) throw new Error("class gone");
@@ -653,7 +659,8 @@ const __ely = (() => {
           out[k] = encodeKept(v, named());
           kinds[k] = kindOf(v);
         }
-        sessionStorage.setItem(keepKey(), JSON.stringify({ values: out, kinds }));
+        const tables = [...dicts].map(([h, d]) => [h, [...d].map(([k, x]) => [k, encodeKept(x, named())])]);
+        sessionStorage.setItem(keepKey(), JSON.stringify({ values: out, kinds, dicts: tables }));
       } catch {
         try { sessionStorage.removeItem(keepKey()); } catch {}
       }
@@ -669,6 +676,11 @@ const __ely = (() => {
       sessionStorage.removeItem(keepKey());
       const saved = JSON.parse(text), now = kept.get(), back = {};
       if (!saved || !saved.values) return null;
+      handles = new Map((saved.dicts || []).map(([h]) => [h, dict.create()]));
+      for (const [h, entries] of saved.dicts || []) {
+        const d = dicts.get(handles.get(h));
+        for (const [k, x] of entries) d.set(decodeKept(k, kept.named()), decodeKept(x, kept.named()));
+      }
       for (const [k, v] of Object.entries(saved.values)) {
         // A variable gone from the program, or now of another kind, starts
         // fresh; a nil one takes the kept value (a list filled later).
