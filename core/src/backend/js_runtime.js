@@ -86,13 +86,14 @@ const __ely = (() => {
   // ---------- whole numbers ----------
   // Whole numbers are exact up to 2^53 on this target; past that is a panic
   // rather than a silently wrong answer.
-  function checkInt(n) {
-    if (!Number.isSafeInteger(n)) panic("whole number too big for this target: " + n);
+  // The message names the sum, as natively and on Dart (where the limit is 2^63).
+  function checkInt(n, a, op, b) {
+    if (!Number.isSafeInteger(n)) panic("whole number too big: " + a + " " + op + " " + b);
     return n;
   }
-  const iadd = (a, b) => checkInt(a + b);
-  const isub = (a, b) => checkInt(a - b);
-  const imul = (a, b) => checkInt(a * b);
+  const iadd = (a, b) => checkInt(a + b, a, "+", b);
+  const isub = (a, b) => checkInt(a - b, a, "-", b);
+  const imul = (a, b) => checkInt(a * b, a, "*", b);
   function idiv(a, b) { if (b === 0) panic("division by zero"); return Math.trunc(a / b); }
   function imod(a, b) { if (b === 0) panic("division by zero"); return a % b; }
   function div(a, b) {

@@ -570,6 +570,13 @@ Numbers have methods too, checked the same way:
 whole number of NaN, an infinity or a decimal too big for an `Int` stops the
 program (`can't make a whole number of Infinity`).
 
+An `Int` that grows past what the target holds exactly stops the program
+rather than giving a wrong answer: `whole number too big: 21 *
+2432902008176640000`. Natively and on Dart that is past 2^63; on the web and
+Node, where numbers are JavaScript numbers, it is past 2^53
+(9,007,199,254,740,991), so a program that needs bigger whole numbers stops
+there first.
+
 ---
 
 ### 7.6 Platform Code: `expect` and `actual`
