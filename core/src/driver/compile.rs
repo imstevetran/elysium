@@ -168,10 +168,12 @@ pub fn load_checked(file: &PathBuf, env: &str, target: &str) -> error::Result<(a
         // The classes are new expressions: the checker's types are found by
         // each expression's place, so they're checked again (otherwise one
         // could be given the type of something checked before at its place).
+        // The new checker is kept even if it finds a problem: the first
+        // one's places are stale now, and an expression the new one didn't
+        // type is compiled the general way, which is always right.
         let mut again = type_checker::TypeChecker::new();
-        if again.check_program(&program).is_ok() {
-            type_checker = again;
-        }
+        let _ = again.check_program(&program);
+        type_checker = again;
     }
     Ok((program, type_checker))
 }

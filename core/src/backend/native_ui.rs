@@ -195,3 +195,21 @@ fn children(cs: &[ViewChild], props: &std::collections::HashMap<String, Vec<Stri
         .collect();
     call_screen("flat", vec![Expr::Array(items)])
 }
+
+#[cfg(test)]
+mod tests {
+    /// A game's components become classes; the program must still check, or
+    /// the build would use types found at places that are gone (gap 25: a
+    /// string join compiled as a whole-number add, now and then).
+    #[test]
+    fn a_game_ui_program_checks_after_its_components_are_lowered() {
+        let src = "component Panel {\n    state n = 0\n    Text(\"- \" + n)\n}\nfunc main() {\n    game.run(\"G\", 100, 100, (dt) -> {\n        game.ui(\"Panel\", 0.0, 0.0, 100.0)\n    })\n}\n";
+        let mut program = crate::parser::Parser::new(src).parse_program().expect("parse");
+        let mut first = crate::middle::type_checker::TypeChecker::new();
+        first.check_program(&program).expect("checks before");
+        super::lower_components(&mut program);
+        let mut again = crate::middle::type_checker::TypeChecker::new();
+        let checked = again.check_program(&program);
+        assert!(checked.is_ok(), "{:?}", checked.err().map(|e| e.message));
+    }
+}

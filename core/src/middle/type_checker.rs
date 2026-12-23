@@ -2808,7 +2808,8 @@ impl TypeChecker {
         if module == "game" && (func == "ui" || func == "uiLayout") {
             if let Some(Expr::Literal(lit)) = args.first().map(|a| &a.value) {
                 if let Literal::String(name) = &lit.value {
-                    if !self.components.contains_key(name) {
+                    // (After `lower_components` a component is a class of that name.)
+                    if !self.components.contains_key(name) && !self.class_infos.contains_key(name) {
                         let names: Vec<String> = self.components.keys().cloned().collect();
                         let hint = match views::closest(name, &names) {
                             Some(n) => format!(": did you mean `{}`?", n),
