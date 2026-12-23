@@ -525,6 +525,21 @@ impl ApplicationHandler for App {
             }
             Err(e) => self.fail(event_loop, Ctl::Panic(format!("can't draw with the GPU: {}", e))),
         }
+        // The game fits the page: as large as it is, or smaller to fit the
+        // window (same shape), as on the canvas target.
+        #[cfg(target_arch = "wasm32")]
+        {
+            use winit::platform::web::WindowExtWebSys;
+            let (w, h) = self.size;
+            if let Some(canvas) = window.canvas() {
+                let _ = canvas.style().set_css_text(&format!(
+                    "width:min({w}px, 100vw, calc(100vh * {w} / {h}));height:auto;aspect-ratio:{w} / {h};display:block;margin:auto;touch-action:none;outline:none"
+                ));
+            }
+            if let Some(body) = web_sys::window().and_then(|win| win.document()).and_then(|d| d.body()) {
+                let _ = body.style().set_css_text("margin:0;background:#000;display:grid;place-items:center;min-height:100vh");
+            }
+        }
         #[cfg(target_arch = "wasm32")]
         {
             let pending = self.pending.clone();

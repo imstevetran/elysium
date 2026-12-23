@@ -153,7 +153,7 @@ pub(crate) fn fill(x: f32, y: f32, w: f32, h: f32, c: [f32; 4]) {
 
 /// Text in the game font, `size` tall.
 pub(crate) fn write(t: &str, x: f32, y: f32, size: f32, c: [f32; 4]) {
-    let _ = draw(|v| text(v, t, x, y, size, c));
+    let _ = write_text(t, x, y, size, c);
 }
 
 /// The size of the picture `assets/<name>` (None without a window, or if it can't be read).
@@ -592,7 +592,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             let t = show(a.first().unwrap_or(&V::Nil));
             let (x, y, size) = (num_at(a, 1), num_at(a, 2), num_at(a, 3));
             let c = color(a.get(4).unwrap_or(&V::Nil));
-            draw(|v| text(v, &t, x, y, size, c))
+            write_text(&t, x, y, size, c)
         }
         "image" => image(a),
         "sprite" => sprite(a),
@@ -756,7 +756,141 @@ fn run(a: &[V]) -> R {
     crate::game_window::run(title, w, h, frame)
 }
 
-// ---------- text: a 5×7 font drawn as squares ----------
+// ---------- text ----------
+
+/// Text `size` tall at x, y. In a browser the letters come from its own
+/// fonts (every alphabet, ², ₫, Vietnamese), as on the canvas target; a
+/// window draws them in the 5×7 font below. Each letter is 0.6 of `size`
+/// across, on every target.
+fn write_text(t: &str, x: f32, y: f32, size: f32, c: [f32; 4]) -> R {
+    #[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+    {
+        if web_font::write(t, x, y, size, c) {
+            return Ok(V::Nil);
+        }
+    }
+    draw(|v| text(v, t, x, y, size, c))
+}
+
+/// The browser's letters, drawn once each (white, at the screen's own
+/// pixel size) into one picture, a glyph atlas, and then tinted.
+#[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+mod web_font {
+    use super::*;
+    use wasm_bindgen::JsCast;
+
+    const SIDE: u32 = 1024;
+
+    struct Atlas {
+        id: usize,
+        ctx: web_sys::CanvasRenderingContext2d,
+        /// Where the next letter goes: x, y, and the height of the row.
+        at: (u32, u32, u32),
+        /// Each letter at a pixel size: its place in the atlas (x, y, w, h).
+        cells: std::collections::HashMap<(char, u32), (u32, u32, u32, u32)>,
+    }
+
+    thread_local! {
+        static ATLAS: RefCell<Option<Atlas>> = const { RefCell::new(None) };
+    }
+
+    fn open() -> Option<Atlas> {
+        let doc = web_sys::window()?.document()?;
+        let canvas: web_sys::HtmlCanvasElement = doc.create_element("canvas").ok()?.dyn_into().ok()?;
+        canvas.set_width(256);
+        canvas.set_height(256);
+        let ctx: web_sys::CanvasRenderingContext2d = canvas.get_context("2d").ok()??.dyn_into().ok()?;
+        let id = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.images.push(Image { width: SIDE, height: SIDE, rgba: vec![0; (SIDE * SIDE * 4) as usize], version: 0 });
+            s.images.len() - 1
+        });
+        Some(Atlas { id, ctx, at: (0, 0, 0), cells: Default::default() })
+    }
+
+    /// Letter `ch`, `px` tall, drawn into the atlas (None when it can't be).
+    fn cell(a: &mut Atlas, ch: char, px: u32) -> Option<(u32, u32, u32, u32)> {
+        if let Some(c) = a.cells.get(&(ch, px)) {
+            return Some(*c);
+        }
+        let font = format!("bold {}px ui-monospace, Menlo, Consolas, monospace", px);
+        a.ctx.set_font(&font);
+        let text = ch.to_string();
+        let wide = a.ctx.measure_text(&text).map(|m| m.width()).unwrap_or(px as f64 * 0.6);
+        // Room above the letter for stacked marks (Ế, Ấ) and below for tails.
+        let pad = pad_of(px);
+        let (w, h) = ((wide.max(px as f64 * 0.6).ceil() as u32 + 2).min(255), ((px as f64 * 1.3).ceil() as u32 + 2 + pad).min(255));
+        // A full atlas starts again: this frame's letters are drawn anew.
+        if a.at.0 + w > SIDE {
+            a.at = (0, a.at.1 + a.at.2, 0);
+        }
+        if a.at.1 + h > SIDE {
+            a.cells.clear();
+            a.at = (0, 0, 0);
+        }
+        a.ctx.clear_rect(0.0, 0.0, 256.0, 256.0);
+        a.ctx.set_text_baseline("top");
+        a.ctx.set_fill_style_str("#ffffff");
+        let _ = a.ctx.fill_text(&text, 1.0, 1.0 + pad as f64 + px as f64 * 0.1);
+        let data = a.ctx.get_image_data(0.0, 0.0, w as f64, h as f64).ok()?.data().0;
+        let (x0, y0) = (a.at.0, a.at.1);
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let img = &mut s.images[a.id];
+            for row in 0..h {
+                let from = (row * w * 4) as usize;
+                let to = (((y0 + row) * SIDE + x0) * 4) as usize;
+                img.rgba[to..to + (w * 4) as usize].copy_from_slice(&data[from..from + (w * 4) as usize]);
+            }
+            img.version = img.version.wrapping_add(1);
+        });
+        a.at = (x0 + w, y0, a.at.2.max(h));
+        let c = (x0, y0, w, h);
+        a.cells.insert((ch, px), c);
+        Some(c)
+    }
+
+    fn pad_of(px: u32) -> u32 {
+        (px as f64 * 0.35).ceil() as u32
+    }
+
+    /// Draws `t`; false when there's no page to draw letters with.
+    pub(crate) fn write(t: &str, x: f32, y: f32, size: f32, c: [f32; 4]) -> bool {
+        let ratio = web_sys::window().map(|w| w.device_pixel_ratio()).unwrap_or(1.0).max(1.0) as f32;
+        let px = ((size * ratio).round() as u32).clamp(1, 190);
+        ATLAS.with(|atlas| {
+            let mut atlas = atlas.borrow_mut();
+            if atlas.is_none() {
+                *atlas = open();
+            }
+            let Some(a) = atlas.as_mut() else { return false };
+            let mut quads = Vec::new();
+            for (i, ch) in t.chars().enumerate() {
+                if ch.is_whitespace() {
+                    continue;
+                }
+                if let Some(cell) = cell(a, ch, px) {
+                    quads.push((x + i as f32 * size * 0.6 - 1.0 / ratio, y - (1 + pad_of(px)) as f32 / ratio, cell));
+                }
+            }
+            let side = SIDE as f32;
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.using(a.id as i32);
+                for (left, top, (cx, cy, w, h)) in quads {
+                    let (qw, qh) = (w as f32 / ratio, h as f32 / ratio);
+                    let (u0, v0, u1, v1) = (cx as f32 / side, cy as f32 / side, (cx + w) as f32 / side, (cy + h) as f32 / side);
+                    for (px, py, u, v) in [(left, top, u0, v0), (left + qw, top, u1, v0), (left, top + qh, u0, v1), (left + qw, top, u1, v0), (left + qw, top + qh, u1, v1), (left, top + qh, u0, v1)] {
+                        s.verts.extend_from_slice(&[px, py, u, v, c[0], c[1], c[2], c[3]]);
+                    }
+                }
+            });
+            true
+        })
+    }
+}
+
+// The window's font: 5×7 dots drawn as squares.
 
 /// `size` is the line height; letters are 0.6 of it wide (like a
 /// monospace font on the web), each dot `size / 10` across.

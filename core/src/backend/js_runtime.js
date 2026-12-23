@@ -1922,7 +1922,13 @@ const __ely = (() => {
         const depth = opts && opts.key != null ? opts.key : Math.max(...pieces.flatMap(([clip]) => clip.map((q) => q[2] / q[3])));
         for (const [clip, uv] of pieces) {
           const pts = clip.map((q) => [((q[0] / q[3] + 1) / 2) * W, ((1 - q[1] / q[3]) / 2) * H]);
-          const out = img ? { pts, depth, img, uv, shade: white ? 1 - lit[0] : 0, tint: white ? null : lit } : { pts, depth, fill };
+          // 1/w at each corner: it changes evenly across the screen, so the
+          // depth buffer and the picture's places follow it.
+          const iw = clip.map((q) => 1 / q[3]);
+          const over = !!(opts && opts.key != null);
+          const out = img
+            ? { pts, depth, iw, over, img, uv, shade: white ? 1 - lit[0] : 0, tint: white ? null : lit }
+            : { pts, depth, iw, over, fill, rgba: [Math.round(r * lit[0]), Math.round(g * lit[1]), Math.round(b * lit[2]), a] };
           // A plane's piece: where it is, so one under a higher plane can be left out.
           if (opts && opts.flat != null) out.flat = [opts.flat, Math.min(t[0][0], t[1][0], t[2][0]), Math.max(t[0][0], t[1][0], t[2][0]), Math.min(t[0][2], t[1][2], t[2][2]), Math.max(t[0][2], t[1][2], t[2][2])];
           tris3.push(out);
@@ -1951,35 +1957,6 @@ const __ely = (() => {
         out.push([c.map((x) => x[0]), uv ? c.map((x) => x[1]) : undefined]);
       }
       return out;
-    }
-    function path3(pts) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); ctx.lineTo(pts[1][0], pts[1][1]); ctx.lineTo(pts[2][0], pts[2][1]); ctx.closePath(); }
-    // A piece of the picture on a triangle: the transform that takes its
-    // corners on the picture to its corners on the screen.
-    function textured(t) {
-      const iw = t.img.naturalWidth, ih = t.img.naturalHeight;
-      const [s0, s1, s2] = t.uv.map((q) => [q[0] * iw, q[1] * ih]), [d0, d1, d2] = t.pts;
-      const den = (s1[0] - s0[0]) * (s2[1] - s0[1]) - (s2[0] - s0[0]) * (s1[1] - s0[1]);
-      if (Math.abs(den) < 1e-9) return;
-      const ma = ((d1[0] - d0[0]) * (s2[1] - s0[1]) - (d2[0] - d0[0]) * (s1[1] - s0[1])) / den;
-      const mc = ((d2[0] - d0[0]) * (s1[0] - s0[0]) - (d1[0] - d0[0]) * (s2[0] - s0[0])) / den;
-      const mb = ((d1[1] - d0[1]) * (s2[1] - s0[1]) - (d2[1] - d0[1]) * (s1[1] - s0[1])) / den;
-      const md = ((d2[1] - d0[1]) * (s1[0] - s0[0]) - (d1[1] - d0[1]) * (s2[0] - s0[0])) / den;
-      const me = d0[0] - ma * s0[0] - mc * s0[1], mf = d0[1] - mb * s0[0] - md * s0[1];
-      // Clip a little wider than the triangle, so pieces meet without a seam.
-      const cx = (d0[0] + d1[0] + d2[0]) / 3, cy = (d0[1] + d1[1] + d2[1]) / 3;
-      const wide = t.pts.map(([x, y]) => { const l = Math.hypot(x - cx, y - cy) || 1; return [x + ((x - cx) / l) * 0.6, y + ((y - cy) / l) * 0.6]; });
-      ctx.save();
-      path3(wide);
-      ctx.clip();
-      ctx.transform(ma, mb, mc, md, me, mf);
-      ctx.drawImage(t.img, 0, 0);
-      ctx.restore();
-      // The light: darker where the face turns away.
-      if (t.shade > 0.002) { ctx.save(); path3(wide); ctx.clip(); ctx.fillStyle = `rgba(0,0,0,${t.shade})`; path3(t.pts); ctx.fill(); ctx.restore(); }
-      if (t.tint) {
-        ctx.save(); path3(wide); ctx.clip(); ctx.globalCompositeOperation = "multiply";
-        ctx.fillStyle = `rgb(${t.tint.map((v) => Math.round(v * 255)).join(",")})`; path3(t.pts); ctx.fill(); ctx.restore();
-      }
     }
     // Shadows (game.shadows): the same sums as game3d.rs. Triangles that
     // face the light (all of an open model's) are kept to cast this frame.
@@ -2178,14 +2155,108 @@ const __ely = (() => {
         tris3 = tris3.filter((t) => !t.flat || !flats.some(([y, x0, x1, z0, z1]) =>
           y > t.flat[0] + 1e-4 && ey > y && x0 <= t.flat[1] + 1e-9 && x1 >= t.flat[2] - 1e-9 && z0 <= t.flat[3] + 1e-9 && z1 >= t.flat[4] - 1e-9));
       }
-      tris3.sort((p, q) => q.depth - p.depth);
-      for (const t of tris3) {
-        if (t.img) { textured(t); continue; }
-        ctx.fillStyle = t.fill; ctx.strokeStyle = t.fill; ctx.lineWidth = 0.75;
-        path3(t.pts);
-        ctx.fill(); ctx.stroke();
-      }
+      raster(tris3);
       tris3 = [];
+    }
+    // The 3D drawing, a pixel at a time with a depth buffer (each pixel shows
+    // the nearest face there, whatever the faces' sizes): solid faces first,
+    // then the shadows lying on them, then see-through faces far to near. The
+    // pixels go on the canvas as one picture, over what's drawn before.
+    let zbuf = null, pix = null, frame3 = null, layer3 = null;
+    const texels = new WeakMap();
+    function texelsOf(img) {
+      if (texels.has(img)) return texels.get(img);
+      let t = null;
+      try {
+        const w = img.naturalWidth, h = img.naturalHeight, c = document.createElement("canvas");
+        c.width = w; c.height = h;
+        const x = c.getContext("2d");
+        x.drawImage(img, 0, 0);
+        t = { w, h, data: new Uint32Array(x.getImageData(0, 0, w, h).data.buffer) };
+      } catch {}
+      texels.set(img, t);
+      return t;
+    }
+    function raster(list) {
+      const canvas = ctx.canvas, DW = canvas.width, DH = canvas.height, k = W > 0 ? DW / W : 1;
+      if (!frame3 || frame3.width !== DW || frame3.height !== DH) {
+        frame3 = new ImageData(DW, DH);
+        pix = new Uint32Array(frame3.data.buffer);
+        zbuf = new Float32Array(DW * DH);
+        layer3 = document.createElement("canvas");
+        layer3.width = DW; layer3.height = DH;
+      }
+      pix.fill(0);
+      zbuf.fill(0);
+      let x0 = DW, y0 = DH, x1 = 0, y1 = 0;
+      const solid = [], over = [], clear = [];
+      for (const t of list) {
+        if (t.over) over.push(t);
+        else if (!t.img && t.rgba[3] < 255) clear.push(t);
+        else solid.push(t);
+      }
+      over.sort((p, q) => q.depth - p.depth);
+      clear.sort((p, q) => q.depth - p.depth);
+      const draw = (t, mode) => {
+        const [a, b, c] = t.pts, ax = a[0] * k, ay = a[1] * k, bx = b[0] * k, by = b[1] * k, cx = c[0] * k, cy = c[1] * k;
+        const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+        if (Math.abs(area) < 1e-9) return;
+        const lx = Math.max(0, Math.floor(Math.min(ax, bx, cx))), hx = Math.min(DW - 1, Math.ceil(Math.max(ax, bx, cx)));
+        const ly = Math.max(0, Math.floor(Math.min(ay, by, cy))), hy = Math.min(DH - 1, Math.ceil(Math.max(ay, by, cy)));
+        if (lx > hx || ly > hy) return;
+        if (lx < x0) x0 = lx; if (ly < y0) y0 = ly; if (hx > x1) x1 = hx; if (hy > y1) y1 = hy;
+        const [w0, w1, w2] = t.iw, inv = 1 / area;
+        const tex = t.img ? texelsOf(t.img) : null;
+        let r = 204, g = 204, bl = 204, al = 255;
+        if (!t.img) [r, g, bl, al] = t.rgba;
+        const mul = t.img ? (t.tint ? t.tint : [1 - t.shade, 1 - t.shade, 1 - t.shade]) : null;
+        const uv = t.uv;
+        for (let y = ly; y <= hy; y++) {
+          const py = y + 0.5;
+          for (let x = lx; x <= hx; x++) {
+            const px = x + 0.5;
+            const e0 = ((bx - px) * (cy - py) - (cx - px) * (by - py)) * inv;
+            const e1 = ((cx - px) * (ay - py) - (ax - px) * (cy - py)) * inv;
+            const e2 = 1 - e0 - e1;
+            if (e0 < 0 || e1 < 0 || e2 < 0) continue;
+            const z = e0 * w0 + e1 * w1 + e2 * w2, i = y * DW + x, zb = zbuf[i];
+            // Shadows lie a centimetre over their plane: they pass there.
+            if (mode === 1 ? z < zb - 0.02 * z * z : z <= zb) continue;
+            let pr = r, pg = g, pb = bl, pa = al;
+            if (t.img) {
+              if (tex) {
+                const u = (e0 * uv[0][0] * w0 + e1 * uv[1][0] * w1 + e2 * uv[2][0] * w2) / z;
+                const v = (e0 * uv[0][1] * w0 + e1 * uv[1][1] * w1 + e2 * uv[2][1] * w2) / z;
+                const tx = Math.min(tex.w - 1, Math.max(0, Math.floor(u * tex.w))), ty = Math.min(tex.h - 1, Math.max(0, Math.floor(v * tex.h)));
+                const c4 = tex.data[ty * tex.w + tx];
+                pa = c4 >>> 24;
+                if (pa < 8) continue;
+                pr = c4 & 255; pg = (c4 >>> 8) & 255; pb = (c4 >>> 16) & 255;
+              }
+              pr *= mul[0]; pg *= mul[1]; pb *= mul[2];
+            }
+            if (pa < 255) {
+              // Over what's there (a see-through face, or a picture's soft edge).
+              const was = pix[i], f = pa / 255, wa = (was >>> 24) / 255, oa = f + wa * (1 - f);
+              if (oa <= 0) continue;
+              const mix = (now, sh) => (now * f + ((was >>> sh) & 255) * wa * (1 - f)) / oa;
+              pr = mix(pr, 0); pg = mix(pg, 8); pb = mix(pb, 16); pa = oa * 255;
+            } else if (mode === 0) zbuf[i] = z;
+            pix[i] = ((pa & 255) << 24 | (pb & 255) << 16 | (pg & 255) << 8 | (pr & 255)) >>> 0;
+          }
+        }
+      };
+      for (const t of solid) draw(t, 0);
+      for (const t of over) draw(t, 1);
+      for (const t of clear) draw(t, 2);
+      if (x1 < x0 || y1 < y0) return;
+      const lc = layer3.getContext("2d");
+      lc.clearRect(0, 0, DW, DH);
+      lc.putImageData(frame3, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(layer3, 0, 0);
+      ctx.restore();
     }
     // A four-cornered face (a, b along the bottom, then c, d along the top),
     // cut into g by g pieces; the picture's top is along d to c.
