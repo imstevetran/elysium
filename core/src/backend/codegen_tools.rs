@@ -266,6 +266,18 @@ pub fn generate_doc(source: &str, program: &Program) -> String {
                 push_type(&ta.type_expr, &mut out);
                 out.push_str("\n```\n\n");
             }
+            Item::Interface(i) => {
+                out.push_str(&format!("## `interface {}`\n\n", i.name));
+                if let Some(doc) = &i.doc_comment {
+                    out.push_str(doc);
+                    out.push_str("\n\n");
+                }
+                out.push_str("A class that meets it has these methods:\n\n");
+                for m in &i.methods {
+                    out.push_str(&format!("- `{}`\n", m.name));
+                }
+                out.push('\n');
+            }
             Item::Import(path, _alias) => {
                 writeln!(out, "### Import `{}`\n", path).ok();
             }

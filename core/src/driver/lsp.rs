@@ -121,7 +121,12 @@ fn declared(program: &crate::ast::Program) -> Vec<Decl> {
                 }
             }
             Item::Function(f) => add(&f.name, 3, signature(f), f.doc_comment.clone()),
-            Item::Class(c) => add(&c.name, 7, format!("class {}", c.name), c.doc_comment.clone()),
+            Item::Class(c) if c.implements.is_empty() => add(&c.name, 7, format!("class {}", c.name), c.doc_comment.clone()),
+            Item::Class(c) => add(&c.name, 7, format!("class {}: {}", c.name, c.implements.join(", ")), c.doc_comment.clone()),
+            Item::Interface(i) => {
+                let methods: Vec<String> = i.methods.iter().map(signature).collect();
+                add(&i.name, 8, format!("interface {} {{\n    {}\n}}", i.name, methods.join("\n    ")), i.doc_comment.clone());
+            }
             Item::Enum(e) => {
                 let cases: Vec<&str> = e.variants.iter().map(|v| v.name.as_str()).collect();
                 add(&e.name, 13, format!("enum {} {{ {} }}", e.name, cases.join(", ")), e.doc_comment.clone());
@@ -410,16 +415,23 @@ impl Server {
                     crate::elyx::parse_file(path, &super::source::read_source(&path.to_path_buf())?)
                 }
             }))
-            .ok()
-            .and_then(|r| r.ok())
+            .map_err(|_| "the parser stopped".to_string())
+            .and_then(|r| r.map_err(|e| e.message))
         };
-        let program = parse().or_else(|| {
+        let program = parse().or_else(|_| {
             let without: Vec<&str> = text.lines().enumerate().map(|(i, l)| if i == line { "" } else { l }).collect();
             set_open(path, Some(without.join("\n") + "\n"));
             let program = parse();
             set_open(path, Some(text.to_string()));
             program
         });
+        // Why there are no names at all, for the editor's log of the server.
+        if let Err(why) = &program {
+            if !self.known.contains_key(path) {
+                eprintln!("elysium lsp: {} doesn't parse yet, so it has no names to offer: {}", path.display(), why);
+            }
+        }
+        let program = program.ok();
         match program {
             Some(program) => {
                 let decls = declared(&program);

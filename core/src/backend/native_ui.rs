@@ -117,6 +117,7 @@ fn class_of(c: &Component, props: &std::collections::HashMap<String, Vec<String>
             method("render", vec![], render, true),
         ],
         doc_comment: Some(MARK.into()),
+        implements: vec![],
     }
 }
 

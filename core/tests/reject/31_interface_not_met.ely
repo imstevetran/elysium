@@ -1,0 +1,17 @@
+// expect-error: isn't a Shape
+interface Shape {
+    func area() -> Float
+}
+class Dog {
+    func bark() -> String {
+        "woof"
+    }
+}
+
+func show(s: Shape) -> Float {
+    s.area()
+}
+
+func main() {
+    print(show(Dog()))
+}

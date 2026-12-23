@@ -1,0 +1,11 @@
+// expect-error: but it has no method `area`
+interface Shape {
+    func area() -> Float
+}
+class Sq: Shape {
+    let s: Float
+}
+
+func main() {
+    print(Sq(1.0).s)
+}

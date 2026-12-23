@@ -32,6 +32,11 @@ impl Parser {
                 items.push(item);
                 continue;
             }
+            // `interface Name {`: a word, not a keyword (so `interface` stays a name elsewhere).
+            if self.peek_interface() {
+                items.push(self.parse_interface_def()?);
+                continue;
+            }
             // Check for modifiers (private, lazy) before items and statements
             let is_mod = self.peek_is(&Token::Private) || self.peek_is(&Token::Lazy);
 
@@ -145,6 +150,8 @@ impl Parser {
             self.parse_func_or_class_with_mods()
         } else if self.peek_is(&Token::Class) {
             self.parse_class_def()
+        } else if self.peek_interface() {
+            self.parse_interface_def()
         } else if self.peek_is(&Token::Enum) {
             self.parse_enum_def()
         } else if self.peek_is(&Token::Component) {
@@ -624,6 +631,18 @@ impl Parser {
     fn parse_class_def(&mut self) -> Result<Node<Item>> {
         let start = self.advance_span_start(); // "class"
         let name = self.expect_identifier()?;
+        // `class Square: Shape, Named`: the interfaces it meets.
+        let mut implements = Vec::new();
+        if self.peek_is(&Token::Colon) {
+            self.advance();
+            loop {
+                implements.push(self.expect_identifier()?);
+                if !self.peek_is(&Token::Comma) {
+                    break;
+                }
+                self.advance();
+            }
+        }
         self.expect(&Token::LBrace)?;
         let mut fields = Vec::new();
         let mut methods = Vec::new();
@@ -654,9 +673,60 @@ impl Parser {
                 fields,
                 methods,
                 doc_comment: None,
+                implements,
             }),
             crate::error::SourceSpan::new(start, end - start),
         ))
+    }
+
+    /// `interface Shape { func area() -> Float  func name() -> String }`:
+    /// methods without bodies, each on its own line.
+    fn parse_interface_def(&mut self) -> Result<Node<Item>> {
+        let start = self.advance_span_start(); // "interface"
+        let name = self.expect_identifier()?;
+        self.expect(&Token::LBrace)?;
+        let mut methods = Vec::new();
+        while !self.peek_is(&Token::RBrace) && self.pos < self.tokens.len() {
+            let is_async = self.peek_is(&Token::Async);
+            if is_async {
+                self.advance();
+            }
+            if !self.peek_is(&Token::Func) {
+                return Err(self.error("an interface lists methods: `func name(params) -> Type`, without a body"));
+            }
+            self.advance();
+            let method = self.expect_member_name()?;
+            let type_params = self.parse_type_params()?;
+            self.expect(&Token::LParen)?;
+            let params = self.parse_params()?;
+            self.expect(&Token::RParen)?;
+            let is_throws = self.parse_throws();
+            let return_type = self.parse_return_type()?;
+            if self.peek_is(&Token::LBrace) {
+                return Err(self.error(&format!("`{}` in interface `{}` has a body; an interface only says what a method takes and gives (the class has the body)", method, name)));
+            }
+            methods.push(Function {
+                name: method,
+                params,
+                return_type,
+                body: Block { statements: vec![] },
+                is_async,
+                is_private: false,
+                is_lazy: false,
+                is_getter: false,
+                is_setter: false,
+                schedule_expr: None,
+                doc_comment: None,
+                bc_reason: None,
+                stub_envs: None,
+                type_params,
+                is_throws,
+                platform: Platform::Common,
+            });
+        }
+        self.expect(&Token::RBrace)?;
+        let (_, end) = self.last_span();
+        Ok(Node::new(Item::Interface(Interface { name, methods, doc_comment: None }), crate::error::SourceSpan::new(start, end - start)))
     }
 
     fn parse_class_field(&mut self) -> Result<ClassField> {
@@ -2714,6 +2784,13 @@ impl Parser {
 
     /// `describe "..."` and `it "..."`: words that start a spec or a test
     /// only before a quoted name, and are plain names everywhere else.
+    /// `interface Name {` starts an interface.
+    fn peek_interface(&self) -> bool {
+        matches!(self.tok_at(0), Some(Token::Identifier(n)) if n == "interface")
+            && matches!(self.tok_at(1), Some(Token::Identifier(_)))
+            && matches!(self.tok_at(2), Some(Token::LBrace))
+    }
+
     fn peek_word_then_string(&self, word: &str) -> bool {
         matches!(self.tok_at(0), Some(Token::Identifier(n)) if n == word)
             && matches!(self.tok_at(1), Some(Token::StringLiteral(_) | Token::BacktickString(_)))

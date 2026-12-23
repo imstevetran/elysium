@@ -14,7 +14,7 @@ struct Editor {
 
 impl Editor {
     fn start() -> Editor {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_elysium")).arg("lsp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_elysium")).arg("lsp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
         let input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
         Editor { child, input, output }

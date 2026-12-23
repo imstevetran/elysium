@@ -12,7 +12,7 @@ const shown = new Map();
 const providers = {};
 const vscode = {
   CompletionItem: class { constructor(label, kind) { Object.assign(this, { label, kind }); } },
-  CompletionItemKind: { Function: 'Function', Variable: 'Variable', Class: 'Class', Module: 'Module', Enum: 'Enum', Keyword: 'Keyword', EnumMember: 'EnumMember' },
+  CompletionItemKind: { Function: 'Function', Variable: 'Variable', Class: 'Class', Interface: 'Interface', Module: 'Module', Enum: 'Enum', Keyword: 'Keyword', EnumMember: 'EnumMember' },
   Position: class { constructor(line, character) { Object.assign(this, { line, character }); } },
   Location: class { constructor(uri, position) { Object.assign(this, { uri, position }); } },
   Hover: class { constructor(contents) { this.contents = contents; } },

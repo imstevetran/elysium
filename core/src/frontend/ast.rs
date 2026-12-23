@@ -24,6 +24,8 @@ pub struct Program {
 pub enum Item {
     Function(Function),
     Class(Class),
+    /// `interface Shape { func area() -> Float }`: methods a class promises.
+    Interface(Interface),
     Enum(Enum),
     Component(Component),
     TypeAlias(TypeAlias),
@@ -77,6 +79,17 @@ pub enum Refinement {
 pub struct Class {
     pub name: String,
     pub fields: Vec<ClassField>,
+    pub methods: Vec<Function>,
+    pub doc_comment: Option<String>,
+    /// The interfaces it says it meets: `class Square: Shape, Named`.
+    pub implements: Vec<String>,
+}
+
+/// An interface: the methods (names, parameters, results) a class that
+/// meets it has. Its methods have no bodies.
+#[derive(Debug, Clone)]
+pub struct Interface {
+    pub name: String,
     pub methods: Vec<Function>,
     pub doc_comment: Option<String>,
 }

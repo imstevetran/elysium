@@ -267,7 +267,42 @@ making one, field and method names (`a Car has no method fly. It has:
 describe, drive`), argument types, `private` members used from outside, and a
 `let` field changed anywhere but `init`.
 
-### 6.2 Record Literals (Dictionary-like Values)
+### 6.2 Interfaces
+
+An interface lists methods (what each takes and gives, without a body). A
+class that says it meets one (`class Square: Shape`) must have them all, and
+can then be used wherever that interface is expected:
+
+```elysium
+interface Shape {
+    func area() -> Float
+    func name() -> String
+}
+
+class Square: Shape {
+    let side: Float
+    func area() -> Float {
+        side * side
+    }
+    func name() -> String {
+        "square"
+    }
+}
+
+func describe(s: Shape) -> String {
+    "a " + s.name() + " of " + s.area()
+}
+
+print(describe(Square(2.0)))   // a square of 4.0
+```
+
+The compiler checks it: a missing method (`Square says it meets Shape, but
+it has no method area`), a method with other types, a class passed where an
+interface is expected without saying it meets it, and a method an interface
+doesn't list called through it. A class can meet several:
+`class Square: Shape, Named`. Nothing is made from an interface itself.
+
+### 6.3 Record Literals (Dictionary-like Values)
 
 Inline key-value records can be created with `{ key: value }` syntax (desugared to `json.buildObject`):
 

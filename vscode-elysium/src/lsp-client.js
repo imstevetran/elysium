@@ -143,7 +143,7 @@ function start(binary, context) {
       whenReady(() => send({ method: 'textDocument/didChange', params: { textDocument: { uri, version: doc.version }, contentChanges: [{ text: doc.getText() }] } }));
     }
   };
-  const kinds = { 3: 'Function', 6: 'Variable', 7: 'Class', 9: 'Module', 13: 'Enum', 14: 'Keyword', 20: 'EnumMember' };
+  const kinds = { 3: 'Function', 6: 'Variable', 7: 'Class', 8: 'Interface', 9: 'Module', 13: 'Enum', 14: 'Keyword', 20: 'EnumMember' };
   const selector = { language: 'elysium', scheme: 'file' };
   context.subscriptions.push(
     vscode.languages.registerCompletionItemProvider(

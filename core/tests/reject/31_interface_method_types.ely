@@ -1,0 +1,14 @@
+// expect-error: but `Shape` asks for () -> Float
+interface Shape {
+    func area() -> Float
+}
+class Sq: Shape {
+    let s: Float
+    func area() -> String {
+        "x"
+    }
+}
+
+func main() {
+    print(Sq(1.0).area())
+}

@@ -120,7 +120,7 @@
         },
         {
           "name": "keyword.declaration.elysium",
-          "match": "\\b(?:let|var|func|class|init|enum|component|state|render|import|as|typealias|private|lazy|stub|worker|schedule|extension)\\b"
+          "match": "\\b(?:let|var|func|class|interface|init|enum|component|state|render|import|as|typealias|private|lazy|stub|worker|schedule|extension)\\b"
         },
         {
           "name": "keyword.other.elysium",

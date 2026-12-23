@@ -230,7 +230,7 @@ impl Emitter {
                 }
                 Item::Component(c) => return Err(not_yet(&format!("a component (`{}`): a board has no screen", c.name))),
                 Item::Worker(w) => return Err(not_yet(&format!("a worker (`{}`)", w.name))),
-                Item::Spec(_) | Item::TypeAlias(_) | Item::Import(..) | Item::Extension(_) => {}
+                Item::Spec(_) | Item::TypeAlias(_) | Item::Interface(_) | Item::Import(..) | Item::Extension(_) => {}
             }
         }
         self.line("// Written by Elysium (--target arduino): change the .ely file, not this one.");

@@ -124,7 +124,7 @@ impl<'a> Linter<'a> {
             Item::Class(c) => self.check_class(item, c),
             Item::Enum(e) => self.check_enum(item, e),
             Item::Component(c) => self.check_component(item, c),
-            Item::TypeAlias(_) => {}
+            Item::TypeAlias(_) | Item::Interface(_) => {}
             Item::Import(..) => {}
             Item::Spec(s) => {
                 for feat in &s.feats {

@@ -545,7 +545,7 @@ impl<'a> DartEmitter<'a> {
                         self.line(&format!("// component {} is drawn by the Flutter target (--target flutter).", c.name));
                     }
                 }
-                Item::TypeAlias(_) | Item::Import(..) | Item::Extension(_) => {}
+                Item::TypeAlias(_) | Item::Interface(_) | Item::Import(..) | Item::Extension(_) => {}
             }
         }
 

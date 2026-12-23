@@ -1,0 +1,8 @@
+// expect-error: is an interface, so nothing is made from it
+interface Shape {
+    func area() -> Float
+}
+func main() {
+    let s = Shape()
+    print(1)
+}

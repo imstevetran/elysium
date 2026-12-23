@@ -236,6 +236,10 @@ struct ClassInfo {
     methods: HashMap<String, (String, bool, bool)>,
     /// What constructing it takes: `init`'s parameters, or the fields in order.
     init: Vec<Type>,
+    /// An interface: only methods, and nothing is made from it.
+    interface: bool,
+    /// The interfaces a class says it meets.
+    implements: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1214,8 +1218,22 @@ impl TypeChecker {
                         methods.insert(method.name.clone(), (key, method.is_private, method.is_getter));
                     }
                     let init = init.unwrap_or_else(|| fields.iter().map(|f| f.1.clone()).collect());
-                    self.class_infos.insert(c.name.clone(), ClassInfo { fields, methods, init });
+                    self.class_infos.insert(c.name.clone(), ClassInfo { fields, methods, init, interface: false, implements: c.implements.clone() });
                     self.types.insert(c.name.clone(), Type::Named(c.name.clone(), vec![]));
+                }
+                Item::Interface(i) => {
+                    let mut methods = HashMap::new();
+                    for method in &i.methods {
+                        let key = format!("{}.{}", i.name, method.name);
+                        let sig = self.infer_function_signature(method);
+                        self.functions.insert(key.clone(), sig);
+                        if method.is_throws {
+                            self.throwing.insert(key.clone());
+                        }
+                        methods.insert(method.name.clone(), (key, false, false));
+                    }
+                    self.class_infos.insert(i.name.clone(), ClassInfo { fields: vec![], methods, init: vec![], interface: true, implements: vec![] });
+                    self.types.insert(i.name.clone(), Type::Named(i.name.clone(), vec![]));
                 }
                 Item::TypeAlias(ta) => {
                     let resolved = self.resolve_type_expr(&ta.type_expr);
@@ -1290,6 +1308,15 @@ impl TypeChecker {
             if round == 0 {
                 self.errors.clear();
                 self.runtime_checks.clear();
+            }
+        }
+
+        // Each class has what the interfaces it names promise.
+        for item in &program.items {
+            if let Item::Class(c) = &item.value {
+                let found = self.errors.len();
+                self.check_implements(c);
+                self.place(found, &item.span);
             }
         }
 
@@ -1797,6 +1824,12 @@ impl TypeChecker {
                 Ok(())
             }
             // Named (typealias / generic)
+            // A class where an interface it meets is expected.
+            (Type::Named(n1, p1), Type::Named(n2, _)) if p1.is_empty() && n1 != n2 && self.meets(n1, n2) => Ok(()),
+            (Type::Named(n1, _), Type::Named(n2, _)) if n1 != n2 && self.class_infos.get(n2).is_some_and(|i| i.interface) && self.class_infos.contains_key(n1) => Err(format!(
+                "a {} isn't a {}: a class meets an interface when it says so and has its methods (`class {}: {} {{ ... }}`)",
+                n1, n2, n1, n2
+            )),
             (Type::Named(n1, p1), Type::Named(n2, p2)) => {
                 if n1 != n2 || p1.len() != p2.len() {
                     return Err(format!(
@@ -2439,7 +2472,73 @@ impl TypeChecker {
         }
     }
 
+    /// A class meets each interface it names: every method there, taking
+    /// and giving the same types.
+    fn check_implements(&mut self, c: &Class) {
+        for iface in &c.implements {
+            let Some(info) = self.class_infos.get(iface).cloned() else {
+                self.errors.push(CompileError::new(format!("`{}` says it meets `{}`, but there's no interface `{}`", c.name, iface, iface)));
+                continue;
+            };
+            if !info.interface {
+                self.errors.push(CompileError::new(format!(
+                    "`{}` is a class, not an interface: after `class {}:` come interfaces (`interface {} {{ func ... }}`)",
+                    iface, c.name, iface
+                )));
+                continue;
+            }
+            let mut names: Vec<&String> = info.methods.keys().collect();
+            names.sort();
+            for name in names {
+                let want = self.functions.get(&format!("{}.{}", iface, name)).cloned();
+                let have = self.functions.get(&format!("{}.{}", c.name, name)).cloned();
+                let (Some(want), Some(have)) = (want, have) else {
+                    self.errors.push(CompileError::new(format!(
+                        "`{}` says it meets `{}`, but it has no method `{}` (`{}` asks for `func {}(...)`)",
+                        c.name, iface, name, iface, name
+                    )));
+                    continue;
+                };
+                let shown = |this: &Self, s: &FunctionSignature| {
+                    format!(
+                        "({}) -> {}",
+                        s.param_types.iter().map(|t| this.type_display(t)).collect::<Vec<_>>().join(", "),
+                        this.type_display(&s.return_type)
+                    )
+                };
+                let fits = want.param_types.len() == have.param_types.len()
+                    && want.param_types.iter().zip(&have.param_types).all(|(w, h)| self.check_type_equality(w, h).is_ok())
+                    && self.check_type_equality(&have.return_type, &want.return_type).is_ok();
+                if !fits {
+                    self.errors.push(CompileError::new(format!(
+                        "`{}.{}` takes and gives {}, but `{}` asks for {}",
+                        c.name,
+                        name,
+                        shown(self, &have),
+                        iface,
+                        shown(self, &want)
+                    )));
+                }
+            }
+        }
+    }
+
+    /// Whether class `class` meets interface `iface` (it says so).
+    fn meets(&self, class: &str, iface: &str) -> bool {
+        self.class_infos.get(class).is_some_and(|c| c.implements.iter().any(|i| i == iface))
+    }
+
     fn check_construct(&mut self, class: &str, args: &[Node<Expr>]) -> Type {
+        if self.class_infos[class].interface {
+            for a in args {
+                self.check_expr(&a.value);
+            }
+            self.errors.push(CompileError::new(format!(
+                "`{}` is an interface, so nothing is made from it: make a class that meets it (`class Thing: {} {{ ... }}`)",
+                class, class
+            )));
+            return Type::Named(class.to_string(), vec![]);
+        }
         let want = self.class_infos[class].init.clone();
         let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
         if arg_tys.len() != want.len() {

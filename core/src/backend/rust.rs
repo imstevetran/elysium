@@ -494,7 +494,7 @@ impl<'a> RustEmitter<'a> {
                     let line = format!("// component {} is drawn by the Flutter target (--target flutter).", c.name);
                     self.line(&line);
                 }
-                Item::TypeAlias(_) | Item::Import(..) | Item::Extension(_) => {}
+                Item::TypeAlias(_) | Item::Interface(_) | Item::Import(..) | Item::Extension(_) => {}
             }
         }
 

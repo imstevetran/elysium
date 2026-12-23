@@ -197,6 +197,7 @@ func main() {
 - Statements end at the line: no semicolons. A handler with several statements is a block over several lines: `onClick={` ... `}`.
 - A function that throws is marked `throws`, and its callers handle the error.
 - Strings join with `+`, and numbers join in too: `"Count: " + n`.
+- An interface lists methods without bodies (`interface Shape { func area() -> Float }`); a class says it meets one: `class Square: Shape { ... }`.
 - Every public function has a `/// Summary:` doc comment.
 
 ## Where to read more
