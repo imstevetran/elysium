@@ -2803,6 +2803,23 @@ impl TypeChecker {
         if module == "parent" && func == "send" {
             self.check_message(arg_tys.first());
         }
+        // `game.ui("Menu", ...)` names a component: one that isn't there
+        // would draw nothing.
+        if module == "game" && (func == "ui" || func == "uiLayout") {
+            if let Some(Expr::Literal(lit)) = args.first().map(|a| &a.value) {
+                if let Literal::String(name) = &lit.value {
+                    if !self.components.contains_key(name) {
+                        let names: Vec<String> = self.components.keys().cloned().collect();
+                        let hint = match views::closest(name, &names) {
+                            Some(n) => format!(": did you mean `{}`?", n),
+                            None if names.is_empty() => format!(" (the program has no components: write one with `component {} {{ render {{ ... }} }}`, or import its .elyx file)", name),
+                            None => format!(". The components are: {}", { let mut n = names.clone(); n.sort(); n.join(", ") }),
+                        };
+                        self.errors.push(CompileError::with_span(format!("there's no component `{}`{}", name, hint), if args[0].span.offset > 0 { args[0].span.clone() } else { lit.span.clone() }));
+                    }
+                }
+            }
+        }
         let Some(sig) = super::stdlib::signature(module, func) else {
             if COMPLETE_MODULES.contains(&module) {
                 self.errors.push(CompileError::new(format!(
