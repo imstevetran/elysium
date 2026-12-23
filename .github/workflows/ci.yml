@@ -7,9 +7,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# A newer push to a pull request stops its older run. On main every run
+# finishes, so a macOS job that waited for a runner isn't thrown away.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
