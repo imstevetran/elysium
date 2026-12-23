@@ -64,7 +64,7 @@ fn an_editor_sees_problems_as_they_are_typed() {
     let file = dir.join("app.ely");
     // On disk: fine. In the editor (unsaved): a mistake on line 3.
     std::fs::write(&file, "func main() {\n    print(1)\n}\n").unwrap();
-    let uri = format!("file://{}", file.display());
+    let uri = uri_of(&file);
 
     let mut editor = Editor::start();
     editor.send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}}));
@@ -122,7 +122,7 @@ fn an_editor_completes_and_finds_names() {
     let app = dir.join("app.ely");
     let text = "import \"shapes.ely\"\n\nlet size = 2.0\n\nfunc main() {\n    print(area(size))\n    game.\n}\n";
     std::fs::write(&app, text).unwrap();
-    let uri = format!("file://{}", app.display());
+    let uri = uri_of(&app);
     let mut editor = Editor::start();
     editor.send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}}));
     let caps = editor.next();
@@ -176,4 +176,11 @@ fn the_vscode_client_marks_problems() {
     let out = Command::new("node").arg(root.join("vscode-elysium/test/client.test.js")).arg(env!("CARGO_BIN_EXE_elysium")).arg(&dir).output().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
+
+/// A file's URI as an editor writes it: file:///home/x/a.ely, or
+/// file:///C:/Users/x/a.ely on Windows.
+fn uri_of(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    if text.starts_with('/') { format!("file://{}", text) } else { format!("file:///{}", text) }
 }

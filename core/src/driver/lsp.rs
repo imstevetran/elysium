@@ -436,7 +436,7 @@ impl Server {
         }
         let Some(d) = decls.iter().find(|d| d.name == word) else { return Value::Null };
         let Some((file, text)) = sources::file(d.span.file) else { return Value::Null };
-        let file = file.canonicalize().unwrap_or(file);
+        let file = plain(file.canonicalize().unwrap_or(file));
         let uri = self.open.get(&file).cloned().unwrap_or_else(|| to_uri(&file));
         let _ = path;
         let (line, character) = position(&text, d.span.offset);
@@ -450,7 +450,7 @@ impl Server {
         let top = json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}});
         let Some(span) = &e.span else { return (uri.to_string(), top) };
         let Some((path, text)) = sources::file(span.file) else { return (uri.to_string(), top) };
-        let path = path.canonicalize().unwrap_or(path);
+        let path = plain(path.canonicalize().unwrap_or(path));
         let at_uri = if path == checked { uri.to_string() } else { self.open.get(&path).cloned().unwrap_or_else(|| to_uri(&path)) };
         let start = span.offset.min(text.len());
         let end = (span.offset + span.length.max(1)).min(text.len());
@@ -499,7 +499,16 @@ fn to_path(uri: &str) -> PathBuf {
     // file:///C:/x on Windows.
     let text = if cfg!(windows) { text.trim_start_matches('/').to_string() } else { text };
     let path = PathBuf::from(text);
-    path.canonicalize().unwrap_or(path)
+    plain(path.canonicalize().unwrap_or(path))
+}
+
+/// A path without Windows' `\\?\` prefix (which `canonicalize` adds), so
+/// it reads and turns into a URI the way the editor wrote it.
+fn plain(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => path,
+    }
 }
 
 /// A path's `file://` URI.
@@ -526,7 +535,11 @@ mod tests {
         // A character outside the basic plane counts as two.
         assert_eq!(position("😀x", 5), (0, 3));
         assert_eq!(to_uri(Path::new("/a b/c.ely")), "file:///a%20b/c.ely");
-        assert_eq!(to_path("file:///no-such-dir/a%20b.ely"), PathBuf::from("/no-such-dir/a b.ely"));
+        if cfg!(windows) {
+            assert_eq!(to_path("file:///C:/no-such-dir/a%20b.ely"), PathBuf::from("C:/no-such-dir/a b.ely"));
+        } else {
+            assert_eq!(to_path("file:///no-such-dir/a%20b.ely"), PathBuf::from("/no-such-dir/a b.ely"));
+        }
         assert_eq!(word_at("    game.cir(1)", 0, 12), (Some("game".to_string()), "cir".to_string()));
         assert_eq!(word_at("let total = add(1, 2)", 0, 14), (None, "add".to_string()));
     }

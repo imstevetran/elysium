@@ -6,7 +6,8 @@
 //! markup a tag open (or a tag's attributes going on to lines of their
 //! own); a line that opens two at once (`game.run(..., (dt) -> {`) still
 //! adds one level, and a line that starts by closing them (`})`) goes back. Trailing spaces go, runs of blank lines become one, and
-//! the file ends with one line break. Lines inside a string or a block
+//! the file ends with one line break (a file with Windows line breaks
+//! keeps them). Lines inside a string or a block
 //! comment that spans lines are left exactly as they are, and no line is
 //! joined or split (a line break ends a statement). After formatting, the
 //! text without its whitespace must be what it was; if it isn't, the file
@@ -33,6 +34,8 @@ struct Frame {
 
 /// Formatted `source`, or why it can't be.
 pub fn format(source: &str, markup: bool) -> Result<String, String> {
+    // A file saved with Windows line ends keeps them.
+    let crlf = source.contains("\r\n");
     let source = source.replace("\r\n", "\n");
     let lines: Vec<&str> = source.split('\n').collect();
     let mut stack: Vec<Frame> = Vec::new();
@@ -74,7 +77,7 @@ pub fn format(source: &str, markup: bool) -> Result<String, String> {
     if squeeze(&formatted) != squeeze(&source) {
         return Err("formatting would change more than whitespace (a bug in elysium fmt)".into());
     }
-    Ok(formatted)
+    Ok(if crlf { formatted.replace('\n', "\r\n") } else { formatted })
 }
 
 /// The level a line goes at: how many lines left something open, once the
@@ -230,6 +233,13 @@ mod tests {
         assert_eq!(format(src, false).unwrap(), "func main() {\n    game.run(\"x\", 1, 2, (dt) -> {\n        draw()\n    })\n}\n");
         let tag = "<Column>\n<Button label=\"a\" onClick={\nn = 0\n} />\n</Column>\n";
         assert_eq!(format(tag, true).unwrap(), "<Column>\n    <Button label=\"a\" onClick={\n        n = 0\n    } />\n</Column>\n");
+    }
+
+    #[test]
+    fn windows_line_breaks_stay() {
+        let src = "func main() {\r\nprint(1)\r\n}\r\n";
+        assert_eq!(format(src, false).unwrap(), "func main() {\r\n    print(1)\r\n}\r\n");
+        assert_eq!(format("func main() {\r\n    print(1)\r\n}\r\n", false).unwrap(), "func main() {\r\n    print(1)\r\n}\r\n");
     }
 
     #[test]
