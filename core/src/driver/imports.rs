@@ -99,7 +99,7 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
     for item in &root_program.items {
         match &item.value {
             ast::Item::Import(import_path, alias) => {
-                import_into(file, import_path, alias, &mut state)?;
+                import_into(file, import_path, alias, &mut state).map_err(|e| at_import(e, &item.span))?;
                 // Kept (the backends skip it), so errors can say `lib.Box`.
                 if alias.is_some() {
                     state.items.push(item.clone());
@@ -110,6 +110,14 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
     }
 
     Ok((source, ast::Program { items: state.items }, state.aliases))
+}
+
+/// An import error with no place of its own happened at the import line.
+fn at_import(mut e: error::CompileError, span: &crate::error::SourceSpan) -> error::CompileError {
+    if e.span.is_none() {
+        e.span = Some(span.clone());
+    }
+    e
 }
 
 /// What loading a program's imports has gathered so far.
@@ -174,7 +182,7 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                 state.stack.push(resolved.clone());
                 for it in &imported_program.items {
                     if let ast::Item::Import(inner, inner_alias) = &it.value {
-                        import_into(&resolved, inner, inner_alias, state)?;
+                        import_into(&resolved, inner, inner_alias, state).map_err(|e| at_import(e, &it.span))?;
                     }
                 }
                 state.stack.pop();
@@ -520,11 +528,11 @@ pub fn find_import_file(from_dir: &std::path::Path, import_path: &str) -> std::r
             return Ok(with_elyx);
         }
         return Err(format!(
-            "cannot find import `{}` (tried: {}, {}, {})",
+            "there's no file `{}` to import (looked for {}, {}.ely and {}.elyx from the project's folder, where elysium.json is)",
             clean,
-            candidate.display(),
-            with_ely.display(),
-            with_elyx.display()
+            rest,
+            rest.trim_end_matches(".elyx").trim_end_matches(".ely"),
+            rest.trim_end_matches(".ely").trim_end_matches(".elyx")
         ));
     }
 
@@ -624,12 +632,11 @@ pub fn find_import_file(from_dir: &std::path::Path, import_path: &str) -> std::r
     }
 
     Err(format!(
-        "cannot find import `{}` from `{}` (tried: {}, {}, {})",
+        "there's no file `{}` to import (looked for {}, {}.ely and {}.elyx next to this file)",
         clean,
-        from_dir.display(),
-        candidate.display(),
-        with_ely.display(),
-        with_elyx.display()
+        clean,
+        clean.trim_end_matches(".elyx").trim_end_matches(".ely"),
+        clean.trim_end_matches(".ely").trim_end_matches(".elyx")
     ))
 }
 
