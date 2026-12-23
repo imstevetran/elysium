@@ -103,6 +103,7 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                     .filter_map(|it| match &it.value {
                         ast::Item::TypeAlias(t) => Some(t.name.clone()),
                         ast::Item::Class(c) => Some(c.name.clone()),
+                        ast::Item::Interface(i) => Some(i.name.clone()),
                         ast::Item::Enum(e) => Some(e.name.clone()),
                         _ => None,
                     })
@@ -145,6 +146,9 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                                 }
                                 ast::Item::Class(c) => {
                                     c.name = format!("{}_{}", alias_name, c.name);
+                                }
+                                ast::Item::Interface(i) => {
+                                    i.name = format!("{}_{}", alias_name, i.name);
                                 }
                                 ast::Item::Enum(e) => {
                                     e.name = format!("{}_{}", alias_name, e.name);
@@ -238,7 +242,13 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                                         }
                                     }
                                     c.methods.iter_mut().for_each(sig);
+                                    for i in &mut c.implements {
+                                        if own_types.contains(i.as_str()) {
+                                            *i = format!("{}_{}", alias_name, i);
+                                        }
+                                    }
                                 }
+                                ast::Item::Interface(i) => i.methods.iter_mut().for_each(sig),
                                 ast::Item::TypeAlias(ta) => rename_type(&mut ta.type_expr, &own_types, alias_name),
                                 _ => {}
                             }
@@ -289,6 +299,23 @@ fn legacy_package_alias(name: &str) -> &str {
     }
 }
 
+/// `dir` joined with `rel`, with its `.` and `..` worked out. Windows'
+/// canonical paths (`\\?\C:\...`) take each part literally, so
+/// `\\?\C:\app\.\shapes.ely` would name no file.
+fn join_clean(dir: &std::path::Path, rel: &str) -> PathBuf {
+    let mut out = dir.to_path_buf();
+    for part in std::path::Path::new(rel).components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 /// Try to resolve an import path relative to the source directory.
 /// Supports:
 ///   import "./foo.ely"       — relative to importing file
@@ -307,18 +334,18 @@ pub fn find_import_file(from_dir: &std::path::Path, import_path: &str) -> std::r
     if let Some(rest) = clean.strip_prefix("@/") {
         let root = find_project_root(from_dir)
             .ok_or_else(|| format!("cannot find project root (elysium.json) from `{}`", from_dir.display()))?;
-        let candidate = root.join(rest);
+        let candidate = join_clean(&root, rest);
         // Try exact path
         if candidate.exists() {
             return Ok(candidate);
         }
         // Try with .ely extension
-        let with_ely = root.join(format!("{}.ely", rest.trim_end_matches(".elyx")));
+        let with_ely = join_clean(&root, &format!("{}.ely", rest.trim_end_matches(".elyx")));
         if with_ely.exists() {
             return Ok(with_ely);
         }
         // Try with .elyx extension
-        let with_elyx = root.join(format!("{}.elyx", rest.trim_end_matches(".ely")));
+        let with_elyx = join_clean(&root, &format!("{}.elyx", rest.trim_end_matches(".ely")));
         if with_elyx.exists() {
             return Ok(with_elyx);
         }
@@ -407,7 +434,7 @@ pub fn find_import_file(from_dir: &std::path::Path, import_path: &str) -> std::r
     }
 
     // Regular relative path
-    let candidate = from_dir.join(clean);
+    let candidate = join_clean(from_dir, clean);
 
     // Try exact path
     if candidate.exists() {
@@ -415,13 +442,13 @@ pub fn find_import_file(from_dir: &std::path::Path, import_path: &str) -> std::r
     }
 
     // Try with .ely extension
-    let with_ely = from_dir.join(format!("{}.ely", clean.trim_end_matches(".elyx")));
+    let with_ely = join_clean(from_dir, &format!("{}.ely", clean.trim_end_matches(".elyx")));
     if with_ely.exists() {
         return Ok(with_ely);
     }
 
     // Try with .elyx extension
-    let with_elyx = from_dir.join(format!("{}.elyx", clean.trim_end_matches(".ely")));
+    let with_elyx = join_clean(from_dir, &format!("{}.elyx", clean.trim_end_matches(".ely")));
     if with_elyx.exists() {
         return Ok(with_elyx);
     }
@@ -440,6 +467,14 @@ pub fn find_import_file(from_dir: &std::path::Path, import_path: &str) -> std::r
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn dot_parts_are_worked_out() {
+        let dir = Path::new("/app/src");
+        assert_eq!(join_clean(dir, "./shapes.ely"), PathBuf::from("/app/src/shapes.ely"));
+        assert_eq!(join_clean(dir, "../lib/a.ely"), PathBuf::from("/app/lib/a.ely"));
+        assert_eq!(join_clean(dir, "b.ely"), PathBuf::from("/app/src/b.ely"));
+    }
 
     #[test]
     fn test_find_import_file_relative_exact() {
