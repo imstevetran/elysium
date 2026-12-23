@@ -208,4 +208,4 @@ them up to date (what you wrote in them yourself stays).
 - **Rich 3D games.** The game module's 3D is simple: shapes and glTF or OBJ models (with pictures on them), a few lights and lamps (coloured if you like), shadows on the ground and animated glTF models (bones and morph targets), but no scene editor, physics or particle systems.
 - **A terminal tool with nested subcommands, generated help and shell completion.** `env.flags()` reads options, but there's nothing like cobra or clap built in yet.
 
-For anything else on this page, one Elysium project covers every platform.
+For anything else on this page, one Elysium project covers every platform. The full list of what's missing is [Known limitations](limitations.md).

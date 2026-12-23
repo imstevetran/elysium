@@ -71,6 +71,7 @@ Elysium is built by one developer, in the open and free to use. If it saves you 
 | [Porting JavaScript](core/docs/PORT.md) | How `elysium add` and `elysium port` turn npm packages into Elysium |
 | [For AI assistants](core/docs/ai.md) | The guide `elysium agents` puts in projects |
 | [Questions](core/docs/faq.md) | How it compares with Flutter, React Native and Rust |
+| [Known limitations](core/docs/limitations.md) | What it can't do yet, said plainly |
 | [Roadmap](ROADMAP.md), [changelog](CHANGELOG.md) | Where it's going, and what each release brought |
 
 ## How the repository is laid out
