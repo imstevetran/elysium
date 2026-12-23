@@ -12,7 +12,7 @@ to help: trying it and saying what broke is the most useful thing there is.
 - **Fix or build** something: a [good first issue](https://github.com/imstevetran/elysium/labels/good%20first%20issue) names the files and the test. Say on the issue that you're taking it.
 - **Docs**: the website is `core/docs`; `core/docs/ai.md` is the guide for coding agents (its code blocks are type-checked by the tests).
 
-The [roadmap](ROADMAP.md) lists the steps ahead, in order. Questions and ideas are welcome on [Discord](https://discord.gg/b2jmJ65ep5) and in [Discussions](https://github.com/imstevetran/elysium/discussions).
+The [roadmap](ROADMAP.md) lists the steps ahead, in order. Questions and ideas are welcome on [Discord](https://discord.gg/b2jmJ65ep5).
 
 Coding agents are welcome: [AGENTS.md](AGENTS.md) tells them how to work here.
 
@@ -32,6 +32,8 @@ cargo test                                 # everything (about 20 minutes)
 ```
 
 ## Where things are
+
+[How the compiler works](core/docs/architecture.md) follows one program from its source to each platform, file by file.
 
 | Folder | What's in it |
 | --- | --- |
