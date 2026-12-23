@@ -1339,6 +1339,7 @@ impl TypeChecker {
         }
 
         self.check_names_once(program);
+        self.check_type_names(program);
         if self.errors.is_empty() {
             Ok(())
         } else {
@@ -2021,6 +2022,76 @@ impl TypeChecker {
             }
         }
         self.errors.extend(errors);
+    }
+
+    /// A type written in a signature, a field or a `let` that is no type at
+    /// all (a misspelling, or one never declared) is an error where it's
+    /// written, instead of a puzzling mismatch later.
+    fn check_type_names(&mut self, program: &Program) {
+        // Types every program has without declaring them.
+        const BUILT_IN: &[&str] = &["Any", "Dict", "Result", "Option", "Array", "Future", "Task"];
+        let known: Vec<String> = self.types.keys().cloned().chain(BUILT_IN.iter().map(|s| s.to_string())).collect();
+        let mut errors = Vec::new();
+        let mut look = |t: &TypeExpr, generics: &[String], span: &SourceSpan, errors: &mut Vec<CompileError>| {
+            let mut names = Vec::new();
+            type_names(t, &mut names);
+            for n in names {
+                // `m.Type` from an imported module, and a function's own `<T>`.
+                if n.contains('.') || generics.contains(&n) || known.contains(&n) {
+                    continue;
+                }
+                let hint = crate::type_checker::views::closest(&n, &known).map(|c| format!(" Did you mean `{}`?", c)).unwrap_or_default();
+                errors.push(CompileError::with_span(format!("there's no type `{}`.{}", n, hint), span.clone()));
+            }
+        };
+        let mut function = |f: &Function, span: &SourceSpan, errors: &mut Vec<CompileError>| {
+            for p in &f.params {
+                if let Some(t) = &p.type_ann {
+                    look(t, &f.type_params, span, errors);
+                }
+            }
+            if let Some(t) = &f.return_type {
+                look(t, &f.type_params, span, errors);
+            }
+            let mut lets = Vec::new();
+            lets_with_types(&f.body, &mut lets);
+            for (t, at) in lets {
+                look(t, &f.type_params, at, errors);
+            }
+        };
+        for item in &program.items {
+            match &item.value {
+                Item::Function(f) => function(f, &item.span, &mut errors),
+                Item::Class(c) => {
+                    for fld in &c.fields {
+                        if let Some(t) = &fld.type_ann {
+                            look(t, &[], &item.span, &mut errors);
+                        }
+                    }
+                    for m in &c.methods {
+                        function(m, &item.span, &mut errors);
+                    }
+                }
+                Item::Interface(i) => {
+                    for m in &i.methods {
+                        function(m, &item.span, &mut errors);
+                    }
+                }
+                Item::Enum(e) => {
+                    for v in &e.variants {
+                        for fld in &v.fields {
+                            if let Some(t) = &fld.type_ann {
+                                look(t, &[], &item.span, &mut errors);
+                            }
+                        }
+                    }
+                }
+                Item::TypeAlias(ta) => look(&ta.type_expr, &[], &item.span, &mut errors),
+                _ => {}
+            }
+        }
+        // The cause first: what goes wrong later because of it comes after.
+        self.errors.splice(0..0, errors);
     }
 
     /// Errors found since `from` that don't say where they are happened in
@@ -4141,6 +4212,56 @@ impl TypeChecker {
 }
 
 /// `e`, said to be in `span` unless it already says where it is.
+/// The type names a written type uses: `[Map<K, V>]` gives Map, K and V.
+fn type_names(t: &TypeExpr, out: &mut Vec<String>) {
+    match t {
+        TypeExpr::Named(n) => out.push(n.clone()),
+        TypeExpr::Generic(n, ps) => {
+            out.push(n.clone());
+            ps.iter().for_each(|p| type_names(p, out));
+        }
+        TypeExpr::Array(x) | TypeExpr::Option(x) => type_names(x, out),
+        TypeExpr::Result(a, b) => {
+            type_names(a, out);
+            type_names(b, out);
+        }
+        TypeExpr::Union(ts) | TypeExpr::Tuple(ts) => ts.iter().for_each(|x| type_names(x, out)),
+        TypeExpr::Function(ps, r, _) => {
+            ps.iter().for_each(|p| type_names(p, out));
+            type_names(r, out);
+        }
+        TypeExpr::Record(fs) => fs.iter().for_each(|(_, x)| type_names(x, out)),
+        TypeExpr::Infer => {}
+    }
+}
+
+/// Every `let x: T` in a block, with the statement's place, looking into
+/// nested blocks, loops, `if`s and `try`s.
+fn lets_with_types<'a>(b: &'a Block, out: &mut Vec<(&'a TypeExpr, &'a SourceSpan)>) {
+    for st in &b.statements {
+        match &st.value {
+            Stmt::Let(l) => {
+                if let Some(t) = &l.value.type_ann {
+                    out.push((t, &st.span));
+                }
+            }
+            Stmt::If(i) => {
+                lets_with_types(&i.value.then_block, out);
+                if let Some(e) = &i.value.else_block {
+                    lets_with_types(e, out);
+                }
+            }
+            Stmt::While(w) => lets_with_types(&w.value.body, out),
+            Stmt::For(f) => lets_with_types(&f.value.body, out),
+            Stmt::TryCatch(t) => {
+                lets_with_types(&t.value.try_block, out);
+                lets_with_types(&t.value.catch_block, out);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn placed(mut e: CompileError, span: &SourceSpan) -> CompileError {
     if e.span.is_none() {
         e.span = Some(span.clone());
@@ -4719,8 +4840,9 @@ mod tests {
 
     #[test]
     fn test_unknown_still_lenient() {
-        // Class methods aren't typed yet: they stay compatible with anything.
-        assert_ok("func f(u: User) { let n: Int = u.count()  let s: String = u.first() }");
+        // A type that was never declared used to pass (anything went with it);
+        // it is now the error, where it's written.
+        assert_err("func f(u: User) { let n: Int = u.count()  let s: String = u.first() }", "there's no type `User`");
     }
 
     #[test]
@@ -4743,6 +4865,18 @@ mod tests {
         // A getter and a setter share a name on purpose (and so do `expect`/
         // `actual` bodies: examples/platform*.ely go through the whole build).
         assert_ok("class A {\n var v: Int\n get size() -> Int { v }\n set size(n: Int) { v = n }\n}");
+    }
+
+    #[test]
+    fn a_type_must_exist() {
+        assert_err("func f(n: Strng) -> Int { 1 }", "there's no type `Strng`. Did you mean `String`?");
+        assert_err("class A { var x: Nope }", "there's no type `Nope`");
+        assert_err("func f() -> [Flaot] { [] }", "there's no type `Flaot`");
+        assert_err("func f() { let m: Wibble = 1 }", "there's no type `Wibble`");
+        assert_err("enum E { Circle(r: Flot) }", "there's no type `Flot`");
+        // Declared types, a function's own <T>, built-ins and module types are fine.
+        assert_ok("class P { var x: Int }\nfunc f(p: P, d: Dict, a: Any) -> Result<Int, String> { ok(1) }");
+        assert_ok("func first<T>(xs: [T]) -> T? { nil }");
     }
 
     #[test]

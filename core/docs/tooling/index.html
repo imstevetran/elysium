@@ -317,7 +317,7 @@ elysium diagram data app.ely -o types.html     <span class="hl-comment"># a page
       <p>Stub functions can be restricted to specific environments. This is useful for mocking during development without affecting production builds.</p>
 
 <pre><code><span class="hl-comment">// Only available during local development</span>
-<span class="hl-kw">func</span> <span class="hl-fn">mockDatabase</span>() <span class="hl-op">-&gt;</span> <span class="hl-type">Data</span> <span class="hl-kw">stub</span>: [local, dev]
+<span class="hl-kw">func</span> <span class="hl-fn">mockDatabase</span>() <span class="hl-op">-&gt;</span> [<span class="hl-type">String</span>] <span class="hl-kw">stub</span>: [local, dev]
 
 <span class="hl-comment">// Available everywhere</span>
 <span class="hl-kw">func</span> <span class="hl-fn">genericStub</span>() <span class="hl-op">-&gt;</span> <span class="hl-type">String</span> <span class="hl-kw">stub</span></code></pre>
