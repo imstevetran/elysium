@@ -1338,6 +1338,7 @@ impl TypeChecker {
             }
         }
 
+        self.check_names_once(program);
         if self.errors.is_empty() {
             Ok(())
         } else {
@@ -1966,6 +1967,60 @@ impl TypeChecker {
         self.facts.truncate(facts_mark);
         self.block_assigned.pop();
         last_type
+    }
+
+    /// A name given to two things at the top of a file, or to two methods of
+    /// a class: the targets would each pick a different one (or refuse), so
+    /// it's an error at the second. Platform bodies (`expect`/`actual`),
+    /// stubs and a getter/setter pair share a name on purpose.
+    fn check_names_once(&mut self, program: &Program) {
+        let mut seen: HashMap<String, (&'static str, SourceSpan)> = HashMap::new();
+        let mut twice = |name: &str, kind: &'static str, span: &SourceSpan, errors: &mut Vec<CompileError>| {
+            match seen.get(name) {
+                Some((first, at)) => {
+                    let line = crate::error::sources::locate(at).map(|(_, l, _)| format!(" (line {})", l)).unwrap_or_default();
+                    errors.push(CompileError::with_span(
+                        format!(
+                            "`{}` is already {} {}{}: give this {} another name",
+                            name,
+                            if first.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" },
+                            first,
+                            line,
+                            kind
+                        ),
+                        span.clone(),
+                    ));
+                }
+                None => {
+                    seen.insert(name.to_string(), (kind, span.clone()));
+                }
+            }
+        };
+        let mut errors = Vec::new();
+        for item in &program.items {
+            match &item.value {
+                Item::Function(f) if f.platform == Platform::Common && f.stub_envs.is_none() && !is_module_main(&f.name) => {
+                    twice(&f.name, "function", &item.span, &mut errors)
+                }
+                Item::Class(c) => {
+                    twice(&c.name, "class", &item.span, &mut errors);
+                    let mut methods: HashMap<(String, bool, bool), ()> = HashMap::new();
+                    for m in &c.methods {
+                        if methods.insert((m.name.clone(), m.is_getter, m.is_setter), ()).is_some() {
+                            errors.push(CompileError::with_span(
+                                format!("`{}` has two methods named `{}`: give one another name", c.name, m.name),
+                                item.span.clone(),
+                            ));
+                        }
+                    }
+                }
+                Item::Enum(e) => twice(&e.name, "enum", &item.span, &mut errors),
+                Item::Interface(i) => twice(&i.name, "interface", &item.span, &mut errors),
+                Item::Component(c) => twice(&c.name, "component", &item.span, &mut errors),
+                _ => {}
+            }
+        }
+        self.errors.extend(errors);
     }
 
     /// Errors found since `from` that don't say where they are happened in
@@ -4677,6 +4732,17 @@ mod tests {
         assert_ok("func f(xs: [Int]) -> [Int] { xs.map(x -> x * 2) }");
         assert_err("func f(s: String) -> Bool { s.length() }", "type mismatch");
         assert_err("func f(s: String) { s.shout() }", "a String has no method `shout`");
+    }
+
+    #[test]
+    fn a_name_is_given_once() {
+        assert_err("func f() -> Int { 1 }\nfunc f() -> Int { 2 }", "`f` is already a function");
+        assert_err("class A { var x: Int }\nfunc A() -> Int { 1 }", "`A` is already a class");
+        assert_err("enum E { One }\nclass E { var x: Int }", "`E` is already an enum");
+        assert_err("class A {\n var x: Int\n func m() -> Int { 1 }\n func m() -> Int { 2 }\n}", "`A` has two methods named `m`");
+        // A getter and a setter share a name on purpose (and so do `expect`/
+        // `actual` bodies: examples/platform*.ely go through the whole build).
+        assert_ok("class A {\n var v: Int\n get size() -> Int { v }\n set size(n: Int) { v = n }\n}");
     }
 
     #[test]
