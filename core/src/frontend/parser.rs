@@ -1611,7 +1611,8 @@ impl Parser {
     }
 
     fn parse_bc_suffix(&mut self) -> Result<Option<String>> {
-        if self.peek_is(&Token::Bc) || self.peek_is(&Token::Because) {
+        // (A `bc` on the next line is a statement of its own: `bc cond, "why"`.)
+        if (self.peek_is(&Token::Bc) || self.peek_is(&Token::Because)) && !self.newline_before() {
             self.advance(); // "bc" or "because"
             let (_, val) = self.expect_string()?;
             Ok(Some(val))
@@ -2409,8 +2410,8 @@ impl Parser {
             }
         }
 
-        // Check for bc annotation
-        if self.peek_is(&Token::Bc) || self.peek_is(&Token::Because) {
+        // Check for bc annotation (on the same line)
+        if (self.peek_is(&Token::Bc) || self.peek_is(&Token::Because)) && !self.newline_before() {
             self.advance();
             let (_, reason) = self.expect_string()?;
             expr = Expr::BcAnnotation {

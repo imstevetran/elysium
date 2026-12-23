@@ -73,7 +73,6 @@ transport.mqttDisconnect(client)</code></pre>
     <section class="content-section animate-on-scroll">
       <h2>Backend Details</h2>
       <ul>
-        <li><strong>C backend</strong>: HTTP uses <code>curl</code> via <code>snprintf("curl -s -m 10 '%s'", url)</code> + <code>popen</code>. WebSocket &amp; MQTT print stub messages — they require the JS runtime for full support.</li>
         <li><strong>JS runtime</strong>: HTTP via native <code>fetch</code> (Node 18+ / browser), WebSocket via <code>WebSocket</code> API, MQTT via <code>mqtt</code> package.</li>
       </ul>
     </section>

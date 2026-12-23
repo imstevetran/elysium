@@ -4012,12 +4012,9 @@ impl TypeChecker {
                 match self.shallow(&ty) {
                     Type::Future(inner_ty) => *inner_ty,
                     Type::Var(_) | Type::Unknown | Type::Error => Type::Unknown,
-                    other => {
-                        self.errors.push(crate::error::CompileError::new(
-                            format!("cannot `await` non-Future type {}", self.type_display(&other)),
-                        ));
-                        Type::Error
-                    }
+                    // A call to an `async func` has the type it returns, and
+                    // awaiting a value that's already there gives the value.
+                    other => other,
                 }
             }
             Expr::MatchExpression { value, arms } => {

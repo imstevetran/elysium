@@ -114,7 +114,7 @@
         <li><a href="#state">State</a></li>
         <li><a href="#conditional">Conditional Rendering</a></li>
         <li><a href="#guards">Guards with <code>only</code></a></li>
-        <li><a href="#lists">Lists &amp; Spread</a></li>
+        <li><a href="#lists">Lists</a></li>
         <li><a href="#binding">Two-Way Binding</a></li>
         <li><a href="#events">Event Handlers</a></li>
         <li><a href="#styling">Styling</a></li>
@@ -140,10 +140,12 @@
     <section id="component-syntax" class="content-section animate-on-scroll">
       <h2>Component Syntax</h2>
 <pre><code><span class="hl-kw">component</span> <span class="hl-type">Name</span> {
-    <span class="hl-kw">state</span> varName = initialValue
+    <span class="hl-kw">state</span> count = <span class="hl-num">0</span>          <span class="hl-comment">// state: the view updates when it changes</span>
 
     <span class="hl-comment">// View tree</span>
-    <span class="hl-type">ViewType</span> { ... }
+    <span class="hl-type">Column</span> {
+        <span class="hl-type">Text</span>(<span class="hl-str">"Count: "</span> + count)
+    }
 }</code></pre>
     </section>
 
@@ -166,16 +168,16 @@
 
     <section id="conditional" class="content-section animate-on-scroll">
       <h2>Conditional Rendering</h2>
-      <p>Use <code>if … then</code> directly inside the view tree.</p>
+      <p>Use <code>if</code> (with braces, or <code>if … then … else</code>) directly inside the view tree.</p>
 <pre><code><span class="hl-kw">component</span> <span class="hl-type">Greeting</span> {
-    <span class="hl-kw">state</span> isLoggedIn = <span class="hl-num">true</span>
+    <span class="hl-kw">state</span> isLoggedIn = <span class="hl-kw">true</span>
 
     <span class="hl-type">Column</span> {
-        <span class="hl-kw">if</span> isLoggedIn <span class="hl-kw">then</span>
+        <span class="hl-kw">if</span> isLoggedIn then
             <span class="hl-type">Text</span>(<span class="hl-str">"Welcome back!"</span>)
         <span class="hl-kw">else</span>
-            <span class="hl-type">Button</span>(label: <span class="hl-str">"Login"</span>) {
-                isLoggedIn = <span class="hl-num">true</span>
+            <span class="hl-type">Button</span>(label: <span class="hl-str">"Login"</span>) onClick {
+                isLoggedIn = <span class="hl-kw">true</span>
             }
     }
 }</code></pre>
@@ -185,25 +187,30 @@
       <h2>Guards with <code>only</code></h2>
 <pre><code><span class="hl-kw">component</span> <span class="hl-type">SecureContent</span> {
     <span class="hl-kw">state</span> userRole = <span class="hl-str">"admin"</span>
+    <span class="hl-kw">state</span> shown = <span class="hl-str">""</span>
 
-    <span class="hl-kw">only</span> userRole == <span class="hl-str">"admin"</span> <span class="hl-kw">do</span> {
-        <span class="hl-type">Text</span>(<span class="hl-str">"Top secret data"</span>)
+    <span class="hl-type">Column</span> {
+        <span class="hl-type">Button</span>(label: <span class="hl-str">"Show"</span>) onClick {
+            <span class="hl-kw">only</span> userRole == <span class="hl-str">"admin"</span> <span class="hl-kw">do</span> {
+                shown = <span class="hl-str">"Top secret data"</span>
+            }
+        }
+        <span class="hl-type">Text</span>(shown)
     }
 }</code></pre>
     </section>
 
     <section id="lists" class="content-section animate-on-scroll">
-      <h2>Lists &amp; Spread</h2>
-      <p>Use the <code>…</code> ellipsis operator to spread lists of views.</p>
-<pre><code><span class="hl-comment">/// Summary: Display a list of items.</span>
-<span class="hl-kw">component</span> <span class="hl-type">ItemList</span>(items: [<span class="hl-type">String</span>]) {
+      <h2>Lists</h2>
+      <p>Use <code>for</code> inside the view tree to show a view for each item of a list.</p>
+<pre><code><span class="hl-kw">component</span> <span class="hl-type">ItemList</span>(items: [<span class="hl-type">String</span>]) {
     <span class="hl-type">Column</span> {
-        <span class="hl-op">…</span>items.map(item =&gt;
+        <span class="hl-kw">for</span> item <span class="hl-kw">in</span> items {
             <span class="hl-type">Row</span> {
-                <span class="hl-type">Checkbox</span>(checked: <span class="hl-num">false</span>)
+                <span class="hl-type">Checkbox</span>(checked: <span class="hl-kw">false</span>)
                 <span class="hl-type">Text</span>(item)
             }
-        )
+        }
     }
 }</code></pre>
     </section>
@@ -226,7 +233,9 @@
       <h2>Event Handlers</h2>
       <p>Attach closures to view events via attributes like <code>onClick</code>. Inside a handler you can mutate state, call functions, or use <code>bc</code> assertions for validation.</p>
       <p>The <code>bc</code> keyword is a general-purpose assertion — it works anywhere, not just in handlers. See the <a href="../guide/#bc">Language Guide</a> for details.</p>
-<pre><code><span class="hl-kw">component</span> <span class="hl-type">SubmitButton</span> {
+<pre><code><span class="hl-kw">func</span> <span class="hl-fn">isValidForm</span>() <span class="hl-op">-&gt;</span> <span class="hl-type">Bool</span> { <span class="hl-kw">true</span> }
+<span class="hl-kw">func</span> <span class="hl-fn">submitData</span>() { <span class="hl-builtin">print</span>(<span class="hl-str">"sent"</span>) }
+<span class="hl-kw">component</span> <span class="hl-type">SubmitButton</span> {
     <span class="hl-type">Button</span>(label: <span class="hl-str">"Submit"</span>) onClick {
         <span class="hl-kw">bc</span> isValidForm(), <span class="hl-str">"Form must be valid before submitting"</span>
         submitData()
@@ -267,64 +276,72 @@
 <div class="code-header"><span>TodoApp.elyx</span></div>
 <pre><code><span class="hl-comment">/// Summary: A simple todo list application.</span>
 <span class="hl-kw">component</span> <span class="hl-type">TodoApp</span> {
-    <span class="hl-kw">state</span> tasks = [<span class="hl-type">String</span>]()
+    <span class="hl-kw">state</span> tasks: [<span class="hl-type">String</span>] = []
     <span class="hl-kw">state</span> newTask = <span class="hl-str">""</span>
 
     <span class="hl-kw">render</span> {
-        <span class="hl-type">&lt;Column</span> padding=<span class="hl-str">"20"</span><span class="hl-type">&gt;</span>
-            <span class="hl-type">&lt;Text</span> style={{ fontSize: <span class="hl-num">24</span>, bold: <span class="hl-num">true</span> }}<span class="hl-type">&gt;</span>My Todos<span class="hl-type">&lt;/Text&gt;</span>
+        &lt;<span class="hl-type">Column</span> padding={<span class="hl-num">20</span>}&gt;
+            &lt;<span class="hl-type">Text</span> size={<span class="hl-num">24</span>} bold={<span class="hl-kw">true</span>}&gt;<span class="hl-str">"My Todos"</span>&lt;/<span class="hl-type">Text</span>&gt;
 
-            <span class="hl-type">&lt;Row&gt;</span>
-                <span class="hl-type">&lt;TextField</span> value={newTask} placeholder=<span class="hl-str">"Add a task"</span> <span class="hl-type">/&gt;</span>
-                <span class="hl-type">&lt;Button</span> label=<span class="hl-str">"Add"</span> onClick={ <span class="hl-kw">only</span> newTask.trim() != <span class="hl-str">""</span>; tasks = tasks + [newTask]; newTask = <span class="hl-str">""</span> } <span class="hl-type">/&gt;</span>
-            <span class="hl-type">&lt;/Row&gt;</span>
+            &lt;<span class="hl-type">Row</span>&gt;
+                &lt;<span class="hl-type">TextField</span> value=newTask placeholder=<span class="hl-str">"Add a task"</span> /&gt;
+                &lt;<span class="hl-type">Button</span> label=<span class="hl-str">"Add"</span> onClick={
+                    <span class="hl-kw">if</span> newTask.trim() != <span class="hl-str">""</span> {
+                        tasks = tasks + [newTask]
+                        newTask = <span class="hl-str">""</span>
+                    }
+                } /&gt;
+            &lt;/<span class="hl-type">Row</span>&gt;
 
-            <span class="hl-kw">if</span> tasks.isEmpty <span class="hl-kw">then</span>
-                <span class="hl-type">&lt;Text</span> style={{ color: <span class="hl-str">"gray"</span> }}<span class="hl-type">&gt;</span>No tasks yet!<span class="hl-type">&lt;/Text&gt;</span>
-            <span class="hl-kw">else</span>
-                <span class="hl-type">&lt;Column&gt;</span>
-                    <span class="hl-op">…</span>{tasks.map((task, index) =&gt;
-                        <span class="hl-type">&lt;Row&gt;</span>
-                            <span class="hl-type">&lt;Text&gt;</span>{task}<span class="hl-type">&lt;/Text&gt;</span>
-                            <span class="hl-type">&lt;Button</span> label=<span class="hl-str">"Delete"</span> onClick={ tasks = tasks.filter((_, i) =&gt; i != index) } <span class="hl-type">/&gt;</span>
-                        <span class="hl-type">&lt;/Row&gt;</span>
-                    )}
-                <span class="hl-type">&lt;/Column&gt;</span>
-        <span class="hl-type">&lt;/Column&gt;</span>
+            <span class="hl-kw">if</span> tasks.length == <span class="hl-num">0</span> {
+                &lt;<span class="hl-type">Text</span> color=<span class="hl-str">"gray"</span>&gt;<span class="hl-str">"No tasks yet!"</span>&lt;/<span class="hl-type">Text</span>&gt;
+            } <span class="hl-kw">else</span> {
+                &lt;<span class="hl-type">Column</span>&gt;
+                    <span class="hl-kw">for</span> task <span class="hl-kw">in</span> tasks {
+                        &lt;<span class="hl-type">Row</span>&gt;
+                            &lt;<span class="hl-type">Text</span>&gt;{task}&lt;/<span class="hl-type">Text</span>&gt;
+                            &lt;<span class="hl-type">Button</span> label=<span class="hl-str">"Delete"</span> onClick={tasks = tasks.filter((t) <span class="hl-op">-&gt;</span> t != task)} /&gt;
+                        &lt;/<span class="hl-type">Row</span>&gt;
+                    }
+                &lt;/<span class="hl-type">Column</span>&gt;
+            }
+        &lt;/<span class="hl-type">Column</span>&gt;
     }
 }</code></pre>
 
       <h3><code>.ely</code> — function-call view syntax</h3>
 <pre><code><span class="hl-comment">/// Summary: A simple todo list application.</span>
 <span class="hl-kw">component</span> <span class="hl-type">TodoApp</span> {
-    <span class="hl-kw">state</span> tasks = [<span class="hl-type">String</span>]()
+    <span class="hl-kw">state</span> tasks: [<span class="hl-type">String</span>] = []
     <span class="hl-kw">state</span> newTask = <span class="hl-str">""</span>
 
-    <span class="hl-type">Column</span> padding: <span class="hl-num">20</span> {
-        <span class="hl-type">Text</span>(<span class="hl-str">"My Todos"</span>) <span class="hl-kw">style</span> { fontSize: <span class="hl-num">24</span>, bold: <span class="hl-num">true</span> }
+    <span class="hl-type">Column</span>(padding: <span class="hl-num">20</span>) {
+        <span class="hl-type">Text</span>(<span class="hl-str">"My Todos"</span>, size: <span class="hl-num">24</span>, bold: <span class="hl-kw">true</span>)
 
         <span class="hl-type">Row</span> {
-            <span class="hl-type">TextField</span>(value = newTask) placeholder <span class="hl-str">"Add a task"</span>
+            <span class="hl-type">TextField</span>(value &lt;- newTask, placeholder: <span class="hl-str">"Add a task"</span>)
             <span class="hl-type">Button</span>(label: <span class="hl-str">"Add"</span>) onClick {
-                <span class="hl-kw">only</span> newTask.trim() != <span class="hl-str">""</span>, <span class="hl-str">"Task cannot be empty"</span>
-                tasks = tasks + [newTask]
-                newTask = <span class="hl-str">""</span>
+                <span class="hl-kw">if</span> newTask.trim() != <span class="hl-str">""</span> {
+                    tasks = tasks + [newTask]
+                    newTask = <span class="hl-str">""</span>
+                }
             }
         }
 
-        <span class="hl-kw">if</span> tasks.isEmpty <span class="hl-kw">then</span>
-            <span class="hl-type">Text</span>(<span class="hl-str">"No tasks yet!"</span>) <span class="hl-kw">style</span> { color: <span class="hl-str">"gray"</span> }
-        <span class="hl-kw">else</span>
+        <span class="hl-kw">if</span> tasks.length == <span class="hl-num">0</span> {
+            <span class="hl-type">Text</span>(<span class="hl-str">"No tasks yet!"</span>, color: <span class="hl-str">"gray"</span>)
+        } <span class="hl-kw">else</span> {
             <span class="hl-type">Column</span> {
-                <span class="hl-op">…</span>tasks.map((task, index) =&gt;
+                <span class="hl-kw">for</span> task <span class="hl-kw">in</span> tasks {
                     <span class="hl-type">Row</span> {
                         <span class="hl-type">Text</span>(task)
                         <span class="hl-type">Button</span>(label: <span class="hl-str">"Delete"</span>) onClick {
-                            tasks = tasks.filter((_, i) =&gt; i != index)
+                            tasks = tasks.filter((t) <span class="hl-op">-&gt;</span> t != task)
                         }
                     }
-                )
+                }
             }
+        }
     }
 }</code></pre>
     </section>

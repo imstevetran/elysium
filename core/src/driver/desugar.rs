@@ -722,3 +722,63 @@ pub fn desugar_implicit_self(program: &mut ast::Program) {
         }
     }
 }
+
+/// `x is Shape`, where `Shape` is an interface: true for a value of any
+/// class that says it meets `Shape` (`class Square: Shape`). Every target
+/// checks classes by name, so the check becomes one per class.
+pub fn desugar_interface_is(program: &mut ast::Program) {
+    use std::collections::HashMap;
+    let mut meets: HashMap<String, Vec<String>> = HashMap::new();
+    for item in &program.items {
+        if let ast::Item::Interface(i) = &item.value {
+            meets.entry(i.name.clone()).or_default();
+        }
+    }
+    if meets.is_empty() {
+        return;
+    }
+    for item in &program.items {
+        if let ast::Item::Class(c) = &item.value {
+            for i in &c.implements {
+                let short = i.rsplit('.').next().unwrap_or(i).to_string();
+                if let Some(list) = meets.get_mut(&short) {
+                    list.push(c.name.clone());
+                }
+            }
+        }
+    }
+    let span = || crate::error::SourceSpan::new(0, 0);
+    let mut rewrite = |e: &mut ast::Expr| {
+        let ast::Expr::Is { value, type_name } = e else { return };
+        let Some(classes) = meets.get(type_name.rsplit('.').next().unwrap_or(type_name)) else { return };
+        let mut out: Option<ast::Expr> = None;
+        for c in classes {
+            let one = ast::Expr::Is { value: value.clone(), type_name: c.clone() };
+            out = Some(match out {
+                None => one,
+                Some(prev) => ast::Expr::BinaryOp {
+                    op: ast::BinaryOpKind::Or,
+                    left: Box::new(ast::Node::new(prev, span())),
+                    right: Box::new(ast::Node::new(one, span())),
+                },
+            });
+        }
+        *e = out.unwrap_or(ast::Expr::Literal(ast::Node::new(ast::Literal::Bool(false), span())));
+    };
+    for item in &mut program.items {
+        match &mut item.value {
+            ast::Item::Function(f) => ast::walk_block_exprs_mut(&mut f.body, &mut rewrite),
+            ast::Item::Class(c) => {
+                for m in &mut c.methods {
+                    ast::walk_block_exprs_mut(&mut m.body, &mut rewrite);
+                }
+            }
+            ast::Item::Spec(s) => {
+                for feat in &mut s.feats {
+                    ast::walk_block_exprs_mut(&mut feat.body, &mut rewrite);
+                }
+            }
+            _ => {}
+        }
+    }
+}

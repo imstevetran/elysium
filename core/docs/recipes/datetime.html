@@ -87,9 +87,8 @@ print(<span class="hl-str">"Seconds until tomorrow: "</span>, diff)   <span clas
     </section>
     <section class="content-section animate-on-scroll">
       <h2>Unified Bridge</h2>
-      <p>All <code>datetime</code> APIs use <strong>unix timestamps</strong> (seconds since epoch, <code>Int</code>) as the universal data bridge. This ensures data flows seamlessly between the C backend and JS runtime:</p>
+      <p>All <code>datetime</code> APIs use <strong>unix timestamps</strong> (seconds since epoch, <code>Int</code>) as the universal data bridge. This ensures data flows seamlessly between every target:</p>
       <ul>
-        <li><strong>C backend</strong>: Uses <code>time()</code>, <code>localtime()</code>, and <code>struct tm</code> operations.</li>
         <li><strong>JS runtime</strong>: Wraps native <code>Date</code> — all methods produce/consume the same unix timestamps.</li>
       </ul>
     </section>

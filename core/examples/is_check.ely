@@ -1,8 +1,29 @@
 /// Summary: Demonstrate the `is` operator for runtime type checking.
 
+interface Animal {
+    func name() -> String
+}
+
+class Dog: Animal {
+    func name() -> String { "dog" }
+}
+
+class Cat: Animal {
+    func name() -> String { "cat" }
+}
+
+class Rock {
+}
+
 func main() {
     print("=== is operator ===")
     let s = "hello"
     print("s is String:", s is String)
+    let pet = Dog()
+    print("pet is Dog:", pet is Dog)
+    print("pet is Cat:", pet is Cat)
+    print("pet is Animal:", pet is Animal)
+    let rock = Rock()
+    print("rock is Animal:", rock is Animal)
     print("=== done ===")
 }

@@ -66,7 +66,6 @@ Goodbye, Elysium</code></pre>
     <section class="content-section animate-on-scroll">
       <h2>How It Works</h2>
       <ul>
-        <li>In the <strong>C backend</strong>: <code>console.*</code> desugars to <code>__console_*</code> builtins emitting LLVM <code>printf</code> calls with the appropriate prefix.</li>
         <li>In the <strong>JS runtime</strong>: Maps to native <code>console.*</code> API with environment detection (browser vs Node).</li>
         <li><code>print()</code> is always available and outputs with no prefix — useful for program output vs diagnostic messages.</li>
       </ul>

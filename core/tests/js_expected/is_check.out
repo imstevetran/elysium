@@ -1,3 +1,7 @@
 === is operator ===
 s is String:true
+pet is Dog:true
+pet is Cat:false
+pet is Animal:true
+rock is Animal:false
 === done ===

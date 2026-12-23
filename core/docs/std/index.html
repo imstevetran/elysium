@@ -718,13 +718,16 @@ json.free(data)</code></pre>
       </div>
 
 <pre><code><span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
-    <span class="hl-comment">// JWT</span>
-    <span class="hl-kw">let</span> token = auth.jwtSign(<span class="hl-str">`{"sub": "user123"}`</span>, <span class="hl-str">"1h"</span>)
-    <span class="hl-kw">let</span> verified = auth.jwtVerify(token)
+    <span class="hl-comment">// JWT: sign a payload with a secret, then check it</span>
+    <span class="hl-kw">let</span> token = auth.jwtSign(<span class="hl-str">"my-secret"</span>, `{<span class="hl-str">"sub"</span>: <span class="hl-str">"user123"</span>}`)
+    <span class="hl-kw">let</span> verified = auth.jwtVerify(<span class="hl-str">"my-secret"</span>, token)
+    <span class="hl-builtin">print</span>(verified)                 <span class="hl-comment">// true</span>
+    <span class="hl-builtin">print</span>(auth.jwtDecode(token))    <span class="hl-comment">// {"sub": "user123"}</span>
 
     <span class="hl-comment">// Password hashing</span>
     <span class="hl-kw">let</span> hash = auth.hashPassword(<span class="hl-str">"my-secure-password"</span>)
-    <span class="hl-kw">let</span> match = auth.verifyPassword(<span class="hl-str">"my-secure-password"</span>, hash)
+    <span class="hl-kw">let</span> same = auth.verifyPassword(<span class="hl-str">"my-secure-password"</span>, hash)
+    <span class="hl-builtin">print</span>(same)                     <span class="hl-comment">// true</span>
 }</code></pre>
 
       <p>Additional functions: <code>checkPermission</code>, <code>hasRole</code>, <code>checkAccess</code>, <code>setRoles</code>, <code>oauth2Authorize</code>, <code>oauth2Token</code>, <code>passkeyRegister</code>, <code>passkeyAuthenticate</code>, <code>generateApiKey</code>, <code>validateApiKey</code>, <code>tenantContext</code>, <code>createTenant</code>, <code>grantRole</code>, <code>revokeRole</code>.</p>
@@ -888,7 +891,7 @@ json.free(data)</code></pre>
     <!-- exception -->
     <section id="exception" class="content-section animate-on-scroll">
       <h2><code>exception</code> — Errors with Stack Trace</h2>
-      <p>The built-in <code>exception</code> type captures an error message and a stack trace at the point of creation. Works in both the C backend (via <code>backtrace()</code> / <code>backtrace_symbols()</code>) and the JS runtime (via <code>Error.captureStackTrace</code>).</p>
+      <p>The built-in <code>exception</code> type captures an error message and a stack trace at the point of creation. Works on every target.</p>
 
       <div class="api-item">
         <div class="signature">exception(message: String) -> exception</div>

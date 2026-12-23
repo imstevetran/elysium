@@ -1,20 +1,20 @@
 ## UI Coding in Elysium 2.0
 
-To make UI development as human‑friendly and AI‑compatible as the core language, I’ve added a **declarative, reactive UI layer** that leverages all of Elysium’s existing constructs (`bc`, `if … then`, `only`, `…`). The goal is to write UIs that read like simple instructions, with minimal syntax and no manual state management wiring.
+Elysium has a **declarative, reactive UI layer** built from the language's own constructs (`state`, `if`, `for`, `bc`, `only`). A UI reads like a description of what's on screen, with no manual wiring between state and views.
 
 ---
 
 ### Core UI Concepts
 
-1. **Component = Function that returns a View**  
-   Components are plain functions (or structs) that describe a tree of views. They are automatically reactive – when their state changes, the UI updates efficiently.
+1. **A component describes a tree of views.** When its state changes, the UI updates by itself.
 
-2. **State**  
-   Use the `state` keyword to declare a mutable, observable variable. Any view that reads a state variable automatically re‑renders when that variable changes.
+2. **State.** `state` declares a variable the component owns. Any view that reads it updates when it changes.
 
-3. **Views are immutable descriptions** – no direct manipulation of DOM elements. The runtime diffs and updates the actual UI.
+3. **Views are descriptions**, not objects to change: there's no DOM to query. Each target's runtime finds what changed and updates the real UI.
 
-4. **Event handlers** are expressed as closures attached to views.
+4. **Event handlers** are code attached to views: `onClick={...}`.
+
+UI goes in `.elyx` files, with views written as tags in a `render` block. The same views can also be written as calls (`Column { Text("Hi") }`) in a `.ely` file; both compile to the same thing.
 
 ---
 
@@ -27,67 +27,93 @@ To make UI development as human‑friendly and AI‑compatible as the core langu
 component Counter {
     state count = 0 bc "current counter value"
 
-    // Return a view tree
-    Column {
-        Text("Count: ", count)   // Text automatically re‑renders when count changes
-        Button(label: "Increment") onClick {
-            count = count + 1
-        }
+    render {
+        <Column spacing={8}>
+            <Text>"Count: " + count</Text>
+            <Button label="Increment" onClick={count = count + 1} />
+        </Column>
     }
 }
 ```
 
-#### 2. Conditional Rendering with `if … then`
+#### 2. Conditional Rendering with `if`
 
 ```elysium
 component Greeting {
-    state isLoggedIn = true
+    state isLoggedIn = false
 
-    // Use `if … then` directly inside view tree
-    Column {
-        if isLoggedIn then
-            Text("Welcome back!")
-        else
-            Button(label: "Login") {
-                isLoggedIn = true
+    render {
+        <Column>
+            if isLoggedIn {
+                <Text>"Welcome back!"</Text>
+            } else {
+                <Button label="Log in" onClick={isLoggedIn = true} />
             }
+        </Column>
     }
 }
 ```
 
 #### 3. Using `only` as a Guard
 
+`only cond do { ... }` runs its block only when the condition holds. In a view tree, use `if`:
+
 ```elysium
 component SecureContent {
     state userRole = "admin"
 
-    // Only render if userRole equals "admin"
-    only userRole == "admin" do {
-        Text("Top secret data")
+    render {
+        <Column>
+            if userRole == "admin" {
+                <Text>"Top secret data"</Text>
+            }
+            <Button label="Sign out" onClick={
+                only userRole != "" do {
+                    userRole = ""
+                }
+            } />
+        </Column>
     }
 }
 ```
 
-#### 4. Lists and `…` (Spread)
+#### 4. Lists with `for`
 
 ```elysium
 /// Summary: Display a list of items.
 component ItemList(items: [String]) {
-    Column {
-        // Spread the list of Text views
-        …items.map(item =>
-            Row {
-                Checkbox(checked: false)
-                Text(item)
+    render {
+        <Column>
+            for item in items {
+                <Row>
+                    <Checkbox checked={false} />
+                    <Text>{item}</Text>
+                </Row>
             }
-        )
+        </Column>
     }
 }
 ```
 
-#### 5. Two‑way Binding (Optional)
+#### 5. Two‑way Binding
 
-Use `<-` (or `=`) for a binding between UI input and state.
+`value=name` (or `value <- name` in the call form) binds an input to state: typing changes `name`.
+
+```elysium
+component NameEditor {
+    state name = "Alice"
+
+    render {
+        <Column>
+            <Text>"Your name:"</Text>
+            <TextField value=name />
+            <Text>"Hello, " + name</Text>
+        </Column>
+    }
+}
+```
+
+The same component in the call form:
 
 ```elysium
 component NameEditor {
@@ -95,8 +121,8 @@ component NameEditor {
 
     Column {
         Text("Your name:")
-        TextField(value = name)   // changes to the text field update `name`
-        Text("Hello, ", name)
+        TextField(value = name)
+        Text("Hello, " + name)
     }
 }
 ```
@@ -104,23 +130,33 @@ component NameEditor {
 #### 6. Event Handlers with `bc`
 
 ```elysium
+func isValidForm() -> Bool { true }
+
+func submitData() {
+    print("sent")
+}
+
 component SubmitButton {
-    Button(label: "Submit") onClick {
-        bc isValidForm(), "Form must be valid before submitting"
-        submitData()
+    render {
+        <Button label="Submit" onClick={
+            bc isValidForm(), "Form must be valid before submitting"
+            submitData()
+        } />
     }
 }
 ```
 
-#### 7. Styling (Simple Inline Style)
+#### 7. Styling
 
-Views accept an optional `style` attribute – a plain dictionary of style properties.
+Views take attributes for their look: `color`, `background`, `padding`, `width`, `height`, `spacing`, and for text `size` and `bold`.
 
 ```elysium
-Text("Important") style {
-    color: "red",
-    fontSize: 24,
-    bold: true
+component Warning {
+    render {
+        <Column padding={12} background="#fff3f3">
+            <Text color="red" size={24} bold={true}>"Important"</Text>
+        </Column>
+    }
 }
 ```
 
@@ -130,7 +166,7 @@ Text("Important") style {
 
 | View         | Description                 | Common Attributes             |
 | ------------ | --------------------------- | ----------------------------- |
-| `Text`       | Simple text label           | `content`, `style`            |
+| `Text`       | Simple text label           | its text, `size`, `bold`, `color` |
 | `Button`     | Clickable button            | `label`, `onClick`            |
 | `TextField`  | Text input                  | `value` (two‑way), `onChange` |
 | `Image`      | Image display               | `src`, `width`, `height`      |
@@ -141,7 +177,7 @@ Text("Important") style {
 
 Any view or component also takes `key`. In a list that changes, give each item's view a key that names the item, so a component's `state` stays with its item when others are added, removed or moved:
 
-```elysium
+```elysium no-run
 for p in people {
     <PersonRow key={p.id} person={p} />
 }
@@ -166,39 +202,39 @@ Without a key, a view is matched by its position, so removing the first row woul
 ```elysium
 /// Summary: A simple todo list application.
 component TodoApp {
-    state tasks = [String]()
+    state tasks: [String] = []
     state newTask = ""
 
-    Column padding: 20 {
-        Text("My Todos") style { fontSize: 24, bold: true }
+    render {
+        <Column padding={20}>
+            <Text size={24} bold={true}>"My Todos"</Text>
 
-        Row {
-            TextField(value = newTask) placeholder "Add a task"
-            Button(label: "Add") onClick {
-                only newTask.trim() != "", "Task cannot be empty"
-                tasks = tasks + [newTask]
-                newTask = ""
-            }
-        }
-
-        if tasks.isEmpty then
-            Text("No tasks yet!") style { color: "gray" }
-        else
-            Column {
-                …tasks.map((task, index) =>
-                    Row {
-                        Text(task)
-                        Button(label: "Delete") onClick {
-                            tasks = tasks.filter((_, i) => i != index)
-                        }
+            <Row>
+                <TextField value=newTask placeholder="Add a task" />
+                <Button label="Add" onClick={
+                    if newTask.trim() != "" {
+                        tasks = tasks + [newTask]
+                        newTask = ""
                     }
-                )
+                } />
+            </Row>
+
+            if tasks.length == 0 {
+                <Text color="gray">"No tasks yet!"</Text>
+            } else {
+                <Column>
+                    for task in tasks {
+                        <Row>
+                            <Text>{task}</Text>
+                            <Button label="Delete" onClick={tasks = tasks.filter((t) -> t != task)} />
+                        </Row>
+                    }
+                </Column>
             }
+        </Column>
     }
 }
 ```
-
----
 
 ### Implementation Note: One Language, a Backend per Platform
 

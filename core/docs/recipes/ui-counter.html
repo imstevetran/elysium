@@ -52,15 +52,16 @@
     <section class="content-section animate-on-scroll">
       <h2>Greeting with Conditional Rendering</h2>
 <pre><code><span class="hl-kw">component</span> <span class="hl-type">Greeting</span> {
-    <span class="hl-kw">state</span> isLoggedIn = <span class="hl-num">true</span>
+    <span class="hl-kw">state</span> isLoggedIn = <span class="hl-kw">false</span>
 
-    <span class="hl-type">Column</span> {
-        <span class="hl-kw">if</span> isLoggedIn <span class="hl-kw">then</span>
-            <span class="hl-type">Text</span>(<span class="hl-str">"Welcome back!"</span>)
-        <span class="hl-kw">else</span>
-            <span class="hl-type">Button</span>(label: <span class="hl-str">"Login"</span>) {
-                isLoggedIn = <span class="hl-num">true</span>
+    <span class="hl-kw">render</span> {
+        &lt;<span class="hl-type">Column</span>&gt;
+            <span class="hl-kw">if</span> isLoggedIn {
+                &lt;<span class="hl-type">Text</span>&gt;<span class="hl-str">"Welcome back!"</span>&lt;/<span class="hl-type">Text</span>&gt;
+            } <span class="hl-kw">else</span> {
+                &lt;<span class="hl-type">Button</span> label=<span class="hl-str">"Log in"</span> onClick={isLoggedIn = <span class="hl-kw">true</span>} /&gt;
             }
+        &lt;/<span class="hl-type">Column</span>&gt;
     }
 }</code></pre>
     </section>

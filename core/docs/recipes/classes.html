@@ -73,9 +73,14 @@
     </section>
     <section class="content-section animate-on-scroll">
       <h2>Lazy Variables</h2>
-<pre><code><span class="hl-comment">/// Lazy let — evaluated on first access</span>
+<pre><code><span class="hl-kw">func</span> <span class="hl-fn">expensiveComputation</span>() <span class="hl-op">-&gt;</span> <span class="hl-type">Int</span> {
+    <span class="hl-builtin">print</span>(<span class="hl-str">"computing..."</span>)
+    <span class="hl-num">42</span>
+}
+
+<span class="hl-comment">/// Lazy let — evaluated on first access</span>
 <span class="hl-kw">func</span> <span class="hl-fn">demoLazy</span>() <span class="hl-op">-&gt;</span> <span class="hl-type">Int</span> {
-    <span class="hl-kw">lazy let</span> x = expensiveComputation()
+    <span class="hl-kw">lazy</span> <span class="hl-kw">let</span> x = expensiveComputation()
     <span class="hl-kw">return</span> x   <span class="hl-comment">// expensiveComputation() called here</span>
 }</code></pre>
     </section>

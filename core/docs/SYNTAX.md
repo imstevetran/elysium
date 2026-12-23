@@ -23,7 +23,7 @@ let name = "Alice"        // immutable
 var count = 0             // mutable
 count = count + 1
 
-only let data = readFile("data.txt")   // exclusive ownership (no aliasing)
+only let data = fs.readFile("data.txt") ?? ""   // exclusive ownership (no aliasing)
 ```
 
 | Keyword | Semantics                              |
@@ -52,30 +52,27 @@ func add(a: Int, b: Int) -> Int {
     a + b
 }
 
-// Single-expression body (no braces needed)
-func add(a: Int, b: Int) -> Int { a + b }
+// Single-expression body on one line
+func twice(x: Int) -> Int { x * 2 }
 
 // Lambda
 let square = (x) -> x * x
-let square = { x -> x * x }
+let cube = { x -> x * x * x }
 
 // Rest parameter
-func average(…values: Float) -> Float {
-    sum(values) / values.count
+func average(...values: Float) -> Float {
+    var total = 0.0
+    for v in values { total = total + v }
+    total / values.length
 }
 
 // Generic function
 func identity<T>(x: T) -> T { x }
-
-/// Summary: Adds two integers and returns the result.
-/// Parameters: a - first integer, b - second integer
-/// Returns: sum of a and b
-func add(a: Int, b: Int) -> Int { a + b }
 ```
 
 ### Function syntax
 
-```
+``` no-run
 func name(param: Type, ...) -> ReturnType { body }
 func name(param: Type, ...) -> ReturnType => expression   (alternate single‑expr form)
 ```
@@ -90,6 +87,10 @@ func name(param: Type, ...) -> ReturnType => expression   (alternate single‑ex
 ### 4.1 `if` / `else`
 
 ```elysium
+let age = 20
+let total = 150
+let hour = 9
+
 // Statement form
 if age >= 18 {
     print("Adult")
@@ -98,9 +99,9 @@ if age >= 18 {
 }
 
 // Expression form (returns a value)
-let status = if age >= 18 then "adult" else "minor"
-let discount = if total > 100 then 0.1 else 0.0
-let greeting = if hour < 12 then "Good morning" else "Good afternoon"
+let status = if age >= 18 { "adult" } else { "minor" }
+let discount = if total > 100 { 0.1 } else { 0.0 }
+let greeting = if hour < 12 { "Good morning" } else { "Good afternoon" }
 ```
 
 **`if … then` expression** — reads like natural English:
@@ -120,18 +121,18 @@ for item in [1, 2, 3, 4] {
     print(item)
 }
 
-for i in 1…5 {        // inclusive range: 1,2,3,4,5
+for i in 1...5 {        // inclusive range: 1,2,3,4,5
     print(i)
 }
 
-for i in 1..5 {        // exclusive range: 1,2,3,4
+for i in 1..5 {         // exclusive range: 1,2,3,4
     print(i)
 }
 ```
 
 ### 4.3 `while` loops
 
-```elysium
+```elysium no-run
 while condition {
     // body
 }
@@ -140,17 +141,21 @@ while condition {
 ### 4.4 `match` (Pattern Matching)
 
 ```elysium
-match value {
-    case pattern => expression
-    case pattern => expression
-    // ...
+// match value {
+//     case pattern => expression
+//     case pattern => expression
+// }
+
+func parseNumber(s: String) -> Result<Int, String> {
+    let n: Int? = string.toInt(s)
+    if n != nil { ok(n ?? 0) } else { err("invalid number: " + s) }
 }
 
-// Example
-let result = parseNumber("42")
-match result {
-    case ok(num) => print(num)
-    case err(msg) => print("Error: " + msg)
+func main() {
+    match parseNumber("42") {
+        case ok(num) => print(num)
+        case err(msg) => print("Error: " + msg)
+    }
 }
 ```
 
@@ -305,7 +310,7 @@ doesn't list called through it. A class can meet several:
 A class or interface from a file imported with a name is written with that
 name in front, in types too:
 
-```elysium
+```elysium no-run
 import "./shapes.ely" as shapes
 
 class Disc: shapes.Shape { ... }
@@ -334,12 +339,18 @@ Records are serialized to JSON strings at runtime. For mutable key-value storage
 ### 7.1 Try / Catch / Finally
 
 ```elysium
-try {
-    performRiskyOperation()
-} catch ErrorType.Network {
-    print("Network error occurred.")
-} finally {
-    cleanup()
+func performRiskyOperation() throws {
+    throw "network down"
+}
+
+func main() {
+    try {
+        performRiskyOperation()
+    } catch e {
+        print("It failed: " + e)
+    } finally {
+        print("cleaning up")
+    }
 }
 ```
 
@@ -348,12 +359,9 @@ try {
 The built-in `exception` type represents an error with a message and stack trace. It's available both as a constructor (for creating error values) and as a module (for accessing the message, stack trace, etc.):
 
 ```elysium
-let ex = exception("Something went wrong")
-print(ex.message)        // "Something went wrong"
-print(ex.stackTrace)     // stack trace string (multiple lines)
-
-// Create with explicit stack trace options
-let ex2 = exception("Error", stackTraceLimit: 20)
+let ex = exception.create("Something went wrong")
+print(exception.message(ex))      // "Something went wrong"
+print(exception.stackTrace(ex))   // where it was made (several lines)
 ```
 
 Available methods on `exception`:
@@ -365,7 +373,7 @@ Available methods on `exception`:
 | `ex.message`                       | Get the exception message                |
 | `ex.stackTrace`                    | Get the stack trace string               |
 
-Both the C backend and JS runtime capture real stack traces at the point of creation.
+Every target captures a stack trace at the point of creation.
 
 ### 7.3 `throw` — Raising Exceptions
 
@@ -390,8 +398,7 @@ throw <expr>
 - `map`, `filter`, `reduce` and the other list methods that take a function
   throw when that function does (like Swift's `rethrows`): `names.map((n) ->
   parse(n))` needs handling only if `parse` throws.
-- In the C backend, it prints `"Uncaught: <value>"` and calls `abort()`.
-- In the JS runtime, it propagates to the nearest `catch` block with full stack unwinding.
+- A throw goes to the nearest `catch`, on every target. One that nothing catches prints `Uncaught: <value>` and the program stops with a failure code.
 
 **Examples**:
 ```elysium
@@ -399,7 +406,7 @@ func load(path: String) throws -> String {
     if path == "" {
         throw exception.create("no path given")
     }
-    fs.readFile(path)
+    fs.readFile(path) ?? ""
 }
 
 func main() {
@@ -415,20 +422,26 @@ func main() {
 
 ```elysium
 func parseNumber(s: String) -> Result<Int, String> {
-    if s == "" {
+    let n: Int? = string.toInt(s)
+    if n == nil {
         return err("invalid number: " + s)
     }
-    return ok(42)
+    return ok(n ?? 0)
 }
 
-let result = parseNumber("42")
-match result {
-    case ok(num) => print(num)
-    case err(msg) => print("Error: " + msg)
+// Propagating an error with ?
+func doubled(s: String) -> Result<Int, String> {
+    let n = parseNumber(s)?   // returns early if it's an err
+    ok(n * 2)
 }
 
-// Propagating error with ?
-let value = doRisky()?   // returns early if Result is err
+func main() {
+    match parseNumber("42") {
+        case ok(num) => print(num)
+        case err(msg) => print("Error: " + msg)
+    }
+    print(doubled("x"))
+}
 ```
 
 A `Result` can't be ignored: `parseNumber("x")` on its own line is a compile
@@ -475,8 +488,6 @@ if iter is unique {
 }
 ```
 
-In the C backend, `unique` is backed by a C runtime for compiled builds.
-
 ### 7.5 Built-in Modules
 
 Elysium has built-in modules called with dot syntax: `fs.readFile(path)`,
@@ -493,7 +504,7 @@ each call, on every target:
 A misspelled function, a wrong argument or a wrong count is an error that
 lists what the module has:
 
-```elysium
+```elysium no-run
 fs.readFil("a.txt")     // error: `fs` has no function `readFil`. It has: readFile, writeFile, ...
 fs.readFile()           // error: `fs.readFile` takes 1 argument, but this call gives 0
 let text: String = fs.readFile("a.txt")         // error: this may be nil (String?)
@@ -628,36 +639,15 @@ func main() {
 ## 9. Concurrency
 
 ```elysium
-// Async function
+// An async function can wait without holding up the rest
 async func fetchData() -> String {
-    let data = await httpGet("https://example.com")
-    return data
+    wait 100          // stands in for a slow request
+    return "data"
 }
 
-// Lightweight tasks (green threads)
-async { producer(ch) }
-async { consumer(ch) }
-
-// Channels for safe message passing
-let ch = Channel<Int>(capacity: 3)
-
-async func producer(ch: Channel<Int>) {
-    for i in 1..5 {
-        await ch.send(i)
-    }
-    ch.close()
-}
-
-async func consumer(ch: Channel<Int>) {
-    while let value = await ch.receive() {
-        print("Got: ", value)
-    }
-}
-
-// Select on multiple channels
-select {
-    case msg = ch1 => handle(msg)
-    case msg = ch2 => handle(msg)
+async func main() {
+    let data = await fetchData()
+    print(data)
 }
 ```
 
@@ -688,14 +678,27 @@ error to ask before `done()` is true, and the task's own error stops the
 program with "the background task stopped: …").
 
 ```elysium
-func countPrimes(below: Int) -> Int { ... }
+func countPrimes(below: Int) -> Int {
+    var n = 0
+    for i in 2..below {
+        var prime = true
+        var d = 2
+        while d * d <= i {
+            if i % d == 0 { prime = false }
+            d = d + 1
+        }
+        if prime { n = n + 1 }
+    }
+    n
+}
 
 var job = spawn countPrimes(100000)
 
 func main() {
     game.run("Game", 480, 640, (dt) -> {
+        game.clear("#14161f")
         if job.done() {
-            game.text("primes: " + job.result(), 20, 40, 20, "white")
+            game.text("primes: " + job.result(), 20.0, 40.0, 20.0, "white")
         }
     })
 }
@@ -772,6 +775,8 @@ bc condition, "message"    // assertion form
 
 **Examples**:
 ```elysium
+func calculate() -> Int { 42 }
+
 let age = 18 bc "minimum voting age"
 bc age >= 16, "You must be at least 16 to drive."
 let result = calculate() bc "result must be positive"
@@ -787,6 +792,8 @@ if Condition then Expression1   // result is nil/Option when condition is false
 
 **Examples**:
 ```elysium
+let age = 20
+let total = 150
 let status = if age >= 18 then "adult" else "minor"
 let discount = if total > 100 then 0.1 else 0.0
 ```
@@ -802,21 +809,21 @@ only let x = expr                           // exclusive ownership
 
 **Examples**:
 ```elysium
-// Guard in loops
-for item in items {
-    only item > 0 do
-        process(item)
+func process(item: Int) {
+    print(item)
 }
 
-// Pattern matching exclusive
-match value {
-    only Int   => print("exact integer")
-    only Float => print("exact float")
-    _          => print("other")
-}
+func main() {
+    // Guard in loops
+    for item in [3, -1, 4] {
+        only item > 0 do {
+            process(item)
+        }
+    }
 
-// Ownership
-only let data = readFile("data.txt")
+    // Ownership
+    only let data = fs.readFile("data.txt") ?? ""
+}
 ```
 
 An `only` value has one owner. Using it as a whole value (`let b = data`,
@@ -837,54 +844,48 @@ seal <expr>
 **Semantics**:
 - Marks an object as sealed, preventing new properties from being added to it (like `Object.freeze()` in JavaScript).
 - The expression is evaluated and returned; the sealing is a side effect.
-- In the C backend, seal is a silent no-op (dicts are string-handle based, so there's no property graph to freeze).
 - In the JS runtime, seal delegates to the dict runtime's `Object.freeze()` on the underlying store.
 
 **Examples**:
 ```elysium
-let obj = { name: "test" }
+let obj = {"name": "test"}
 seal obj                         // prevents new properties
 
 // From JS porting: Object.freeze(obj) → seal obj
-if (true) {
-    seal element.props
-}
 ```
 
-### 10.5 `…` (Ellipsis) — Range / Rest / Spread
+### 10.5 `...` (Ellipsis) — Range / Rest / Spread
 
 **Syntax**:
-```
-start … end     // inclusive range
-start .. end     // exclusive range
-func name(…param: Type)   // rest parameter
-[1, 2, …list]    // spread into collection
-let [first, …rest] = list // destructuring rest
+``` no-run
+start ... end   // inclusive range
+start .. end    // exclusive range
+func name(...param: Type)   // rest parameter
+[1, 2, ...list]    // spread into collection
+let [first, ...rest] = list // destructuring rest
 ```
 
 **Examples**:
 ```elysium
 // Range
-for i in 1…5 { print(i) }   // 1,2,3,4,5
+for i in 1...5 { print(i) }   // 1,2,3,4,5
 
 // Rest parameter
-func average(…values: Float) -> Float {
-    sum(values) / values.count
-}
+func count(...values: Float) -> Int { values.length }
 
 // Spread into array
 let more = [4, 5]
-let all = [1, 2, 3, …more]   // [1,2,3,4,5]
+let all = [1, 2, 3, ...more]   // [1,2,3,4,5]
 
 // Destructuring with rest
-let (first, …rest) = (1, 2, 3, 4)
+let [first, ...rest] = [1, 2, 3, 4]
 // first = 1, rest = [2,3,4]
 ```
 
 ### 10.6 Destructuring Assignment
 
 **Syntax**:
-```
+``` no-run
 let { name1, name2, ... } = obj_expr    // object destructuring
 let [ name1, name2, ... ] = list_expr   // array destructuring
 var { name1, name2, ... } = obj_expr    // mutable destructuring
@@ -971,15 +972,17 @@ component App {
 ### 12.2 Views inside views
 
 ```elysium
-Column(spacing: 8) {
-    for item in items {                 // one view per item; `items` is a list
-        Row {
-            Checkbox(checked: false)
-            Text(item)
+component Items(items: [String]) {
+    Column(spacing: 8) {
+        for item in items {
+            Row {
+                Checkbox(checked: false)
+                Text(item)
+            }
         }
-    }
-    if items.length == 0 {              // the condition is a Bool
-        Text("Nothing yet")
+        if items.length == 0 {
+            Text("Nothing yet")
+        }
     }
 }
 ```
@@ -1165,7 +1168,7 @@ func discount(age: Int, purchases: [Float]) -> Float bc "Discount policy v3.2" {
     only age > 0 do {
         let base = if age >= adultAge then 0.10 else 0.05
 
-        let total = sum(…purchases) bc "total of all purchases"
+        let total = sum(...purchases) bc "total of all purchases"
         let extra = if total > 500 then 0.05 else 0.0
 
         min(base + extra, 0.20)
@@ -1184,14 +1187,14 @@ func discount(age: Int, purchases: [Float]) -> Float bc "Discount policy v3.2" {
 | Exclusive ownership  | `only let name = value`                        |
 | Function             | `func name(p: Type) -> Ret { body }`           |
 | Lambda               | `(x) -> expr` or `{ x -> expr }`               |
-| Rest parameters      | `func name(…p: Type)`                          |
+| Rest parameters      | `func name(...p: Type)`                        |
 | If expression        | `if cond then expr else expr`                  |
 | For loop             | `for item in collection { }`                   |
 | While loop           | `while cond { }`                               |
 | Match                | `match val { case pat => expr }`               |
-| Range (inclusive)    | `start…end`                                    |
+| Range (inclusive)    | `start...end`                                  |
 | Range (exclusive)    | `start..end`                                   |
-| Spread               | `…collection`                                  |
+| Spread               | `...collection`                                |
 | Try / catch / finally | `try { } catch pat { } finally { }`            |
 | Error propagation    | `expr?`                                        |
 | Async function       | `async func name() { }`                        |
@@ -1260,7 +1263,9 @@ func greet(name: String?) -> String {
     "Hello, " + name + "!"          // name is a String here
 }
 
-if a != nil && b != nil { a + b }   // both are checked
+func add(a: Int?, b: Int?) -> Int {
+    if a != nil && b != nil { a + b } else { 0 }   // both are checked
+}
 ```
 
 Or give a default with `??`: `env.get("PORT") ?? "8080"` is a `String`.
@@ -1268,8 +1273,8 @@ Or give a default with `??`: `env.get("PORT") ?? "8080"` is a `String`.
 
 ### `only let` — one owner
 
-```elysium
-only let data = readFile("data.txt")
+```elysium no-run
+only let data = fs.readFile("data.txt") ?? ""
 let mine = data        // data moves to mine
 print(data)            // error: data was moved into `mine`
 ```
@@ -1286,7 +1291,7 @@ an outer `var`, because two tasks could change it at the same moment.
 
 ### Contracts with `only`
 
-```elysium
+```elysium no-run
 func setAge(age: Int only >= 0) { ... }
 func pick(n: Int only 1..10) { ... }      // 1 to 9 (end not included)
 typealias Score = Int only 0...100        // 0 to 100

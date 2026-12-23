@@ -10,7 +10,7 @@ use crate::error;
 use crate::ownership;
 use crate::type_checker;
 
-use super::desugar::{desugar_contracts, desugar_destructuring, desugar_implicit_self};
+use super::desugar::{desugar_contracts, desugar_destructuring, desugar_implicit_self, desugar_interface_is};
 use super::imports::load_with_imports;
 use super::source::{has_imports, read_source};
 use super::stubs::{filter_stubs, filter_stubs_raw};
@@ -29,6 +29,7 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
     desugar_destructuring(&mut program);
     desugar_implicit_self(&mut program);
     desugar_contracts(&mut program);
+    desugar_interface_is(&mut program);
 
     // Check the program as written, before the native backend's rewrites.
     let mut type_checker = type_checker::TypeChecker::new();
@@ -79,6 +80,7 @@ pub fn diagnose(file: &PathBuf, env: &str) -> Vec<error::CompileError> {
         desugar_destructuring(&mut program);
         desugar_implicit_self(&mut program);
         desugar_contracts(&mut program);
+        desugar_interface_is(&mut program);
         Ok(program)
     })();
     let program = match loaded {
@@ -148,6 +150,7 @@ pub fn load_checked(file: &PathBuf, env: &str, target: &str) -> error::Result<(a
     desugar_destructuring(&mut program);
     desugar_implicit_self(&mut program);
     desugar_contracts(&mut program);
+    desugar_interface_is(&mut program);
     let mut type_checker = type_checker::TypeChecker::new();
     type_checker.check_program(&program)?;
     // A game draws its components itself (`game.ui`): they become classes
@@ -182,6 +185,7 @@ pub fn js_of_source(source: &str, what: Playground) -> error::Result<String> {
     desugar_destructuring(&mut program);
     desugar_implicit_self(&mut program);
     desugar_contracts(&mut program);
+    desugar_interface_is(&mut program);
     let mut type_checker = type_checker::TypeChecker::new();
     type_checker.check_program(&program)?;
     if uses_game_ui(&program) {

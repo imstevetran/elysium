@@ -79,7 +79,7 @@
 <span class="hl-kw">var</span> count = <span class="hl-num">0</span>             <span class="hl-comment">// mutable</span>
 count = count + <span class="hl-num">1</span>
 
-<span class="hl-kw">only let</span> data = readFile(<span class="hl-str">"data.txt"</span>)   <span class="hl-comment">// exclusive ownership</span></code></pre>
+<span class="hl-kw">only</span> <span class="hl-kw">let</span> data = [<span class="hl-num">1</span>, <span class="hl-num">2</span>, <span class="hl-num">3</span>]   <span class="hl-comment">// exclusive ownership</span></code></pre>
     </section>
 
     <!-- Strings -->
@@ -117,19 +117,27 @@ count = count + <span class="hl-num">1</span>
 
       <h3><code>is</code> Operator — Runtime Type Check</h3>
       <p>The <code>is</code> operator checks if a value is an instance of a given type or class at runtime:</p>
-<pre><code><span class="hl-kw">class</span> <span class="hl-type">Animal</span> {}
-<span class="hl-kw">class</span> <span class="hl-type">Dog</span> <span class="hl-kw">extends</span> <span class="hl-type">Animal</span> {}
-<span class="hl-kw">class</span> <span class="hl-type">Cat</span> <span class="hl-kw">extends</span> <span class="hl-type">Animal</span> {}
+<pre><code><span class="hl-kw">interface</span> <span class="hl-type">Animal</span> {
+    <span class="hl-kw">func</span> <span class="hl-fn">name</span>() <span class="hl-op">-&gt;</span> <span class="hl-type">String</span>
+}
+<span class="hl-kw">class</span> <span class="hl-type">Dog</span>: <span class="hl-type">Animal</span> {
+    <span class="hl-kw">func</span> <span class="hl-fn">name</span>() <span class="hl-op">-&gt;</span> <span class="hl-type">String</span> { <span class="hl-str">"dog"</span> }
+}
+<span class="hl-kw">class</span> <span class="hl-type">Cat</span>: <span class="hl-type">Animal</span> {
+    <span class="hl-kw">func</span> <span class="hl-fn">name</span>() <span class="hl-op">-&gt;</span> <span class="hl-type">String</span> { <span class="hl-str">"cat"</span> }
+}
 
-<span class="hl-kw">let</span> pet = <span class="hl-type">Dog</span>()
-<span class="hl-kw">let</span> isDog = pet is <span class="hl-type">Dog</span>      <span class="hl-comment">// true</span>
-<span class="hl-kw">let</span> isAnimal = pet is <span class="hl-type">Animal</span>  <span class="hl-comment">// true (subclass)</span>
-<span class="hl-kw">let</span> isCat = pet is <span class="hl-type">Cat</span>       <span class="hl-comment">// false</span>
+<span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
+    <span class="hl-kw">let</span> pet = <span class="hl-type">Dog</span>()
+    <span class="hl-builtin">print</span>(pet <span class="hl-kw">is</span> <span class="hl-type">Dog</span>)       <span class="hl-comment">// true</span>
+    <span class="hl-builtin">print</span>(pet <span class="hl-kw">is</span> <span class="hl-type">Animal</span>)    <span class="hl-comment">// true (Dog meets Animal)</span>
+    <span class="hl-builtin">print</span>(pet <span class="hl-kw">is</span> <span class="hl-type">Cat</span>)       <span class="hl-comment">// false</span>
 
-<span class="hl-comment">// With primitive types</span>
-<span class="hl-kw">let</span> val = <span class="hl-str">"hello"</span>
-<span class="hl-kw">let</span> isStr = val is <span class="hl-type">String</span>   <span class="hl-comment">// true</span>
-<span class="hl-kw">let</span> isInt = val is <span class="hl-type">Int</span>      <span class="hl-comment">// false</span></code></pre>
+    <span class="hl-comment">// With primitive types</span>
+    <span class="hl-kw">let</span> val: <span class="hl-type">Any</span> = <span class="hl-str">"hello"</span>
+    <span class="hl-builtin">print</span>(val <span class="hl-kw">is</span> <span class="hl-type">String</span>)    <span class="hl-comment">// true</span>
+    <span class="hl-builtin">print</span>(val <span class="hl-kw">is</span> <span class="hl-type">Int</span>)       <span class="hl-comment">// false</span>
+}</code></pre>
     </section>
 
     <!-- Functions -->
@@ -150,8 +158,10 @@ count = count + <span class="hl-num">1</span>
 <span class="hl-kw">let</span> square = { x <span class="hl-op">-&gt;</span> x * x }</code></pre>
 
       <h3>Rest Parameters</h3>
-<pre><code><span class="hl-kw">func</span> <span class="hl-fn">average</span>(<span class="hl-op">…</span>values: <span class="hl-type">Float</span>) <span class="hl-op">-&gt;</span> <span class="hl-type">Float</span> {
-    sum(values) / values.count
+<pre><code><span class="hl-kw">func</span> <span class="hl-fn">average</span>(<span class="hl-op">...</span>values: <span class="hl-type">Float</span>) <span class="hl-op">-&gt;</span> <span class="hl-type">Float</span> {
+    <span class="hl-kw">var</span> total = <span class="hl-num">0.0</span>
+    <span class="hl-kw">for</span> v <span class="hl-kw">in</span> values { total = total + v }
+    total / values.length
 }</code></pre>
 
       <h3>Generic Functions</h3>
@@ -189,20 +199,24 @@ count = count + <span class="hl-num">1</span>
       <h2>4. Control Flow</h2>
 
       <h3>if / else</h3>
-<pre><code><span class="hl-comment">// Statement form</span>
+<pre><code><span class="hl-kw">let</span> age = <span class="hl-num">20</span>
+
+<span class="hl-comment">// Statement form</span>
 <span class="hl-kw">if</span> age &gt;= <span class="hl-num">18</span> {
-    print(<span class="hl-str">"Adult"</span>)
+    <span class="hl-builtin">print</span>(<span class="hl-str">"Adult"</span>)
 } <span class="hl-kw">else</span> {
-    print(<span class="hl-str">"Minor"</span>)
+    <span class="hl-builtin">print</span>(<span class="hl-str">"Minor"</span>)
 }
 
 <span class="hl-comment">// Expression form (returns a value)</span>
-<span class="hl-kw">let</span> status = <span class="hl-kw">if</span> age &gt;= <span class="hl-num">18</span> <span class="hl-kw">then</span> <span class="hl-str">"adult"</span> <span class="hl-kw">else</span> <span class="hl-str">"minor"</span></code></pre>
+<span class="hl-kw">let</span> status = <span class="hl-kw">if</span> age &gt;= <span class="hl-num">18</span> { <span class="hl-str">"adult"</span> } <span class="hl-kw">else</span> { <span class="hl-str">"minor"</span> }</code></pre>
 
       <h3>if … then Expression</h3>
       <p>The <code>then</code> keyword is mandatory in expression form, avoiding ambiguity with statement <code>if</code>.</p>
-<pre><code><span class="hl-kw">let</span> status = <span class="hl-kw">if</span> age &gt;= <span class="hl-num">18</span> <span class="hl-kw">then</span> <span class="hl-str">"adult"</span> <span class="hl-kw">else</span> <span class="hl-str">"minor"</span>
-<span class="hl-kw">let</span> discount = <span class="hl-kw">if</span> total &gt; <span class="hl-num">100</span> <span class="hl-kw">then</span> <span class="hl-num">0.1</span> <span class="hl-kw">else</span> <span class="hl-num">0.0</span></code></pre>
+<pre><code><span class="hl-kw">let</span> age = <span class="hl-num">20</span>
+<span class="hl-kw">let</span> total = <span class="hl-num">150</span>
+<span class="hl-kw">let</span> status = <span class="hl-kw">if</span> age &gt;= <span class="hl-num">18</span> { <span class="hl-str">"adult"</span> } <span class="hl-kw">else</span> { <span class="hl-str">"minor"</span> }
+<span class="hl-kw">let</span> discount = <span class="hl-kw">if</span> total &gt; <span class="hl-num">100</span> { <span class="hl-num">0.1</span> } <span class="hl-kw">else</span> { <span class="hl-num">0.0</span> }</code></pre>
 
       <h3>for Loops</h3>
 <pre><code><span class="hl-kw">for</span> item <span class="hl-kw">in</span> [<span class="hl-num">1</span>, <span class="hl-num">2</span>, <span class="hl-num">3</span>, <span class="hl-num">4</span>] {
@@ -223,16 +237,20 @@ count = count + <span class="hl-num">1</span>
 }</code></pre>
 
       <h3>match (Pattern Matching)</h3>
-<pre><code><span class="hl-kw">match</span> value {
-    <span class="hl-kw">case</span> pattern =&gt; expression
-    <span class="hl-kw">case</span> pattern =&gt; expression
+<pre><code><span class="hl-comment">// match value {</span>
+<span class="hl-comment">//     case pattern =&gt; expression</span>
+<span class="hl-comment">// }</span>
+
+<span class="hl-kw">func</span> <span class="hl-fn">parseNumber</span>(s: <span class="hl-type">String</span>) <span class="hl-op">-&gt;</span> <span class="hl-type">Result</span>&lt;<span class="hl-type">Int</span>, <span class="hl-type">String</span>&gt; {
+    <span class="hl-kw">let</span> n: <span class="hl-type">Int</span>? = string.toInt(s)
+    <span class="hl-kw">if</span> n != <span class="hl-kw">nil</span> { ok(n <span class="hl-op">??</span> <span class="hl-num">0</span>) } <span class="hl-kw">else</span> { err(<span class="hl-str">"invalid number: "</span> + s) }
 }
 
-<span class="hl-comment">// Example with Result</span>
-<span class="hl-kw">let</span> result = parseNumber(<span class="hl-str">"42"</span>)
-<span class="hl-kw">match</span> result {
-    <span class="hl-kw">case</span> ok(num) =&gt; print(num)
-    <span class="hl-kw">case</span> err(msg) =&gt; print(<span class="hl-str">"Error: "</span> + msg)
+<span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
+    <span class="hl-kw">match</span> parseNumber(<span class="hl-str">"42"</span>) {
+        <span class="hl-kw">case</span> ok(num) <span class="hl-op">=&gt;</span> <span class="hl-builtin">print</span>(num)
+        <span class="hl-kw">case</span> err(msg) <span class="hl-op">=&gt;</span> <span class="hl-builtin">print</span>(<span class="hl-str">"Error: "</span> + msg)
+    }
 }</code></pre>
 
       <h3>switch / case / then / else</h3>
@@ -340,31 +358,39 @@ count = count + <span class="hl-num">1</span>
 
       <h3>Result Type</h3>
 <pre><code><span class="hl-kw">func</span> <span class="hl-fn">parseNumber</span>(s: <span class="hl-type">String</span>) <span class="hl-op">-&gt;</span> <span class="hl-type">Result</span>&lt;<span class="hl-type">Int</span>, <span class="hl-type">String</span>&gt; {
-    <span class="hl-kw">if</span> <span class="hl-kw">let</span> num = Int(s) {
-        <span class="hl-type">Result</span>.ok(num)
+    <span class="hl-kw">let</span> n: <span class="hl-type">Int</span>? = string.toInt(s)
+    <span class="hl-kw">if</span> n != <span class="hl-kw">nil</span> {
+        ok(n <span class="hl-op">??</span> <span class="hl-num">0</span>)
     } <span class="hl-kw">else</span> {
-        <span class="hl-type">Result</span>.err(<span class="hl-str">"invalid number: "</span> + s)
+        err(<span class="hl-str">"invalid number: "</span> + s)
     }
 }
 
 <span class="hl-comment">// Error propagation with ?</span>
-<span class="hl-kw">let</span> value = doRisky()?   <span class="hl-comment">// returns early if Result is err</span></code></pre>
+<span class="hl-kw">func</span> <span class="hl-fn">doubled</span>(s: <span class="hl-type">String</span>) <span class="hl-op">-&gt;</span> <span class="hl-type">Result</span>&lt;<span class="hl-type">Int</span>, <span class="hl-type">String</span>&gt; {
+    <span class="hl-kw">let</span> n = parseNumber(s)?   <span class="hl-comment">// returns early if it's an err</span>
+    ok(n * <span class="hl-num">2</span>)
+}
+
+<span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
+    <span class="hl-builtin">print</span>(doubled(<span class="hl-str">"21"</span>))    <span class="hl-comment">// ok(42)</span>
+    <span class="hl-builtin">print</span>(doubled(<span class="hl-str">"x"</span>))     <span class="hl-comment">// err("invalid number: x")</span>
+}</code></pre>
 
       <h3>Exception Type</h3>
       <p>The built-in <code>Exception</code> type captures an error message and a stack trace at the point of creation:</p>
-<pre><code><span class="hl-kw">let</span> ex = Exception(<span class="hl-str">"Something went wrong"</span>)
-console.log(ex.message)        <span class="hl-comment">// "Something went wrong"</span>
-console.log(ex.stackTrace)     <span class="hl-comment">// stack trace string</span>
+<pre><code><span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
+    <span class="hl-kw">let</span> ex = exception.create(<span class="hl-str">"Something went wrong"</span>)
+    <span class="hl-builtin">print</span>(exception.message(ex))      <span class="hl-comment">// "Something went wrong"</span>
+    <span class="hl-builtin">print</span>(exception.stackTrace(ex))   <span class="hl-comment">// where it was made</span>
+}</code></pre>
 
-<span class="hl-comment">// With custom stack trace depth</span>
-<span class="hl-kw">let</span> ex2 = Exception(<span class="hl-str">"Error"</span>, stackTraceLimit: <span class="hl-num">20</span>)</code></pre>
-
-      <p>Available on <code>Exception</code>:</p>
+      <p>The <code>exception</code> module:</p>
       <ul>
-        <li><code>Exception(message: String)</code> — create with a message</li>
-        <li><code>Exception(message, stackTraceLimit: Int)</code> — create with custom stack depth</li>
-        <li><code>ex.message</code> — get the message string</li>
-        <li><code>ex.stackTrace</code> — get the stack trace string (multi-line)</li>
+        <li><code>exception.create(message)</code> — make one with a message</li>
+        <li><code>exception.message(ex)</code> — its message</li>
+        <li><code>exception.stackTrace(ex)</code> — where it was made (several lines)</li>
+        <li><code>exception.print(ex)</code> — print both</li>
       </ul>
     </section>
 
@@ -386,34 +412,21 @@ console.log(ex.stackTrace)     <span class="hl-comment">// stack trace string</s
       <h2>9. Concurrency</h2>
 
       <h3>Async / Await</h3>
-<pre><code><span class="hl-comment">// Async function</span>
-<span class="hl-kw">async func</span> <span class="hl-fn">fetchData</span>() <span class="hl-op">-&gt;</span> <span class="hl-type">String</span> {
-    <span class="hl-kw">let</span> data = <span class="hl-kw">await</span> httpGet(<span class="hl-str">"https://example.com"</span>)
-    <span class="hl-kw">return</span> data
+<pre><code><span class="hl-comment">// An async function can wait without holding up the rest</span>
+<span class="hl-kw">async</span> <span class="hl-kw">func</span> <span class="hl-fn">fetchData</span>() <span class="hl-op">-&gt;</span> <span class="hl-type">String</span> {
+    <span class="hl-kw">wait</span> <span class="hl-num">100</span>          <span class="hl-comment">// stands in for a slow request</span>
+    <span class="hl-kw">return</span> <span class="hl-str">"data"</span>
 }
 
-<span class="hl-comment">// Lightweight tasks</span>
-<span class="hl-kw">async</span> { producer(ch) }
-<span class="hl-kw">async</span> { consumer(ch) }</code></pre>
-
-      <h3>Channels</h3>
-<pre><code><span class="hl-kw">let</span> ch = <span class="hl-type">Channel</span>&lt;<span class="hl-type">Int</span>&gt;(capacity: <span class="hl-num">3</span>)
-
-<span class="hl-kw">async func</span> <span class="hl-fn">producer</span>(ch: <span class="hl-type">Channel</span>&lt;<span class="hl-type">Int</span>&gt;) {
-    <span class="hl-kw">for</span> i <span class="hl-kw">in</span> <span class="hl-num">1</span>..<span class="hl-num">5</span> {
-        <span class="hl-kw">await</span> ch.send(i)
-    }
-    ch.close()
-}
-
-<span class="hl-kw">async func</span> <span class="hl-fn">consumer</span>(ch: <span class="hl-type">Channel</span>&lt;<span class="hl-type">Int</span>&gt;) {
-    <span class="hl-kw">while</span> <span class="hl-kw">let</span> value = <span class="hl-kw">await</span> ch.receive() {
-        print(<span class="hl-str">"Got: "</span>, value)
-    }
+<span class="hl-kw">async</span> <span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
+    <span class="hl-kw">let</span> data = <span class="hl-kw">await</span> fetchData()
+    <span class="hl-builtin">print</span>(data)
 }</code></pre>
 
+
+
       <h3>Parallel Blocks</h3>
-      <p>Each statement inside a <code>parallel</code> block runs in its own thread (using pthreads in the C backend, or <code>Promise.all</code> in the JS runtime).</p>
+      <p>The statements inside a <code>parallel</code> block may run at the same time, and the block ends when all of them have (<code>Promise.all</code> in JavaScript; native code currently runs them one after another).</p>
 <pre><code><span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
     <span class="hl-kw">parallel</span> {
         print(<span class="hl-str">"task a\n"</span>)
@@ -423,11 +436,7 @@ console.log(ex.stackTrace)     <span class="hl-comment">// stack trace string</s
     print(<span class="hl-str">"all parallel tasks done\n"</span>)
 }</code></pre>
 
-      <h3>Select on Channels</h3>
-<pre><code><span class="hl-kw">select</span> {
-    <span class="hl-kw">case</span> msg = ch1 =&gt; handle(msg)
-    <span class="hl-kw">case</span> msg = ch2 =&gt; handle(msg)
-}</code></pre>
+
     </section>
 
     <!-- Schedule & Wait -->
@@ -438,31 +447,31 @@ console.log(ex.stackTrace)     <span class="hl-comment">// stack trace string</s
       <p>Run functions on a timer using <code>schedule "expr" func name() { }</code>. Supports standard cron expressions and friendly formats:</p>
 <pre><code><span class="hl-comment">// Friendly interval</span>
 <span class="hl-kw">schedule</span> <span class="hl-str">"every 10 minutes"</span> <span class="hl-kw">func</span> <span class="hl-fn">tick</span>() {
-    print(<span class="hl-str">"tick\n"</span>)
+    <span class="hl-builtin">print</span>(<span class="hl-str">"tick"</span>)
 }
 
 <span class="hl-comment">// Time of day</span>
 <span class="hl-kw">schedule</span> <span class="hl-str">"daily at 08:00"</span> <span class="hl-kw">func</span> <span class="hl-fn">morningRoutine</span>() {
-    print(<span class="hl-str">"good morning\n"</span>)
+    <span class="hl-builtin">print</span>(<span class="hl-str">"good morning"</span>)
 }
 
 <span class="hl-comment">// Cron-style</span>
 <span class="hl-kw">schedule</span> <span class="hl-str">"*/5 * * * *"</span> <span class="hl-kw">func</span> <span class="hl-fn">cronJob</span>() {
-    print(<span class="hl-str">"every 5 minutes\n"</span>)
+    <span class="hl-builtin">print</span>(<span class="hl-str">"every 5 minutes"</span>)
 }
 
 <span class="hl-comment">// Day of week</span>
 <span class="hl-kw">schedule</span> <span class="hl-str">"every Monday at 09:00"</span> <span class="hl-kw">func</span> <span class="hl-fn">weeklyStandup</span>() {
-    print(<span class="hl-str">"standup time!\n"</span>)
+    <span class="hl-builtin">print</span>(<span class="hl-str">"standup time!"</span>)
 }
 
 <span class="hl-comment">// Schedule can be combined with async</span>
-<span class="hl-kw">schedule</span> <span class="hl-str">"every hour"</span> <span class="hl-kw">async func</span> <span class="hl-fn">healthCheck</span>() {
-    <span class="hl-kw">let</span> status = <span class="hl-kw">await</span> httpGet(<span class="hl-str">"https://example.com/health"</span>)
-    console.log(status)
+<span class="hl-kw">schedule</span> <span class="hl-str">"every hour"</span> <span class="hl-kw">async</span> <span class="hl-kw">func</span> <span class="hl-fn">healthCheck</span>() {
+    <span class="hl-kw">wait</span> <span class="hl-num">100</span>
+    <span class="hl-builtin">print</span>(<span class="hl-str">"healthy"</span>)
 }</code></pre>
 
-      <p>Supported cron aliases: <code>hourly</code>, <code>minutely</code>, <code>daily</code>, <code>weekly</code>, <code>monthly</code>. Each scheduled function runs in its own thread (pthreads on C backend, <code>setInterval</code> on JS runtime).</p>
+      <p>Supported cron aliases: <code>hourly</code>, <code>minutely</code>, <code>daily</code>, <code>weekly</code>, <code>monthly</code>. The program keeps going between runs.</p>
 
       <h3>Wait Statement</h3>
       <p>Pause execution for a number of milliseconds:</p>
@@ -474,14 +483,10 @@ console.log(ex.stackTrace)     <span class="hl-comment">// stack trace string</s
 
       <h3>Seal Statement</h3>
       <p>The <code>seal</code> keyword marks an object as sealed, preventing new properties from being added. Replaces <code>Object.freeze()</code> from JavaScript when porting.</p>
-<pre><code><span class="hl-kw">let</span> obj = { name: <span class="hl-str">"test"</span> }
+<pre><code><span class="hl-kw">let</span> obj = {<span class="hl-str">"name"</span>: <span class="hl-str">"test"</span>}
 <span class="hl-kw">seal</span> obj
-
-<span class="hl-comment">// Ported from JS: Object.freeze(element.props)</span>
-<span class="hl-kw">if</span> (<span class="hl-num">true</span>) {
-    <span class="hl-kw">seal</span> element.props
-}</code></pre>
-      <p>In the C backend, <code>seal</code> is a silent no-op (dicts are string-handle based, so there's no property graph to freeze). In the JS runtime, it calls <code>Object.freeze()</code> via the dict runtime.</p>
+<span class="hl-builtin">print</span>(obj.name)</code></pre>
+      <p>In the JS runtime, it calls <code>Object.freeze()</code> via the dict runtime.</p>
     </section>
 
     <!-- Human-Centric Constructs -->
@@ -493,11 +498,13 @@ console.log(ex.stackTrace)     <span class="hl-comment">// stack trace string</s
 <pre><code><span class="hl-comment">// Annotation (returns value unchanged, stores reason)</span>
 <span class="hl-kw">let</span> age = <span class="hl-num">18</span> <span class="hl-kw">bc</span> <span class="hl-str">"minimum voting age"</span>
 
-<span class="hl-comment">// Assertion (terminates if condition is false)</span>
+<span class="hl-comment">// Assertion (stops the program if the condition is false)</span>
 <span class="hl-kw">bc</span> age &gt;= <span class="hl-num">16</span>, <span class="hl-str">"You must be at least 16 to drive."</span>
 
 <span class="hl-comment">// On function declarations</span>
-<span class="hl-kw">func</span> <span class="hl-fn">discount</span>(age: <span class="hl-type">Int</span>, purchases: [<span class="hl-type">Float</span>]) <span class="hl-op">-&gt;</span> <span class="hl-type">Float</span> <span class="hl-kw">bc</span> <span class="hl-str">"Discount policy v3.2"</span></code></pre>
+<span class="hl-kw">func</span> <span class="hl-fn">discount</span>(age: <span class="hl-type">Int</span>, purchases: [<span class="hl-type">Float</span>]) <span class="hl-op">-&gt;</span> <span class="hl-type">Float</span> <span class="hl-kw">bc</span> <span class="hl-str">"Discount policy v3.2"</span> {
+    <span class="hl-kw">if</span> age &gt;= <span class="hl-num">65</span> { <span class="hl-num">0.2</span> } <span class="hl-kw">else</span> { <span class="hl-num">0.0</span> }
+}</code></pre>
 
       <h3>only — Guard / Exclusive Match / Ownership</h3>
 <pre><code><span class="hl-comment">// Guard in loops</span>
@@ -513,19 +520,19 @@ console.log(ex.stackTrace)     <span class="hl-comment">// stack trace string</s
     _          =&gt; print(<span class="hl-str">"other"</span>)
 }</code></pre>
 
-      <h3>… (Ellipsis) — Range / Rest / Spread</h3>
+      <h3>... (Ellipsis) — Range / Rest / Spread</h3>
 <pre><code><span class="hl-comment">// Range</span>
-<span class="hl-kw">for</span> i <span class="hl-kw">in</span> <span class="hl-num">1</span><span class="hl-op">…</span><span class="hl-num">5</span> { print(i) }   <span class="hl-comment">// 1,2,3,4,5</span>
+<span class="hl-kw">for</span> i <span class="hl-kw">in</span> <span class="hl-num">1</span><span class="hl-op">...</span><span class="hl-num">5</span> { <span class="hl-builtin">print</span>(i) }   <span class="hl-comment">// 1,2,3,4,5</span>
 
 <span class="hl-comment">// Rest parameter</span>
-<span class="hl-kw">func</span> <span class="hl-fn">average</span>(<span class="hl-op">…</span>values: <span class="hl-type">Float</span>) <span class="hl-op">-&gt;</span> <span class="hl-type">Float</span> { sum(values) / values.count }
+<span class="hl-kw">func</span> <span class="hl-fn">count</span>(<span class="hl-op">...</span>values: <span class="hl-type">Float</span>) <span class="hl-op">-&gt;</span> <span class="hl-type">Int</span> { values.length }
 
 <span class="hl-comment">// Spread into array</span>
 <span class="hl-kw">let</span> more = [<span class="hl-num">4</span>, <span class="hl-num">5</span>]
-<span class="hl-kw">let</span> all = [<span class="hl-num">1</span>, <span class="hl-num">2</span>, <span class="hl-num">3</span>, <span class="hl-op">…</span>more]   <span class="hl-comment">// [1,2,3,4,5]</span>
+<span class="hl-kw">let</span> all = [<span class="hl-num">1</span>, <span class="hl-num">2</span>, <span class="hl-num">3</span>, <span class="hl-op">...</span>more]   <span class="hl-comment">// [1,2,3,4,5]</span>
 
 <span class="hl-comment">// Destructuring with rest</span>
-<span class="hl-kw">let</span> (first, <span class="hl-op">…</span>rest) = (<span class="hl-num">1</span>, <span class="hl-num">2</span>, <span class="hl-num">3</span>, <span class="hl-num">4</span>)</code></pre>
+<span class="hl-kw">let</span> [first, <span class="hl-op">...</span>rest] = [<span class="hl-num">1</span>, <span class="hl-num">2</span>, <span class="hl-num">3</span>, <span class="hl-num">4</span>]</code></pre>
     </section>
 
     <!-- AI & Documentation -->
@@ -678,25 +685,24 @@ console.log(ex.stackTrace)     <span class="hl-comment">// stack trace string</s
         <tr><td>Exclusive ownership</td><td><code>only let name = value</code></td></tr>
         <tr><td>Function</td><td><code>func name(p: Type) -> Ret { body }</code></td></tr>
         <tr><td>Lambda</td><td><code>(x) -> expr</code> or <code>{ x -> expr }</code></td></tr>
-        <tr><td>Rest parameters</td><td><code>func name(…p: Type)</code></td></tr>
+        <tr><td>Rest parameters</td><td><code>func name(...p: Type)</code></td></tr>
         <tr><td>If expression</td><td><code>if cond then expr else expr</code></td></tr>
         <tr><td>For loop</td><td><code>for item in collection { }</code></td></tr>
         <tr><td>While loop</td><td><code>while cond { }</code></td></tr>
         <tr><td>Match</td><td><code>match val { case pat => expr }</code></td></tr>
         <tr><td>Switch</td><td><code>switch val { case pat then { } else { } }</code></td></tr>
-        <tr><td>Range (inclusive)</td><td><code>start…end</code></td></tr>
+        <tr><td>Range (inclusive)</td><td><code>start...end</code></td></tr>
         <tr><td>Range (exclusive)</td><td><code>start..end</code></td></tr>
-        <tr><td>Spread</td><td><code>…collection</code></td></tr>
+        <tr><td>Spread</td><td><code>...collection</code></td></tr>
         <tr><td>Try / catch / finally</td><td><code>try { } catch pat { } finally { }</code></td></tr>
         <tr><td>Error propagation</td><td><code>expr?</code></td></tr>
         <tr><td>Async function</td><td><code>async func name() { }</code></td></tr>
         <tr><td>Await</td><td><code>await task</code></td></tr>
-        <tr><td>Channel</td><td><code>Channel&lt;T&gt;(capacity: N)</code></td></tr>
         <tr><td>Explain / assert</td><td><code>expr bc "reason"</code> / <code>bc cond, "msg"</code></td></tr>
         <tr><td>Guard</td><td><code>only cond do { }</code></td></tr>
         <tr><td>Ownership</td><td><code>only let x = expr</code></td></tr>
         <tr><td>Seal object</td><td><code>seal expr</code></td></tr>
-        <tr><td>Exception type</td><td><code>Exception(message)</code> with <code>.message</code>, <code>.stackTrace</code></td></tr>
+        <tr><td>Exception type</td><td><code>exception.create(message)</code>, <code>exception.message(ex)</code>, <code>exception.stackTrace(ex)</code></td></tr>
         <tr><td>Unsafe block</td><td><code>unsafe { }</code></td></tr>
         <tr><td>Component (.ely)</td><td><code>component Name { state x = v; View { } }</code></td></tr>
         <tr><td>Component (.elyx)</td><td><code>component Name { state x = v; render { &lt;View&gt; … &lt;/View&gt; } }</code></td></tr>

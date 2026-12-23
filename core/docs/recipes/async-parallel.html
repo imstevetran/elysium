@@ -35,7 +35,7 @@
     </div>
     <section class="content-section animate-on-scroll">
       <h2>Parallel Blocks</h2>
-      <p>Each statement inside a <code>parallel</code> block runs in its own thread. In the C backend this uses <code>pthread_create</code>/<code>pthread_join</code> for true parallelism. In the JS runtime it uses <code>Promise.all</code>.</p>
+      <p>The statements inside a <code>parallel</code> block may run at the same time; the block ends when all of them have. In JavaScript they run together as promises (<code>Promise.all</code>); in native code they currently run one after another, in order.</p>
 <pre><code><span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
     <span class="hl-kw">parallel</span> {
         print(<span class="hl-str">"task a\n"</span>)
@@ -56,45 +56,35 @@
     <section class="content-section animate-on-scroll">
       <h2>Async / Await</h2>
       <p>Async functions declare that they execute asynchronous work. <code>await</code> is recognized only inside async context.</p>
-<pre><code><span class="hl-comment">/// Async function declaration</span>
-<span class="hl-kw">async func</span> <span class="hl-fn">fetchData</span>() <span class="hl-op">-&gt;</span> <span class="hl-type">string</span> {
-    <span class="hl-kw">let</span> data = <span class="hl-kw">await</span> httpGet(<span class="hl-str">"https://api.example.com"</span>)
-    <span class="hl-kw">return</span> data
+<pre><code><span class="hl-comment">/// Summary: Gets the data, waiting for it without holding up anything else.</span>
+<span class="hl-kw">async</span> <span class="hl-kw">func</span> <span class="hl-fn">fetchData</span>() <span class="hl-op">-&gt;</span> <span class="hl-type">String</span> {
+    <span class="hl-kw">wait</span> <span class="hl-num">100</span>          <span class="hl-comment">// stands in for a slow request</span>
+    <span class="hl-kw">return</span> <span class="hl-str">"data"</span>
 }
 
-<span class="hl-comment">// Lightweight tasks (green threads)</span>
-<span class="hl-kw">async</span> { producer(ch) }
-<span class="hl-kw">async</span> { consumer(ch) }</code></pre>
+<span class="hl-kw">async</span> <span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
+    <span class="hl-kw">let</span> data = <span class="hl-kw">await</span> fetchData()
+    <span class="hl-builtin">print</span>(data)
+}</code></pre>
     </section>
     <section class="content-section animate-on-scroll">
-      <h2>Channels &amp; Select</h2>
-<pre><code><span class="hl-kw">let</span> ch = <span class="hl-type">Channel</span>&lt;<span class="hl-type">Int</span>&gt;(capacity: <span class="hl-num">3</span>)
-
-<span class="hl-kw">async func</span> <span class="hl-fn">producer</span>(ch: <span class="hl-type">Channel</span>&lt;<span class="hl-type">Int</span>&gt;) {
-    <span class="hl-kw">for</span> i <span class="hl-kw">in</span> <span class="hl-num">1</span>..<span class="hl-num">5</span> {
-        <span class="hl-kw">await</span> ch.send(i)
-    }
-    ch.close()
+      <h2>Waiting</h2>
+      <p><code>wait</code> pauses for a number of milliseconds. In an <code>async func</code> it lets other work go on meanwhile.</p>
+<pre><code><span class="hl-kw">async</span> <span class="hl-kw">func</span> <span class="hl-fn">step</span>(name: <span class="hl-type">String</span>, ms: <span class="hl-type">Int</span>) <span class="hl-op">-&gt;</span> <span class="hl-type">String</span> {
+    <span class="hl-kw">wait</span> ms
+    <span class="hl-kw">return</span> name + <span class="hl-str">" done"</span>
 }
 
-<span class="hl-kw">async func</span> <span class="hl-fn">consumer</span>(ch: <span class="hl-type">Channel</span>&lt;<span class="hl-type">Int</span>&gt;) {
-    <span class="hl-kw">while</span> <span class="hl-kw">let</span> value = <span class="hl-kw">await</span> ch.receive() {
-        print(<span class="hl-str">"Got: "</span>, value)
-    }
-}
-
-<span class="hl-comment">// Select on multiple channels</span>
-<span class="hl-kw">select</span> {
-    <span class="hl-kw">case</span> msg = ch1 =&gt; handle(msg)
-    <span class="hl-kw">case</span> msg = ch2 =&gt; handle(msg)
+<span class="hl-kw">async</span> <span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
+    <span class="hl-builtin">print</span>(<span class="hl-kw">await</span> step(<span class="hl-str">"first"</span>, <span class="hl-num">200</span>))
+    <span class="hl-builtin">print</span>(<span class="hl-kw">await</span> step(<span class="hl-str">"second"</span>, <span class="hl-num">100</span>))
 }</code></pre>
     </section>
     <section class="content-section animate-on-scroll">
       <h2>Implementation Notes</h2>
       <ul>
-        <li><strong>Parallel blocks</strong>: v1 generates pthread-based parallelism. Each statement's code is wrapped in a <code>void* __parallel_wrapper_N(void* arg)</code> function.</li>
-        <li><strong>Await</strong>: v1 C backend executes awaited expressions synchronously inline. A full state-machine transform (heap-allocated frame + state variable switch) is planned for v2.</li>
-        <li><strong>JS Runtime</strong>: <code>__await</code> wraps values in <code>Promise.resolve</code>, <code>__async</code> ensures functions return <code>Promise</code>, <code>__parallel</code> uses <code>Promise.all</code>.</li>
+        <li><strong>Parallel blocks</strong>: in JavaScript the statements run together as promises (<code>Promise.all</code>); natively they currently run one after another.</li>
+        <li><strong>Async functions</strong>: in JavaScript they are JavaScript's own async functions; natively, an awaited call runs to its end before the program goes on.</li>
       </ul>
     </section>
   </main>

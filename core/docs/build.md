@@ -171,6 +171,16 @@ person.
 Tests sit next to the code they test, and every target runs them:
 
 ```elysium
+class Item {
+    let name: String
+    let done: Bool
+}
+
+/// Summary: How many items aren't done yet.
+func left(items: [Item]) -> Int {
+    items.filter((i) -> !i.done).length
+}
+
 spec "the list" {
     it "counts what's left" {
         expect left([Item("a", false), Item("b", true)]) == 1

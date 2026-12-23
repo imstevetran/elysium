@@ -53,7 +53,11 @@
     </section>
     <section class="content-section animate-on-scroll">
       <h2>Using describe / it Synonyms</h2>
-<pre><code><span class="hl-kw">describe</span> <span class="hl-str">"Greeter"</span> {
+<pre><code><span class="hl-kw">func</span> <span class="hl-fn">greet</span>(name: <span class="hl-type">String</span>) <span class="hl-op">-&gt;</span> <span class="hl-type">String</span> {
+    <span class="hl-str">"Hello, "</span> + name
+}
+
+<span class="hl-kw">describe</span> <span class="hl-str">"Greeter"</span> {
     <span class="hl-kw">it</span> <span class="hl-str">"says hello"</span> {
         <span class="hl-kw">let</span> msg = greet(<span class="hl-str">"World"</span>)
         <span class="hl-kw">expect</span> msg == <span class="hl-str">"Hello, World"</span>
@@ -62,7 +66,9 @@
     </section>
     <section class="content-section animate-on-scroll">
       <h2>Using todo / question Markers</h2>
-<pre><code><span class="hl-kw">spec</span> <span class="hl-str">"Calculator"</span> {
+<pre><code><span class="hl-kw">func</span> <span class="hl-fn">add</span>(a: <span class="hl-type">Int</span>, b: <span class="hl-type">Int</span>) <span class="hl-op">-&gt;</span> <span class="hl-type">Int</span> { a + b }
+
+<span class="hl-kw">spec</span> <span class="hl-str">"Calculator"</span> {
     <span class="hl-kw">feat</span> <span class="hl-str">"adds two numbers"</span> {
         <span class="hl-kw">let</span> result = add(<span class="hl-num">2</span>, <span class="hl-num">3</span>)
         <span class="hl-kw">expect</span> result == <span class="hl-num">5</span>
