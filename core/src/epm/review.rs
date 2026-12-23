@@ -72,7 +72,7 @@ impl Review {
         let mut out = String::from("### Registry review\n\n");
         let what = if self.package.is_empty() { "This pull request".to_string() } else { safe(&format!("`{}` {}", self.package, self.version)) };
         out += &match self.verdict() {
-            "merge" => format!("{}: every check passed, so it's merged.\n", what),
+            "merge" => format!("{}: every check passed, so it can be merged.\n", what),
             "person" => format!("{}: the checks passed, but a person looks at it before it's merged:\n\n", what),
             _ => format!("{}: it can't be merged as it is. What to change:\n\n", what),
         };
