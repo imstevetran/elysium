@@ -53,7 +53,7 @@ Elysium is young, and every report, port and fix moves it a long way. Ways in, s
 
 ## Support Elysium
 
-Elysium is built by one developer, in the open and free to use. If it saves you time, you can help keep it going with a donation: [**paypal.me/tranquanganh**](https://paypal.me/tranquanganh). (The **Sponsor** button at the top of this page goes there too.)
+Elysium is built by one developer, in the open and free to use. If it saves you time, you can help keep it going with a donation: [**paypal.me/imstevetran**](https://paypal.me/imstevetran). (The **Sponsor** button at the top of this page goes there too.)
 
 Readable syntax, full type inference, `Result`/`Option`, no `nil` surprises, `spec` tests beside the code, `async`/`await` and background tasks, and JavaScript packages ported automatically (`elysium port`).
 
