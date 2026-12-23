@@ -2476,6 +2476,17 @@ impl Parser {
 
     fn parse_primary_expr(&mut self) -> Result<Expr> {
         self.state_as_name();
+        // `build.debug`: true in every build but a `--release` one. A
+        // constant, so a release build leaves out `if build.debug { ... }`.
+        if matches!(self.tok_at(0), Some(Token::Identifier(n)) if n == "build")
+            && matches!(self.tok_at(1), Some(Token::Dot))
+            && matches!(self.tok_at(2), Some(Token::Identifier(n)) if n == "debug")
+        {
+            let start = self.tokens[self.pos].0;
+            self.pos += 3;
+            let debug = !crate::driver::options::get().release;
+            return Ok(Expr::Literal(Node::new(Literal::Bool(debug), crate::error::SourceSpan::new(start, 11))));
+        }
         if self.is_int_lit() {
             let (start, val) = self.expect_int()?;
             let (_, _end) = self.last_span();

@@ -1144,6 +1144,21 @@ Replay puts back the recorded states; it doesn't run the handlers again.
 `--record` works for apps run on Flutter (`--target flutter`, `ios`,
 `android`, or a desktop app with components).
 
+### 12.8.1 Debug builds: `build.debug`
+
+`build.debug` is `true` in every build but a `--release` one, on every
+target. It's a constant, so a release build leaves out what
+`if build.debug { ... }` guards: an app's own debug panel, extra logging,
+test data.
+
+```elysium
+func main() {
+    if build.debug {
+        print("debug build: showing the test accounts")
+    }
+}
+```
+
 ### 12.9 Core modules
 
 UI code becomes Dart (or JavaScript), but a module of logic can instead run
