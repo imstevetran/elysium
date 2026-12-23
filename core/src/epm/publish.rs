@@ -4,7 +4,9 @@ use std::path::Path;
 use crate::error;
 
 /// Run `elysium publish`.
-/// Reads the package's elysium.json, validates it, and pushes it to the EPM registry.
+/// Reads the package's elysium.json, checks it, and sends it to the EPM
+/// registry for review: a pull request that adds only this package. It uses
+/// the GitHub CLI's sign-in; `ELYSIUM_SHARE_DRY_RUN=1` says what it would send.
 pub fn cmd_publish(path_opt: Option<&Path>) -> error::Result<()> {
     let cwd = std::env::current_dir()
         .map_err(|e| error::CompileError::new(format!("Cannot get current directory: {}", e)))?;
@@ -63,29 +65,13 @@ pub fn cmd_publish(path_opt: Option<&Path>) -> error::Result<()> {
         )));
     }
 
-    println!("Publishing `{}` v{}...", name, version);
-    println!("  Package directory: {}", pkg_dir.display());
-    println!("  Entry file: {}", entry_path.display());
-    println!();
-
-    // For v1, publishing requires manual registry setup.
-    // The EPM registry is git-based — publishing means:
-    //   1. Tag the package version in the registry
-    //   2. Update registry.json with the new version entry
-    //   3. Push to GitHub
-    //
-    // We print instructions for now until the full automation is built.
-    let description = manifest.get("description").and_then(|v| v.as_str()).unwrap_or("");
-    eprintln!("  Note: automated publishing is not yet implemented.");
-    eprintln!("  To publish manually:");
-    eprintln!("    1. Fork or clone the EPM registry repository:");
-    eprintln!("       git clone https://github.com/imstevetran/epm-registry.git");
-    eprintln!("    2. Add your package to registry.json:");
-    eprintln!("       {{\"name\": \"{}\", \"description\": \"{}\", \"versions\": [\"{}\"]}}", name, description, version);
-    eprintln!("    3. Copy your package directory to the registry's packages/{}", name);
-    eprintln!("    4. Commit and push");
-    eprintln!();
-    println!("  Package `{}` v{} is ready for publishing.", name, version);
-
-    Ok(())
+    let _ = (version, entry_path);
+    // A pull request to the registry with only this package (share.rs).
+    match super::share::publish(&pkg_dir) {
+        Ok(link) => {
+            println!("{}: {}", name, link);
+            Ok(())
+        }
+        Err(why) => Err(error::CompileError::new(format!("couldn't publish {}: {}", name, why))),
+    }
 }

@@ -89,6 +89,27 @@ fn the_guides_code_type_checks() {
 /// `elysium add` with a package folder (no network): the port is installed
 /// with its license, its own tests run on it, the project can use it, and
 /// sharing is prepared. A package with no license is refused with why.
+/// `elysium publish` sends a package of one's own (a driver here) to the
+/// registry as a pull request; a port or a package without a license isn't.
+#[test]
+fn publish_sends_a_package_of_ones_own() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let publish = |dir: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_elysium")).arg("publish").arg(dir).env("ELYSIUM_SHARE_DRY_RUN", "1").output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
+    };
+    let (ok, text) = publish(&root.join("packages/@elysium/bme280"));
+    assert!(ok && text.contains("a pull request to imstevetran/epm-registry would add @elysium/bme280 0.1.0"), "{}", text);
+    let work = std::env::temp_dir().join(format!("ely-publish-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("elysium.json"), "{\"name\": \"@me/thing\", \"version\": \"1.0.0\", \"entry\": \"thing.ely\"}").unwrap();
+    std::fs::write(work.join("thing.ely"), "func main() {}\n").unwrap();
+    let (ok, text) = publish(&work);
+    assert!(!ok && text.contains("names no license"), "{}", text);
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 #[test]
 fn add_ports_a_package_into_the_project() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

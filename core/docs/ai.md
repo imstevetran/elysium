@@ -80,6 +80,7 @@ ELYSIUM_GPIO=sim elysium run blink.ely  # a board's program without the board: p
 elysium build --release ...            # optimized, obfuscated where the target can be
 elysium add date-fns                   # a library: from the registry, or ported from npm on the spot
 elysium share <name>                   # send a port for review later (when add couldn't)
+elysium publish packages/my-lib         # your own package (@org/name) to the registry, as a pull request
 elysium clean                          # empty the build cache (frees disk space)
 ```
 
