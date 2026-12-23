@@ -21,16 +21,22 @@ pub enum Apple {
 }
 
 impl Apple {
+    // The Simulator and the Mac app run on this Mac's own processor: an
+    // Apple-silicon Mac's arm64, or an Intel Mac's x86_64.
     fn rust_triple(self) -> Option<&'static str> {
         match self {
+            Apple::Simulator if cfg!(target_arch = "x86_64") => Some("x86_64-apple-ios"),
             Apple::Simulator => Some("aarch64-apple-ios-sim"),
             // This Mac's own.
             Apple::Macos => None,
         }
     }
     fn swift_target(self) -> &'static str {
+        let intel = cfg!(target_arch = "x86_64");
         match self {
+            Apple::Simulator if intel => "x86_64-apple-ios17.0-simulator",
             Apple::Simulator => "arm64-apple-ios17.0-simulator",
+            Apple::Macos if intel => "x86_64-apple-macos14.0",
             Apple::Macos => "arm64-apple-macos14.0",
         }
     }
