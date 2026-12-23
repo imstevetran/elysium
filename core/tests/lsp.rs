@@ -181,6 +181,8 @@ fn the_vscode_client_marks_problems() {
 /// A file's URI as an editor writes it: file:///home/x/a.ely, or
 /// file:///C:/Users/x/a.ely on Windows.
 fn uri_of(path: &std::path::Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
+    let text = path.to_string_lossy();
+    // Without Windows' \\?\ prefix (a canonical path's).
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text).replace('\\', "/");
     if text.starts_with('/') { format!("file://{}", text) } else { format!("file:///{}", text) }
 }

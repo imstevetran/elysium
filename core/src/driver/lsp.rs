@@ -509,7 +509,8 @@ fn to_path(uri: &str) -> PathBuf {
     }
     let text = String::from_utf8_lossy(&out).to_string();
     // file:///C:/x on Windows.
-    let text = if cfg!(windows) { text.trim_start_matches('/').to_string() } else { text };
+    // (and file:////?/C:/x, from a canonical \\?\C:\x path).
+    let text = if cfg!(windows) { text.trim_start_matches('/').trim_start_matches("?/").to_string() } else { text };
     let path = PathBuf::from(text);
     plain(path.canonicalize().unwrap_or(path))
 }
@@ -549,6 +550,7 @@ mod tests {
         assert_eq!(to_uri(Path::new("/a b/c.ely")), "file:///a%20b/c.ely");
         if cfg!(windows) {
             assert_eq!(to_path("file:///C:/no-such-dir/a%20b.ely"), PathBuf::from("C:/no-such-dir/a b.ely"));
+            assert_eq!(to_path("file:////?/C:/no-such-dir/a.ely"), PathBuf::from("C:/no-such-dir/a.ely"));
         } else {
             assert_eq!(to_path("file:///no-such-dir/a%20b.ely"), PathBuf::from("/no-such-dir/a b.ely"));
         }

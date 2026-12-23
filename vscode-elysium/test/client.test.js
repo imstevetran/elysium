@@ -45,7 +45,8 @@ Module._load = function (request, ...rest) {
 const file = path.join(fs.realpathSync(folder), 'app.ely');
 fs.writeFileSync(file, 'func main() {\n    print(1)\n}\n');
 // file:///home/x/a.ely, or file:///C:/x/a.ely on Windows.
-const uri = 'file://' + (file.startsWith('/') ? '' : '/') + file.replace(/\\/g, '/');
+const plain = file.replace(/^\\\\\?\\/, '');
+const uri = 'file://' + (plain.startsWith('/') ? '' : '/') + plain.replace(/\\/g, '/');
 let text = 'func main() {\n    let n: Int = 1\n    let s: String = n\n    print(s)\n}\n';
 let version = 1;
 const doc = { languageId: 'elysium', uri: { scheme: 'file', toString: () => uri }, get version() { return version; }, getText: () => text };
