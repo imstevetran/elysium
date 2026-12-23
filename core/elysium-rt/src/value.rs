@@ -109,6 +109,16 @@ pub fn rec(fields: Vec<(&str, V)>) -> V {
 pub fn fun(f: impl Fn(Vec<V>) -> R + 'static) -> V {
     V::Fun(Rc::new(Fun(Box::new(f))))
 }
+/// Whether a field's name is `f`: the same literal (most often), else the
+/// same length and first byte before the bytes are compared.
+#[inline]
+pub fn same_name(k: &str, f: &str) -> bool {
+    if k.as_ptr() == f.as_ptr() && k.len() == f.len() {
+        return true;
+    }
+    k.len() == f.len() && k.as_bytes().first() == f.as_bytes().first() && k == f
+}
+
 pub fn obj(ty: &'static str, fields: &[&'static str]) -> V {
     V::Obj(Rc::new(Obj { ty, fields: RefCell::new(fields.iter().map(|f| (*f, V::Nil)).collect()) }))
 }
@@ -519,16 +529,30 @@ fn has_nan(a: &V, b: &V) -> bool {
     matches!(a, V::Float(x) if x.is_nan()) || matches!(b, V::Float(y) if y.is_nan())
 }
 pub fn lt(a: V, b: V) -> R {
-    Ok(V::Bool(!has_nan(&a, &b) && cmp(&a, &b)?.is_lt()))
+    lt_r(&a, &b)
 }
 pub fn gt(a: V, b: V) -> R {
-    Ok(V::Bool(!has_nan(&a, &b) && cmp(&a, &b)?.is_gt()))
+    gt_r(&a, &b)
 }
 pub fn le(a: V, b: V) -> R {
-    Ok(V::Bool(!has_nan(&a, &b) && cmp(&a, &b)?.is_le()))
+    le_r(&a, &b)
 }
 pub fn ge(a: V, b: V) -> R {
-    Ok(V::Bool(!has_nan(&a, &b) && cmp(&a, &b)?.is_ge()))
+    ge_r(&a, &b)
+}
+// The same, reading the values where they are (the compiler passes a
+// variable by reference rather than copying it for one comparison).
+pub fn lt_r(a: &V, b: &V) -> R {
+    Ok(V::Bool(!has_nan(a, b) && cmp(a, b)?.is_lt()))
+}
+pub fn gt_r(a: &V, b: &V) -> R {
+    Ok(V::Bool(!has_nan(a, b) && cmp(a, b)?.is_gt()))
+}
+pub fn le_r(a: &V, b: &V) -> R {
+    Ok(V::Bool(!has_nan(a, b) && cmp(a, b)?.is_le()))
+}
+pub fn ge_r(a: &V, b: &V) -> R {
+    Ok(V::Bool(!has_nan(a, b) && cmp(a, b)?.is_ge()))
 }
 
 // ---------- equality and types ----------
@@ -579,6 +603,12 @@ pub fn eqv(a: V, b: V) -> V {
 }
 pub fn nev(a: V, b: V) -> V {
     V::Bool(!eq(&a, &b))
+}
+pub fn eqv_r(a: &V, b: &V) -> V {
+    V::Bool(eq(a, b))
+}
+pub fn nev_r(a: &V, b: &V) -> V {
+    V::Bool(!eq(a, b))
 }
 
 pub fn type_name(v: &V) -> String {
@@ -643,13 +673,18 @@ fn utf16_at(text: &str, i: usize) -> String {
 }
 
 pub fn at(t: V, i: V) -> R {
-    match &t {
-        V::Nil => panic(format!("can't read [{}] of nil", show_in(&i, true))),
+    at_r(&t, &i)
+}
+
+/// `t[i]`, reading `t` and `i` where they are.
+pub fn at_r(t: &V, i: &V) -> R {
+    match t {
+        V::Nil => panic(format!("can't read [{}] of nil", show_in(i, true))),
         V::List(_) | V::Str(_) => {
-            let n = length(&t)?;
+            let n = length(t)?;
             let idx = match i {
-                V::Int(n) => n,
-                other => return panic(format!("a position must be a whole number, not {}", show_in(&other, true))),
+                V::Int(n) => *n,
+                other => return panic(format!("a position must be a whole number, not {}", show_in(other, true))),
             };
             if idx < 0 || idx >= n {
                 return panic(if matches!(t, V::Str(_)) {
@@ -658,24 +693,24 @@ pub fn at(t: V, i: V) -> R {
                     format!("position {} is outside the list (it has {} items)", idx, n)
                 });
             }
-            Ok(match &t {
+            Ok(match t {
                 V::List(l) => l.borrow()[idx as usize].clone(),
                 V::Str(text) => string(utf16_at(text, idx as usize)),
                 _ => unreachable!(),
             })
         }
         V::Rec(r) => {
-            let key = match &i {
+            let key = match i {
                 V::Str(k) => k.to_string(),
                 other => show(other),
             };
             Ok(r.borrow().iter().find(|(k, _)| **k == *key).map(|(_, v)| v.clone()).unwrap_or(V::Nil))
         }
         V::Obj(o) => {
-            let key = show(&i);
+            let key = show(i);
             Ok(o.fields.borrow().iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()).unwrap_or(V::Nil))
         }
-        other => panic(format!("can't read [{}] of a {}", show_in(&i, true), type_name(other))),
+        other => panic(format!("can't read [{}] of a {}", show_in(i, true), type_name(other))),
     }
 }
 
@@ -700,6 +735,10 @@ pub fn seal(v: V) -> R {
 }
 
 fn check_not_sealed(v: &V) -> Result<(), Ctl> {
+    // Most programs seal nothing: no lookup then.
+    if SEALED.with(|s| s.borrow().is_empty()) {
+        return Ok(());
+    }
     if let Some(a) = addr(v) {
         if SEALED.with(|s| s.borrow().contains(&a)) {
             return panic("this value is sealed, so it can't be changed");
@@ -731,12 +770,62 @@ pub fn set_at(t: V, i: V, v: V) -> R {
 }
 
 /// `x.f`.
+/// `t.length`, reading `t` where it is.
+pub fn len_r(t: &V) -> R {
+    match t {
+        V::Str(_) | V::List(_) | V::Set(_) => Ok(V::Int(length(t)?)),
+        _ => get_field(t.clone(), "length"),
+    }
+}
+
+/// `xs.push(v)` with one value: straight onto a list, the general way otherwise.
+pub fn push_r(o: &V, v: V) -> R {
+    if let V::List(l) = o {
+        check_not_sealed(o)?;
+        l.borrow_mut().push(v);
+        return Ok(V::Nil);
+    }
+    call_method(o.clone(), "push", vec![v])
+}
+
 pub fn get_field(t: V, f: &str) -> R {
-    match &t {
+    get_field_r(&t, f)
+}
+
+/// `t.f` where the compiler knows `t`'s class and so the field's place:
+/// straight to it, checked by name, the general way if it isn't there.
+pub fn get_slot_r(t: &V, i: usize, f: &str) -> R {
+    if let V::Obj(o) = t {
+        if let Some((k, v)) = o.fields.borrow().get(i) {
+            if same_name(k, f) {
+                return Ok(v.clone());
+            }
+        }
+    }
+    get_field_r(t, f)
+}
+
+/// `t.f = v` where the field's place is known (see `get_slot_r`).
+pub fn set_slot_r(t: &V, i: usize, f: &str, v: V) -> R {
+    if let V::Obj(o) = t {
+        check_not_sealed(t)?;
+        if let Some(slot) = o.fields.borrow_mut().get_mut(i) {
+            if same_name(slot.0, f) {
+                slot.1 = v.clone();
+                return Ok(v);
+            }
+        }
+    }
+    set_field_r(t, f, v)
+}
+
+/// `t.f`, reading `t` where it is.
+pub fn get_field_r(t: &V, f: &str) -> R {
+    match t {
         V::Nil => panic(format!("can't read `{}` of nil", f)),
         V::Rec(r) => Ok(r.borrow().iter().find(|(k, _)| &**k == f).map(|(_, v)| v.clone()).unwrap_or(V::Nil)),
         V::Obj(o) => {
-            if let Some(v) = o.fields.borrow().iter().find(|(k, _)| *k == f).map(|(_, v)| v.clone()) {
+            if let Some(v) = o.fields.borrow().iter().find(|(k, _)| same_name(k, f)).map(|(_, v)| v.clone()) {
                 return Ok(v);
             }
             // A getter: `get area -> Float`.
@@ -745,7 +834,7 @@ pub fn get_field(t: V, f: &str) -> R {
             }
             panic(format!("a {} has no `{}`", o.ty, f))
         }
-        V::Str(_) | V::List(_) | V::Set(_) if f == "length" => Ok(V::Int(length(&t)?)),
+        V::Str(_) | V::List(_) | V::Set(_) if f == "length" => Ok(V::Int(length(t)?)),
         V::Exc(e) if f == "message" => Ok(s(&e.message)),
         V::Exc(e) if f == "stack" => Ok(s(&e.stack)),
         V::Var(x) => match x.names.iter().position(|n| *n == f) {
@@ -761,8 +850,13 @@ pub fn get_field(t: V, f: &str) -> R {
 
 /// `x.f = v`.
 pub fn set_field(t: V, f: &str, v: V) -> R {
-    check_not_sealed(&t)?;
-    match &t {
+    set_field_r(&t, f, v)
+}
+
+/// `t.f = v`, with `t` where it is.
+pub fn set_field_r(t: &V, f: &str, v: V) -> R {
+    check_not_sealed(t)?;
+    match t {
         V::Rec(r) => {
             let mut r = r.borrow_mut();
             match r.iter_mut().find(|(k, _)| &**k == f) {
@@ -774,7 +868,7 @@ pub fn set_field(t: V, f: &str, v: V) -> R {
         V::Obj(o) => {
             {
                 let mut fields = o.fields.borrow_mut();
-                if let Some(slot) = fields.iter_mut().find(|(k, _)| *k == f) {
+                if let Some(slot) = fields.iter_mut().find(|(k, _)| same_name(k, f)) {
                     slot.1 = v.clone();
                     return Ok(v);
                 }

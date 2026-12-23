@@ -413,18 +413,34 @@ impl<'a> RustEmitter<'a> {
             }
         }
 
-        // Top-level variables of every file are globals.
+        // Top-level variables of every file are globals. A variable of the
+        // program's own `main` that nothing outside `main` names stays a
+        // plain local, which is much faster to read and change (a global is
+        // a thread-local cell). What outside `main` names is found in the
+        // rest of the program's tree, so no kind of item is missed.
+        let outside_main: String = program
+            .items
+            .iter()
+            .filter(|it| !matches!(&it.value, Item::Function(g) if g.name == "main"))
+            .map(|it| format!("{:?}", it.value))
+            .collect();
+        let used_outside = |n: &str| outside_main.contains(&format!("Identifier({:?})", n));
         let mut inits = Vec::new();
         let mut root_main: Option<&Function> = None;
         for item in &program.items {
             if let Item::Function(f) = &item.value {
                 if is_module_main(&f.name) {
+                    let global = |n: &str| f.name != "main" || used_outside(n);
                     for n in module_var_names(&f.body) {
-                        self.globals.insert(n);
+                        if global(&n) {
+                            self.globals.insert(n);
+                        }
                     }
                     for s in &f.body.statements {
                         if let Stmt::Let(l) = &s.value {
-                            self.module_lets.insert(&l.value as *const Let);
+                            if global(&l.value.name) {
+                                self.module_lets.insert(&l.value as *const Let);
+                            }
                         }
                     }
                     if f.name == "main" {
@@ -935,8 +951,12 @@ impl<'a> RustEmitter<'a> {
                         self.line(&format!("{{ let __v = {}; set_at({}, {}, __v)?; }}", v, t, i));
                     }
                     Expr::MemberAccess { target, field } => {
-                        let t = self.expr(&target.value);
-                        self.line(&format!("{{ let __v = {}; set_field({}, {}, __v)?; }}", v, t, rust_str(field)));
+                        let slot = self.slot_of(&target.value, field);
+                        let t = self.by_ref(&target.value);
+                        match slot {
+                            Some(i) => self.line(&format!("{{ let __v = {}; set_slot_r({}, {}, {}, __v)?; }}", v, t, i, rust_str(field))),
+                            None => self.line(&format!("{{ let __v = {}; set_field_r({}, {}, __v)?; }}", v, t, rust_str(field))),
+                        }
                     }
                     Expr::Identifier(n) => self.assign_name(n, v),
                     _ => self.line(&format!("let _ = {};", v)),
@@ -1346,9 +1366,9 @@ impl<'a> RustEmitter<'a> {
                 format!("rec(vec![{}])", parts.join(", "))
             }
             Expr::Index { target, index } => {
-                let t = self.expr(&target.value);
-                let i = self.expr(&index.value);
-                format!("at({}, {})?", t, i)
+                let t = self.by_ref(&target.value);
+                let i = self.by_ref(&index.value);
+                format!("at_r({}, {})?", t, i)
             }
             Expr::MemberAccess { target, field } => {
                 if let Expr::Identifier(m) = &target.value {
@@ -1356,8 +1376,16 @@ impl<'a> RustEmitter<'a> {
                         return format!("mod_value({}, {})?", rust_str(m), rust_str(field));
                     }
                 }
-                let t = self.expr(&target.value);
-                format!("get_field({}, {})?", t, rust_str(field))
+                if field == "length" {
+                    let t = self.by_ref(&target.value);
+                    return format!("len_r({})?", t);
+                }
+                let slot = self.slot_of(&target.value, field);
+                let t = self.by_ref(&target.value);
+                match slot {
+                    Some(i) => format!("get_slot_r({}, {}, {})?", t, i, rust_str(field)),
+                    None => format!("get_field_r({}, {})?", t, rust_str(field)),
+                }
             }
             Expr::Range { start, end, inclusive } => {
                 let s = self.expr(&start.value);
@@ -1488,7 +1516,42 @@ impl<'a> RustEmitter<'a> {
         format!("panic::<V>({})?", rust_str(&format!("`{}` isn't defined", name)))
     }
 
+    /// An expression to read by reference: a variable where it is (no copy,
+    /// no count changed), anything else as a temporary.
+    fn by_ref(&mut self, e: &Expr) -> String {
+        if let Expr::Identifier(name) = e {
+            if name == "this" || name == "self" {
+                return "&l_this".into();
+            }
+            if let Some(l) = self.local(name) {
+                if !l.cell {
+                    return format!("&{}", l.rust);
+                }
+            }
+        }
+        format!("&({})", self.expr(e))
+    }
+
+    /// Where a field is in its object, when the expression's class is known.
+    fn slot_of(&self, target: &Expr, field: &str) -> Option<usize> {
+        let c = self.class_of(target)?;
+        self.classes.get(&c)?.iter().position(|f| f == field)
+    }
+
     fn binary(&mut self, op: BinaryOpKind, l: &Expr, r: &Expr) -> String {
+        use BinaryOpKind::*;
+        if matches!(op, Lt | Gt | Le | Ge | Eq | Ne) {
+            let a = self.by_ref(l);
+            let b = self.by_ref(r);
+            return match op {
+                Lt => format!("lt_r({}, {})?", a, b),
+                Gt => format!("gt_r({}, {})?", a, b),
+                Le => format!("le_r({}, {})?", a, b),
+                Ge => format!("ge_r({}, {})?", a, b),
+                Eq => format!("eqv_r({}, {})", a, b),
+                _ => format!("nev_r({}, {})", a, b),
+            };
+        }
         use BinaryOpKind::*;
         let lt = self.type_of(l);
         let rt = self.type_of(r);
@@ -1540,6 +1603,11 @@ impl<'a> RustEmitter<'a> {
                 let f = format!("m_{}_{}", ident(&c), ident(method));
                 return self.call_fixed(&f, Some(o), args, n, None);
             }
+        }
+        if method == "push" && args.len() == 1 && !matches!(args[0].value, Expr::Spread(_)) {
+            let o = self.by_ref(object);
+            let v = self.expr(&args[0].value);
+            return format!("push_r({}, {})?", o, v);
         }
         let o = self.expr(object);
         let a = self.vec_of(args);
