@@ -1450,6 +1450,8 @@ pub fn run_js_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32
 }
 
 /// The path of a program on the PATH, if it's there.
-fn which(program: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|d| d.join(program)).find(|p| p.is_file()))
+/// Where `program` is on PATH (`program.exe` on Windows), if it is.
+pub(crate) fn which(program: &str) -> Option<PathBuf> {
+    let names = if cfg!(windows) { vec![format!("{program}.exe"), program.to_string()] } else { vec![program.to_string()] };
+    std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file()))
 }

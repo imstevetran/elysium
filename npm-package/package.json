@@ -1,6 +1,6 @@
 {
   "name": "elysium-lang",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Elysium: one programming language for every platform. Write an app, a game or a tool once; compile it to native code, the web (JS, WebGPU), Flutter, SwiftUI and Jetpack Compose. Start with: elysium new app my-app",
   "keywords": [
     "elysium",

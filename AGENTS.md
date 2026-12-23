@@ -77,7 +77,7 @@ whether or not the project uses Elysium yet.
 
 ```sh
 npm install -g elysium-lang            # or: cargo install --path core (from the repo)
-elysium run app.ely                    # compile natively and run
+elysium run app.ely                    # compile natively and run (on Node if Rust isn't installed)
 elysium run --target js app.ely        # run on Node
 elysium run tool.ely -- notes.txt -v   # arguments: env.args() or env.flags(); input: console.readLine()
 elysium test app.ely                   # run the file's spec blocks

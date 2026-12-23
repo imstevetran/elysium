@@ -255,6 +255,18 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str, record: Option<&PathBuf>
             run(&dir, &["run", "-d", platform])?;
             Ok(true)
         }
+        // Without Rust (an `npm install` on a fresh computer), a program
+        // still runs: on Node, which printed the same on every target.
+        "native" if super::compile::which("cargo").is_none() => {
+            let source = super::source::read_source(file).unwrap_or_default();
+            if source.contains("game.") {
+                return Err(CompileError::new(
+                    "a game's window is drawn through Rust, which isn't installed: install it from https://rustup.rs, or play it in the browser with `elysium dev`".to_string(),
+                ));
+            }
+            eprintln!("(Rust isn't installed, so this runs on Node. Install Rust from https://rustup.rs to build native programs.)");
+            super::run_js(file, env, false).map(|_| true)
+        }
         "native" | "macos" => super::run_native(file, env, false).map(|_| true),
         "windows" | "linux" => match desktop(target) {
             Ok(_) => super::run_native(file, env, false).map(|_| true),

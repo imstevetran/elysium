@@ -202,3 +202,32 @@ fn fmt_formats_and_checks() {
     let (ok, text) = elysium(&["fmt", "--check", "examples", packages.to_str().unwrap()], root);
     assert!(ok, "run `elysium fmt core/examples packages/@elysium`:\n{}", text);
 }
+
+/// On a computer without Rust (a fresh `npm install -g elysium-lang`),
+/// `elysium run` runs the program on Node, and says so; a game says how
+/// to get Rust or play it in the browser.
+#[test]
+fn run_without_rust_uses_node() {
+    let Some(node) = std::env::split_paths(&std::env::var_os("PATH").unwrap()).find(|d| d.join("node").is_file() || d.join("node.exe").is_file()) else {
+        return;
+    };
+    // PATH: node's folder (and the system's), if cargo isn't in them.
+    let path = std::env::join_paths([node.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
+    if std::env::split_paths(&path).any(|d| d.join("cargo").is_file() || d.join("cargo.exe").is_file()) {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("ely-norust-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("hi.ely"), "func main() {\n    print(\"hi \" + 41)\n}\n").unwrap();
+    std::fs::write(dir.join("ball.ely"), "func main() {\n    game.run(\"Ball\", 100, 100, (dt) -> {\n        game.clear(\"black\")\n    })\n}\n").unwrap();
+    let run = |file: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["run", file]).current_dir(&dir).env("PATH", &path).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())
+    };
+    let (ok, out, err) = run("hi.ely");
+    assert!(ok && out == "hi 41\n" && err.contains("runs on Node"), "{}{}", out, err);
+    let (ok, _, err) = run("ball.ely");
+    assert!(!ok && err.contains("rustup.rs") && err.contains("elysium dev"), "{}", err);
+    let _ = std::fs::remove_dir_all(&dir);
+}
