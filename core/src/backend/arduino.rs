@@ -69,7 +69,7 @@ const SUPPORTED: &[(&str, &[&str])] = &[
     ("gpio", &["output", "input", "write", "read", "analogRead", "pwm"]),
     (
         "math",
-        &["sqrt", "pow", "abs", "floor", "ceil", "round", "min", "max", "sin", "cos", "tan", "log", "log2", "log10", "exp", "random", "square", "pi", "PI", "e", "E"],
+        &["sqrt", "pow", "abs", "floor", "ceil", "round", "min", "max", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "hypot", "log", "log2", "log10", "exp", "random", "square", "pi", "PI", "e", "E"],
     ),
     ("datetime", &["now", "nowMs"]),
     (

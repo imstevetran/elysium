@@ -101,10 +101,36 @@ pub enum Commands {
         #[arg(long, default_value = "web")]
         target: String,
     },
-    /// Type-check an Elysium source file without compiling
+    /// Draw a picture of the program, as Mermaid (GitHub, VS Code and most
+    /// docs tools draw it): `flow` (a function's flow chart), `calls` (which
+    /// function calls which), `modules` (which file imports which), `data`
+    /// (a UML class diagram) or `infra` (servers, jobs, hosts, files and
+    /// devices it uses). `-o chart.html` writes a page that shows it,
+    /// `-o chart.md` a Markdown block
+    Diagram {
+        /// flow, calls, modules, data or infra
+        kind: String,
+        /// The program's entry file (.ely or .elyx)
+        file: PathBuf,
+        /// For `flow`: the function (`grade`, or `Room.area` for a method); main by default
+        #[arg(long)]
+        func: Option<String>,
+        /// Write it to this file (.mmd, .md or .html) instead of printing it
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
     /// Serve the Language Server Protocol on stdin and stdout, so an
     /// editor marks Elysium's problems as you type
     Lsp,
+    /// Serve the Model Context Protocol on stdin and stdout, so a coding
+    /// agent can check, run, test and build Elysium, add packages and look
+    /// things up (`claude mcp add elysium -- elysium mcp`)
+    Mcp {
+        /// The project folder (default: the current folder)
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
+    /// Type-check an Elysium source file without compiling
     Check {
         /// Path to the .ely or .elyx source file
         file: PathBuf,
@@ -172,7 +198,7 @@ pub enum Commands {
     },
     /// Run spec-driven tests (transform spec/feat/expect into runtime assertions)
     Test {
-        /// Path to a .ely file or a directory containing .ely test files (default: core/examples/)
+        /// A .ely or .elyx file, or a folder of them (default: the folder of the project's entry, or src/)
         path: Option<PathBuf>,
         /// Run tests without executing (just type-check and show spec structure)
         #[arg(long)]

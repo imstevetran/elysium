@@ -21,7 +21,7 @@ pub const UI_RUNTIME: &str = include_str!("dart_ui.dart");
 /// Built-in modules: `fs.readFile(p)` → `$ely.call("fs", "readFile", [p])`.
 const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js", "math", "env", "http",
-    "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "parent", "screen", "server", "gpio", "wifi", "i2c", "mqtt", "spi", "bits",
+    "worker", "webworker", "exception", "process", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "parent", "screen", "server", "gpio", "wifi", "i2c", "mqtt", "spi", "bits",
 ];
 
 /// Names Dart reserves, or that would hide something the program needs.
@@ -821,6 +821,32 @@ impl<'a> DartEmitter<'a> {
         self.pop_scope();
     }
 
+    /// The last expression of a function or block: its value is returned.
+    /// (Its branches are emitted where they are, not copied: the checker's
+    /// types are found by each expression's place, which a copy hasn't.)
+    fn emit_tail(&mut self, e: &Expr) {
+        match e {
+            Expr::MatchExpression { value, arms } => self.emit_match(&value.value, arms, true),
+            Expr::Block(b) => self.emit_block(b, true),
+            Expr::IfThenElse { condition, then_expr, else_expr: Some(else_expr) } => {
+                let c = self.expr(&condition.value);
+                self.line(&format!("if ({}) {{", c));
+                self.indent += 1;
+                self.emit_tail(&then_expr.value);
+                self.indent -= 1;
+                self.line("} else {");
+                self.indent += 1;
+                self.emit_tail(&else_expr.value);
+                self.indent -= 1;
+                self.line("}");
+            }
+            _ => {
+                let v = self.expr(e);
+                self.line(&format!("return {};", v));
+            }
+        }
+    }
+
     fn emit_stmt(&mut self, stmt: &Stmt, tail: bool) {
         match stmt {
             Stmt::Let(l) => {
@@ -847,26 +873,7 @@ impl<'a> DartEmitter<'a> {
             Stmt::Expr(e) => {
                 let e = &e.value;
                 if tail {
-                    match e {
-                        Expr::MatchExpression { value, arms } => self.emit_match(&value.value, arms, true),
-                        Expr::Block(b) => self.emit_block(b, true),
-                        Expr::IfThenElse { condition, then_expr, else_expr } if else_expr.is_some() => {
-                            let c = self.expr(&condition.value);
-                            self.line(&format!("if ({}) {{", c));
-                            self.indent += 1;
-                            self.emit_stmt(&Stmt::Expr(then_expr.clone()), true);
-                            self.indent -= 1;
-                            self.line("} else {");
-                            self.indent += 1;
-                            self.emit_stmt(&Stmt::Expr(else_expr.clone().unwrap()), true);
-                            self.indent -= 1;
-                            self.line("}");
-                        }
-                        _ => {
-                            let v = self.expr(e);
-                            self.line(&format!("return {};", v));
-                        }
-                    }
+                    self.emit_tail(e);
                 } else {
                     match e {
                         Expr::MatchExpression { value, arms } => self.emit_match(&value.value, arms, false),
@@ -1364,10 +1371,7 @@ impl<'a> DartEmitter<'a> {
                 self.in_async = saved_async;
                 text
             }
-            Expr::Block(b) => {
-                let b = b.clone();
-                self.closure(|s| s.emit_block(&b, true))
-            }
+            Expr::Block(b) => self.closure(|s| s.emit_block(b, true)),
             Expr::Array(items) | Expr::Tuple(items) => format!("<dynamic>[{}]", self.list_items(items)),
             Expr::Record(fields) => {
                 let parts: Vec<String> = fields
@@ -1409,11 +1413,8 @@ impl<'a> DartEmitter<'a> {
             Expr::BcAnnotation { expr, .. } => self.expr(&expr.value),
             Expr::ErrorPropagate(inner) => format!("$ely.propagate({})", self.expr(&inner.value)),
             Expr::Await(inner) => format!("(await {})", self.expr(&inner.value)),
-            Expr::MatchExpression { value, arms } => {
-                let value = value.value.clone();
-                let arms = arms.clone();
-                self.closure(|s| s.emit_match(&value, &arms, true))
-            }
+            // (No copies: types are found by each expression's address.)
+            Expr::MatchExpression { value, arms } => self.closure(|s| s.emit_match(&value.value, arms, true)),
             Expr::Is { value, type_name } => {
                 let v = self.expr(&value.value);
                 format!("$ely.isType({}, {})", v, dart_string(type_name))

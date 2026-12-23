@@ -6,12 +6,13 @@
 library;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'dart:convert' as cv;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/services.dart' show KeyDownEvent, KeyUpEvent, MethodChannel, MissingPluginException, PhysicalKeyboardKey, rootBundle;
+import 'package:flutter/services.dart' show KeyDownEvent, KeyRepeatEvent, KeyUpEvent, MethodChannel, MissingPluginException, PhysicalKeyboardKey, rootBundle;
 import 'package:material_ui/material_ui.dart';
 
 import 'elysium_rt.dart' as ely;
@@ -100,6 +101,9 @@ class _Game {
   final Map<int, Offset> touches = {};
   double mouseX = 0, mouseY = 0;
   bool mouseDown = false, mousePressed = false;
+  double wheel = 0;
+  /// What was typed this frame, for a TextField ('\b' for Backspace, '\n' for Enter).
+  String typed = '';
   Color clear = const Color(0xFF000000);
   /// Canvas drawing, and `_VideoOp`s where videos go.
   List<Object> drawing = [];
@@ -397,6 +401,12 @@ class _Game {
     'mouseY': (a) => mouseY,
     'mouseDown': (a) => mouseDown,
     'mousePressed': (a) => mousePressed,
+    'wheel': (a) => wheel,
+    '_typed': (a) {
+      final t = typed;
+      typed = '';
+      return t;
+    },
     'width': (a) => width,
     'height': (a) => height,
     'time': (a) => time,
@@ -478,6 +488,8 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
     }
     _game.pressed.clear();
     _game.mousePressed = false;
+    _game.wheel = 0;
+    _game.typed = '';
     setState(() {});
   }
 
@@ -541,6 +553,15 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
       focusNode: _focus,
       autofocus: true,
       onKeyEvent: (node, e) {
+        if (e is KeyDownEvent || e is KeyRepeatEvent) {
+          if (e.physicalKey == PhysicalKeyboardKey.backspace) {
+            _game.typed += '\b';
+          } else if (e.physicalKey == PhysicalKeyboardKey.enter || e.physicalKey == PhysicalKeyboardKey.numpadEnter) {
+            _game.typed += '\n';
+          } else if (e.character != null && e.character!.runes.every((r) => r >= 32 && r != 127)) {
+            _game.typed += e.character!;
+          }
+        }
         final name = _keyName(e.physicalKey);
         if (name == null) return KeyEventResult.ignored;
         if (e is KeyDownEvent) {
@@ -561,6 +582,10 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
             onPointerHover: (e) => _pointer(e),
             onPointerUp: (e) => _pointer(e, down: false),
             onPointerCancel: (e) => _pointer(e, down: false),
+            // The wheel in lines (about 20 pixels each), down positive.
+            onPointerSignal: (e) {
+              if (e is PointerScrollEvent) _game.wheel += e.scrollDelta.dy / 20;
+            },
             child: _layers(),
           );
         }),

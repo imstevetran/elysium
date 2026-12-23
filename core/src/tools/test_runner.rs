@@ -89,13 +89,13 @@ fn collect_specs(items: &[Node<Item>]) -> Vec<(String, Vec<String>)> {
     specs
 }
 
-/// Find `.ely` files in a directory (non-recursive, sorted).
+/// Find `.ely` and `.elyx` files in a directory (non-recursive, sorted).
 pub fn find_test_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().map(|e| e == "ely").unwrap_or(false) {
+            if path.extension().map(|e| e == "ely" || e == "elyx").unwrap_or(false) {
                 files.push(path);
             }
         }

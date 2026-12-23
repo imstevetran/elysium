@@ -61,16 +61,43 @@ whether or not the project uses Elysium yet.
 - Drop to a lower-level language only when Elysium truly can't do it yet: a platform API with no Elysium module, or a driver. Keep that code small, put it behind a module that Elysium code calls, and say why in a comment.
 - Don't edit generated output (`target/`, build folders, the `*_xcode` and Android projects the compiler writes). Change the `.ely`/`.elyx` source and build again.
 
+## For coding agents: the MCP server
+
+`elysium mcp` serves the Model Context Protocol, so an agent can use
+Elysium through tools instead of a shell:
+
+| Tool | What it does |
+| --- | --- |
+| `elysium_check` | Type-check a file or a snippet: each problem with its line, or "no problems" |
+| `elysium_run` | Run a program (`js`, `native` or `dart`) with arguments and input; gives what it printed |
+| `elysium_test` | Run a file's `spec` blocks |
+| `elysium_build` | Build for a target (web, webgpu, flutter, swiftui, compose, xcode, arduino, native) |
+| `elysium_add` | Add a library: from the registry, or ported from npm |
+| `elysium_docs` | Look up a module, a function, a view or syntax in the reference |
+| `elysium_diagram` | Draw the program as Mermaid: a function's flow chart, the call graph, the module chart, a UML class diagram, or its infrastructure |
+
+It works on the project it was started in (only its files), and stops a
+program that runs past its time limit. `elysium new` and `elysium agents`
+list it in `.mcp.json` (Claude Code) and `.cursor/mcp.json` (Cursor), and
+the agent asks before starting it. To add it yourself:
+
+```sh
+claude mcp add elysium -- elysium mcp
+```
+
 ## Commands
 
 ```sh
 npm install -g elysium-lang            # or: cargo install --path core (from the repo)
+elysium new app my-app                 # a project that runs: app, web, game, cli, server, or service (background jobs)
 elysium run app.ely                    # compile natively and run (on Node if Rust isn't installed)
 elysium run --target js app.ely        # run on Node
 elysium run tool.ely -- notes.txt -v   # arguments: env.args() or env.flags(); input: console.readLine()
 elysium test app.ely                   # run the file's spec blocks
 elysium check app.ely                  # type-check only
+elysium diagram flow app.ely --func main   # a picture as Mermaid: flow, calls, modules, data (UML) or infra (-o chart.html)
 elysium lsp                            # the language server, for editors (problems as you type)
+elysium mcp                            # the MCP server, for coding agents (check, run, test, build, add, docs)
 elysium dev app.elyx                   # web app: serve, rebuild on save, reload the page
 elysium build --target web app.elyx -o site/    # a web page
 elysium build --target flutter app.elyx -o app/ # a Flutter app (iOS, Android, desktop)
@@ -164,6 +191,33 @@ func handle(req: Any) -> Any {
     }
     if path == "/" {
         return server.html("<h1>Hello</h1>")
+    }
+    nil
+}
+
+func main() {
+    server.listen(8080, handle)
+}
+```
+
+A background service (`elysium new service my-job`): a function runs on a
+schedule while the program waits, here a server with a health page. The
+jobs run on the program's own thread between requests, so they share its
+variables. A schedule is `"every 10 seconds"`, `"every 5 minutes"`,
+`"hourly"`, `"daily"` or cron (`"*/5 * * * *"`).
+
+```elysium
+var runs = 0
+
+schedule "every 10 seconds" func job() {
+    runs = runs + 1
+}
+
+/// Summary: The service's health, for the host to check.
+func handle(req: Any) -> Any {
+    let path: String = req.path
+    if path == "/health" {
+        return {"ok": true, "runs": runs}
     }
     nil
 }

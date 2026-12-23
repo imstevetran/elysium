@@ -329,6 +329,7 @@ func main() {
 | `game.text(value, x, y, size, color)` | Text, `size` pixels tall, monospace |
 | `game.keyDown(key)`, `game.keyPressed(key)` | A key held down, or pressed since the last frame. Keys use the web's names: `"ArrowLeft"`, `"Space"`, `"KeyA"`, `"Digit1"`, `"Enter"` |
 | `game.mouseX()`, `game.mouseY()`, `game.mouseDown()`, `game.mousePressed()` | The mouse; on phones, the finger |
+| `game.wheel()` | How far the mouse wheel (or a touchpad) turned this frame, in lines; down is positive. For zooming a camera |
 | `game.touches()`, `game.touchX(i)`, `game.touchY(i)` | How many fingers are on the screen, and where finger `i` is (0 is the one that touched first). The mouse follows the first finger, so one-finger games need only the mouse |
 | `game.width()`, `game.height()`, `game.time()` | The game's size, and seconds since it started |
 | `game.image(name, x, y, w?, h?)` | Draws the picture `assets/<name>` (a PNG), at its own size unless `w` and `h` are given. Pixels stay crisp when it's scaled up |
@@ -406,11 +407,18 @@ The views are laid out by the same rules on every target. Natively and in the We
 
 - `Column` (and `Card`, `ListView`) stacks its children from the top and stretches them to its width; `Row` lines them up from the left and centres them up and down. `spacing` is the gap between them.
 - `padding`, `width` and `height` (the outer size, padding included), `background` and `color` work on every view. A `Card` has 12 of padding and a dark background unless it says otherwise.
-- `Text` is `size` tall (16 unless given) and 0.6 of that wide per letter, the game font. A `Button` is its label at 16 with 16 on each side and 10 above and below; it lightens under the pointer and is grey when `enabled` is false. An `Image` is its picture's size unless given one.
+- `Text` is `size` tall (16 unless given) and 0.6 of that wide per letter, the game font. Given a `width`, it wraps at spaces to fit inside it (a word longer than a line is cut), with lines `size` and a quarter apart. A `Button` is its label at 16 with 16 on each side and 10 above and below; it lightens under the pointer and is grey when `enabled` is false. An `Image` is its picture's size unless given one.
 - A `Spacer` with a `size` takes that much along its parent; without one it takes an equal share of the room that's left.
 - Nothing shrinks, and sizes aren't rounded.
+- Controls, 160 by 20, 44 by 24 and 160 by 32 unless given a size: a `Slider` (`value` between `min` and `max`, 0 and 1 unless given) calls `onChange(v)` while the player drags it; a `Switch` (`on` true or false) calls `onChange(!on)` when pressed; a `TextField` (`value`, `placeholder`) takes the typing once pressed, calls `onChange(text)` as it changes and `onSubmit(text)` on Enter, and lets go of it at a press anywhere else. Each shows the `value` it's given, so keep it in a `var` (or `state`) and set it in `onChange`. On a phone a `TextField` doesn't bring up the keyboard yet.
 
-`examples/game/menu.elyx` is a ball with a score bar and a menu that pauses it and speeds it up.
+```elysium no-run
+<Slider value={volume} min={0} max={1} onChange={(v) -> volume = v} />
+<Switch on={music} onChange={(on) -> music = on} />
+<TextField value={name} placeholder="Your name" onChange={(t) -> name = t} />
+```
+
+`examples/game_controls.elyx` lays a settings panel out with them. `examples/game/menu.elyx` is a ball with a score bar and a menu that pauses it and speeds it up.
 
 #### Rules every backend follows
 

@@ -131,6 +131,8 @@
         <a href="play/" class="btn btn-secondary">Play examples</a>
         <a href="#install" class="btn btn-secondary">Get Started</a>
         <a href="https://github.com/imstevetran/elysium" class="btn btn-secondary" target="_blank">GitHub</a>
+        <a href="https://discord.gg/b2jmJ65ep5" class="btn btn-secondary" target="_blank" rel="noopener">Discord</a>
+        <a href="https://paypal.me/tranquanganh" class="btn btn-secondary" target="_blank" rel="noopener">&#9829; Donate</a>
       </div>
     </section>
 
@@ -138,7 +140,7 @@
     <section id="install" class="quick-install animate-on-scroll">
       <p style="margin-bottom: 12px;"><strong>Quick Install</strong></p>
       <code>npm install -g elysium-lang</code>
-      <p style="margin-top: 12px; font-size: 0.85rem; color: var(--text-dim);">Then start a project: <code style="font-size: 0.8rem;">elysium new app my-app</code> (or <code style="font-size: 0.8rem;">web</code>, <code style="font-size: 0.8rem;">game</code>, <code style="font-size: 0.8rem;">cli</code>)</p>
+      <p style="margin-top: 12px; font-size: 0.85rem; color: var(--text-dim);">Then start a project: <code style="font-size: 0.8rem;">elysium new app my-app</code> (or <code style="font-size: 0.8rem;">web</code>, <code style="font-size: 0.8rem;">game</code>, <code style="font-size: 0.8rem;">cli</code>, <code style="font-size: 0.8rem;">server</code>, <code style="font-size: 0.8rem;">service</code>)</p>
     </section>
 
     <!-- What do you want to make? -->
@@ -170,6 +172,11 @@
           <span class="icon">🔌</span>
           <h3>A web service or API</h3>
           <p><code>elysium new server my-api</code>: answer HTTP natively or on Node, in the same language as the app.</p>
+        </a>
+        <a href="make/web-service.html#a-background-service" class="feature-card">
+          <span class="icon">⏱️</span>
+          <h3>A background service</h3>
+          <p><code>elysium new service my-job</code>: jobs on a schedule (every few seconds, hourly, cron), with a health check for the host.</p>
         </a>
         <a href="make/boards.html" class="feature-card">
           <span class="icon">💡</span>
@@ -252,7 +259,7 @@
         <a href="guide/#concurrency" class="feature-card">
           <span class="icon">⚡</span>
           <h3>Concurrency</h3>
-          <p><code>async</code>/<code>await</code>, <code>parallel</code> blocks with pthreads, channels, <code>select</code>, <code>schedule</code> for timed tasks, and <code>wait</code> for pauses — built right in.</p>
+          <p><code>async</code>/<code>await</code>, <code>parallel</code> blocks, background tasks with <code>spawn</code>, <code>schedule</code> for timed tasks, and <code>wait</code> for pauses — built right in.</p>
         </a>
         <a href="spec/" class="feature-card">
           <span class="icon">🧪</span>
@@ -347,7 +354,7 @@
   </main>
 
   <footer class="footer">
-    <p>Built with ❤️ by <a href="https://github.com/imstevetran">Steve Tran</a> &middot; Elysium 2.0 &middot; Open Source on <a href="https://github.com/imstevetran/elysium">GitHub</a></p>
+    <p>Built with ❤️ by <a href="https://github.com/imstevetran">Steve Tran</a> &middot; Elysium 2.0 &middot; Open Source on <a href="https://github.com/imstevetran/elysium">GitHub</a> &middot; <a href="https://discord.gg/b2jmJ65ep5" target="_blank" rel="noopener">Discord</a> &middot; <a href="https://paypal.me/tranquanganh" target="_blank" rel="noopener">Support it with a donation</a></p>
   </footer>
 
   <script src="assets/js/main.js"></script>

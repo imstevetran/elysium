@@ -67,6 +67,7 @@ pub fn try_call(module: &str, name: &str, a: Vec<V>) -> Option<R> {
         "set" => set(name, &a),
         "dict" => dict(name, &a),
         "env" => env(name, &a),
+        "process" => process(name, &a),
         "exception" => exception(name, &a),
         "unique" => unique(name, &a),
         "auth" => auth(name, &a),
@@ -484,6 +485,8 @@ fn math(name: &str, a: &[V]) -> Option<R> {
         "cos" => one(f64::cos),
         "tan" => one(f64::tan),
         "atan" => one(f64::atan),
+        "asin" => one(f64::asin),
+        "acos" => one(f64::acos),
         "exp" => one(f64::exp),
         "log" => one(f64::ln),
         "log10" => one(f64::log10),
@@ -936,6 +939,80 @@ thread_local! {
     static ENV: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
 }
 
+/// `process.run(cmd, args, input?, timeoutSeconds?)`: run a program (found
+/// on the PATH), give it `input`, wait for it (at most `timeoutSeconds`, if
+/// given) and return `{code, out, err}`. `code` is -1 when it couldn't start
+/// or took too long; `err` then says why.
+fn process(name: &str, a: &[V]) -> Option<R> {
+    if name != "run" {
+        return None;
+    }
+    let cmd = text(a, 0);
+    let args: Vec<String> = match a.get(1) {
+        Some(V::List(l)) => l.borrow().iter().map(|x| match x {
+            V::Str(t) => t.to_string(),
+            other => show(other),
+        }).collect(),
+        _ => Vec::new(),
+    };
+    let input = match a.get(2) {
+        Some(V::Str(t)) => Some(t.to_string()),
+        _ => None,
+    };
+    let limit = match a.get(3) {
+        Some(V::Int(n)) if *n > 0 => Some(std::time::Duration::from_secs(*n as u64)),
+        Some(V::Float(f)) if *f > 0.0 => Some(std::time::Duration::from_secs_f64(*f)),
+        _ => None,
+    };
+    let done = |code: i64, out: String, err: String| Ok(rec(vec![("code", V::Int(code)), ("out", s(&out)), ("err", s(&err))]));
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    let mut child = match std::process::Command::new(&cmd)
+        .args(&args)
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return Some(done(-1, String::new(), format!("couldn't run {}: {}", cmd, e))),
+    };
+    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(text.as_bytes());
+        });
+    }
+    let reader = |p: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = p {
+                let _ = p.read_to_end(&mut buf);
+            }
+            String::from_utf8_lossy(&buf).to_string()
+        })
+    };
+    let out = reader(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let err = reader(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) if limit.is_some_and(|l| start.elapsed() >= l) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Err(_) => break None,
+        }
+    };
+    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    Some(match status {
+        Some(st) => done(st.code().unwrap_or(-1) as i64, out, err),
+        None => done(-1, out, format!("{} took longer than {} seconds and was stopped", cmd, limit.map(|l| l.as_secs_f64()).unwrap_or(0.0))),
+    })
+}
+
 fn env(name: &str, a: &[V]) -> Option<R> {
     let k = text(a, 0);
     let own = ENV.with(|e| e.borrow().get(&k).cloned());
@@ -1346,7 +1423,97 @@ fn worker(name: &str, a: &[V]) -> Option<R> {
     })
 }
 
-/// Scheduled functions (`func f() schedule "every 5 seconds"`) run after main.
+/// How often a schedule runs, in milliseconds (the same reading as the
+/// JavaScript runtime's, so the targets agree).
+pub fn interval_ms(spec: &str) -> u64 {
+    let s = spec.trim().to_lowercase();
+    let unit = |u: &str| -> Option<u64> {
+        Some(match u {
+            "second" | "seconds" => 1_000,
+            "minute" | "minutes" => 60_000,
+            "hour" | "hours" => 3_600_000,
+            "day" | "days" => 86_400_000,
+            "week" | "weeks" => 604_800_000,
+            _ => return None,
+        })
+    };
+    let words: Vec<&str> = s.split_whitespace().collect();
+    match words.as_slice() {
+        ["every", u] => {
+            if let Some(ms) = unit(u) {
+                return ms;
+            }
+        }
+        ["every", n, u] => {
+            if let (Ok(n), Some(ms)) = (n.parse::<u64>(), unit(u)) {
+                return n * ms;
+            }
+        }
+        _ => {}
+    }
+    match s.as_str() {
+        "minutely" | "* * * * *" => return 60_000,
+        "hourly" => return 3_600_000,
+        "daily" => return 86_400_000,
+        "weekly" => return 604_800_000,
+        "monthly" | "every month" => return 2_592_000_000,
+        _ => {}
+    }
+    if let [m, "*", "*", "*", "*"] = words.as_slice() {
+        if let Some(n) = m.strip_prefix("*/").and_then(|n| n.parse::<u64>().ok()) {
+            return n * 60_000;
+        }
+    }
+    if let ["0", h, "*", "*", "*"] = words.as_slice() {
+        if let Some(n) = h.strip_prefix("*/").and_then(|n| n.parse::<u64>().ok()) {
+            return n * 3_600_000;
+        }
+    }
+    86_400_000 // time-of-day and weekday schedules: checked daily
+}
+
+thread_local! {
+    /// The scheduled functions: how often, when next, and the function.
+    // (every ms, next run in ms since 1970, the function); host::now_ms works in a browser too.
+    static SCHEDULED: RefCell<Vec<(u64, f64, fn() -> R)>> = RefCell::new(Vec::new());
+}
+
+/// `schedule "every 5 seconds" func f()`: f runs on the program's own thread
+/// whenever it's waiting (a server between requests, a game between
+/// frames), as JavaScript's timers do, so it shares the program's variables.
+/// Like there, schedules alone don't keep a program running once `main` ends.
+pub fn schedule(spec: &str, f: fn() -> R) {
+    let every = interval_ms(spec);
+    let next = crate::host::now_ms() + every as f64;
+    SCHEDULED.with(|s| s.borrow_mut().push((every, next, f)));
+}
+
+/// Run the scheduled functions that are due; whether any ran.
+pub fn run_due() -> bool {
+    if SCHEDULED.with(|s| s.borrow().is_empty()) {
+        return false;
+    }
+    let now = crate::host::now_ms();
+    let due: Vec<fn() -> R> = SCHEDULED.with(|s| {
+        let mut s = s.borrow_mut();
+        let mut due = Vec::new();
+        for (every, next, f) in s.iter_mut() {
+            if *next <= now {
+                due.push(*f);
+                *next = now + *every as f64;
+            }
+        }
+        due
+    });
+    for f in &due {
+        if let Err(e) = crate::value::finish(f()) {
+            crate::value::report(e);
+        }
+    }
+    !due.is_empty()
+}
+
+/// After `main`: nothing waits for schedules (as on the other targets).
 pub fn run_scheduled() {}
 
 #[cfg(test)]

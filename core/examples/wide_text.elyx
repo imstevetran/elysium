@@ -1,0 +1,24 @@
+// Letters that take more than one byte (², é, 中) in markup don't move
+// what comes after them.
+
+component Plan {
+    state area = 64
+
+    render {
+        <Column spacing={8}>
+            <Text>"Floor: " + area + " m²"</Text>
+            <Text>"Café · 中文 · ½"</Text>
+            <Button label="Grow ×2" onClick={area = area * 2} />
+        </Column>
+    }
+}
+
+/// Summary: The area as text.
+func shown(area: Int) -> String {
+    "" + area + " m²"
+}
+
+func main() {
+    print(shown(64))
+    print("après")
+}

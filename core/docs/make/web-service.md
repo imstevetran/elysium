@@ -174,6 +174,39 @@ func main() {
 
 In the page, `new WebSocket("ws://localhost:8080/room")` connects. `examples/server/chat.ely` is a whole chat room with its page, and the test suite runs it on all three targets with two clients. Sockets and HTTP requests are served by the same loop, so a slow handler holds up the sockets too. A connection is read only when it has sent something, so a slow or silent client holds up no one.
 
+## A background service
+
+For work that runs on its own (cleaning up, sending reminders, syncing),
+start with `elysium new service my-job`. A `schedule` function runs on a
+timer while the program waits, and a small `/health` page tells the host
+the service is alive:
+
+```elysium
+var runs = 0
+
+schedule "every 5 minutes" func sync() {
+    runs = runs + 1
+}
+
+/// Summary: The service's health, for the host to check.
+func handle(req: Any) -> Any {
+    let path: String = req.path
+    if path == "/health" {
+        return {"ok": true, "runs": runs}
+    }
+    nil
+}
+
+func main() {
+    server.listen(8080, handle)
+}
+```
+
+The jobs run on the program's own thread between requests, on every
+target, so they see the same variables the handler does. A schedule is
+`"every 30 seconds"`, `"every 5 minutes"`, `"hourly"`, `"daily"` or cron
+(`"*/5 * * * *"`).
+
 ## Compared with the usual choices
 
 | | Elysium | Node + Express | Go net/http | Rust + Axum | Python + FastAPI |

@@ -673,6 +673,7 @@ fn listen(a: &[V]) -> R {
     let mut running: Vec<(crate::fiber::Turn, Conn, String)> = Vec::new();
     loop {
         let mut busy = serve_sockets(&live)?;
+        busy |= crate::modules::run_due();
         // New connections: kept until their request has arrived.
         loop {
             match listener.accept() {

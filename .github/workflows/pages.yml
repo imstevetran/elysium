@@ -1,0 +1,57 @@
+# imstevetran.github.io/elysium sends visitors to the website,
+# elysiumlang.github.io (built from core/docs by docs-mirror.yml), keeping
+# the page they asked for.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: The redirect pages
+        run: |
+          mkdir -p site
+          cat > site/index.html <<'HTML'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <title>Elysium has moved to elysiumlang.github.io</title>
+            <link rel="canonical" href="https://elysiumlang.github.io/">
+            <meta http-equiv="refresh" content="0; url=https://elysiumlang.github.io/">
+            <script>
+              var rest = location.pathname.replace(/^\/elysium\/?/, "");
+              location.replace("https://elysiumlang.github.io/" + rest + location.search + location.hash);
+            </script>
+          </head>
+          <body>
+            <p>Elysium's website is now <a href="https://elysiumlang.github.io/">elysiumlang.github.io</a>.</p>
+          </body>
+          </html>
+          HTML
+          cp site/index.html site/404.html
+          touch site/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

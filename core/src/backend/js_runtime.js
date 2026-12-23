@@ -603,6 +603,44 @@ const __ely = (() => {
     return false;
   }
 
+  // Development pages (`elysium dev`): the program's top-level variables
+  // live through a reload after a save. The page registers how to read and
+  // set them; just before reloading, the plain values (numbers, text, lists
+  // and records of them) go to sessionStorage, and the new build puts back
+  // each one whose kind hasn't changed, when its game starts (or before a
+  // page shows).
+  let kept = null;
+  const keepKey = () => "elysium:keep:" + (typeof location !== "undefined" ? location.pathname : "");
+  const plain = (v) => v === null || ["number", "string", "boolean"].includes(typeof v) ||
+    (Array.isArray(v) && v.every(plain)) ||
+    (typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype && Object.values(v).every(plain));
+  const kindOf = (v) => (v === null ? "nil" : Array.isArray(v) ? "list" : typeof v);
+  function keep(get, set) {
+    if (typeof sessionStorage === "undefined") return null;
+    kept = { get, set, restored: false };
+    globalThis.__elysiumKeep = () => {
+      try {
+        const now = get(), out = {};
+        for (const [k, v] of Object.entries(now)) if (plain(v)) out[k] = v;
+        sessionStorage.setItem(keepKey(), JSON.stringify(out));
+      } catch {}
+    };
+    return null;
+  }
+  function restoreKept() {
+    if (!kept || kept.restored) return null;
+    kept.restored = true;
+    try {
+      const text = sessionStorage.getItem(keepKey());
+      if (!text) return null;
+      sessionStorage.removeItem(keepKey());
+      const saved = JSON.parse(text), now = kept.get(), back = {};
+      for (const [k, v] of Object.entries(saved)) if (k in now && kindOf(now[k]) === kindOf(v)) back[k] = v;
+      kept.set(back);
+    } catch {}
+    return null;
+  }
+
   function runMain(main) {
     if (asTask()) return;
     try {
@@ -722,6 +760,7 @@ const __ely = (() => {
   const math = {
     sqrt: Math.sqrt, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, round: Math.round,
     pow: Math.pow, min: Math.min, max: Math.max, sin: Math.sin, cos: Math.cos, tan: Math.tan,
+    asin: Math.asin, acos: Math.acos, atan: Math.atan, atan2: Math.atan2, hypot: (a, b) => Math.hypot(a, b),
     log: Math.log, exp: Math.exp, random: Math.random, pi: Math.PI, e: Math.E,
     square: (x) => x * x, double: (x) => x + x,
     log2: Math.log2, log10: Math.log10,
@@ -800,6 +839,25 @@ const __ely = (() => {
     }
     return out;
   }
+  // Run another program (Node only): `{code, out, err}`; code -1 when it
+  // couldn't start or took longer than timeoutSeconds.
+  const processMod = {
+    run: (cmd, args, input, timeoutSeconds) => {
+      if (!isNode) panic("process.run runs programs on a computer: in a page, ask a server to");
+      const cp = nodeRequire("child_process");
+      const secs = typeof timeoutSeconds === "number" && timeoutSeconds > 0 ? timeoutSeconds : 0;
+      const r = cp.spawnSync(String(cmd), [...iter(args ?? [])].map((x) => (typeof x === "string" ? x : show(x))), {
+        input: typeof input === "string" ? input : undefined, stdio: [typeof input === "string" ? "pipe" : "ignore", "pipe", "pipe"],
+        encoding: "utf8", timeout: secs ? secs * 1000 : undefined, killSignal: "SIGKILL", maxBuffer: 256 * 1024 * 1024,
+      });
+      const out = r.stdout ?? "", err = r.stderr ?? "";
+      if (r.error && r.error.code === "ETIMEDOUT") return { code: -1, out, err: cmd + " took longer than " + secs + " seconds and was stopped" };
+      if (r.error) return { code: -1, out, err: "couldn't run " + cmd + ": " + r.error.message };
+      if (r.status === null) return { code: -1, out, err: cmd + " took longer than " + secs + " seconds and was stopped" };
+      return { code: r.status, out, err };
+    },
+  };
+
   const env = {
     get: (k) => (isNode ? process.env[k] ?? null : null),
     has: (k) => (isNode ? k in process.env : false),
@@ -1632,7 +1690,9 @@ const __ely = (() => {
     // Videos by name: a <video> element, never added to the page.
     const videos = new Map();
     const down = new Set(), pressed = new Set();
-    let mx = 0, my = 0, mdown = false, mpressed = false;
+    let mx = 0, my = 0, mdown = false, mpressed = false, wheel = 0;
+    // What was typed this frame, for a TextField ("\b" for a Backspace, "\n" for Enter).
+    let typed = "";
     // Fingers and pens on the screen, by pointer id, in the order they touched.
     const touches = new Map();
     // The same names and hex forms as the native and Flutter games.
@@ -1644,6 +1704,7 @@ const __ely = (() => {
     const col = (c) => (typeof c === "string" ? named[c.toLowerCase()] || (c[0] === "#" ? c : "#" + c) : "#fff");
     function run(title, width, height, frame) {
       if (typeof document === "undefined") panic("a game needs a window or a browser: run it with `elysium run` or `--target web`");
+      restoreKept();
       W = width; H = height;
       document.title = String(title);
       const canvas = document.createElement("canvas");
@@ -1672,6 +1733,9 @@ const __ely = (() => {
       addEventListener("keydown", wake);
       addEventListener("pointerdown", wake);
       addEventListener("keydown", (e) => {
+        if (e.key === "Backspace") typed += "\b";
+        else if (e.key === "Enter") typed += "\n";
+        else if ([...e.key].length === 1 && !e.ctrlKey && !e.metaKey) typed += e.key;
         if (!down.has(key(e))) pressed.add(key(e));
         down.add(key(e));
         if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
@@ -1680,8 +1744,13 @@ const __ely = (() => {
       // Where a pointer is, in game pixels. A finger that isn't the first
       // one on the screen moves only its touch, not the mouse.
       const at = (e) => {
+        // The picture is fitted inside the element (object-fit: contain), with
+        // bars where the window's shape differs from the game's: map the
+        // pointer to the picture, not to the element's box.
         const r = canvas.getBoundingClientRect();
-        const p = [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
+        const s = Math.min(r.width / W, r.height / H) || 1;
+        const ox = r.left + (r.width - W * s) / 2, oy = r.top + (r.height - H * s) / 2;
+        const p = [(e.clientX - ox) / s, (e.clientY - oy) / s];
         if (e.pointerType !== "mouse") {
           if (touches.has(e.pointerId) || e.type === "pointerdown") touches.set(e.pointerId, p);
           if (touches.size && touches.keys().next().value !== e.pointerId) return false;
@@ -1695,6 +1764,8 @@ const __ely = (() => {
         if (first) mdown = false;
       };
       canvas.addEventListener("pointerdown", (e) => { if (at(e)) { mdown = true; mpressed = true; } try { canvas.setPointerCapture(e.pointerId); } catch {} });
+      // In lines (a page's pixels at about 20 a line), down positive; the page doesn't scroll.
+      canvas.addEventListener("wheel", (e) => { e.preventDefault(); wheel += e.deltaMode === 1 ? e.deltaY : e.deltaMode === 2 ? e.deltaY * 20 : e.deltaY / 20; }, { passive: false });
       canvas.addEventListener("pointermove", at);
       canvas.addEventListener("pointerup", up);
       canvas.addEventListener("pointercancel", up);
@@ -1712,6 +1783,8 @@ const __ely = (() => {
         }
         pressed.clear();
         mpressed = false;
+        wheel = 0;
+        typed = "";
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
@@ -1721,7 +1794,7 @@ const __ely = (() => {
     // The same sums as the native runtime (elysium-rt/src/game3d.rs): each
     // shape is lit flat and put through the camera here. A canvas has no
     // depth buffer, so a frame's triangles are drawn far to near.
-    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, tint: [1, 1, 1], lights: [], lamps: [], shadows: false, planes: [], casters: [], blockers: [] };
+    const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, tint: [1, 1, 1], lights: [], lamps: [], shadows: false, planes: [], casters: [], blockers: [], flats: [] };
     let tris3 = [];
     const models = new Map();
     function norm3(a) { const l = Math.hypot(a[0], a[1], a[2]); return l === 0 ? [0, 1, 0] : [a[0] / l, a[1] / l, a[2] / l]; }
@@ -1794,16 +1867,49 @@ const __ely = (() => {
         const lit = tri.n && !ground
           ? (() => { const each = tri.n.map((d, k) => shine(d, false, t[k])); return [0, 1, 2].map((ch) => (each[0][ch] + each[1][ch] + each[2][ch]) / 3); })()
           : (() => { const each = t.map((p) => shine(n, true, p)); return [0, 1, 2].map((ch) => (each[0][ch] + each[1][ch] + each[2][ch]) / 3); })();
-        const clip = t.map((p) => m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]));
-        // Corners behind the eye: leave the triangle out.
-        if (clip.some((q) => q[3] < 0.1)) continue;
-        const pts = clip.map((q) => [((q[0] / q[3] + 1) / 2) * W, ((1 - q[1] / q[3]) / 2) * H]);
-        const depth = opts ? opts.key : Math.max(...clip.map((q) => q[2] / q[3]));
+        const whole = t.map((p) => m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]));
+        // A triangle partly behind the eye is cut at the near plane (so the
+        // floor and walls beside you stay); one wholly behind it is left out.
+        if (whole.every((q) => q[3] < NEAR)) continue;
+        const pieces = whole.every((q) => q[3] >= NEAR) ? [[whole, tri.uv]] : nearCut(whole, tri.uv);
         const fill = `rgba(${Math.round(r * lit[0])},${Math.round(g * lit[1])},${Math.round(b * lit[2])},${a / 255})`;
         // On a picture, white light darkens it (a black veil); coloured light tints it (multiplied).
         const white = lit[0] === lit[1] && lit[1] === lit[2];
-        tris3.push(img ? { pts, depth, img, uv: tri.uv, shade: white ? 1 - lit[0] : 0, tint: white ? null : lit } : { pts, depth, fill });
+        // The pieces of a cut triangle keep its place in the far-to-near order
+        // (sorted on their own, the piece nearest the eye was drawn over what
+        // lies on top of it).
+        const depth = opts && opts.key != null ? opts.key : Math.max(...pieces.flatMap(([clip]) => clip.map((q) => q[2] / q[3])));
+        for (const [clip, uv] of pieces) {
+          const pts = clip.map((q) => [((q[0] / q[3] + 1) / 2) * W, ((1 - q[1] / q[3]) / 2) * H]);
+          const out = img ? { pts, depth, img, uv, shade: white ? 1 - lit[0] : 0, tint: white ? null : lit } : { pts, depth, fill };
+          // A plane's piece: where it is, so one under a higher plane can be left out.
+          if (opts && opts.flat != null) out.flat = [opts.flat, Math.min(t[0][0], t[1][0], t[2][0]), Math.max(t[0][0], t[1][0], t[2][0]), Math.min(t[0][2], t[1][2], t[2][2]), Math.max(t[0][2], t[1][2], t[2][2])];
+          tris3.push(out);
+        }
       }
+    }
+    // Where triangles are cut, in front of the eye (clip space's w).
+    const NEAR = 0.1;
+    // The part of a triangle (corners in clip space, and their picture
+    // places) in front of the near plane, as one or two triangles.
+    function nearCut(q, uv) {
+      const poly = [];
+      for (let i = 0; i < 3; i++) {
+        const j = (i + 1) % 3, a = q[i], b = q[j], ia = a[3] >= NEAR, ib = b[3] >= NEAR;
+        if (ia) poly.push([a, uv ? uv[i] : null]);
+        if (ia !== ib) {
+          const t = (NEAR - a[3]) / (b[3] - a[3]);
+          const p = a.map((v, k) => v + (b[k] - v) * t);
+          const u = uv ? [uv[i][0] + (uv[j][0] - uv[i][0]) * t, uv[i][1] + (uv[j][1] - uv[i][1]) * t] : null;
+          poly.push([p, u]);
+        }
+      }
+      const out = [];
+      for (let k = 1; k + 1 < poly.length; k++) {
+        const c = [poly[0], poly[k], poly[k + 1]];
+        out.push([c.map((x) => x[0]), uv ? c.map((x) => x[1]) : undefined]);
+      }
+      return out;
     }
     function path3(pts) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); ctx.lineTo(pts[1][0], pts[1][1]); ctx.lineTo(pts[2][0], pts[2][1]); ctx.closePath(); }
     // A piece of the picture on a triangle: the transform that takes its
@@ -1857,6 +1963,24 @@ const __ely = (() => {
         }
         scene.casters.push(t);
       }
+    }
+    // A rectangle [x0, x1, z0, z1] without the parts inside `cuts`, as rectangles.
+    function rectMinus(rect, cuts) {
+      let left = [rect];
+      for (const [a, b, c, d] of cuts) {
+        const next = [];
+        for (const [x0, x1, z0, z1] of left) {
+          if (a >= x1 || b <= x0 || c >= z1 || d <= z0) { next.push([x0, x1, z0, z1]); continue; }
+          if (a > x0) next.push([x0, a, z0, z1]);
+          if (b < x1) next.push([b, x1, z0, z1]);
+          const l = Math.max(x0, a), r = Math.min(x1, b);
+          if (c > z0) next.push([l, r, z0, c]);
+          if (d < z1) next.push([l, r, d, z1]);
+        }
+        left = next;
+        if (!left.length) break;
+      }
+      return left;
     }
     function clipRect(poly, x0, x1, z0, z1) {
       let out = poly;
@@ -1944,6 +2068,11 @@ const __ely = (() => {
         }
         return { left, near, w, d, g, seen };
       });
+      // The parts of each plane that a higher plane covers (a floor on the
+      // ground): its shadows aren't drawn there, or they'd paint over it.
+      const rectOf = (pl) => [pl.at[0] - pl.half[0], pl.at[0] + pl.half[0], pl.at[2] - pl.half[1], pl.at[2] + pl.half[1]];
+      const covers = planes.map((pl) => planes.filter((q) => q.at[1] > pl.at[1] + 1e-4).map(rectOf));
+      const coveredBy = (k, x0, x1, z0, z1) => covers[k].some(([a, b, c, d]) => a <= x0 + 1e-9 && b >= x1 - 1e-9 && c <= z0 + 1e-9 && d >= z1 - 1e-9);
       planes.forEach((pl, k) => {
         const v = vis[k];
         if (!v) return;
@@ -1954,6 +2083,7 @@ const __ely = (() => {
         const dark = (i, j) => { const at = point(i, j)[0]; for (let k = 0; k < others; k++) if (visAt(v, at, k) < 1) return true; return false; };
         for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
           if (!(dark(i, j) || dark(i + 1, j) || dark(i + 1, j + 1) || dark(i, j + 1))) continue;
+          if (coveredBy(k, v.left + (v.w * i) / g, v.left + (v.w * (i + 1)) / g, v.near - (v.d * (j + 1)) / g, v.near - (v.d * j) / g)) continue;
           const [p00, p10, p11, p01] = [point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1)];
           const tris = [{ p: [p00[0], p10[0], p11[0]], uv: [p00[1], p10[1], p11[1]] }, { p: [p00[0], p11[0], p01[0]], uv: [p00[1], p11[1], p01[1]] }];
           const key = pieceKey(v.left + (v.w * i) / g, v.left + (v.w * (i + 1)) / g, v.near - (v.d * (j + 1)) / g, v.near - (v.d * j) / g, pl.at[1]) - 1e-7;
@@ -1973,9 +2103,10 @@ const __ely = (() => {
         for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
           const x0 = left + (w * i) / g, x1 = left + (w * (i + 1)) / g, z1 = near - (d * j) / g, z0 = near - (d * (j + 1)) / g;
           const tris = [];
-          for (const [pts, b] of flat) {
-            if (b[1] < x0 || b[0] > x1 || b[3] < z0 || b[2] > z1) continue;
-            const poly = clipRect(pts, x0, x1, z0, z1);
+          const free = rectMinus([x0, x1, z0, z1], covers[k]);
+          for (const [pts, b] of flat) for (const [fx0, fx1, fz0, fz1] of free) {
+            if (b[1] < fx0 || b[0] > fx1 || b[3] < fz0 || b[2] > fz1) continue;
+            const poly = clipRect(pts, fx0, fx1, fz0, fz1);
             // One that only touches the piece's edge leaves nothing to draw.
             let area = 0;
             for (let i = 0; i < poly.length; i++) area += poly[i][0] * poly[(i + 1) % poly.length][1] - poly[(i + 1) % poly.length][0] * poly[i][1];
@@ -1995,7 +2126,17 @@ const __ely = (() => {
     }
     function flush3() {
       shadows3();
+      const flats = scene.flats;
+      scene.flats = [];
       if (!ctx || !tris3.length) return;
+      // A plane's pieces under a higher plane, seen from above it, are hidden:
+      // leave them out (drawn far to near, a big piece of the ground could
+      // sort after the smaller pieces of a floor on it and paint over them).
+      if (flats.length > 1) {
+        const ey = scene.eye[1];
+        tris3 = tris3.filter((t) => !t.flat || !flats.some(([y, x0, x1, z0, z1]) =>
+          y > t.flat[0] + 1e-4 && ey > y && x0 <= t.flat[1] + 1e-9 && x1 >= t.flat[2] - 1e-9 && z0 <= t.flat[3] + 1e-9 && z1 >= t.flat[4] - 1e-9));
+      }
       tris3.sort((p, q) => q.depth - p.depth);
       for (const t of tris3) {
         if (t.img) { textured(t); continue; }
@@ -2020,7 +2161,19 @@ const __ely = (() => {
     // How many pieces a textured face is cut into, each way (as natively).
     // A lamp's pool of light needs a plane in small pieces to show.
     // (And soft shadows from other lights: 8 pieces a side.)
-    const grid = (c) => (scene.lamps.length ? 16 : scene.shadows && scene.lights.length ? 8 : isPicture(c) ? 4 : 1);
+    // A lamp's pool needs pieces of about a quarter of its reach, so a face
+    // is cut by its size: a small box stays whole, a big floor gets up to 16
+    // (cutting every face into 16 made a room of boxes far too slow).
+    // A shape no lamp reaches (`at`: its middle) stays whole.
+    const lampPieces = (size, at) => {
+      const near = scene.lamps.filter(([p, reach]) => !at || Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) < reach + size);
+      if (!near.length) return 1;
+      const reach = Math.min(...near.map((l) => l[1]));
+      return Math.min(16, Math.max(1, Math.ceil(size / Math.max(0.05, reach / 4))));
+    };
+    // `size`: how big the face (or the box) is across. Planes take soft
+    // shadows in 8 pieces a side.
+    const grid = (c, size, plane, at) => Math.max(lampPieces(size, at), plane && scene.shadows && scene.lights.length ? 8 : 1, isPicture(c) ? 4 : 1);
     function boxTris(at, size, spin, g) {
       const [hx, hy, hz] = size.map((v) => v / 2), sn = Math.sin(spin), cs = Math.cos(spin);
       const p = (x, y, z) => [at[0] + x * cs + z * sn, at[1] + y, at[2] - x * sn + z * cs];
@@ -2316,14 +2469,16 @@ const __ely = (() => {
       // The names, once the model has loaded (in a page that's a moment).
       animations: (name) => { if (ctx) loadModel(name); const l = models.get(name); return l && l.model ? l.model.animations.map((a) => a.name) : []; },
       shadows: (on) => { scene.shadows = on !== false && on != null; if (!scene.shadows) { scene.planes = []; scene.casters = []; scene.blockers = []; } return null; },
-      cube: (x, y, z, s, c, spin) => { const t = boxTris([x, y, z], [s, s, s], num(spin, 0), grid(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
-      box: (x, y, z, w, h, d, c, spin) => { const t = boxTris([x, y, z], [w, h, d], num(spin, 0), grid(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
+      cube: (x, y, z, s, c, spin) => { const t = boxTris([x, y, z], [s, s, s], num(spin, 0), grid(c, num(s, 1), false, [num(x, 0), num(y, 0), num(z, 0)])); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
+      box: (x, y, z, w, h, d, c, spin) => { const t = boxTris([x, y, z], [w, h, d], num(spin, 0), grid(c, Math.max(num(w, 1), num(h, 1), num(d, 1)), false, [num(x, 0), num(y, 0), num(z, 0)])); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
       sphere: (x, y, z, r, c) => { const t = sphereTris([x, y, z], r); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
       plane: (x, y, z, w, d, c) => {
         const hw = w / 2, hd = d / 2;
         // The picture's top is the far side (towards -z).
-        emit(quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], grid(c), []), c);
-        if (scene.shadows && hw > 0 && hd > 0) scene.planes.push({ at: [x, y, z], half: [hw, hd], c, g: grid(c) });
+        const g = grid(c, 2 * Math.max(hw, hd), true, [x, y, z]);
+        emit(quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g, []), c, null, null, { flat: y });
+        scene.flats.push([y, x - hw, x + hw, z - hd, z + hd]);
+        if (scene.shadows && hw > 0 && hd > 0) scene.planes.push({ at: [x, y, z], half: [hw, hd], c, g });
         return null;
       },
       // A model from the assets (Wavefront OBJ, or glTF in parts with their
@@ -2449,18 +2604,18 @@ const __ely = (() => {
       touchY: (i) => [...touches.values()][i]?.[1] ?? 0,
       keyDown: (k) => down.has(k),
       keyPressed: (k) => pressed.has(k),
-      mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed,
+      mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed, wheel: () => wheel,
       width: () => W, height: () => H,
       time: () => (start ? (performance.now() - start) / 1000 : 0),
       ui: (name, x, y, w, h, props) => gameUi.ui(name, x, y, w, h, props),
       uiLayout: (name, w, h, props) => gameUi.layoutOf(name, w, h, props),
       component: (name, make) => gameUi.component(name, make),
       // For game.ui: what it draws with, and the press it answers.
-      _draw: () => ({ ctx, picture, mouse: () => [mx, my, mpressed], used: () => { mpressed = false; } }),
+      _draw: () => ({ ctx, picture, mouse: () => [mx, my, mpressed, mdown], used: () => { mpressed = false; }, typed: () => { const t = typed; typed = ""; return t; } }),
       ...three,
     };
     // 3D goes under 2D: the triangles so far are drawn before any 2D drawing.
-    const queries = new Set(["run", "clear", "keyDown", "keyPressed", "mouseX", "mouseY", "mouseDown", "mousePressed", "touches", "touchX", "touchY", "width", "height", "time", "videoTime", "videoDone", "uiLayout", "component", "sound", "tone", "_draw", ...Object.keys(three)]);
+    const queries = new Set(["run", "clear", "keyDown", "keyPressed", "mouseX", "mouseY", "mouseDown", "mousePressed", "wheel", "touches", "touchX", "touchY", "width", "height", "time", "videoTime", "videoDone", "uiLayout", "component", "sound", "tone", "_draw", ...Object.keys(three)]);
     for (const k of Object.keys(api)) {
       if (queries.has(k)) continue;
       const f = api[k];
@@ -2530,9 +2685,38 @@ const __ely = (() => {
     const pad = (v) => num(v.a.padding) ?? (v.name === "Card" ? 12 : 0);
     const imageName = (v) => (v.a.src !== undefined && v.a.src !== null ? txt(v.a.src) : v.values.length ? txt(v.values[0]) : "");
     const letters = (s) => [...s].length;
+    // A Text with a width wraps at spaces to fit inside it (a word longer than
+    // a line is cut); lines are its size apart plus a quarter.
+    function lines(v) {
+      const t = v.values.map(txt).join(""), s = textSize(v), w = num(v.a.width);
+      if (w === null) return [t];
+      const fit = Math.max(1, Math.floor((w - 2 * pad(v)) / (s * 0.6) + 1e-6)), out = [];
+      for (const para of t.split("\n")) {
+        let line = "";
+        for (let word of para.split(" ")) {
+          while (letters(word) > fit) {
+            if (line) { out.push(line); line = ""; }
+            out.push([...word].slice(0, fit).join(""));
+            word = [...word].slice(fit).join("");
+          }
+          const next = line ? line + " " + word : word;
+          if (letters(next) <= fit) line = next;
+          else { out.push(line); line = word; }
+        }
+        out.push(line);
+      }
+      return out;
+    }
+    const lineGap = (s) => s * 1.25;
     function content(v) {
-      if (v.name === "Text") { const s = textSize(v); return [letters(v.values.map(txt).join("")) * s * 0.6, s]; }
+      if (v.name === "Text") {
+        const s = textSize(v), ls = lines(v);
+        return [Math.max(...ls.map(letters)) * s * 0.6, s + (ls.length - 1) * lineGap(s)];
+      }
       if (v.name === "Button") return [letters(label(v)) * 16 * 0.6 + 32, 36];
+      if (v.name === "Slider") return [160, 20];
+      if (v.name === "Switch") return [44, 24];
+      if (v.name === "TextField") return [160, 32];
       if (v.name === "Image") {
         const img = game._draw().picture(imageName(v));
         return img ? [img.naturalWidth, img.naturalHeight] : [0, 0];
@@ -2593,31 +2777,87 @@ const __ely = (() => {
       return out;
     }
     const colour = (v) => (v === null || v === undefined ? null : v);
+    // The control being dragged (a Slider) and the TextField typed into, by
+    // component and place in the walk.
+    let grabbed = null, focused = null;
+    const controls = new Set(["Slider", "Switch", "TextField"]);
     function ui(name, x, y, w, h, props) {
       const view = render(name, props && typeof props === "object" ? props : {});
       if (!view) return null;
       const d = game._draw();
-      const [mx, my, pressed] = d.mouse();
-      let clicked = null;
-      for (const [v, bx, by, bw, bh] of layout(view, x ?? 0, y ?? 0, w > 0 ? w : null, h > 0 ? h : null)) {
-        const answers = typeof v.on.onClick === "function" && v.a.enabled !== false;
+      const [mx, my, pressed, held] = d.mouse();
+      if (!held) grabbed = null;
+      let clicked = null, used = false, focusHere = false;
+      const calls = [];
+      const typed = focused && focused.startsWith(name + "#") ? d.typed() : "";
+      layout(view, x ?? 0, y ?? 0, w > 0 ? w : null, h > 0 ? h : null).forEach(([v, bx, by, bw, bh], i) => {
+        const id = name + "#" + i, on = v.a.enabled !== false;
+        const answers = typeof v.on.onClick === "function" && on;
         const over = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
         if (answers && over) clicked = v.on.onClick;
+        if (controls.has(v.name) && on && pressed && over) {
+          used = true;
+          if (v.name === "Slider") grabbed = id;
+          if (v.name === "Switch" && typeof v.on.onChange === "function") calls.push([v.on.onChange, v.a.on !== true]);
+          if (v.name === "TextField") { focused = id; focusHere = true; }
+        }
+        if (v.name === "Slider") {
+          const lo = num(v.a.min) ?? 0, hi = num(v.a.max) ?? 1, val = Math.min(hi, Math.max(lo, num(v.a.value) ?? lo));
+          if (grabbed === id && typeof v.on.onChange === "function") {
+            const next = Math.min(hi, Math.max(lo, lo + ((mx - bx - 8) / Math.max(1, bw - 16)) * (hi - lo)));
+            if (next !== val) calls.push([v.on.onChange, next]);
+          }
+          const at = bx + 8 + (hi > lo ? (val - lo) / (hi - lo) : 0) * (bw - 16), cy = by + bh / 2;
+          game.rect(bx + 8, cy - 2, bw - 16, 4, "#4b5563");
+          game.rect(bx + 8, cy - 2, at - bx - 8, 4, colour(v.a.color) ?? "#3b82f6");
+          game.circle(at, cy, 8, grabbed === id ? "#bfdbfe" : "#ffffff");
+          return;
+        }
+        if (v.name === "Switch") {
+          const lit = v.a.on === true;
+          game.rect(bx, by, bw, bh, lit ? colour(v.a.color) ?? "#3b82f6" : "#4b5563");
+          game.circle(lit ? bx + bw - bh / 2 : bx + bh / 2, by + bh / 2, bh / 2 - 3, "#ffffff");
+          return;
+        }
+        if (v.name === "TextField") {
+          let value = v.a.value === null || v.a.value === undefined ? "" : txt(v.a.value);
+          if (focused === id && typed && on) {
+            for (const ch of typed) {
+              if (ch === "\b") value = [...value].slice(0, -1).join("");
+              else if (ch === "\n") { if (typeof v.on.onSubmit === "function") calls.push([v.on.onSubmit, value]); }
+              else value += ch;
+            }
+            if (typeof v.on.onChange === "function" && value !== (v.a.value ?? "")) calls.push([v.on.onChange, value]);
+          }
+          game.rect(bx, by, bw, bh, colour(v.a.background) ?? "#1f2230");
+          game.rect(bx, by + bh - 2, bw, 2, focused === id ? "#3b82f6" : "#4b5563");
+          // What fits: the end of the text, so the caret's side shows.
+          const fit = Math.max(1, Math.floor((bw - 16) / (16 * 0.6))), chars = [...value];
+          const shown = chars.length > fit - 1 ? chars.slice(chars.length - fit + 1).join("") : value;
+          if (shown) game.text(shown, bx + 8, by + 8, 16, colour(v.a.color) ?? "#e8e6f0");
+          else if (v.a.placeholder !== undefined && v.a.placeholder !== null) game.text([...txt(v.a.placeholder)].slice(0, fit).join(""), bx + 8, by + 8, 16, "#6b7280");
+          if (focused === id) game.rect(bx + 8 + letters(shown) * 16 * 0.6, by + 7, 2, 18, "#e8e6f0");
+          return;
+        }
         const bg = colour(v.a.background) ??
           (v.name === "Card" ? "#24273a" : v.name === "Button" ? (v.a.enabled === false ? "#4b5563" : answers && over ? "#60a5fa" : "#3b82f6") : null);
         if (bg) game.rect(bx, by, bw, bh, bg);
         const p = pad(v);
-        if (v.name === "Text") game.text(v.values.map(txt).join(""), bx + p, by + p, textSize(v), colour(v.a.color) ?? "#e8e6f0");
+        if (v.name === "Text") lines(v).forEach((l, k) => game.text(l, bx + p, by + p + k * lineGap(textSize(v)), textSize(v), colour(v.a.color) ?? "#e8e6f0"));
         if (v.name === "Button") {
           const t = label(v);
           game.text(t, bx + (bw - letters(t) * 16 * 0.6) / 2, by + (bh - 16) / 2, 16, colour(v.a.color) ?? "#ffffff");
         }
         if (v.name === "Image") game.image(imageName(v), bx + p, by + p, bw - 2 * p, bh - 2 * p);
-      }
-      if (pressed && clicked) {
+      });
+      // A press outside this component's TextField takes the typing away from it.
+      if (pressed && !focusHere && focused && focused.startsWith(name + "#")) focused = null;
+      for (const [f, value] of calls) f(value);
+      if (pressed && clicked && !used) {
         clicked(null);
-        d.used();
+        used = true;
       }
+      if (used) d.used();
       return null;
     }
     const round = (n) => Math.round(n * 1000) / 1000;
@@ -2641,11 +2881,11 @@ const __ely = (() => {
     Panic, Propagate, print, show, write, iadd, isub, imul, idiv, imod, div, mod, add, eq, is, typeName,
     length, at, setAt, member, range, iter, enumerate, destruct, method, ok, err, isOk, isErr, propagate,
     toThrow, caught, isPanic, checkFailed, noMatch, panic, expect, todo, question, runSpecs, sleep, sleepAsync, httpAsync,
-    benchStart, benchEnd, schedule, toInt, toFloat, str, runMain, seal, spawn, tasks, asTask,
+    benchStart, benchEnd, schedule, toInt, toFloat, str, runMain, keep, restoreKept, seal, spawn, tasks, asTask,
     floor: Math.floor, ceil: Math.ceil, round: Math.round,
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
-    console: console_, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen,
+    console: console_, process: processMod, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen,
     transport, http, server, gpio, wifi, i2c, mqtt, spi, bits, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };

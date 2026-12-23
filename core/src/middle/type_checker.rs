@@ -3653,7 +3653,22 @@ impl TypeChecker {
             }
             Expr::BinaryOp { op, left, right } => {
                 let l = self.check_expr(&left.value);
-                let r = self.check_expr(&right.value);
+                // `r != nil && use(r)`: on the right, `r` isn't optional (and
+                // after `r == nil ||` it isn't either).
+                let narrowed = match op {
+                    BinaryOpKind::And => self.nil_checks(&left.value, true),
+                    BinaryOpKind::Or => self.nil_checks(&left.value, false),
+                    _ => vec![],
+                };
+                let r = if narrowed.is_empty() {
+                    self.check_expr(&right.value)
+                } else {
+                    self.push_scope();
+                    self.narrow(&narrowed);
+                    let r = self.check_expr(&right.value);
+                    self.pop_scope();
+                    r
+                };
                 match op {
                     BinaryOpKind::Eq
                     | BinaryOpKind::Ne
@@ -3867,8 +3882,17 @@ impl TypeChecker {
             } => {
                 let cond = self.check_expr(&condition.value);
                 self.expect_bool(&cond, "`if`");
+                // `if o != nil { o.wall } else { "" }`: as in an `if` statement.
+                let present = self.nil_checks(&condition.value, true);
+                let absent = self.nil_checks(&condition.value, false);
+                self.push_scope();
+                self.narrow(&present);
                 let then_ty = self.check_expr(&then_expr.value);
+                self.pop_scope();
+                self.push_scope();
+                self.narrow(&absent);
                 let else_ty = else_expr.as_ref().map(|e| self.check_expr(&e.value)).unwrap_or(Type::Nil);
+                self.pop_scope();
                 if self.try_unify(&else_ty, &then_ty).is_ok() { then_ty } else { Type::Unknown }
             }
             Expr::Lambda { params, body } => {

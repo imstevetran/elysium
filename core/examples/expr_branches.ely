@@ -1,0 +1,56 @@
+// Values worked out inside `if` and `match` expressions keep their types:
+// Float division stays Float division, and an Int joins text as an Int.
+// And `x != nil` narrows `x` in an if-expression and after `&&` / `||`.
+
+class Room {
+    let name: String
+    let lit: Bool
+}
+
+/// Summary: Part of a whole, or nothing when the whole is 0.
+func part(a: Float, b: Float) -> Float {
+    let t = if b > 0.0 { a / b } else { 0.0 }
+    t
+}
+
+/// Summary: A time of day like 15:30, from hours.
+func clock(hour: Float) -> String {
+    let h = math.floor(hour)
+    let m = math.round((hour - h) * 60.0)
+    let mm = if m < 10 { "0" + m } else { "" + m }
+    "" + h + ":" + mm
+}
+
+/// Summary: A size in words.
+func size(n: Int) -> String {
+    match n {
+        case 0 => "none"
+        case _ => "" + (n / 2) + " pairs, " + (n * 1.5) + " by half again"
+    }
+}
+
+/// Summary: Whether a room is lit.
+func isLit(r: Room) -> Bool {
+    r.lit
+}
+
+/// Summary: The room's name, or nothing.
+func label(r: Room?) -> String {
+    if r != nil { r.name } else { "(none)" }
+}
+
+func main() {
+    print(part(9.0, 12.0))
+    print(part(1.0, 0.0))
+    print(clock(15.5))
+    print(clock(9.05))
+    print(size(0))
+    print(size(7))
+    let kitchen: Room? = Room("kitchen", true)
+    let none: Room? = nil
+    print(label(kitchen) + " " + label(none))
+    print(kitchen != nil && isLit(kitchen))
+    print(none == nil || isLit(none))
+    print(math.atan2(1.0, 1.0) * 4.0 == math.pi)
+    print(math.round(math.asin(1.0) * 1000.0) + " " + math.round(math.acos(0.0) * 1000.0) + " " + math.hypot(3.0, 4.0))
+}

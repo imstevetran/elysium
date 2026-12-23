@@ -44,6 +44,10 @@ struct View {
 thread_local! {
     /// The components on screen, by place: their class and instance.
     static INSTANCES: RefCell<HashMap<String, (String, V)>> = RefCell::new(HashMap::new());
+    /// The Slider being dragged and the TextField typed into: component and
+    /// place in the walk (`Menu#3`).
+    static GRABBED: RefCell<Option<String>> = const { RefCell::new(None) };
+    static FOCUSED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 fn key(v: &V, k: &str) -> V {
@@ -152,16 +156,56 @@ fn padding(v: &View) -> f32 {
     num(&key(&v.args, "padding")).unwrap_or(if v.name == "Card" { 12.0 } else { 0.0 })
 }
 
+/// A Text's lines: with a `width` it wraps at spaces to fit inside it (a
+/// word longer than a line is cut).
+fn lines(v: &View) -> Vec<String> {
+    let t = v.values.iter().map(text).collect::<String>();
+    let Some(w) = num(&key(&v.args, "width")) else { return vec![t] };
+    let fit = (((w - 2.0 * padding(v)) / (text_size(v) * 0.6) + 1e-4).floor() as usize).max(1);
+    let mut out = Vec::new();
+    for para in t.split('\n') {
+        let mut line = String::new();
+        for word in para.split(' ') {
+            let mut word: Vec<char> = word.chars().collect();
+            while word.len() > fit {
+                if !line.is_empty() {
+                    out.push(std::mem::take(&mut line));
+                }
+                out.push(word[..fit].iter().collect());
+                word = word[fit..].to_vec();
+            }
+            let word: String = word.into_iter().collect();
+            let next = if line.is_empty() { word.clone() } else { format!("{} {}", line, word) };
+            if next.chars().count() <= fit {
+                line = next;
+            } else {
+                out.push(std::mem::replace(&mut line, word));
+            }
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// From one line of text to the next: its size and a quarter.
+fn line_gap(size: f32) -> f32 {
+    size * 1.25
+}
+
 /// A leaf's own size, inside its padding.
 fn content(v: &View) -> (f32, f32) {
     let letters = |s: &str| s.chars().count() as f32;
     match v.name.as_str() {
         "Text" => {
             let size = text_size(v);
-            let t = v.values.iter().map(text).collect::<String>();
-            (letters(&t) * size * 0.6, size)
+            let ls = lines(v);
+            let widest = ls.iter().map(|l| letters(l)).fold(0.0, f32::max);
+            (widest * size * 0.6, size + (ls.len() as f32 - 1.0) * line_gap(size))
         }
         "Button" => (letters(&label(v)) * BUTTON_TEXT * 0.6 + 32.0, BUTTON_TEXT + 20.0),
+        "Slider" => (160.0, 20.0),
+        "Switch" => (44.0, 24.0),
+        "TextField" => (160.0, 32.0),
         "Image" => {
             let src = image_name(v);
             game::image_size(&src).unwrap_or((0.0, 0.0))
@@ -277,28 +321,150 @@ pub fn ui(a: &[V]) -> R {
     let boxes = layout(&view, opt_num(a, 1).unwrap_or(0.0), opt_num(a, 2).unwrap_or(0.0), size_arg(a, 3), size_arg(a, 4));
     let mut views = Vec::new();
     flatten(&view, &mut views);
-    let (mouse, pressed) = STATE.with(|s| {
+    let (mouse, pressed, held) = STATE.with(|s| {
         let s = s.borrow();
-        ((s.mouse.0 as f32, s.mouse.1 as f32), s.mouse_pressed)
+        ((s.mouse.0 as f32, s.mouse.1 as f32), s.mouse_pressed, s.mouse_down)
     });
+    if !held {
+        GRABBED.with(|g| *g.borrow_mut() = None);
+    }
+    let mine = |id: &Option<String>| id.as_ref().is_some_and(|f| f.starts_with(&format!("{}#", cls)));
+    let typed = if FOCUSED.with(|f| mine(&f.borrow())) { STATE.with(|s| std::mem::take(&mut s.borrow_mut().typed)) } else { String::new() };
     let inside = |b: &(f32, f32, f32, f32)| mouse.0 >= b.0 && mouse.0 < b.0 + b.2 && mouse.1 >= b.1 && mouse.1 < b.1 + b.3;
     // The last view under the pointer that answers a click (the innermost).
     let mut clicked = None;
-    for (v, b) in views.iter().zip(&boxes) {
-        let answers = !matches!(key(&v.on, "onClick"), V::Nil) && !matches!(key(&v.args, "enabled"), V::Bool(false));
+    let (mut used, mut focus_here) = (false, false);
+    let mut calls: Vec<(V, V)> = Vec::new();
+    for (i, (v, b)) in views.iter().zip(&boxes).enumerate() {
+        let id = format!("{}#{}", cls, i);
+        let on = !matches!(key(&v.args, "enabled"), V::Bool(false));
+        let answers = !matches!(key(&v.on, "onClick"), V::Nil) && on;
         if answers && inside(b) {
             clicked = Some(key(&v.on, "onClick"));
         }
-        draw_view(v, *b, answers && inside(b));
-    }
-    if pressed {
-        if let Some(f) = clicked {
-            call(&f, vec![V::Nil])?;
-            // One press, one click: a second game.ui this frame doesn't see it.
-            STATE.with(|s| s.borrow_mut().mouse_pressed = false);
+        let change = key(&v.on, "onChange");
+        if matches!(v.name.as_str(), "Slider" | "Switch" | "TextField") && on && pressed && inside(b) {
+            used = true;
+            match v.name.as_str() {
+                "Slider" => GRABBED.with(|g| *g.borrow_mut() = Some(id.clone())),
+                "Switch" if !matches!(change, V::Nil) => calls.push((change.clone(), V::Bool(!matches!(key(&v.args, "on"), V::Bool(true))))),
+                "TextField" => {
+                    FOCUSED.with(|f| *f.borrow_mut() = Some(id.clone()));
+                    focus_here = true;
+                }
+                _ => {}
+            }
+        }
+        let (bx, by, bw, bh) = *b;
+        match v.name.as_str() {
+            "Slider" => {
+                let lo = num(&key(&v.args, "min")).unwrap_or(0.0);
+                let hi = num(&key(&v.args, "max")).unwrap_or(1.0);
+                let val = num(&key(&v.args, "value")).unwrap_or(lo).max(lo).min(hi);
+                let grabbed = GRABBED.with(|g| g.borrow().as_deref() == Some(id.as_str()));
+                if grabbed && !matches!(change, V::Nil) {
+                    let next = (lo + (mouse.0 - bx - 8.0) / (bw - 16.0).max(1.0) * (hi - lo)).max(lo).min(hi);
+                    if next != val {
+                        calls.push((change.clone(), V::Float(next as f64)));
+                    }
+                }
+                let at = bx + 8.0 + if hi > lo { (val - lo) / (hi - lo) } else { 0.0 } * (bw - 16.0);
+                let cy = by + bh / 2.0;
+                game::fill(bx + 8.0, cy - 2.0, bw - 16.0, 4.0, game::color(&s("#4b5563")));
+                let lit = match key(&v.args, "color") {
+                    V::Nil => game::color(&s("#3b82f6")),
+                    c => game::color(&c),
+                };
+                game::fill(bx + 8.0, cy - 2.0, at - bx - 8.0, 4.0, lit);
+                disc(at, cy, 8.0, if grabbed { "#bfdbfe" } else { "#ffffff" })?;
+            }
+            "Switch" => {
+                let lit = matches!(key(&v.args, "on"), V::Bool(true));
+                let c = match (lit, key(&v.args, "color")) {
+                    (false, _) => game::color(&s("#4b5563")),
+                    (true, V::Nil) => game::color(&s("#3b82f6")),
+                    (true, c) => game::color(&c),
+                };
+                game::fill(bx, by, bw, bh, c);
+                disc(if lit { bx + bw - bh / 2.0 } else { bx + bh / 2.0 }, by + bh / 2.0, bh / 2.0 - 3.0, "#ffffff")?;
+            }
+            "TextField" => {
+                let old = match key(&v.args, "value") {
+                    V::Nil => String::new(),
+                    x => text(&x),
+                };
+                let focused = FOCUSED.with(|f| f.borrow().as_deref() == Some(id.as_str()));
+                let mut value = old.clone();
+                if focused && on && !typed.is_empty() {
+                    for ch in typed.chars() {
+                        match ch {
+                            '\u{8}' => {
+                                value.pop();
+                            }
+                            '\n' => {
+                                let submit = key(&v.on, "onSubmit");
+                                if !matches!(submit, V::Nil) {
+                                    calls.push((submit, s(&value)));
+                                }
+                            }
+                            c => value.push(c),
+                        }
+                    }
+                    if value != old && !matches!(change, V::Nil) {
+                        calls.push((change.clone(), s(&value)));
+                    }
+                }
+                let bg = match key(&v.args, "background") {
+                    V::Nil => game::color(&s("#1f2230")),
+                    c => game::color(&c),
+                };
+                game::fill(bx, by, bw, bh, bg);
+                game::fill(bx, by + bh - 2.0, bw, 2.0, game::color(&s(if focused { "#3b82f6" } else { "#4b5563" })));
+                // What fits: the end of the text, so the caret's side shows.
+                let fit = (((bw - 16.0) / (16.0 * 0.6)).floor() as usize).max(1);
+                let chars: Vec<char> = value.chars().collect();
+                let shown: String = if chars.len() > fit - 1 { chars[chars.len() - (fit - 1)..].iter().collect() } else { value.clone() };
+                if !shown.is_empty() {
+                    let c = match key(&v.args, "color") {
+                        V::Nil => game::color(&s("#e8e6f0")),
+                        c => game::color(&c),
+                    };
+                    game::write(&shown, bx + 8.0, by + 8.0, 16.0, c);
+                } else if !matches!(key(&v.args, "placeholder"), V::Nil) {
+                    let p: String = text(&key(&v.args, "placeholder")).chars().take(fit).collect();
+                    game::write(&p, bx + 8.0, by + 8.0, 16.0, game::color(&s("#6b7280")));
+                }
+                if focused {
+                    game::fill(bx + 8.0 + shown.chars().count() as f32 * 16.0 * 0.6, by + 7.0, 2.0, 18.0, game::color(&s("#e8e6f0")));
+                }
+            }
+            _ => draw_view(v, *b, answers && inside(b)),
         }
     }
+    // A press outside this component's TextField takes the typing away from it.
+    if pressed && !focus_here && FOCUSED.with(|f| mine(&f.borrow())) {
+        FOCUSED.with(|f| *f.borrow_mut() = None);
+    }
+    for (f, value) in calls {
+        call(&f, vec![value])?;
+    }
+    if pressed && !used {
+        if let Some(f) = clicked {
+            call(&f, vec![V::Nil])?;
+            used = true;
+        }
+    }
+    if used {
+        // One press, one click: a second game.ui this frame doesn't see it.
+        STATE.with(|s| s.borrow_mut().mouse_pressed = false);
+    }
     Ok(V::Nil)
+}
+
+/// A filled circle (a Slider's knob, a Switch's dot).
+fn disc(x: f32, y: f32, r: f32, c: &str) -> Result<(), Ctl> {
+    game::call("circle", &[V::Float(x as f64), V::Float(y as f64), V::Float(r as f64), s(c)]).unwrap_or(Ok(V::Nil))?;
+    Ok(())
 }
 
 fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool) {
@@ -319,8 +485,9 @@ fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool) {
                 V::Nil => game::color(&s("#e8e6f0")),
                 c => game::color(&c),
             };
-            let t = v.values.iter().map(text).collect::<String>();
-            game::write(&t, x + pad, y + pad, text_size(v), c);
+            for (k, l) in lines(v).iter().enumerate() {
+                game::write(l, x + pad, y + pad + k as f32 * line_gap(text_size(v)), text_size(v), c);
+            }
         }
         "Button" => {
             let c = match key(&v.args, "color") {
@@ -365,6 +532,33 @@ mod tests {
 
     fn el(name: &str, args: Vec<(&str, V)>, values: Vec<V>, children: Vec<View>) -> View {
         View { name: name.into(), args: rec(args), values, children, on: rec(vec![]) }
+    }
+
+    #[test]
+    fn text_with_a_width_wraps_and_controls_have_their_sizes() {
+        // 120 wide at 16: 12 letters a line.
+        let t = el("Text", vec![("width", V::Int(120))], vec![s("the quick brown fox jumps over")], vec![]);
+        assert_eq!(lines(&t), vec!["the quick", "brown fox", "jumps over"]);
+        // Lines are 16 apart plus a quarter: 16 + 2 * 20.
+        let boxes = layout(&t, 0.0, 0.0, None, None);
+        assert_eq!(boxes[0], (0.0, 0.0, 120.0, 56.0));
+        // A word longer than a line is cut.
+        let long = el("Text", vec![("width", V::Int(60)), ("size", V::Int(10))], vec![s("supercalifragilistic")], vec![]);
+        assert_eq!(lines(&long), vec!["supercalif", "ragilistic"]);
+        assert_eq!(layout(&long, 0.0, 0.0, None, None)[0], (0.0, 0.0, 60.0, 22.5));
+        // Without a width it stays one line.
+        assert_eq!(lines(&el("Text", vec![], vec![s("a b c")], vec![])), vec!["a b c"]);
+        let row = el(
+            "Row",
+            vec![("spacing", V::Int(8))],
+            vec![],
+            vec![el("Slider", vec![], vec![], vec![]), el("Switch", vec![], vec![], vec![]), el("TextField", vec![], vec![], vec![])],
+        );
+        let b = layout(&row, 0.0, 0.0, None, None);
+        assert_eq!((b[1].2, b[1].3), (160.0, 20.0));
+        assert_eq!((b[2].2, b[2].3), (44.0, 24.0));
+        assert_eq!((b[3].2, b[3].3), (160.0, 32.0));
+        assert_eq!(b[0], (0.0, 0.0, 160.0 + 8.0 + 44.0 + 8.0 + 160.0, 32.0));
     }
 
     #[test]

@@ -14,6 +14,25 @@ use crate::test_runner;
 
 use super::source::read_source;
 
+/// Where `elysium test` looks with no path: the folder of the project's
+/// entry (elysium.json), else `src/`, else the current folder.
+pub fn default_test_dir() -> PathBuf {
+    let entry = std::fs::read_to_string("elysium.json")
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|j| j.get("entry").and_then(|e| e.as_str()).map(PathBuf::from));
+    if let Some(dir) = entry.as_ref().and_then(|e| e.parent()).filter(|d| !d.as_os_str().is_empty() && d.is_dir()) {
+        return dir.to_path_buf();
+    }
+    if PathBuf::from("src").is_dir() {
+        return PathBuf::from("src");
+    }
+    if PathBuf::from("core/examples").is_dir() && !PathBuf::from("elysium.json").exists() {
+        return PathBuf::from("core/examples/"); // the Elysium repository's own
+    }
+    PathBuf::from(".")
+}
+
 pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) -> error::Result<()> {
     // A web page's specs run its JavaScript (on Node); Flutter's run its Dart.
     let target = match target {
@@ -24,7 +43,7 @@ pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) 
     if target != "js" && target != "native" && target != "dart" {
         return Err(error::CompileError::new(format!("unknown target `{}`: use js, dart, native, web or flutter", target)));
     }
-    let test_path = path.as_ref().cloned().unwrap_or_else(|| PathBuf::from("core/examples/"));
+    let test_path = path.as_ref().cloned().unwrap_or_else(default_test_dir);
 
     // Collect files to test
     let files: Vec<PathBuf> = if test_path.is_dir() {
@@ -32,13 +51,8 @@ pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) 
     } else if test_path.exists() {
         vec![test_path]
     } else {
-        let default_dir = PathBuf::from("core/examples/");
-        if default_dir.is_dir() {
-            test_runner::find_test_files(&default_dir)
-        } else {
-            println!("No test files found at {:?}.", test_path);
-            return Ok(());
-        }
+        println!("No test files found at {:?}.", test_path);
+        return Ok(());
     };
 
     if files.is_empty() {

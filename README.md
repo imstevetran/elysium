@@ -15,7 +15,7 @@ The same source gives the same output on every target, and the test suite checks
 
 ```sh
 npm install -g elysium-lang
-elysium new app my-app      # or: web, game, cli
+elysium new app my-app      # or: web, game, cli, server, service
 cd my-app && elysium dev src/app.elyx
 ```
 
@@ -45,10 +45,15 @@ Elysium is young, and every report, port and fix moves it a long way. Ways in, s
 
 - **Try it and tell us** what broke or what was missing: [open an issue](https://github.com/imstevetran/elysium/issues/new/choose).
 - **Port a package**: `elysium add <npm package>` opens a pull request to the registry for you, so the next project gets it ready-made.
+- **See where it's going**: the [roadmap](ROADMAP.md) and its [pinned issue](https://github.com/imstevetran/elysium/issues/2) list the steps, in order.
 - **Pick up a [good first issue](https://github.com/imstevetran/elysium/labels/good%20first%20issue)**: each names the files to change and the test to add.
-- **Ask or show what you made** in [Discussions](https://github.com/imstevetran/elysium/discussions).
+- **Ask or show what you made** in [Discussions](https://github.com/imstevetran/elysium/discussions), or chat on [Discord](https://discord.gg/b2jmJ65ep5).
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and find your way around. Coding agents are welcome contributors too: [AGENTS.md](AGENTS.md) is written for them.
+
+## Support Elysium
+
+Elysium is built by one developer, in the open and free to use. If it saves you time, you can help keep it going with a donation: [**paypal.me/tranquanganh**](https://paypal.me/tranquanganh). (The **Sponsor** button at the top of this page goes there too.)
 
 Readable syntax, full type inference, `Result`/`Option`, no `nil` surprises, `spec` tests beside the code, `async`/`await` and background tasks, and JavaScript packages ported automatically (`elysium port`).
 

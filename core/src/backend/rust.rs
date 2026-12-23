@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js", "math", "env", "http",
-    "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "screen", "parent", "server",
+    "worker", "webworker", "exception", "process", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "screen", "parent", "server",
     "gpio", "wifi", "i2c", "mqtt", "spi", "bits",
 ];
 
@@ -456,6 +456,9 @@ impl<'a> RustEmitter<'a> {
                         has_main = true;
                     }
                     self.emit_function(f, None);
+                    if let Some(spec) = &f.schedule_expr {
+                        registrations.push(format!("elysium_rt::modules::schedule({}, f_{});", rust_str(spec), ident(&f.name)));
+                    }
                 }
                 Item::Enum(en) => self.emit_enum(en),
                 Item::Class(c) => {

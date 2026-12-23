@@ -95,7 +95,8 @@ pub fn parse_program(source: &str) -> Result<Program> {
     while let Some((at, open, close)) = find_render(source, from)? {
         let root = parse_xml(&source[open + 1..close], open + 1)?;
         blocks.push((at, root));
-        let blank: String = source[at..=close].chars().map(|c| if c == '\n' { '\n' } else { ' ' }).collect();
+        // One space per byte, so a letter like `²` (two bytes) keeps its width.
+        let blank: String = source[at..=close].chars().map(|c| if c == '\n' { "\n".to_string() } else { " ".repeat(c.len_utf8()) }).collect();
         code.replace_range(at..=close, &blank);
         from = close + 1;
     }
@@ -823,6 +824,20 @@ fn desugar_node(node: &ElyxNode) -> Result<Expr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_of_several_bytes_in_markup_keep_the_rest_in_place() {
+        // A render block was blanked one space per letter, not per byte: the
+        // code after it moved back, and the file's last bytes were lost.
+        let src = "component P {\n    render {\n        <Text>\"m² 中文 é\"</Text>\n    }\n}\n\nfunc last() -> Int {\n    7\n}\n";
+        let program = parse_program(src).unwrap();
+        let f = program.items.iter().find_map(|i| match &i.value {
+            Item::Function(f) if f.name == "last" => Some(i.span.clone()),
+            _ => None,
+        });
+        let span = f.expect("the function after the markup is kept");
+        assert_eq!(&src[span.offset..span.offset + 4], "func");
+    }
 
     #[test]
     fn test_basic_element() {

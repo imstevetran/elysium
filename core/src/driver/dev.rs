@@ -1,7 +1,8 @@
 //! `elysium dev app.elyx`: build, serve and rebuild on every save.
 //!
 //! On the web the page reloads itself when a new build is ready (live
-//! reload); when a build fails, the page shows the error over the last good
+//! reload), keeping the program's top-level variables (a game's camera, its
+//! time of day) when their kind hasn't changed; when a build fails, the page shows the error over the last good
 //! build, and the terminal prints it, until the next save fixes it.
 //!
 //! Watching is by polling: every 300 ms it looks at the times the `.ely` /
@@ -33,7 +34,8 @@ const LIVE_SCRIPT: &str = r#"<script>
   const show = (text) => { box.textContent = text; box.style.display = text ? "block" : "none"; if (!box.isConnected) document.body.appendChild(box); };
   const events = new EventSource("/__elysium/events");
   let first = true;
-  events.addEventListener("build", (e) => { if (first) { first = false; return; } location.reload(); });
+  // The program's top-level variables live through the reload (see keep in the runtime).
+  events.addEventListener("build", (e) => { if (first) { first = false; return; } try { globalThis.__elysiumKeep?.(); } catch {} location.reload(); });
   events.addEventListener("error", (e) => { if (e.data) show("Elysium: the last change doesn't build\n\n" + JSON.parse(e.data)); });
   events.addEventListener("fixed", () => show(""));
 })();

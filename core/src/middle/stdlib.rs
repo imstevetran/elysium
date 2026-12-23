@@ -141,6 +141,11 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("math", "sin", "(Num) -> Float"),
     ("math", "cos", "(Num) -> Float"),
     ("math", "tan", "(Num) -> Float"),
+    ("math", "asin", "(Num) -> Float"),
+    ("math", "acos", "(Num) -> Float"),
+    ("math", "atan", "(Num) -> Float"),
+    ("math", "atan2", "(Num, Num) -> Float"),
+    ("math", "hypot", "(Num, Num) -> Float"),
     ("math", "log", "(Num) -> Float"),
     ("math", "log2", "(Num) -> Float"),
     ("math", "log10", "(Num) -> Float"),
@@ -238,6 +243,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("dict", "clear", "(Dict) -> Nil"),
     ("dict", "free", "(Dict) -> Nil"),
     // env
+    // process: run another program and get what it printed
+    ("process", "run", "(String, [String], String?=, Num=) -> {code: Int, out: String, err: String}"),
     ("env", "get", "(String) -> String?"),
     ("env", "has", "(String) -> Bool"),
     ("env", "set", "(String, String) -> Nil"),
@@ -286,6 +293,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "mouseY", "() -> Float"),
     ("game", "mouseDown", "() -> Bool"),
     ("game", "mousePressed", "() -> Bool"),
+    ("game", "wheel", "() -> Float"),
     ("game", "touches", "() -> Int"),
     ("game", "touchX", "(Int) -> Float"),
     ("game", "touchY", "(Int) -> Float"),

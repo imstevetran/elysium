@@ -1140,6 +1140,11 @@ final Map<String, Map<String, Fn>> modules = {
     'sin': (a) => math_.sin(a[0]),
     'cos': (a) => math_.cos(a[0]),
     'tan': (a) => math_.tan(a[0]),
+    'asin': (a) => math_.asin(a[0]),
+    'acos': (a) => math_.acos(a[0]),
+    'atan': (a) => math_.atan(a[0]),
+    'atan2': (a) => math_.atan2(a[0], a[1]),
+    'hypot': (a) => math_.sqrt(a[0] * a[0] + a[1] * a[1]),
     'log': (a) => math_.log(a[0]),
     'log2': (a) => math_.log(a[0]) / math_.ln2,
     'log10': (a) => math_.log(a[0]) / math_.ln10,
@@ -1447,6 +1452,34 @@ final Map<String, Map<String, Fn>> modules = {
       return null;
     },
   },
+  // Run another program: {code, out, err}; code -1 when it couldn't start.
+  // (The time limit isn't kept on Dart yet.)
+  'process': {
+    'run': (a) {
+      final cmd = '${a[0]}';
+      final args = [for (final x in (a.length > 1 && a[1] is List ? a[1] as List : const [])) x is String ? x : show(x)];
+      final input = a.length > 2 && a[2] is String ? a[2] as String : null;
+      try {
+        if (input == null) {
+          final r = io.Process.runSync(cmd, args);
+          return <String, dynamic>{'code': r.exitCode, 'out': '${r.stdout}', 'err': '${r.stderr}'};
+        }
+        // Input through a file, as runSync has no stdin.
+        final f = io.File('${io.Directory.systemTemp.path}/elysium-input-${io.pid}-${DateTime.now().microsecondsSinceEpoch}');
+        f.writeAsStringSync(input);
+        try {
+          final r = io.Platform.isWindows
+              ? io.Process.runSync('cmd', ['/c', '$cmd ${args.join(' ')} < "${f.path}"'])
+              : io.Process.runSync('/bin/sh', ['-c', 'exec "\$0" "\$@" < "\$ELYSIUM_INPUT"', cmd, ...args], environment: {'ELYSIUM_INPUT': f.path});
+          return <String, dynamic>{'code': r.exitCode, 'out': '${r.stdout}', 'err': '${r.stderr}'};
+        } finally {
+          f.deleteSync();
+        }
+      } on io.ProcessException catch (e) {
+        return <String, dynamic>{'code': -1, 'out': '', 'err': "couldn't run $cmd: ${e.message}"};
+      }
+    },
+  },
   'env': {
     'get': (a) => _env.containsKey(a[0]) ? _env[a[0]] : io.Platform.environment[a[0]],
     'has': (a) => _env.containsKey(a[0]) || io.Platform.environment.containsKey(a[0]),
@@ -1522,7 +1555,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
   for (final n in ['clear', 'rect', 'circle', 'line', 'text', 'tone', 'image', 'sprite', 'sound', 'video']) n: (a) => null,
   'videoDone': (a) => false,
   for (final n in ['keyDown', 'keyPressed', 'mouseDown', 'mousePressed']) n: (a) => false,
-  for (final n in ['mouseX', 'mouseY', 'touchX', 'touchY', 'width', 'height', 'time', 'videoTime']) n: (a) => 0.0,
+  for (final n in ['mouseX', 'mouseY', 'wheel', 'touchX', 'touchY', 'width', 'height', 'time', 'videoTime']) n: (a) => 0.0,
   'touches': (a) => 0,
   for (final n in scene3dNames) n: (a) => null,
   ...gameUi,
@@ -2632,6 +2665,10 @@ _UiView? _uiTree(String cls, dynamic props) {
   return view;
 }
 
+/// The Slider being dragged and the TextField typed into: component and
+/// place in the walk (`Menu#3`).
+String? _uiGrabbed, _uiFocused;
+
 const _uiContainers = {'Column', 'Row', 'Card', 'ListView', 'Screen', 'ScrollView', 'Stack'};
 String _uiText(dynamic v) => v is String ? v : show(v);
 double? _uiNum(dynamic v) => v is num ? v.toDouble() : null;
@@ -2645,13 +2682,57 @@ bool _uiGrows(_UiView v) => v.name == 'Spacer' && _uiNum(v.a['size']) == null;
 /// The size of a picture in the game's assets, where it's loaded (a Flutter app sets this).
 (double, double)? Function(String name)? gameImageSize;
 
+/// A Text's lines: with a `width` it wraps at spaces to fit inside it (a
+/// word longer than a line is cut).
+List<String> _uiLines(_UiView v) {
+  final t = v.values.map(_uiText).join();
+  final w = _uiNum(v.a['width']);
+  if (w == null) return [t];
+  final f = ((w - 2 * _uiPad(v)) / (_uiSize(v) * 0.6) + 1e-6).floor();
+  final fit = f < 1 ? 1 : f;
+  final out = <String>[];
+  for (final para in t.split('\n')) {
+    var line = '';
+    for (final w0 in para.split(' ')) {
+      var word = w0.runes.toList();
+      while (word.length > fit) {
+        if (line.isNotEmpty) {
+          out.add(line);
+          line = '';
+        }
+        out.add(String.fromCharCodes(word.sublist(0, fit)));
+        word = word.sublist(fit);
+      }
+      final ws = String.fromCharCodes(word);
+      final next = line.isEmpty ? ws : '$line $ws';
+      if (_uiLetters(next) <= fit) {
+        line = next;
+      } else {
+        out.add(line);
+        line = ws;
+      }
+    }
+    out.add(line);
+  }
+  return out;
+}
+
+double _uiLineGap(double s) => s * 1.25;
+
 (double, double) _uiContent(_UiView v) {
   switch (v.name) {
     case 'Text':
-      final s = _uiSize(v);
-      return (_uiLetters(v.values.map(_uiText).join()) * s * 0.6, s);
+      final s = _uiSize(v), ls = _uiLines(v);
+      final widest = ls.map(_uiLetters).fold(0, (a, b) => a > b ? a : b);
+      return (widest * s * 0.6, s + (ls.length - 1) * _uiLineGap(s));
     case 'Button':
       return (_uiLetters(_uiLabel(v)) * 16 * 0.6 + 32, 36);
+    case 'Slider':
+      return (160, 20);
+    case 'Switch':
+      return (44, 24);
+    case 'TextField':
+      return (160, 32);
     case 'Image':
       return gameImageSize?.call(_uiSrc(v)) ?? (0, 0);
   }
@@ -2742,28 +2823,111 @@ final Map<String, dynamic Function(List<dynamic>)> gameUi = {
     final view = _uiTree('${a[0]}', props is Map ? props : <String, dynamic>{});
     if (view == null) return null;
     final g = modules['game']!;
+    final name = '${a[0]}';
     final mx = _uiNum(g['mouseX']!([])) ?? 0, my = _uiNum(g['mouseY']!([])) ?? 0;
     final pressed = g['mousePressed']!([]) == true;
+    if (g['mouseDown']!([]) != true) _uiGrabbed = null;
+    final mine = (String? id) => id != null && id.startsWith('$name#');
+    final typed = mine(_uiFocused) ? '${g['_typed']?.call([]) ?? ''}' : '';
     Function? clicked;
-    for (final (v, bx, by, bw, bh) in _uiLayout(view, _uiNum(_uiArg(a, 1)) ?? 0, _uiNum(_uiArg(a, 2)) ?? 0, _uiSizeArg(a, 3), _uiSizeArg(a, 4))) {
-      final answers = v.on['onClick'] is Function && v.a['enabled'] != false;
+    var used = false, focusHere = false;
+    final calls = <(Function, dynamic)>[];
+    final boxes = _uiLayout(view, _uiNum(_uiArg(a, 1)) ?? 0, _uiNum(_uiArg(a, 2)) ?? 0, _uiSizeArg(a, 3), _uiSizeArg(a, 4));
+    for (var i = 0; i < boxes.length; i++) {
+      final (v, bx, by, bw, bh) = boxes[i];
+      final id = '$name#$i', on = v.a['enabled'] != false;
+      final answers = v.on['onClick'] is Function && on;
       final over = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
       if (answers && over) clicked = v.on['onClick'] as Function;
+      final change = v.on['onChange'];
+      if ((v.name == 'Slider' || v.name == 'Switch' || v.name == 'TextField') && on && pressed && over) {
+        used = true;
+        if (v.name == 'Slider') _uiGrabbed = id;
+        if (v.name == 'Switch' && change is Function) calls.add((change, v.a['on'] != true));
+        if (v.name == 'TextField') {
+          _uiFocused = id;
+          focusHere = true;
+        }
+      }
+      if (v.name == 'Slider') {
+        final lo = _uiNum(v.a['min']) ?? 0, hi = _uiNum(v.a['max']) ?? 1;
+        final val = (_uiNum(v.a['value']) ?? lo).clamp(lo, hi).toDouble();
+        if (_uiGrabbed == id && change is Function) {
+          final next = (lo + (mx - bx - 8) / (bw - 16 < 1 ? 1 : bw - 16) * (hi - lo)).clamp(lo, hi).toDouble();
+          if (next != val) calls.add((change, next));
+        }
+        final at = bx + 8 + (hi > lo ? (val - lo) / (hi - lo) : 0) * (bw - 16), cy = by + bh / 2;
+        g['rect']!([bx + 8, cy - 2, bw - 16, 4.0, '#4b5563']);
+        g['rect']!([bx + 8, cy - 2, at - bx - 8, 4.0, v.a['color'] ?? '#3b82f6']);
+        g['circle']!([at, cy, 8.0, _uiGrabbed == id ? '#bfdbfe' : '#ffffff']);
+        continue;
+      }
+      if (v.name == 'Switch') {
+        final lit = v.a['on'] == true;
+        g['rect']!([bx, by, bw, bh, lit ? (v.a['color'] ?? '#3b82f6') : '#4b5563']);
+        g['circle']!([lit ? bx + bw - bh / 2 : bx + bh / 2, by + bh / 2, bh / 2 - 3, '#ffffff']);
+        continue;
+      }
+      if (v.name == 'TextField') {
+        final old = v.a['value'] == null ? '' : _uiText(v.a['value']);
+        final focused = _uiFocused == id;
+        var value = old;
+        if (focused && on && typed.isNotEmpty) {
+          for (final r in typed.runes) {
+            final ch = String.fromCharCode(r);
+            if (ch == '\b') {
+              final rs = value.runes.toList();
+              if (rs.isNotEmpty) value = String.fromCharCodes(rs.sublist(0, rs.length - 1));
+            } else if (ch == '\n') {
+              final submit = v.on['onSubmit'];
+              if (submit is Function) calls.add((submit, value));
+            } else {
+              value += ch;
+            }
+          }
+          if (value != old && change is Function) calls.add((change, value));
+        }
+        g['rect']!([bx, by, bw, bh, v.a['background'] ?? '#1f2230']);
+        g['rect']!([bx, by + bh - 2, bw, 2.0, focused ? '#3b82f6' : '#4b5563']);
+        // What fits: the end of the text, so the caret's side shows.
+        final f = ((bw - 16) / (16 * 0.6)).floor(), fit = f < 1 ? 1 : f;
+        final chars = value.runes.toList();
+        final shown = chars.length > fit - 1 ? String.fromCharCodes(chars.sublist(chars.length - (fit - 1))) : value;
+        if (shown.isNotEmpty) {
+          g['text']!([shown, bx + 8, by + 8, 16.0, v.a['color'] ?? '#e8e6f0']);
+        } else if (v.a['placeholder'] != null) {
+          final ph = _uiText(v.a['placeholder']).runes.take(fit).toList();
+          g['text']!([String.fromCharCodes(ph), bx + 8, by + 8, 16.0, '#6b7280']);
+        }
+        if (focused) g['rect']!([bx + 8 + _uiLetters(shown) * 16 * 0.6, by + 7, 2.0, 18.0, '#e8e6f0']);
+        continue;
+      }
       final bg = v.a['background'] ??
           (v.name == 'Card' ? '#24273a' : v.name == 'Button' ? (v.a['enabled'] == false ? '#4b5563' : (answers && over ? '#60a5fa' : '#3b82f6')) : null);
       if (bg != null) g['rect']!([bx, by, bw, bh, bg]);
       final p = _uiPad(v);
-      if (v.name == 'Text') g['text']!([v.values.map(_uiText).join(), bx + p, by + p, _uiSize(v), v.a['color'] ?? '#e8e6f0']);
+      if (v.name == 'Text') {
+        final ls = _uiLines(v);
+        for (var k = 0; k < ls.length; k++) {
+          g['text']!([ls[k], bx + p, by + p + k * _uiLineGap(_uiSize(v)), _uiSize(v), v.a['color'] ?? '#e8e6f0']);
+        }
+      }
       if (v.name == 'Button') {
         final t = _uiLabel(v);
         g['text']!([t, bx + (bw - _uiLetters(t) * 16 * 0.6) / 2, by + (bh - 16) / 2, 16, v.a['color'] ?? '#ffffff']);
       }
       if (v.name == 'Image') g['image']!([_uiSrc(v), bx + p, by + p, bw - 2 * p, bh - 2 * p]);
     }
-    if (pressed && clicked != null) {
-      clicked(null);
-      g['_used']?.call([]);
+    // A press outside this component's TextField takes the typing away from it.
+    if (pressed && !focusHere && mine(_uiFocused)) _uiFocused = null;
+    for (final (f, value) in calls) {
+      f(value);
     }
+    if (pressed && !used && clicked != null) {
+      clicked(null);
+      used = true;
+    }
+    if (used) g['_used']?.call([]);
     return null;
   },
   'uiLayout': (a) {

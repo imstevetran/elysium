@@ -1230,6 +1230,11 @@ inline V math(const std::string& name, std::vector<V> a) {
     if (name == "sin") return d(std::sin(num(x, "math.sin")));
     if (name == "cos") return d(std::cos(num(x, "math.cos")));
     if (name == "tan") return d(std::tan(num(x, "math.tan")));
+    if (name == "asin") return d(std::asin(num(x, "math.asin")));
+    if (name == "acos") return d(std::acos(num(x, "math.acos")));
+    if (name == "atan") return d(std::atan(num(x, "math.atan")));
+    if (name == "atan2") return d(std::atan2(num(x, "math.atan2"), num(arg(a, 1), "math.atan2")));
+    if (name == "hypot") return d(std::hypot(num(x, "math.hypot"), num(arg(a, 1), "math.hypot")));
     if (name == "log") return d(std::log(num(x, "math.log")));
     if (name == "log2") return d(std::log2(num(x, "math.log2")));
     if (name == "log10") return d(std::log10(num(x, "math.log10")));

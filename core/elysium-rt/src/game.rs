@@ -37,6 +37,10 @@ pub(crate) struct State {
     pub mouse: (f64, f64),
     pub mouse_down: bool,
     pub mouse_pressed: bool,
+    /// How far the mouse wheel turned this frame, in lines (down is positive).
+    pub wheel: f64,
+    /// What was typed this frame, for a TextField ('\u{8}' for Backspace, '\n' for Enter).
+    pub typed: String,
     /// Fingers on a touch screen: id and where, in the order they touched.
     pub touches: Vec<(u64, (f64, f64))>,
     pub size: (f64, f64),
@@ -609,6 +613,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "mouseY" => Ok(V::Float(STATE.with(|s| s.borrow().mouse.1))),
         "mouseDown" => Ok(V::Bool(STATE.with(|s| s.borrow().mouse_down))),
         "mousePressed" => Ok(V::Bool(STATE.with(|s| s.borrow().mouse_pressed))),
+        "wheel" => Ok(V::Float(STATE.with(|s| s.borrow().wheel))),
         "touches" => Ok(V::Int(STATE.with(|s| s.borrow().touches.len()) as i64)),
         "touchX" | "touchY" => {
             let i = num_at(a, 0) as usize;

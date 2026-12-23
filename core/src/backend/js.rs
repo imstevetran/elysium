@@ -22,7 +22,7 @@ pub const UI_RUNTIME: &str = include_str!("js_ui.js");
 /// Built-in modules: `fs.readFile(...)` → `__ely.fs.readFile(...)`.
 const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js",
-    "math", "env", "http", "worker", "webworker", "exception", "unique", "jsobject", "jsreflect", "langchain",
+    "math", "env", "http", "worker", "webworker", "exception", "process", "unique", "jsobject", "jsreflect", "langchain",
     "langgraph", "game", "parent", "screen", "server", "gpio", "wifi", "i2c", "mqtt", "spi", "bits",
 ];
 
@@ -518,6 +518,12 @@ impl<'a> JsEmitter<'a> {
                 }
             }
             self.line(&format!("let {};", names.join(", ")));
+            // A development page keeps them through a reload (`elysium dev`).
+            if self.time_travel {
+                let get: Vec<String> = names.iter().map(|n| format!("{}: {}", crate::backend::js::js_string(n), n)).collect();
+                let set: Vec<String> = names.iter().map(|n| format!("if ({k} in o) {n} = o[{k}];", k = crate::backend::js::js_string(n), n = n)).collect();
+                self.line(&format!("__ely.keep(() => ({{{}}}), (o) => {{ {} }});", get.join(", "), set.join(" ")));
+            }
         }
 
         let mut has_main = false;
@@ -615,6 +621,9 @@ impl<'a> JsEmitter<'a> {
                 let root = root_component(program);
                 if self.time_travel {
                     self.line("__ui.history.enabled = true;");
+                    if root.is_some() {
+                        self.line("__ely.restoreKept();");
+                    }
                 }
                 match root {
                     Some(r) if !self.spawned.is_empty() => {
@@ -1040,6 +1049,34 @@ impl<'a> JsEmitter<'a> {
         self.pop_scope();
     }
 
+    /// The last expression of a function or block: its value is returned.
+    /// (Its branches are emitted where they are, not copied: the checker's
+    /// types are found by each expression's place, which a copy hasn't.)
+    fn emit_tail(&mut self, e: &Expr) {
+        match e {
+            Expr::MatchExpression { value, arms } => {
+                self.emit_match(&value.value, arms, true);
+            }
+            Expr::Block(b) => self.emit_block(b, true),
+            Expr::IfThenElse { condition, then_expr, else_expr: Some(else_expr) } => {
+                let c = self.expr(&condition.value);
+                self.line(&format!("if ({}) {{", c));
+                self.indent += 1;
+                self.emit_tail(&then_expr.value);
+                self.indent -= 1;
+                self.line("} else {");
+                self.indent += 1;
+                self.emit_tail(&else_expr.value);
+                self.indent -= 1;
+                self.line("}");
+            }
+            _ => {
+                let v = self.expr(e);
+                self.line(&format!("return {};", v));
+            }
+        }
+    }
+
     fn emit_stmt(&mut self, stmt: &Stmt, tail: bool) {
         match stmt {
             Stmt::Let(l) => {
@@ -1070,28 +1107,7 @@ impl<'a> JsEmitter<'a> {
             Stmt::Expr(e) => {
                 let e = &e.value;
                 if tail {
-                    match e {
-                        Expr::MatchExpression { value, arms } => {
-                            self.emit_match(&value.value, arms, true);
-                        }
-                        Expr::Block(b) => self.emit_block(b, true),
-                        Expr::IfThenElse { condition, then_expr, else_expr } if else_expr.is_some() => {
-                            let c = self.expr(&condition.value);
-                            self.line(&format!("if ({}) {{", c));
-                            self.indent += 1;
-                            self.emit_stmt(&Stmt::Expr(then_expr.clone()), true);
-                            self.indent -= 1;
-                            self.line("} else {");
-                            self.indent += 1;
-                            self.emit_stmt(&Stmt::Expr(else_expr.clone().unwrap()), true);
-                            self.indent -= 1;
-                            self.line("}");
-                        }
-                        _ => {
-                            let v = self.expr(e);
-                            self.line(&format!("return {};", v));
-                        }
-                    }
+                    self.emit_tail(e);
                 } else {
                     match e {
                         Expr::MatchExpression { value, arms } => self.emit_match(&value.value, arms, false),
@@ -1544,10 +1560,10 @@ impl<'a> JsEmitter<'a> {
                 self.in_async = saved_async;
                 text
             }
-            Expr::Block(b) => {
-                let b = b.clone();
-                self.iife(|s| s.emit_block(&b, true))
-            }
+            // (No copies: the checker's types are found by each expression's
+            // address, so a copy would lose them, and `a / b` on Floats
+            // would divide as Ints.)
+            Expr::Block(b) => self.iife(|s| s.emit_block(b, true)),
             Expr::Array(items) => format!("[{}]", self.args(items)),
             Expr::Tuple(items) => format!("[{}]", self.args(items)),
             Expr::Record(fields) => {
@@ -1586,11 +1602,7 @@ impl<'a> JsEmitter<'a> {
             Expr::BcAnnotation { expr, .. } => self.expr(&expr.value),
             Expr::ErrorPropagate(inner) => format!("__ely.propagate({})", self.expr(&inner.value)),
             Expr::Await(inner) => format!("(await {})", self.expr(&inner.value)),
-            Expr::MatchExpression { value, arms } => {
-                let value = value.value.clone();
-                let arms = arms.clone();
-                self.iife(|s| s.emit_match(&value, &arms, true))
-            }
+            Expr::MatchExpression { value, arms } => self.iife(|s| s.emit_match(&value.value, arms, true)),
             Expr::Is { value, type_name } => {
                 let v = self.expr(&value.value);
                 format!("__ely.is({}, {})", v, js_string(type_name))

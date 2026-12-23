@@ -38,7 +38,12 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
         if all.len() > 1 {
             eprintln!("{} problems:", all.len());
             for e in all.iter().skip(1) {
-                eprintln!("  - {}", e.message);
+                // Each with where it is (the first is shown in full below).
+                let at = e.span.as_ref().and_then(crate::error::sources::locate);
+                match at {
+                    Some((path, line, col)) => eprintln!("  - {}:{}:{}: {}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), line, col, e.message),
+                    None => eprintln!("  - {}", e.message),
+                }
             }
             eprintln!("and first:");
         }
@@ -157,6 +162,13 @@ pub fn load_checked(file: &PathBuf, env: &str, target: &str) -> error::Result<(a
     // whose `render` gives the view tree as data, on every target.
     if uses_game_ui(&program) {
         crate::backend::native_ui::lower_components(&mut program);
+        // The classes are new expressions: the checker's types are found by
+        // each expression's place, so they're checked again (otherwise one
+        // could be given the type of something checked before at its place).
+        let mut again = type_checker::TypeChecker::new();
+        if again.check_program(&program).is_ok() {
+            type_checker = again;
+        }
     }
     Ok((program, type_checker))
 }

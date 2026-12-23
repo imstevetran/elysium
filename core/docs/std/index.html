@@ -56,6 +56,7 @@
         <li><a href="#json">json — JSON Operations</a></li>
         <li><a href="#math">math — Math Operations</a></li>
         <li><a href="#env">env — Environment Variables</a></li>
+        <li><a href="#process">process — Running Other Programs</a></li>
         <li><a href="#http">http — HTTP Request Utilities</a></li>
         <li><a href="#auth">auth — Authentication &amp; Authorization</a></li>
         <li><a href="#langchain">langchain — LLM &amp; AI Operations</a></li>
@@ -604,6 +605,10 @@ json.free(data)</code></pre>
         <tr><td><code>math.sin</code></td><td>(Float) → Float</td><td>Sine</td></tr>
         <tr><td><code>math.cos</code></td><td>(Float) → Float</td><td>Cosine</td></tr>
         <tr><td><code>math.tan</code></td><td>(Float) → Float</td><td>Tangent</td></tr>
+        <tr><td><code>math.asin</code>, <code>math.acos</code>, <code>math.atan</code></td><td>(Float) → Float</td><td>Inverse sine, cosine and tangent (radians)</td></tr>
+        <tr><td><code>math.atan2</code></td><td>(Float, Float) → Float</td><td>The angle to the point (x, y), from <code>atan2(y, x)</code>: for a camera that turns towards something</td></tr>
+        <tr><td><code>math.hypot</code></td><td>(Float, Float) → Float</td><td>The length of (x, y): <code>sqrt(x*x + y*y)</code></td></tr>
+        <tr><td><code>math.pi</code>, <code>math.e</code></td><td>Float</td><td>The constants</td></tr>
         <tr><td><code>math.log</code></td><td>(Float) → Float</td><td>Natural log</td></tr>
         <tr><td><code>math.log2</code></td><td>(Float) → Float</td><td>Base-2 log</td></tr>
         <tr><td><code>math.log10</code></td><td>(Float) → Float</td><td>Base-10 log</td></tr>
@@ -656,6 +661,22 @@ json.free(data)</code></pre>
 <pre><code><span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
     <span class="hl-kw">let</span> apiKey = env.get(<span class="hl-str">"OPENAI_API_KEY"</span>)
     env.set(<span class="hl-str">"MY_VAR"</span>, <span class="hl-str">"hello"</span>)
+}</code></pre>
+    </section>
+
+    <!-- process -->
+    <section id="process" class="content-section animate-on-scroll">
+      <h2><code>process</code> — Running Other Programs</h2>
+      <p>Run a program on the computer (natively, on Node and on Dart; not in a web page, which asks a server instead).</p>
+
+      <div class="api-item">
+        <div class="signature">process.run(cmd: String, args: [String], input?: String, timeoutSeconds?: Float) -> {code: Int, out: String, err: String}</div>
+        <p>Runs <code>cmd</code> (found on the PATH) with <code>args</code>, gives it <code>input</code> on its standard input, waits for it and returns its exit code and what it printed. <code>code</code> is -1 when it couldn't start or took longer than <code>timeoutSeconds</code> (it's stopped then), and <code>err</code> says why. The arguments go to the program as they are, with no shell in between. On Dart the time limit isn't kept yet.</p>
+      </div>
+
+<pre><code><span class="hl-kw">func</span> <span class="hl-fn">main</span>() {
+    <span class="hl-kw">let</span> r = process.run(<span class="hl-str">"git"</span>, [<span class="hl-str">"log"</span>, <span class="hl-str">"--oneline"</span>, <span class="hl-str">"-3"</span>])
+    <span class="hl-kw">if</span> r.code == <span class="hl-num">0</span> { print(r.out) } <span class="hl-kw">else</span> { print(<span class="hl-str">"git failed: "</span> + r.err) }
 }</code></pre>
     </section>
 

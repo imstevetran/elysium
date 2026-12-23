@@ -19,6 +19,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("game", "a game for desktop, the web and phones (2D, or simple 3D), with a menu"),
     ("cli", "a program for the terminal, built native"),
     ("server", "a web service or JSON API (native, or on Node)"),
+    ("service", "a background service: jobs on a schedule, with a health check"),
 ];
 
 struct Kind {
@@ -35,6 +36,7 @@ fn kind(name: &str) -> Option<Kind> {
         "game" => Kind { entry: "src/game.elyx", source: GAME, readme: GAME_README, extra: &[("assets/README.md", ASSETS)] },
         "cli" => Kind { entry: "src/main.ely", source: CLI, readme: CLI_README, extra: &[("notes.txt", NOTES)] },
         "server" | "api" => Kind { entry: "src/main.ely", source: SERVER, readme: SERVER_README, extra: &[("public/index.html", PAGE)] },
+        "service" | "worker" | "daemon" => Kind { entry: "src/main.ely", source: SERVICE, readme: SERVICE_README, extra: &[] },
         _ => return None,
     })
 }
@@ -94,6 +96,7 @@ fn project_note(project: Option<(&str, &str)>) -> String {
                 "web" => format!("`elysium dev {e}` (serves it and reloads on save), `elysium build --target web --release {e} -o build/site` (to ship)", e = entry),
                 "game" => format!("`elysium run {e}` (a window), `elysium dev {e}` (the browser), `elysium build --target flutter {e} -o build/app` (phones)", e = entry),
                 "server" | "api" => format!("`elysium run {e}` (serves http://localhost:8080; `PORT` changes the port), `elysium run --target js {e}` (on Node), `elysium build --release {e}` (to ship)", e = entry),
+                "service" | "worker" | "daemon" => format!("`elysium run {e}` (runs the jobs; health at http://localhost:8080/health, `PORT` changes the port), `elysium run --target js {e}` (on Node), `elysium build --release {e}` (to ship)", e = entry),
                 _ => format!("`elysium run {e}`, `elysium build --release {e}` (to ship)", e = entry),
             };
             format!("## This project\n\nAn Elysium {} project. The code starts in `{}`. Run it with {}. Test it with `elysium test {}` (the `spec` blocks).\n\n", kind, entry, run, entry)
@@ -145,7 +148,36 @@ pub fn write_agent_files(dir: &Path, project: Option<(&str, &str)>) -> Result<Ve
             written.push(path);
         }
     }
+    // The MCP server, for agents that read a project's server list
+    // (Claude Code: `.mcp.json`; Cursor: `.cursor/mcp.json`). The agent asks
+    // before it starts a project's server.
+    for file in [".mcp.json", ".cursor/mcp.json"] {
+        let path = dir.join(file);
+        if put_mcp_server(&path)? {
+            written.push(path);
+        }
+    }
     Ok(written)
+}
+
+/// Add `elysium mcp` to an MCP server list, keeping the servers already in
+/// it. A file that isn't such a list is left alone. Whether it changed.
+fn put_mcp_server(path: &Path) -> Result<bool> {
+    let mut json = match fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(v) if v.is_object() => v,
+            _ => return Ok(false),
+        },
+        Err(_) => serde_json::json!({}),
+    };
+    let servers = json.as_object_mut().unwrap().entry("mcpServers").or_insert_with(|| serde_json::json!({}));
+    let Some(servers) = servers.as_object_mut() else { return Ok(false) };
+    if servers.contains_key("elysium") {
+        return Ok(false);
+    }
+    servers.insert("elysium".into(), serde_json::json!({"command": "elysium", "args": ["mcp"]}));
+    write(path, &(serde_json::to_string_pretty(&json).unwrap() + "\n"))?;
+    Ok(true)
 }
 
 /// Is `dir` an Elysium project (for `elysium agents`: what to say about it)?
@@ -460,6 +492,74 @@ curl localhost:8080/api/notes/2
 ```
 "##;
 
+const SERVICE: &str = r##"// A background service: jobs that run on a schedule, and a small health
+// page that says whether it's alive (what hosts and monitors check).
+// `elysium run src/main.ely` starts it; the jobs run while it waits.
+// The jobs are plain functions: the specs below test them without waiting.
+
+var runs = 0
+var lastRun = "not yet"
+var failures = 0
+
+/// Summary: One run of the job: what the service is for. Replace the body with yours.
+func cleanUp() -> Int {
+    runs = runs + 1
+    lastRun = datetime.toString(datetime.now())
+    print("cleaned up (run " + runs + ")")
+    runs
+}
+
+/// Summary: The job's schedule. "every 10 seconds", "every 5 minutes", "hourly", "daily", or cron ("*/5 * * * *").
+schedule "every 10 seconds" func job() {
+    cleanUp()
+}
+
+/// Summary: The service's page: its health, as JSON, for the host to check.
+func handle(req: Any) -> Any {
+    let path: String = req.path
+    if path == "/health" {
+        return {"ok": failures == 0, "runs": runs, "lastRun": lastRun}
+    }
+    nil
+}
+
+func main() {
+    let port = string.toInt(env.get("PORT") ?? "") ?? 8080
+    print("Health at http://localhost:" + port + "/health")
+    server.listen(port, handle)
+}
+
+spec "the job" {
+    it "counts its runs" {
+        let before = runs
+        expect cleanUp() == before + 1
+    }
+    it "says it's healthy" {
+        let h = handle({"path": "/health", "method": "GET"})
+        expect h.ok == true
+    }
+}
+"##;
+
+const SERVICE_README: &str = r##"# {Title}
+
+A background service written in [Elysium](https://elysiumlang.github.io):
+a job that runs on a schedule, and a health page for the host to check.
+It runs natively, or on Node.
+
+```sh
+elysium run {entry}                  # starts it; the job runs every 10 seconds
+curl localhost:8080/health           # {"ok": true, "runs": 3, ...}
+PORT=3000 elysium run {entry}        # another port
+elysium run --target js {entry}      # on Node
+elysium test {entry}                 # the spec blocks (no waiting)
+elysium build --release {entry}      # a small native program to ship
+```
+
+The schedule is the string after `schedule`: `"every 30 seconds"`,
+`"every 5 minutes"`, `"hourly"`, `"daily"`, or cron (`"*/5 * * * *"`).
+"##;
+
 const CLI_README: &str = r##"# {Title}
 
 A program written in [Elysium](https://elysiumlang.github.io), built native.
@@ -490,6 +590,8 @@ mod tests {
         assert!(write_agent_files(&dir, None).unwrap().is_empty());
         assert_eq!(fs::read_to_string(dir.join("AGENTS.md")).unwrap(), once);
         assert!(fs::read_to_string(dir.join("CLAUDE.md")).unwrap().contains("@AGENTS.md"));
+        let mcp: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.join(".mcp.json")).unwrap()).unwrap();
+        assert_eq!(mcp["mcpServers"]["elysium"]["args"][0], "mcp");
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -497,4 +599,21 @@ mod tests {
     fn titles_read_like_names() {
         assert_eq!(title_of("my-first_game"), "My First Game");
     }
+    #[test]
+    fn keeps_a_projects_own_mcp_servers() {
+        let dir = std::env::temp_dir().join(format!("ely-mcp-list-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(".mcp.json"), "{\"mcpServers\": {\"db\": {\"command\": \"db-mcp\"}}}").unwrap();
+        fs::write(dir.join("bad.json"), "not json").unwrap();
+        assert!(put_mcp_server(&dir.join(".mcp.json")).unwrap());
+        let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.join(".mcp.json")).unwrap()).unwrap();
+        assert_eq!(v["mcpServers"]["db"]["command"], "db-mcp");
+        assert_eq!(v["mcpServers"]["elysium"]["command"], "elysium");
+        assert!(!put_mcp_server(&dir.join(".mcp.json")).unwrap());
+        assert!(!put_mcp_server(&dir.join("bad.json")).unwrap());
+        assert_eq!(fs::read_to_string(dir.join("bad.json")).unwrap(), "not json");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
 }

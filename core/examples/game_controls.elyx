@@ -1,0 +1,32 @@
+/// Summary: A game's settings panel with a Slider, a Switch, a TextField and
+/// text that wraps, laid out the same on every target.
+
+var volume = 0.5
+var music = true
+var name = ""
+
+component Settings {
+    render {
+        <Card>
+            <Column spacing={8}>
+                <Text width={120}>"the quick brown fox jumps over"</Text>
+                <Row spacing={8}>
+                    <Text>"Volume"</Text>
+                    <Slider value={volume} min={0} max={1} onChange={(v) -> volume = v} />
+                </Row>
+                <Row spacing={8}>
+                    <Text>"Music"</Text>
+                    <Switch on={music} onChange={(on) -> music = on} />
+                </Row>
+                <TextField value={name} placeholder="Your name" onChange={(t) -> name = t} />
+                <Text width={60} size={10}>"supercalifragilistic"</Text>
+            </Column>
+        </Card>
+    }
+}
+
+func main() {
+    for b in game.uiLayout("Settings", 260) {
+        print(b)
+    }
+}

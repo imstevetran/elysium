@@ -194,6 +194,10 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                                     _ => {}
                                 };
                                 ast::walk_block_exprs_mut(body, &mut rename);
+                                // Its own type names inside bodies too: `var pieces: [Piece] = []`,
+                                // `(p: Piece) -> ...`, `x is Piece` (else they'd name a type that
+                                // isn't there any more: "expected Piece, got house.Piece").
+                                body_types(body, &own_types, alias_name);
                                 if is_main {
                                     for s in &mut body.statements {
                                         if let ast::Stmt::Let(l) = &mut s.value {
@@ -226,6 +230,65 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                                         rename_type(r, own, alias);
                                     }
                                     ast::TypeExpr::Record(fs) => fs.iter_mut().for_each(|(_, x)| rename_type(x, own, alias)),
+                                    _ => {}
+                                }
+                            }
+                            fn body_types(body: &mut ast::Block, own: &std::collections::HashSet<String>, alias: &str) {
+                                for st in &mut body.statements {
+                                    stmt_types(&mut st.value, own, alias);
+                                }
+                                ast::walk_block_exprs_mut(body, &mut |e: &mut ast::Expr| match e {
+                                    ast::Expr::Lambda { params, .. } => {
+                                        for p in params.iter_mut() {
+                                            if let Some(t) = &mut p.type_ann {
+                                                rename_type(t, own, alias);
+                                            }
+                                        }
+                                    }
+                                    ast::Expr::Block(b) => {
+                                        for st in &mut b.statements {
+                                            stmt_types(&mut st.value, own, alias);
+                                        }
+                                    }
+                                    ast::Expr::Is { type_name, .. } if own.contains(type_name.as_str()) => {
+                                        *type_name = format!("{}_{}", alias, type_name);
+                                    }
+                                    _ => {}
+                                });
+                            }
+                            // The `let` annotations in a statement and the blocks inside it.
+                            fn stmt_types(st: &mut ast::Stmt, own: &std::collections::HashSet<String>, alias: &str) {
+                                let blocks = |b: &mut ast::Block| {
+                                    for s in &mut b.statements {
+                                        stmt_types(&mut s.value, own, alias);
+                                    }
+                                };
+                                match st {
+                                    ast::Stmt::Let(l) => {
+                                        if let Some(t) = &mut l.value.type_ann {
+                                            rename_type(t, own, alias);
+                                        }
+                                    }
+                                    ast::Stmt::If(i) => {
+                                        blocks(&mut i.value.then_block);
+                                        if let Some(b) = &mut i.value.else_block {
+                                            blocks(b);
+                                        }
+                                    }
+                                    ast::Stmt::For(x) => blocks(&mut x.value.body),
+                                    ast::Stmt::While(w) => blocks(&mut w.value.body),
+                                    ast::Stmt::Match(m) => m.value.arms.iter_mut().for_each(|a| blocks(&mut a.body)),
+                                    ast::Stmt::TryCatch(t) => {
+                                        blocks(&mut t.value.try_block);
+                                        blocks(&mut t.value.catch_block);
+                                        if let Some(b) = &mut t.value.finally_block {
+                                            blocks(b);
+                                        }
+                                    }
+                                    ast::Stmt::OnlyGuard(g) => blocks(&mut g.value.body),
+                                    ast::Stmt::UnsafeBlock(u) => blocks(&mut u.value.body),
+                                    ast::Stmt::Bench(b) => blocks(&mut b.value.body),
+                                    ast::Stmt::Parallel(p) => p.value.items.iter_mut().for_each(|s| stmt_types(&mut s.value, own, alias)),
                                     _ => {}
                                 }
                             }

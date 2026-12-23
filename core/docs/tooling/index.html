@@ -51,6 +51,7 @@
         <li><a href="#npm">npm Package</a></li>
         <li><a href="#epm">EPM Package Manager</a></li>
         <li><a href="#manifest">Project Manifest (elysium.json)</a></li>
+        <li><a href="#agents">Coding Agents (MCP)</a></li>
         <li><a href="#linter">Linter</a></li>
         <li><a href="#highlighter">Syntax Highlighting</a></li>
         <li><a href="#codegen">Documentation Generation</a></li>
@@ -257,6 +258,22 @@ epm publish</code></pre>
       <p><strong>SSR Config:</strong> When <code>ssr.enabled</code> is <code>true</code>, the compiler produces server-rendered output for the specified runtime. Use this when your code targets a Node.js/Deno/Bun server environment.</p>
     </section>
 
+    <section id="agents" class="content-section animate-on-scroll">
+      <h2>Coding Agents (MCP)</h2>
+      <p><code>elysium mcp</code> is a <a href="https://modelcontextprotocol.io">Model Context Protocol</a> server: Claude Code, Cursor and other coding agents use Elysium through it with no shell needed. Its tools:</p>
+      <ul>
+        <li><code>elysium_check</code> — type-check a file or a snippet; each problem with its line</li>
+        <li><code>elysium_run</code> — run a program (js, native or dart) with arguments and input, and give what it printed</li>
+        <li><code>elysium_test</code> — run a file's <code>spec</code> blocks</li>
+        <li><code>elysium_build</code> — build for web, webgpu, flutter, swiftui, compose, xcode, arduino or native</li>
+        <li><code>elysium_add</code> — add a library from the registry, or port it from npm</li>
+        <li><code>elysium_docs</code> — look up a module, a function, a view or syntax in the reference</li>
+        <li><code>elysium_diagram</code> — draw the program as Mermaid: a flow chart, the call graph, the module chart, a UML class diagram or its infrastructure</li>
+      </ul>
+      <p>It uses only the files of the project it was started in, and stops a program that runs past its time limit (60 seconds unless the agent asks for more). <code>elysium new</code> and <code>elysium agents</code> list it in <code>.mcp.json</code> and <code>.cursor/mcp.json</code>; the agent asks you before it starts a project's server. To add it by hand:</p>
+<pre class="no-run"><code>claude mcp add elysium -- elysium mcp</code></pre>
+    </section>
+
     <section id="linter" class="content-section animate-on-scroll">
       <h2>Linter</h2>
       <p>The built-in linter checks for common issues and enforces documentation standards:</p>
@@ -284,6 +301,13 @@ elysium highlight app.ely --format html &gt; app.html</code></pre>
       <p>Generate documentation from enforced <code>/// Summary:</code> doc comments.</p>
 <pre><code>elysium doc app.ely    <span class="hl-comment"># Generate documentation</span>
 elysium deps app.ely   <span class="hl-comment"># Show dependency graph</span></code></pre>
+      <p><strong>Diagrams</strong>, drawn from the source as Mermaid (GitHub, GitLab and VS Code show them where they're written):</p>
+<pre><code>elysium diagram flow app.ely --func checkout   <span class="hl-comment"># a function's flow chart</span>
+elysium diagram calls app.ely                  <span class="hl-comment"># which function calls which, by file</span>
+elysium diagram modules app.ely                <span class="hl-comment"># which file imports which</span>
+elysium diagram data app.ely                   <span class="hl-comment"># a UML class diagram of its types</span>
+elysium diagram infra app.ely                  <span class="hl-comment"># servers, jobs, hosts, files and devices it uses</span>
+elysium diagram data app.ely -o types.html     <span class="hl-comment"># a page that draws it (.md: a Markdown block)</span></code></pre>
       <p>Elysium also supports a <strong>TypeScript/JavaScript porting tool</strong>:</p>
 <pre><code>elysium port app.js    <span class="hl-comment"># Port JS/TS to Elysium</span></code></pre>
     </section>

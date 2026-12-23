@@ -37,7 +37,9 @@ fn main() {
             let env = driver::resolve_env_alias(file, env);
             driver::dev(file, &env, target)
         }
+        cli::Commands::Diagram { kind, file, func, out } => driver::diagram(kind, file, func.as_deref(), out.as_deref()),
         cli::Commands::Lsp => driver::serve_lsp(),
+        cli::Commands::Mcp { root } => driver::serve_mcp(root.clone()),
         cli::Commands::Fmt { paths, check } => driver::format_paths(paths, *check),
         cli::Commands::Check { file, env } => {
             let env = driver::resolve_env_alias(file, env);
@@ -66,7 +68,7 @@ fn main() {
                 &path
                     .as_ref()
                     .cloned()
-                    .unwrap_or_else(|| PathBuf::from("core/examples/")),
+                    .unwrap_or_else(driver::default_test_dir),
                 env,
             ),
             target,

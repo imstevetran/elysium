@@ -8,7 +8,7 @@ use crate::value::*;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
@@ -437,6 +437,7 @@ impl App {
         if self.error.is_some() {
             return;
         }
+        crate::modules::run_due();
         let now = seconds();
         let dt = (now - self.last).min(0.1);
         self.last = now;
@@ -454,6 +455,8 @@ impl App {
             let mut s = s.borrow_mut();
             s.pressed.clear();
             s.mouse_pressed = false;
+            s.wheel = 0.0;
+            s.typed.clear();
             (std::mem::take(&mut s.verts), std::mem::take(&mut s.verts3), std::mem::take(&mut s.runs), std::mem::take(&mut s.runs3), s.clear)
         });
         if let Some(gpu) = self.gpu.as_mut() {
@@ -552,6 +555,16 @@ impl ApplicationHandler for App {
             // Keys go by where they are on the keyboard, named as on the
             // web: "ArrowLeft", "Space", "KeyA", "Digit1", "Enter".
             WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed {
+                    let typed = match event.physical_key {
+                        PhysicalKey::Code(winit::keyboard::KeyCode::Backspace) => Some("\u{8}".to_string()),
+                        PhysicalKey::Code(winit::keyboard::KeyCode::Enter | winit::keyboard::KeyCode::NumpadEnter) => Some("\n".to_string()),
+                        _ => event.text.as_ref().map(|t| t.chars().filter(|c| !c.is_control()).collect()),
+                    };
+                    if let Some(t) = typed {
+                        STATE.with(|s| s.borrow_mut().typed.push_str(&t));
+                    }
+                }
                 if let PhysicalKey::Code(code) = event.physical_key {
                     let name = format!("{:?}", code);
                     STATE.with(|s| {
@@ -611,6 +624,13 @@ impl ApplicationHandler for App {
                     });
                 }
             }
+            // Lines; a touchpad's pixels at about 20 a line. Down is positive.
+            WindowEvent::MouseWheel { delta, .. } => STATE.with(|s| {
+                s.borrow_mut().wheel += match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y as f64,
+                    MouseScrollDelta::PixelDelta(p) => -p.y / 20.0,
+                }
+            }),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 s.mouse_down = state == ElementState::Pressed;
