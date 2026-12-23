@@ -22,7 +22,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        # macOS on Intel: GitHub's free Apple-silicon runners (macos-latest,
+        # macos-15, macos-26) are so in demand that most jobs waited 15
+        # minutes and were cancelled unrun, while the Intel ones start in
+        # seconds. macOS 26 is the last Intel image; move to Apple silicon
+        # when it's retired or the queue clears.
+        os: [ubuntu-latest, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
