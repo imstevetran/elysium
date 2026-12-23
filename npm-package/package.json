@@ -21,8 +21,12 @@
     "webassembly",
     "one-codebase",
     "react-native-alternative",
-    "flutter-alternative"
+    "flutter-alternative",
+    "mcp",
+    "mcp-server",
+    "ai-coding-agent"
   ],
+  "mcpName": "io.github.imstevetran/elysium",
   "homepage": "https://elysiumlang.github.io",
   "repository": {
     "type": "git",

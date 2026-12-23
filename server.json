@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "name": "io.github.imstevetran/elysium",
+  "title": "Elysium",
+  "description": "One language for every platform: check, run, test and build Elysium, add libraries, read docs.",
+  "repository": {
+    "url": "https://github.com/imstevetran/elysium",
+    "source": "github"
+  },
+  "websiteUrl": "https://elysiumlang.github.io",
+  "version": "0.4.1",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "elysium-lang",
+      "version": "0.4.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}
