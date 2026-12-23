@@ -1434,6 +1434,8 @@ pub fn thrown_is(c: &Ctl, t: &str) -> bool {
 }
 
 pub fn caught(c: Ctl) -> V {
+    // Handled: the places it passed through no longer matter.
+    TRACE.with(|t| t.borrow_mut().clear());
     match c {
         Ctl::Thrown(v) => v,
         Ctl::Panic(m) | Ctl::Expect(m) => exc(m),
@@ -1646,7 +1648,46 @@ pub fn report(e: Ctl) {
         Ctl::Thrown(v) => write_err(&format!("Uncaught: {}\n", message_of(&v))),
         _ => return,
     }
+    write_err(&where_text());
     FAILED.with(|f| f.set(true));
+}
+
+thread_local! {
+    /// The functions an error going up has left, innermost first.
+    static TRACE: RefCell<Vec<(&'static str, &'static str, u32)>> = RefCell::new(Vec::new());
+}
+
+/// A function's result on its way out: an error that isn't handled notes
+/// the function and the line it was on, as Node and Dart print them.
+#[inline]
+pub fn traced(r: R, func: &'static str, file: &'static str, line: u32) -> R {
+    if let Err(Ctl::Panic(_) | Ctl::Thrown(_)) = &r {
+        TRACE.with(|t| {
+            let mut t = t.borrow_mut();
+            if t.len() < 8 {
+                t.push((func, file, line));
+            }
+        });
+    }
+    r
+}
+
+/// `  at f (file.ely:3)` for each place an error passed, as on Node: a path
+/// under the current folder is shown from there.
+fn where_text() -> String {
+    let here = std::env::current_dir().ok().map(|d| format!("{}{}", d.display(), std::path::MAIN_SEPARATOR));
+    TRACE.with(|t| {
+        let t = t.borrow();
+        let mut out = String::new();
+        for (func, file, line) in t.iter() {
+            let file = match &here {
+                Some(h) if file.starts_with(h.as_str()) => &file[h.len()..],
+                _ => file,
+            };
+            out.push_str(&format!("  at {} ({}:{})\n", func, file, line));
+        }
+        out
+    })
 }
 
 /// In a browser (the WebGPU build of a game): run the top level and `main`

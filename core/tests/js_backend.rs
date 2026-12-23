@@ -88,6 +88,18 @@ fn a_dart_crash_names_the_elysium_lines() {
     assert!(err.contains("  at lib_half (lib.ely:3)\n  at main (main.ely:5)\n"), "{}", err);
 }
 
+/// And natively: each function notes the line it's on, and an error leaving
+/// it adds that place (the same lines as on Node and Dart).
+#[test]
+fn a_native_crash_names_the_elysium_lines() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/source_maps");
+    let run = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["run", "--target", "native", "main.ely"]).current_dir(&dir).output().unwrap();
+    let err = String::from_utf8_lossy(&run.stderr).replace("\r\n", "\n");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"), "start\n");
+    assert!(err.starts_with("error: position 4 is outside the list (it has 2 items)\n"), "{}", err);
+    assert!(err.contains("  at lib_half (lib.ely:3)\n  at main (main.ely:5)\n"), "{}", err);
+}
+
 /// A page (minified) carries app.js.map, naming the source files from the program's
 /// folder (with their text), so the browser's tools show the .elyx lines.
 #[test]

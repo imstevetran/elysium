@@ -92,6 +92,9 @@ pub struct RustEmitter<'a> {
     module_lets: HashSet<*const Let>,
     /// The locals of the function being emitted that hold only numbers.
     typed: HashMap<String, S>,
+    /// Whether statements note their line (`__at`) for an error's places:
+    /// inside a function's own body, not inside a closure.
+    trace: bool,
     /// Each class's fields declared `Int` or `Float`.
     class_types: HashMap<String, Vec<Option<S>>>,
     locals: Vec<HashMap<String, Local>>,
@@ -244,6 +247,7 @@ pub fn emit_program(program: &Program, tc: Option<&TypeChecker>, mode: RustMode)
         globals: HashSet::new(),
         module_lets: HashSet::new(),
         typed: HashMap::new(),
+        trace: false,
         class_types: HashMap::new(),
         locals: Vec::new(),
         class_fields: None,
@@ -754,15 +758,40 @@ impl<'a> RustEmitter<'a> {
 
     /// The statements of a function or closure, run through `finish`.
     fn function_body(&mut self, params: &[(String, String)], body: &Block, is_setter: bool) {
+        self.function_body_named(params, body, is_setter, None);
+    }
+
+    /// A function's body; with a name, an error leaving it notes the
+    /// function and the line it was on (`traced`), as Node and Dart show.
+    fn function_body_named(&mut self, params: &[(String, String)], body: &Block, is_setter: bool, name: Option<&str>) {
         let _ = params;
-        self.line("finish((|| -> R {");
+        let file = body.statements.first().and_then(|s| crate::error::sources::locate(&s.span)).map(|(p, _, _)| shown_path(&p));
+        let traced = match (name, file) {
+            (Some(n), Some(f)) => Some((n.to_string(), f)),
+            _ => None,
+        };
+        let saved = self.trace;
+        self.trace = traced.is_some();
+        if traced.is_some() {
+            self.line("let mut __at: u32 = 0;");
+            self.line("let __r = finish((|| -> R {");
+        } else {
+            self.line("finish((|| -> R {");
+        }
         self.indent += 1;
         let tail = if is_setter { Tail::None } else { Tail::Ret };
         self.emit_block_stmts(body, &tail);
         self.line("#[allow(unreachable_code)]");
         self.line("Ok(V::Nil)");
         self.indent -= 1;
-        self.line("})())");
+        match traced {
+            Some((n, f)) => {
+                self.line("})());");
+                self.line(&format!("traced(__r, {}, {}, __at)", rust_str(&n), rust_str(&f)));
+            }
+            None => self.line("})())"),
+        }
+        self.trace = saved;
     }
 
     fn emit_function(&mut self, f: &Function, class_fields: Option<&HashSet<String>>) {
@@ -804,7 +833,11 @@ impl<'a> RustEmitter<'a> {
         for c in cells {
             self.line(&format!("let {c} = cell({c});"));
         }
-        self.function_body(&[], &f.body, f.is_setter);
+        let shown = match (&self.current_class, class_fields) {
+            (Some(c), Some(_)) => format!("{}.{}", c, f.name),
+            _ => f.name.clone(),
+        };
+        self.function_body_named(&[], &f.body, f.is_setter, Some(&shown));
         self.in_module_main = saved_main;
         self.indent -= 1;
         self.line("}");
@@ -821,6 +854,11 @@ impl<'a> RustEmitter<'a> {
         let n = block.statements.len();
         for (i, stmt) in block.statements.iter().enumerate() {
             let t = if i + 1 == n { tail.clone() } else { Tail::None };
+            if self.trace {
+                if let Some((_, line, _)) = crate::error::sources::locate(&stmt.span) {
+                    self.line(&format!("__at = {};", line));
+                }
+            }
             self.emit_stmt(&stmt.value, &t);
         }
     }
@@ -1496,6 +1534,7 @@ impl<'a> RustEmitter<'a> {
             let value = if p.is_rest { format!("rest(&__a, {})", i) } else { format!("arg(&__a, {})", i) };
             header.push(if cell { format!("let {} = cell({});", r, value) } else { format!("let {}: V = {};", r, value) });
         }
+        let saved_trace = std::mem::replace(&mut self.trace, false);
         let saved = std::mem::take(&mut self.out);
         let saved_indent = self.indent;
         self.indent = 2;
@@ -1504,6 +1543,7 @@ impl<'a> RustEmitter<'a> {
         }
         self.function_body(&[], &inner_body, false);
         let inner = std::mem::replace(&mut self.out, saved);
+        self.trace = saved_trace;
         self.indent = saved_indent;
         self.pop_scope();
         self.in_async = saved_async;
@@ -2054,6 +2094,25 @@ impl<'a> RustEmitter<'a> {
 }
 
 /// Whether a block assigns to `name` (so a closure-shared param needs a cell).
+/// A source file's name as an error shows it: from the folder the build runs
+/// in when it's there, else just the file's name. Never a whole path, so a
+/// built program doesn't carry the folders it was built in.
+fn shown_path(p: &std::path::Path) -> String {
+    let text = p.display().to_string();
+    let p = std::path::PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text));
+    if p.is_relative() {
+        return p.display().to_string().replace('\\', "/");
+    }
+    if let Ok(here) = std::env::current_dir() {
+        let here = here.canonicalize().unwrap_or(here);
+        let full = p.canonicalize().unwrap_or(p.clone());
+        if let Ok(rest) = full.strip_prefix(&here) {
+            return rest.display().to_string().replace('\\', "/");
+        }
+    }
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 /// Every `let` and every assignment to a plain name in a block, looking into
 /// nested blocks, loops, `if`s and `try`s. `plan_typed` checks the counts
 /// against the whole tree, so a place this misses only keeps a name a value.
