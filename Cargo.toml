@@ -3,5 +3,6 @@ members = [
     "core",
     "core/elysium-rt",
     "core/epm",
+    "core/elysium-web",
 ]
 resolver = "2"

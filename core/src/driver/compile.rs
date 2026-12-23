@@ -158,6 +158,42 @@ pub fn load_checked(file: &PathBuf, env: &str, target: &str) -> error::Result<(a
     Ok((program, type_checker))
 }
 
+/// What a page of the website's playground runs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Playground {
+    /// A program: what it prints is shown.
+    Program,
+    /// Its `spec` blocks, run as tests.
+    Tests,
+    /// A page: its components, or a game (as `--target web`).
+    Page,
+}
+
+/// The source of one file as JavaScript, with no files read or written: the
+/// compiler in a browser (the website's playground, `elysium-web`). Imports
+/// of other files aren't there to follow; the standard library is.
+pub fn js_of_source(source: &str, what: Playground) -> error::Result<String> {
+    let page = what == Playground::Page;
+    let name = if source.contains("component ") || source.contains("render {") { "main.elyx" } else { "main.ely" };
+    let file = PathBuf::from(name);
+    let program = crate::elyx::parse_file(&file, source)?;
+    let mut program = filter_stubs_raw(program, "local");
+    super::platform::select_platform(&mut program, Some(if page { "web" } else { "js" }))?;
+    desugar_destructuring(&mut program);
+    desugar_implicit_self(&mut program);
+    desugar_contracts(&mut program);
+    let mut type_checker = type_checker::TypeChecker::new();
+    type_checker.check_program(&program)?;
+    if uses_game_ui(&program) {
+        crate::backend::native_ui::lower_components(&mut program);
+    }
+    Ok(match what {
+        Playground::Page => crate::backend::js::emit_web(&program, Some(&type_checker), crate::backend::js::WebOptions { core: Default::default(), time_travel: false }),
+        Playground::Program => crate::backend::js::emit_program(&program, Some(&type_checker), crate::backend::js::JsMode::Run),
+        Playground::Tests => crate::backend::js::emit_program(&program, Some(&type_checker), crate::backend::js::JsMode::Test),
+    })
+}
+
 /// Does the program call `game.ui` or `game.uiLayout`?
 pub(crate) fn uses_game_ui(program: &ast::Program) -> bool {
     let mut program = program.clone();

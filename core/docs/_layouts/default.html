@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ page.title | escape }} — Elysium</title>
+  <meta name="description" content="{{ page.description | escape }}" />
+  <link rel="canonical" href="https://elysiumlang.github.io{{ page.url }}" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/assets/css/style.css" />
+  <link rel="icon" href="/assets/brand/favicon.png" type="image/png" />
+</head>
+<body>
+  <header class="navbar">
+    <a href="/" class="logo">
+      <img src="/assets/brand/elysium-logo.png" alt="Elysium" class="elysium-logo" width="120" height="40" />
+    </a>
+    <button class="menu-toggle" aria-label="Toggle menu">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+    </button>
+    <nav>
+      <a href="/guide/">Guide</a>
+      <a href="/ui/">UI</a>
+      <a href="/play/">Play</a>
+      <a href="/std/">Std Lib</a>
+      <a href="/spec/">Spec</a>
+      <a href="/packages/">Packages</a>
+      <a href="/tooling/">Tooling</a>
+      <a href="/recipes/">Recipes</a>
+    </nav>
+  </header>
+
+  <main class="main prose">
+    <div class="breadcrumbs">
+      <a href="/">Home</a> / <span>{{ page.title | escape }}</span>
+    </div>
+{{ content }}
+  </main>
+
+  <footer class="footer">
+    <p>Elysium &middot; <a href="https://github.com/imstevetran/elysium">GitHub</a></p>
+  </footer>
+
+  <script src="/assets/js/main.js"></script>
+  <script src="/assets/js/playground.js" defer></script>
+</body>
+</html>

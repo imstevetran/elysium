@@ -1,0 +1,12 @@
+# GitHub Pages: Markdown pages with front matter (make/*.md) use the site's
+# own layout; pages without it (ai.md, SYNTAX.md, ...) are served as written.
+markdown: kramdown
+kramdown:
+  input: GFM
+  syntax_highlighter_opts:
+    disable: true
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default

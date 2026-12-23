@@ -456,12 +456,14 @@ const __ely = (() => {
   // tasks of its own (or every task would start another): their Task
   // never finishes.
   const inTask = !!((nodeThreads && !nodeThreads.isMainThread && nodeThreads.workerData && nodeThreads.workerData.elysiumTask) ||
-    (typeof WorkerGlobalScope !== "undefined" && typeof self !== "undefined" && self instanceof WorkerGlobalScope));
+    (typeof WorkerGlobalScope !== "undefined" && typeof self !== "undefined" && self instanceof WorkerGlobalScope && !self.elysiumMain));
   let settingUp = inTask;
   let taskScript = null;
   if (typeof document !== "undefined") {
     const s = document.querySelector('script[type="module"][src]');
-    taskScript = new URL(s ? s.getAttribute("src") : "./app.js", location.href).href;
+    // (A page with no address of its own, such as the playground's frame,
+    // has no script to start tasks from.)
+    try { taskScript = new URL(s ? s.getAttribute("src") : "./app.js", location.href).href; } catch { taskScript = null; }
   } else if (isNode && nodeThreads && nodeThreads.isMainThread) {
     taskScript = process.argv[1];
   }
@@ -998,9 +1000,63 @@ const __ely = (() => {
     ownKeys: (o) => Reflect.ownKeys(o), deleteProperty: (o, k) => delete o[k],
   };
   let crypto = null;
-  const hash = (alg, s) => { needNode("hashing"); crypto = crypto || nodeRequire("crypto"); return crypto.createHash(alg).update(String(s)).digest("hex"); };
-  const hmac = (key, msg, enc) => { needNode("hashing"); crypto = crypto || nodeRequire("crypto"); return crypto.createHmac("sha256", String(key)).update(String(msg)).digest(enc || "hex"); };
-  const b64url = (s) => Buffer.from(s).toString("base64url");
+  // SHA-256 and HMAC-SHA-256 without Node (a browser): the same answers.
+  const utf8 = (s) => new TextEncoder().encode(String(s));
+  function sha256Bytes(bytes) {
+    const K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+    const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    const len = bytes.length, total = ((len + 9 + 63) >> 6) << 6, m = new Uint8Array(total);
+    m.set(bytes); m[len] = 0x80;
+    const dv = new DataView(m.buffer);
+    dv.setUint32(total - 4, (len * 8) >>> 0); dv.setUint32(total - 8, Math.floor(len / 0x20000000));
+    const w = new Uint32Array(64), r = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let o = 0; o < total; o += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(o + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const s0 = r(w[i - 15], 7) ^ r(w[i - 15], 18) ^ (w[i - 15] >>> 3), s1 = r(w[i - 2], 17) ^ r(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let [a, b, c, d, e, f, g, h] = H;
+      for (let i = 0; i < 64; i++) {
+        const t1 = (h + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) >>> 0;
+        const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      [a, b, c, d, e, f, g, h].forEach((v, i) => { H[i] = (H[i] + v) >>> 0; });
+    }
+    const out = new Uint8Array(32);
+    H.forEach((v, i) => new DataView(out.buffer).setUint32(i * 4, v));
+    return out;
+  }
+  function hmacBytes(key, msg) {
+    let k = utf8(key);
+    if (k.length > 64) k = sha256Bytes(k);
+    const pad = (x) => { const b = new Uint8Array(64); b.set(k); return b.map((v) => v ^ x); };
+    const m = utf8(msg), inner = new Uint8Array(64 + m.length);
+    inner.set(pad(0x36)); inner.set(m, 64);
+    const outer = new Uint8Array(96);
+    outer.set(pad(0x5c)); outer.set(sha256Bytes(inner), 64);
+    return sha256Bytes(outer);
+  }
+  const hex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, "0")).join("");
+  const b64urlBytes = (b) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const hash = (alg, s) => {
+    if (!nodeFs && alg === "sha256") return hex(sha256Bytes(utf8(s)));
+    needNode("hashing (" + alg + ")"); crypto = crypto || nodeRequire("crypto"); return crypto.createHash(alg).update(String(s)).digest("hex");
+  };
+  const hmac = (key, msg, enc) => {
+    if (!nodeFs) { const b = hmacBytes(key, msg); return enc === "base64url" ? b64urlBytes(b) : hex(b); }
+    crypto = crypto || nodeRequire("crypto"); return crypto.createHmac("sha256", String(key)).update(String(msg)).digest(enc || "hex");
+  };
+  const b64url = (s) => (nodeFs ? Buffer.from(s).toString("base64url") : b64urlBytes(utf8(s)));
+  const fromB64url = (p) => {
+    if (nodeFs) return Buffer.from(p, "base64url").toString();
+    const b = atob(p.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(p.length / 4) * 4, "="));
+    return new TextDecoder().decode(Uint8Array.from(b, (c) => c.charCodeAt(0)));
+  };
   // Sign-in helpers. Everything here lives in memory for the run.
   const sessions = new Map(), roles = new Map(), perms = new Map(), apiKeys = new Map(), tenants = new Map();
   let idCount = 0;
@@ -1018,7 +1074,7 @@ const __ely = (() => {
       const parts = String(token).split(".");
       return parts.length === 3 && hmac(secret, parts[0] + "." + parts[1], "base64url") === parts[2];
     },
-    jwtDecode: (token) => { const p = String(token).split(".")[1]; return p ? Buffer.from(p, "base64url").toString() : null; },
+    jwtDecode: (token) => { const p = String(token).split(".")[1]; return p ? fromB64url(p) : null; },
     createSession: (user) => { const id = newId("session"); sessions.set(id, user); return id; },
     getSession: (id) => sessions.get(id) ?? null,
     destroySession: (id) => sessions.delete(id),
