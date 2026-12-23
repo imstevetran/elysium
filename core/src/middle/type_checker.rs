@@ -3657,7 +3657,14 @@ impl TypeChecker {
                 let r = self.check_expr(&right.value);
                 match self.shallow(&l) {
                     Type::Option(inner) => {
-                        if let Err(msg) = self.check_type_equality(&r, &inner) {
+                        // The default may be optional too (`a ?? b ?? 0`):
+                        // what's inside it must fit, and the result may be nil.
+                        let default = match self.shallow(&r) {
+                            Type::Option(ri) => *ri,
+                            Type::Nil => (*inner).clone(),
+                            _ => r.clone(),
+                        };
+                        if let Err(msg) = self.check_type_equality(&default, &inner) {
                             self.errors.push(CompileError::new(format!(
                                 "the default after `??` must fit the value before it: {}",
                                 msg

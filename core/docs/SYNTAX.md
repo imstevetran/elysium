@@ -1295,6 +1295,10 @@ is expected; a `T?` doesn't fit where a plain `T` is expected until it's been
 checked. `var x = nil` makes `x` optional, with its type learned from what's
 assigned to it later.
 
+`a ?? b` is `a`'s value, or `b` when `a` is nil. When `b` may be nil too,
+so may the result: `a ?? b` is an `Int?` for two `Int?`s, and a chain ends
+in a plain value: `let n: Int = a ?? b ?? 0`.
+
 Check it, and inside the check it's a plain `T`:
 
 ```elysium

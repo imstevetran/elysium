@@ -1,0 +1,16 @@
+/// Summary: `??` with an optional on the right gives an optional, and chains end in a plain value.
+func main() {
+    let a: Int? = nil
+    let b: Int? = 2
+    let c: Int? = nil
+    let first = a ?? b
+    print(first)
+    let none = a ?? c
+    print(none)
+    let value: Int = a ?? c ?? 7
+    print(value)
+    let name: String? = nil
+    let nick: String? = "Ann"
+    print(name ?? nick ?? "nobody")
+    print((a ?? nil) == nil)
+}
