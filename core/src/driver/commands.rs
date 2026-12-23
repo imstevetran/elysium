@@ -93,7 +93,9 @@ pub fn cmd_test(path: &Option<PathBuf>, dry_run: bool, env: &str, target: &str) 
             Ok(0) => {}
             Ok(_) => all_passed = false,
             Err(e) => {
-                eprintln!("  {}", e.message);
+                // With its place, as `elysium check` shows it.
+                eprintln!("  Error: {}", e.message);
+                eprint!("{}", e.place());
                 all_passed = false;
             }
         }

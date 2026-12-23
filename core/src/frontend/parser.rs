@@ -976,7 +976,7 @@ impl Parser {
         };
         self.expect(&Token::LBrace)?;
         let mut state_vars = Vec::new();
-        while self.peek_is(&Token::State) {
+        while self.peek_state_decl() {
             state_vars.push(self.parse_state_var()?);
         }
         // Statements, then the view the component shows.
@@ -990,7 +990,7 @@ impl Parser {
                 }
                 break;
             }
-            if self.peek_is(&Token::State) {
+            if self.peek_state_decl() {
                 return Err(self.error("declare `state` at the top of the component"));
             }
             stmts.push(self.parse_stmt()?);
@@ -2448,6 +2448,7 @@ impl Parser {
     }
 
     fn parse_primary_expr(&mut self) -> Result<Expr> {
+        self.state_as_name();
         if self.is_int_lit() {
             let (start, val) = self.expect_int()?;
             let (_, _end) = self.last_span();
@@ -2660,6 +2661,19 @@ impl Parser {
 
     fn peek_when_has(&self) -> bool {
         matches!(self.tok_at(0), Some(Token::Identifier(n)) if n == "when") && matches!(self.tok_at(1), Some(Token::Identifier(n)) if n == "has")
+    }
+
+    /// `state name ...`: a component's state (elsewhere `state` is a name).
+    fn peek_state_decl(&self) -> bool {
+        self.peek_is(&Token::State) && matches!(self.tok_at(1), Some(Token::Identifier(_)))
+    }
+
+    /// `state` is a keyword only where a component declares its state:
+    /// anywhere else it's an ordinary name (`let state = 1`).
+    fn state_as_name(&mut self) {
+        if self.pos < self.tokens.len() && self.tokens[self.pos].1 == Token::State {
+            self.tokens[self.pos].1 = Token::Identifier("state".to_string());
+        }
     }
 
     fn peek_word(&self, word: &str) -> bool {
@@ -3244,6 +3258,7 @@ impl Parser {
     }
 
     fn expect_identifier(&mut self) -> Result<String> {
+        self.state_as_name();
         if self.pos < self.tokens.len() {
             match &self.tokens[self.pos].1 {
                 Token::Identifier(name) => {
@@ -3665,6 +3680,12 @@ mod tests {
             }
             _ => panic!("expected Let"),
         }
+    }
+
+    #[test]
+    fn state_is_a_name_outside_a_components_state() {
+        let prog = parse("func f() -> Int {\n    var state = 1\n    state = state + 1\n    state\n}\ncomponent C {\n    state n = 0\n    Text(\"\" + n)\n}\n");
+        assert_eq!(prog.items.len(), 2);
     }
 
     #[test]
