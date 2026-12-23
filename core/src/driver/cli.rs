@@ -83,7 +83,7 @@ pub enum Commands {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
-    /// Tell AI coding agents (Codex, Cursor, Copilot, Claude Code, Gemini…) to write Elysium here: writes AGENTS.md, CLAUDE.md, GEMINI.md and .github/copilot-instructions.md, keeping what's already in them
+    /// Tell AI coding agents to write Elysium here: AGENTS.md (the guide), an Elysium skill (Cursor, Claude Code, Codex), and each agent's own file (Claude Code, Gemini, Copilot, Cursor, Windsurf, Cline, Kiro, Amazon Q, Continue, Junie, Aider), keeping what's already in them
     Agents {
         /// The project folder (default: here)
         dir: Option<PathBuf>,

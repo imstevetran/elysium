@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "elysium": {
+      "args": [
+        "mcp"
+      ],
+      "command": "elysium"
+    }
+  }
+}

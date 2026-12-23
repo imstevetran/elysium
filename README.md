@@ -35,7 +35,7 @@ component App {
 - **[What do you want to make?](https://elysiumlang.github.io/build.html)**: apps, web apps, games, terminal tools, step by step
 - **[Questions](https://elysiumlang.github.io/faq.html)**: how it compares with Flutter, React Native and Rust
 - **[Play the examples](https://elysiumlang.github.io/play/)** in the browser
-- **For AI assistants and coding agents:** [ai.md](core/docs/ai.md) and [llms.txt](https://elysiumlang.github.io/llms.txt). Projects made with `elysium new` include `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and Copilot instructions, so agents write Elysium in them; `elysium agents` adds them to an existing project.
+- **For AI assistants and coding agents:** [ai.md](core/docs/ai.md) and [llms.txt](https://elysiumlang.github.io/llms.txt). Projects made with `elysium new` include `AGENTS.md`, an Elysium skill, and the rules files of Claude Code, Cursor, Copilot, Gemini, Windsurf, Cline, Kiro, Amazon Q, Continue, Junie and Aider, all from one guide, so agents write Elysium in them; `elysium agents` adds them to an existing project.
 
 Need a library Elysium doesn't have? `elysium add <npm package>` takes it from the Elysium registry, or ports the npm package to Elysium on the spot (its license kept, its tests ported and run). Editors get problems as you type, completion, go-to-definition and hover from `elysium lsp`; `elysium fmt` lays code out.
 

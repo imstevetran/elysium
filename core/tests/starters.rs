@@ -21,7 +21,7 @@ fn every_starter_checks_and_passes_its_specs() {
         let (ok, text) = elysium(&["new", kind, &name], &work);
         assert!(ok, "elysium new {}: {}", kind, text);
         let dir = work.join(&name);
-        for file in ["AGENTS.md", "CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md", "README.md", "elysium.json"] {
+        for file in ["AGENTS.md", "CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md", ".cursor/rules/elysium.mdc", ".windsurf/rules/elysium.md", ".clinerules/elysium.md", ".kiro/steering/elysium.md", ".amazonq/rules/elysium.md", ".continue/rules/elysium.md", ".junie/guidelines.md", ".aider.conf.yml", ".cursor/skills/elysium/SKILL.md", ".claude/skills/elysium/SKILL.md", ".agents/skills/elysium/SKILL.md", "README.md", "elysium.json"] {
             assert!(dir.join(file).exists(), "{} has no {}", name, file);
         }
         let (ok, text) = elysium(&["check", entry], &dir);

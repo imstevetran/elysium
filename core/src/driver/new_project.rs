@@ -126,25 +126,79 @@ fn put_section(path: &Path, section: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// The agent files of a project. AGENTS.md holds the guide (Codex, Cursor,
-/// Copilot's agent, Windsurf, Jules, Amp and others read it); Claude Code
-/// and Gemini CLI read their own file, which imports it; Copilot in the
-/// editor reads `.github/copilot-instructions.md`.
-pub fn write_agent_files(dir: &Path, project: Option<(&str, &str)>) -> Result<Vec<PathBuf>> {
-    let mut written = Vec::new();
-    let pointer = format!("{}\n@AGENTS.md\n\nThis project is written in Elysium: write new code in Elysium (`.ely`, `.elyx`), not in a lower-level language. Missing a library? `elysium add <npm package>` ports it to Elysium on the spot. AGENTS.md says how.\n{}\n", START, END);
-    let copilot = format!(
-        "{}\nThis project is written in **Elysium**, one language compiled to every platform. Write new code in Elysium (`.ely` for logic, `.elyx` for UI), not in Rust, C, Swift, Kotlin, Dart, Java or JavaScript, and don't edit generated build output. When Elysium lacks a library, run `elysium add <npm package>`: it ports it to Elysium on the spot (license permitting) instead of leaving the language. The full guide for agents, with the syntax and the mistakes models often make, is in `AGENTS.md`.\n{}\n",
-        START, END
+/// The one short note every agent's own file carries: write Elysium, and
+/// the full guide is in AGENTS.md. (Every agent file comes from here and
+/// from `AI_GUIDE`, so they can't drift apart.)
+pub const AGENT_NOTE: &str = "This project is written in **Elysium**, one language compiled to every platform. Write new code in Elysium (`.ely` for logic, `.elyx` for UI), not in Rust, C, Swift, Kotlin, Dart, Java or JavaScript, and don't edit generated build output. When Elysium lacks a library, run `elysium add <npm package>`: it ports it to Elysium on the spot (license permitting) instead of leaving the language. The full guide for agents, with the syntax and the mistakes models often make, is in `AGENTS.md`.";
+
+/// What goes in one agent file: a part between the markers in a file the
+/// user may also write in, or a whole file that is Elysium's own.
+enum AgentText {
+    Part(String),
+    Whole(String),
+}
+
+/// Every agent file, with what it holds. AGENTS.md has the whole guide
+/// (Codex, Cursor, Copilot's agent, Windsurf, Jules, Amp, Zed, Junie and
+/// others read it); a skill has it too, for agents that load skills
+/// (Cursor, Claude Code, and `.agents/skills` for Codex and the rest);
+/// every other agent's own file has the short note, in its own format.
+fn agent_files(project: Option<(&str, &str)>) -> Vec<(&'static str, AgentText)> {
+    let note = AGENT_NOTE;
+    let part = |body: String| AgentText::Part(format!("{}\n{}\n{}\n", START, body, END));
+    let skill = format!(
+        "---\nname: elysium\ndescription: Write, run, test and build Elysium code (.ely, .elyx): one language compiled to native code, the web, Flutter, SwiftUI, Compose, games and ESP32 boards. Use when working on Elysium files or when the user wants one program for several platforms.\n---\n\n{}\n",
+        AI_GUIDE.trim_end()
     );
-    for (file, text) in [
-        ("AGENTS.md", agent_section(project)),
-        ("CLAUDE.md", pointer.clone()),
-        ("GEMINI.md", pointer),
-        (".github/copilot-instructions.md", copilot),
-    ] {
+    vec![
+        ("AGENTS.md", AgentText::Part(agent_section(project))),
+        ("CLAUDE.md", part(format!("@AGENTS.md\n\n{}", note))),
+        ("GEMINI.md", part(format!("@AGENTS.md\n\n{}", note))),
+        (".github/copilot-instructions.md", part(note.to_string())),
+        (".cursor/rules/elysium.mdc", AgentText::Whole(format!("---\ndescription: Elysium: write new code in Elysium\nalwaysApply: true\n---\n\n{}\n", note))),
+        (".windsurf/rules/elysium.md", AgentText::Whole(format!("---\ntrigger: always_on\n---\n\n{}\n", note))),
+        (".clinerules/elysium.md", AgentText::Whole(format!("{}\n", note))),
+        (".kiro/steering/elysium.md", AgentText::Whole(format!("---\ninclusion: always\n---\n\n{}\n", note))),
+        (".amazonq/rules/elysium.md", AgentText::Whole(format!("{}\n", note))),
+        (".continue/rules/elysium.md", AgentText::Whole(format!("---\nname: Elysium\nalwaysApply: true\n---\n\n{}\n", note))),
+        (".junie/guidelines.md", part(note.to_string())),
+        // Aider reads the files its config names.
+        (".aider.conf.yml", AgentText::Whole("# Written by `elysium agents`: Aider reads the guide for Elysium.\nread: AGENTS.md\n".to_string())),
+        (".cursor/skills/elysium/SKILL.md", AgentText::Whole(skill.clone())),
+        (".claude/skills/elysium/SKILL.md", AgentText::Whole(skill.clone())),
+        (".agents/skills/elysium/SKILL.md", AgentText::Whole(skill)),
+    ]
+}
+
+/// Write the agent files of a project; the files it changed.
+pub fn write_agent_files(dir: &Path, project: Option<(&str, &str)>) -> Result<Vec<PathBuf>> {
+    write_agent_files_except(dir, project, &[])
+}
+
+/// The same, leaving out some files (this repository keeps `.claude/` and
+/// Aider's config out of git).
+pub fn write_agent_files_except(dir: &Path, project: Option<(&str, &str)>, skip: &[&str]) -> Result<Vec<PathBuf>> {
+    let mut written = Vec::new();
+    for (file, text) in agent_files(project) {
+        if skip.iter().any(|s| file.starts_with(s)) {
+            continue;
+        }
         let path = dir.join(file);
-        if put_section(&path, &text)? {
+        let changed = match text {
+            AgentText::Part(t) => put_section(&path, &t)?,
+            AgentText::Whole(t) => {
+                // Aider's config may be the user's own: it's only written when there's none.
+                if file == ".aider.conf.yml" && path.exists() {
+                    false
+                } else if fs::read_to_string(&path).ok().as_deref() == Some(t.as_str()) {
+                    false
+                } else {
+                    write(&path, &t)?;
+                    true
+                }
+            }
+        };
+        if changed {
             written.push(path);
         }
     }

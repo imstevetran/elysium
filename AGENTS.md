@@ -297,3 +297,4 @@ func main() {
 - UI, targets and games: https://elysiumlang.github.io/UI.md
 - Porting JavaScript: https://elysiumlang.github.io/PORT.md
 - Everything in one file: https://elysiumlang.github.io/llms-full.txt
+<!-- elysium:end -->

@@ -61,10 +61,10 @@ so the next project gets them ready-made (`--private` keeps one local).
 
 ## Does it work with AI coding assistants?
 
-Yes. Every project made with `elysium new` has `AGENTS.md`, `CLAUDE.md`,
-`GEMINI.md` and `.github/copilot-instructions.md`. They tell Codex, Cursor,
-Copilot, Claude Code, Gemini and Windsurf to write Elysium and how. Run
-`elysium agents` to add them to a project you already have. The language
+Yes. Every project made with `elysium new` has `AGENTS.md`, an Elysium
+skill and each agent's own rules file, all from one guide. They tell
+Codex, Cursor, Claude Code, Copilot, Gemini, Windsurf, Cline, Kiro, Amazon Q, Continue, JetBrains Junie, Zed, Amp and Aider to write Elysium and how. Run `elysium agents` to add them to a
+project you already have. The language
 guide for assistants is [ai.md](ai.md).
 
 ## How do I install it?

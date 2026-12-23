@@ -193,11 +193,13 @@ Run them with `elysium test src/app.elyx`. Add `--target js` or
 
 ## Working with an AI assistant
 
-Every project made with `elysium new` has an `AGENTS.md`, plus `CLAUDE.md`,
-`GEMINI.md` and `.github/copilot-instructions.md`. They tell coding agents
-(Codex, Cursor, Copilot, Claude Code, Gemini, Windsurf) to write Elysium,
-and give them the syntax and the mistakes models often make. For a project
-you already have, run `elysium agents` in it.
+Every project made with `elysium new` has an `AGENTS.md` with the whole
+guide (the syntax and the mistakes models often make), an Elysium skill
+for agents that load skills, and each agent's own rules file pointing to
+it. Together they tell Codex, Cursor, Claude Code, Copilot, Gemini, Windsurf, Cline, Kiro, Amazon Q, Continue, JetBrains Junie, Zed, Amp and Aider to write Elysium. All of them come
+from one guide, so they say the same thing. For a project you already
+have, run `elysium agents` in it; run it again after an upgrade to bring
+them up to date (what you wrote in them yourself stays).
 
 ## When Elysium isn't the right choice (yet)
 
