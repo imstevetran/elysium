@@ -33,7 +33,7 @@ minute).
 | Program | Native run | Node run | Dart run | Native size | Node size |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | fib | **15 ms** | 70 ms | 555 ms | 328 KB | 30 KB |
-| loop | 520 ms | 1109 ms | **544 ms** | 344 KB | 30 KB |
+| loop | **520 ms** | 1109 ms | 544 ms | 344 KB | 30 KB |
 | strings | **65 ms** | 87 ms | 448 ms | 1316 KB | 34 KB |
 | sort | 440 ms | **350 ms** | 1025 ms | 1332 KB | 34 KB |
 | nbody | 330 ms | **215 ms** | 497 ms | 425 KB | 36 KB |
