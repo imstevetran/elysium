@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: A question, or something you made
-    url: https://github.com/imstevetran/elysium/discussions
-    about: Ask in Discussions (Q&A), or show it in Show and tell.
-  - name: Chat on Discord
     url: https://discord.gg/b2jmJ65ep5
-    about: Questions, help and show-and-tell, live.
+    about: Ask on Discord, or show it in its showcase channel.
+  - name: A change to the language
+    url: https://github.com/imstevetran/elysium/tree/main/rfcs
+    about: Bigger changes start as an RFC, sent as a pull request that adds a file to rfcs/.

@@ -19,6 +19,9 @@ on [Discord](https://discord.gg/b2jmJ65ep5) or in an issue.
 - The `server` module runs on one thread: `async func` handlers take turns
   while they wait, but work that keeps the processor busy holds up the
   others. There's no HTTP/2.
+- A server takes WebSockets (`server.listen` with `live`), but a program
+  can't open one to another server yet: there's no WebSocket client. Nor
+  are there passkeys (WebAuthn) in `auth`.
 
 ## Games
 
