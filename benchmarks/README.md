@@ -32,12 +32,12 @@ minute).
 
 | Program | Native run | Node run | Dart run | Native size | Node size |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| fib | **15 ms** | 70 ms | 555 ms | 328 KB | 30 KB |
-| loop | **520 ms** | 1109 ms | 544 ms | 344 KB | 30 KB |
-| strings | **65 ms** | 87 ms | 448 ms | 1316 KB | 34 KB |
-| sort | 440 ms | **350 ms** | 1025 ms | 1332 KB | 34 KB |
-| nbody | 330 ms | **215 ms** | 497 ms | 425 KB | 36 KB |
-| json | **60 ms** | 79 ms | 642 ms | 1575 KB | 34 KB |
+| fib | **15 ms** | 70 ms | 555 ms | 344 KB | 30 KB |
+| loop | **517 ms** | 1109 ms | 544 ms | 344 KB | 30 KB |
+| strings | **59 ms** | 87 ms | 448 ms | 1801 KB | 34 KB |
+| sort | 403 ms | **350 ms** | 1025 ms | 1817 KB | 34 KB |
+| nbody | 283 ms | **215 ms** | 497 ms | 441 KB | 36 KB |
+| json | **58 ms** | 79 ms | 642 ms | 1801 KB | 34 KB |
 
 (The Dart column runs `dart run`, which compiles as it starts; its start
 is in every number. Dart's size is only the program's own file, without
@@ -55,5 +55,6 @@ What this says, plainly:
   by place, and `main`'s own variables are plain locals. Typing values
   that the checker already knows (an `[Int]` as a list of whole numbers)
   is the next step, and these benchmarks are how we'll know it worked.
-- A native program carries its runtime (300 KB to 1.5 MB, depending on
-  what it uses); a web page carries about 30 KB.
+- A native program carries its runtime (350 KB to 1.8 MB, depending on
+  what it uses; it is built for speed, while a phone app's library is
+  built for size); a web page carries about 30 KB.

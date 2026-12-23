@@ -594,9 +594,13 @@ pub(crate) fn write_crate(dir: &std::path::Path, name: &str, code: &str, kind: C
     } else {
         ""
     };
+    // A program on a computer or a board is built for speed; a library for
+    // a phone app (Flutter, Compose, SwiftUI) for size, since it ships
+    // inside the app.
+    let opt = if matches!(kind, CrateKind::Lib) { "\"s\"" } else { "3" };
     // Libraries are built without debug info: smaller and faster to build.
     let manifest = format!(
-        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n{lib}[dependencies]\nelysium-rt = {{ path = \"{rel}\"{features} }}\n{android}\n[profile.dev]\nopt-level = 1\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\nopt-level = \"s\"\nlto = true\ncodegen-units = 1\ndebug = false\nstrip = true\n\n[workspace]\n"
+        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n{lib}[dependencies]\nelysium-rt = {{ path = \"{rel}\"{features} }}\n{android}\n[profile.dev]\nopt-level = 1\n\n[profile.dev.package.\"*\"]\ndebug = false\n\n[profile.release]\nopt-level = {opt}\nlto = true\ncodegen-units = 1\ndebug = false\nstrip = true\n\n[workspace]\n"
     );
     write_if_changed(&dir.join("Cargo.toml"), &manifest)?;
     write_if_changed(&dir.join(main), code)
