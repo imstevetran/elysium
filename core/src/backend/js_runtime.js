@@ -2177,8 +2177,13 @@ const __ely = (() => {
       texels.set(img, t);
       return t;
     }
+    // Screen pixels per game pixel the 3D is drawn at: the screen's own,
+    // or game pixels while frames take too long (then scaled up smoothly).
+    let fine = true;
     function raster(list) {
-      const canvas = ctx.canvas, DW = canvas.width, DH = canvas.height, k = W > 0 ? DW / W : 1;
+      const started = performance.now();
+      const canvas = ctx.canvas, ratio = W > 0 ? canvas.width / W : 1, k = fine ? ratio : Math.min(ratio, 1);
+      const DW = Math.max(1, Math.round(W * k)), DH = Math.max(1, Math.round(H * k));
       if (!frame3 || frame3.width !== DW || frame3.height !== DH) {
         frame3 = new ImageData(DW, DH);
         pix = new Uint32Array(frame3.data.buffer);
@@ -2186,9 +2191,7 @@ const __ely = (() => {
         layer3 = document.createElement("canvas");
         layer3.width = DW; layer3.height = DH;
       }
-      pix.fill(0);
-      zbuf.fill(0);
-      let x0 = DW, y0 = DH, x1 = 0, y1 = 0;
+      let x0 = DW, y0 = DH, x1 = -1, y1 = -1;
       const solid = [], over = [], clear = [];
       for (const t of list) {
         if (t.over) over.push(t);
@@ -2197,36 +2200,69 @@ const __ely = (() => {
       }
       over.sort((p, q) => q.depth - p.depth);
       clear.sort((p, q) => q.depth - p.depth);
+      // The pixels touched last time are cleared (not the whole buffer).
+      if (raster.box) {
+        const [bx0, by0, bx1, by1] = raster.box;
+        for (let y = by0; y <= by1 && y < DH; y++) { pix.fill(0, y * DW + bx0, y * DW + Math.min(bx1, DW - 1) + 1); zbuf.fill(0, y * DW + bx0, y * DW + Math.min(bx1, DW - 1) + 1); }
+      }
       const draw = (t, mode) => {
         const [a, b, c] = t.pts, ax = a[0] * k, ay = a[1] * k, bx = b[0] * k, by = b[1] * k, cx = c[0] * k, cy = c[1] * k;
         const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
         if (Math.abs(area) < 1e-9) return;
-        const lx = Math.max(0, Math.floor(Math.min(ax, bx, cx))), hx = Math.min(DW - 1, Math.ceil(Math.max(ax, bx, cx)));
         const ly = Math.max(0, Math.floor(Math.min(ay, by, cy))), hy = Math.min(DH - 1, Math.ceil(Math.max(ay, by, cy)));
-        if (lx > hx || ly > hy) return;
-        if (lx < x0) x0 = lx; if (ly < y0) y0 = ly; if (hx > x1) x1 = hx; if (hy > y1) y1 = hy;
-        const [w0, w1, w2] = t.iw, inv = 1 / area;
+        const lxAll = Math.max(0, Math.floor(Math.min(ax, bx, cx))), hxAll = Math.min(DW - 1, Math.ceil(Math.max(ax, bx, cx)));
+        if (lxAll > hxAll || ly > hy) return;
+        const inv = 1 / area;
+        // Each corner's share at a pixel's middle (px, py) is A·px + B·py + C.
+        const A0 = (by - cy) * inv, B0 = (cx - bx) * inv, C0 = (bx * cy - cx * by) * inv;
+        const A1 = (cy - ay) * inv, B1 = (ax - cx) * inv, C1 = (cx * ay - ax * cy) * inv;
+        const A2 = -A0 - A1, B2 = -B0 - B1, C2 = 1 - C0 - C1;
+        const [w0, w1, w2] = t.iw;
+        const Az = A0 * w0 + A1 * w1 + A2 * w2;
         const tex = t.img ? texelsOf(t.img) : null;
         let r = 204, g = 204, bl = 204, al = 255;
         if (!t.img) [r, g, bl, al] = t.rgba;
+        const solidColor = !t.img && al === 255 ? (((255 << 24) | (bl << 16) | (g << 8) | r) >>> 0) : 0;
         const mul = t.img ? (t.tint ? t.tint : [1 - t.shade, 1 - t.shade, 1 - t.shade]) : null;
         const uv = t.uv;
+        // Picture places over 1/w, which change evenly across the screen.
+        let U0 = 0, U1 = 0, U2 = 0, V0 = 0, V1 = 0, V2 = 0;
+        if (tex) { U0 = uv[0][0] * w0; U1 = uv[1][0] * w1; U2 = uv[2][0] * w2; V0 = uv[0][1] * w0; V1 = uv[1][1] * w1; V2 = uv[2][1] * w2; }
+        let touched = false;
         for (let y = ly; y <= hy; y++) {
           const py = y + 0.5;
-          for (let x = lx; x <= hx; x++) {
-            const px = x + 0.5;
-            const e0 = ((bx - px) * (cy - py) - (cx - px) * (by - py)) * inv;
-            const e1 = ((cx - px) * (ay - py) - (ax - px) * (cy - py)) * inv;
-            const e2 = 1 - e0 - e1;
-            if (e0 < 0 || e1 < 0 || e2 < 0) continue;
-            const z = e0 * w0 + e1 * w1 + e2 * w2, i = y * DW + x, zb = zbuf[i];
+          // Where along this row all three shares are at least 0.
+          let lo = lxAll, hi = hxAll, empty = false;
+          for (const [A, B, C] of [[A0, B0, C0], [A1, B1, C1], [A2, B2, C2]]) {
+            const e = B * py + C;
+            if (Math.abs(A) < 1e-12) { if (e < -1e-9) { empty = true; break; } continue; }
+            const at = -e / A - 0.5;
+            if (A > 0) { const v = Math.ceil(at - 1e-9); if (v > lo) lo = v; }
+            else { const v = Math.floor(at + 1e-9); if (v < hi) hi = v; }
+          }
+          if (empty || lo > hi) continue;
+          touched = true;
+          if (lo < x0) x0 = lo; if (hi > x1) x1 = hi; if (y < y0) y0 = y; if (y > y1) y1 = y;
+          const px = lo + 0.5;
+          let e0 = A0 * px + B0 * py + C0, e1 = A1 * px + B1 * py + C1;
+          let z = e0 * w0 + e1 * w1 + (1 - e0 - e1) * w2;
+          let i = y * DW + lo;
+          if (solidColor && mode === 0) {
+            // A solid colour: only the depth test per pixel.
+            for (let x = lo; x <= hi; x++, i++, z += Az) {
+              if (z > zbuf[i]) { zbuf[i] = z; pix[i] = solidColor; }
+            }
+            continue;
+          }
+          for (let x = lo; x <= hi; x++, i++, z += Az, e0 += A0, e1 += A1) {
+            const zb = zbuf[i];
             // Shadows lie a centimetre over their plane: they pass there.
             if (mode === 1 ? z < zb - 0.02 * z * z : z <= zb) continue;
             let pr = r, pg = g, pb = bl, pa = al;
             if (t.img) {
               if (tex) {
-                const u = (e0 * uv[0][0] * w0 + e1 * uv[1][0] * w1 + e2 * uv[2][0] * w2) / z;
-                const v = (e0 * uv[0][1] * w0 + e1 * uv[1][1] * w1 + e2 * uv[2][1] * w2) / z;
+                const e2 = 1 - e0 - e1;
+                const u = (e0 * U0 + e1 * U1 + e2 * U2) / z, v = (e0 * V0 + e1 * V1 + e2 * V2) / z;
                 const tx = Math.min(tex.w - 1, Math.max(0, Math.floor(u * tex.w))), ty = Math.min(tex.h - 1, Math.max(0, Math.floor(v * tex.h)));
                 const c4 = tex.data[ty * tex.w + tx];
                 pa = c4 >>> 24;
@@ -2239,24 +2275,35 @@ const __ely = (() => {
               // Over what's there (a see-through face, or a picture's soft edge).
               const was = pix[i], f = pa / 255, wa = (was >>> 24) / 255, oa = f + wa * (1 - f);
               if (oa <= 0) continue;
-              const mix = (now, sh) => (now * f + ((was >>> sh) & 255) * wa * (1 - f)) / oa;
-              pr = mix(pr, 0); pg = mix(pg, 8); pb = mix(pb, 16); pa = oa * 255;
+              pr = (pr * f + (was & 255) * wa * (1 - f)) / oa;
+              pg = (pg * f + ((was >>> 8) & 255) * wa * (1 - f)) / oa;
+              pb = (pb * f + ((was >>> 16) & 255) * wa * (1 - f)) / oa;
+              pa = oa * 255;
             } else if (mode === 0) zbuf[i] = z;
             pix[i] = ((pa & 255) << 24 | (pb & 255) << 16 | (pg & 255) << 8 | (pr & 255)) >>> 0;
           }
         }
+        return touched;
       };
       for (const t of solid) draw(t, 0);
       for (const t of over) draw(t, 1);
       for (const t of clear) draw(t, 2);
-      if (x1 < x0 || y1 < y0) return;
-      const lc = layer3.getContext("2d");
-      lc.clearRect(0, 0, DW, DH);
-      lc.putImageData(frame3, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(layer3, 0, 0);
-      ctx.restore();
+      raster.box = x1 >= x0 ? [x0, y0, x1, y1] : null;
+      if (x1 >= x0) {
+        const lc = layer3.getContext("2d");
+        lc.clearRect(0, 0, DW, DH);
+        lc.putImageData(frame3, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.imageSmoothingEnabled = DW !== canvas.width;
+        ctx.drawImage(layer3, 0, 0, canvas.width, canvas.height);
+        ctx.restore();
+      }
+      // Too slow at the screen's pixels: game pixels from the next frame;
+      // quick again at game pixels: back to the screen's.
+      const took = performance.now() - started;
+      if (fine && took > 12 && ratio > 1) { fine = false; raster.box = null; }
+      else if (!fine && took * ratio * ratio < 8) { fine = true; raster.box = null; }
     }
     // A four-cornered face (a, b along the bottom, then c, d along the top),
     // cut into g by g pieces; the picture's top is along d to c.
