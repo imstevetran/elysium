@@ -1,6 +1,63 @@
-# Contribution Guidelines
+# Contributing to Elysium
 
-## Coding Conventions
+Thanks for helping. Elysium is one language for every platform, and it gets
+there one report, port and fix at a time. You don't need to know compilers
+to help: trying it and saying what broke is the most useful thing there is.
+
+## Ways to help
+
+- **Report** what broke or what's missing: [an issue](https://github.com/imstevetran/elysium/issues/new/choose). Paste the `.ely` file (or the smallest part that shows it), the command and what it printed.
+- **Port a package**: `elysium add <npm package>` ports it and opens a pull request to the [registry](https://github.com/imstevetran/epm-registry). Your own library: `elysium publish packages/my-lib`.
+- **Write an example** in `core/examples` (`.ely`, or `.elyx` for UI). Examples are tests: each must print the same thing on every target.
+- **Fix or build** something: a [good first issue](https://github.com/imstevetran/elysium/labels/good%20first%20issue) names the files and the test. Say on the issue that you're taking it.
+- **Docs**: the website is `core/docs`; `core/docs/ai.md` is the guide for coding agents (its code blocks are type-checked by the tests).
+
+Coding agents are welcome: [AGENTS.md](AGENTS.md) tells them how to work here.
+
+## Build and test
+
+You need Rust (stable) and Node.js 18+. Flutter, Xcode, the Android SDK and
+arduino-cli are only needed for their targets' tests; those tests skip
+themselves when the tool isn't installed.
+
+```sh
+git clone https://github.com/imstevetran/elysium && cd elysium/core
+cargo build -p elysium                     # the compiler: target/debug/elysium
+../target/debug/elysium run examples/hello.ely
+cargo test --test js_backend              # one suite
+cargo test                                 # everything (about 20 minutes)
+../target/debug/elysium fmt --check examples   # examples stay formatted
+```
+
+## Where things are
+
+| Folder | What's in it |
+| --- | --- |
+| `core/src/frontend` | Lexer and parser (`.ely`), and `.elyx` markup |
+| `core/src/middle` | Type checker, ownership checks, the standard library's signatures (`stdlib.rs`) |
+| `core/src/backend` | One file or folder per target: `rust.rs` (native), `js.rs`, `dart.rs`, `swiftui`, `compose`, `arduino.rs`, and their runtimes (`js_runtime.js`, `dart_runtime.dart`, `arduino_runtime.h`) |
+| `core/elysium-rt` | The native runtime (games, UI, servers) |
+| `core/src/driver` | The `elysium` command: build, run, dev, lsp, fmt |
+| `core/src/epm` | Packages: `add`, `port`, `share`, `publish` |
+| `core/tests` | Suites; `js_expected`, `dart_expected`, `native_expected` hold what each example prints |
+| `vscode-elysium` | The VS Code extension |
+
+**Adding to the standard library** means a signature in `middle/stdlib.rs`
+and the function in each runtime, with an example whose output is checked on
+every target. **The rule for the whole repository**: the compiler and
+runtimes are Rust (and the JS/Dart runtimes they ship); programs, examples
+and packages are Elysium. If Elysium can't express something, improve the
+compiler rather than writing the program in another language.
+
+## Pull requests
+
+- One change per pull request, with a test that fails without it.
+- `cargo test` passes, and `elysium fmt --check` for any `.ely`/`.elyx` you touched.
+- Error messages and docs say what to do in plain words.
+- By sending a pull request you agree it's released under the [MIT license](LICENSE).
+
+# Coding conventions (Elysium code)
+
 
 ### Naming
 - **Functions & variables**: `camelCase` — e.g. `func fetchData()`, `let userCount`

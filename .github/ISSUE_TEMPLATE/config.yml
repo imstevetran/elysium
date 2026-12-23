@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A question, or something you made
+    url: https://github.com/imstevetran/elysium/discussions
+    about: Ask in Discussions (Q&A), or show it in Show and tell.

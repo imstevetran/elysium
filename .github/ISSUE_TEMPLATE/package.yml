@@ -1,0 +1,20 @@
+name: A package I need
+description: A library Elysium doesn't have yet, or an npm package `elysium add` couldn't port
+labels: [package]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: The npm package (or what it should do)
+      placeholder: date-fns
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What `elysium add` printed
+      render: text
+  - type: textarea
+    id: use
+    attributes:
+      label: What you're making with it

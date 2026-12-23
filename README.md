@@ -7,7 +7,9 @@
 | iOS and Android | Flutter, or native SwiftUI and Jetpack Compose (with an Xcode project for the App Store) |
 | The web | Small, minified JavaScript and the DOM; WebAssembly + WebGPU for games |
 | Desktop and servers | Native code through Rust and LLVM (macOS, Linux, Windows) |
-| Games | wgpu + winit natively, WebGPU or a canvas on the web, Flutter on phones |
+| Games (2D and 3D) | wgpu + winit natively, WebGPU or a canvas on the web, Flutter on phones |
+| Web services | An HTTP server (routes, JSON, async handlers) on native code or Node |
+| Boards | Native code on a Raspberry Pi (GPIO, I2C, SPI); an Arduino sketch for an ESP32; MQTT on both |
 
 The same source gives the same output on every target, and the test suite checks it.
 
@@ -34,6 +36,19 @@ component App {
 - **[Questions](https://elysiumlang.github.io/faq.html)**: how it compares with Flutter, React Native and Rust
 - **[Play the examples](https://elysiumlang.github.io/play/)** in the browser
 - **For AI assistants and coding agents:** [ai.md](core/docs/ai.md) and [llms.txt](https://elysiumlang.github.io/llms.txt). Projects made with `elysium new` include `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and Copilot instructions, so agents write Elysium in them; `elysium agents` adds them to an existing project.
+
+Need a library Elysium doesn't have? `elysium add <npm package>` takes it from the Elysium registry, or ports the npm package to Elysium on the spot (its license kept, its tests ported and run). Editors get problems as you type, completion, go-to-definition and hover from `elysium lsp`; `elysium fmt` lays code out.
+
+## Contributing
+
+Elysium is young, and every report, port and fix moves it a long way. Ways in, smallest first:
+
+- **Try it and tell us** what broke or what was missing: [open an issue](https://github.com/imstevetran/elysium/issues/new/choose).
+- **Port a package**: `elysium add <npm package>` opens a pull request to the registry for you, so the next project gets it ready-made.
+- **Pick up a [good first issue](https://github.com/imstevetran/elysium/labels/good%20first%20issue)**: each names the files to change and the test to add.
+- **Ask or show what you made** in [Discussions](https://github.com/imstevetran/elysium/discussions).
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and find your way around. Coding agents are welcome contributors too: [AGENTS.md](AGENTS.md) is written for them.
 
 Readable syntax, full type inference, `Result`/`Option`, no `nil` surprises, `spec` tests beside the code, `async`/`await` and background tasks, and JavaScript packages ported automatically (`elysium port`).
 

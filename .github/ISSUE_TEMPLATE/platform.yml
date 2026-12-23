@@ -1,0 +1,18 @@
+name: Missing on a platform
+description: Something that works on one target but not another, or a platform API Elysium can't reach
+labels: [platform]
+body:
+  - type: dropdown
+    id: target
+    attributes:
+      label: Target
+      multiple: true
+      options: [native (desktop/server), web (JS), WebGPU, Flutter, SwiftUI / iOS, Compose / Android, game, Raspberry Pi, ESP32 (Arduino)]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What's missing
+    validations:
+      required: true

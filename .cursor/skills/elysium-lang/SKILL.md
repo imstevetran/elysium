@@ -17,7 +17,7 @@ Elysium 2.0 is a modern language combining readability, safety, and performance:
 
 - For **full syntax reference**: see [reference.md](reference.md)
 - For **practical code examples**: see [examples.md](examples.md)
-- For **CONTRIBUTION_GUIDELINES.md**: always consult for conventions (naming, formatting, imports, docs)
+- For **CONTRIBUTING.md**: always consult for conventions (naming, formatting, imports, docs)
 
 ## Project Structure
 
@@ -89,7 +89,7 @@ epm build                  # Build package
 
 ## Key Language Rules
 
-### Conventions (from CONTRIBUTION_GUIDELINES.md)
+### Conventions (from CONTRIBUTING.md)
 - **Functions & variables**: `camelCase`
 - **Types, classes, enums, components**: `PascalCase`
 - **Enum variants**: `PascalCase` — e.g. `Circle(radius)`, `Rectangle(w, h)`
@@ -240,7 +240,7 @@ try { risky() } catch { handle() } finally { cleanup() }
 
 ## Adding a New Builtin Package (7-layer pattern)
 
-See CONTRIBUTION_GUIDELINES.md for detailed steps:
+See CONTRIBUTING.md for detailed steps:
 1. JS Runtime (`npm-package/runtime/<name>.js`)
 2. Export (`npm-package/runtime/index.js`)
 3. Desugaring (`src/main.rs`)
@@ -251,7 +251,7 @@ See CONTRIBUTION_GUIDELINES.md for detailed steps:
 
 ## Always Consult These Files
 
-- `CONTRIBUTION_GUIDELINES.md` — conventions for naming, formatting, imports, docs, testing, adding packages
+- `CONTRIBUTING.md` — conventions for naming, formatting, imports, docs, testing, adding packages
 - `reference.md` — full syntax reference
 - `examples.md` — code examples for common tasks
 - Project source code in `src/` for compiler internals
