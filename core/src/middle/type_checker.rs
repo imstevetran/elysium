@@ -194,6 +194,8 @@ pub struct TypeChecker {
     class_fields: HashMap<String, Type>,
     /// Every class of the program.
     class_infos: HashMap<String, ClassInfo>,
+    /// The names files are imported `as`: `lib_Box` is shown `lib.Box`.
+    module_aliases: Vec<String>,
     /// The class whose methods are being checked.
     current_class: Option<String>,
     globals: HashMap<String, (Type, BindKind)>,
@@ -296,6 +298,7 @@ impl TypeChecker {
             top_names: std::collections::HashSet::new(),
             class_fields: HashMap::new(),
             class_infos: HashMap::new(),
+            module_aliases: Vec::new(),
             current_class: None,
         };
         tc.register_builtins();
@@ -1135,6 +1138,10 @@ impl TypeChecker {
     }
 
     pub fn check_program(&mut self, program: &Program) -> Result<()> {
+        self.module_aliases = program.items.iter().filter_map(|i| match &i.value {
+            Item::Import(_, Some(a)) => Some(a.clone()),
+            _ => None,
+        }).collect();
         // Contracts on parameters, including ones from type aliases.
         let aliases = crate::driver::desugar::alias_refinements(program);
         for item in &program.items {
@@ -1667,6 +1674,10 @@ impl TypeChecker {
                 format!("({})", p.join(", "))
             }
             Type::Named(name, params) => {
+                let name = match self.module_aliases.iter().find(|a| name.starts_with(&format!("{}_", a))) {
+                    Some(a) => format!("{}.{}", a, &name[a.len() + 1..]),
+                    None => name,
+                };
                 if params.is_empty() {
                     name
                 } else {

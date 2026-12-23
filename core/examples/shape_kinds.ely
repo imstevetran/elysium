@@ -1,0 +1,14 @@
+/// Summary: A Shape interface and a Box class, imported by qualified_types.ely.
+
+interface Shape {
+    func area() -> Float
+}
+
+class Box: Shape {
+    let w: Float
+    let h: Float
+
+    func area() -> Float {
+        w * h
+    }
+}

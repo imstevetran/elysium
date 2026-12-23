@@ -603,6 +603,8 @@ impl Parser {
     }
 
     fn parse_named_type(&mut self, name: String) -> Result<TypeExpr> {
+        // `lib.Box`: a type of a file imported `as lib` (which is `lib_Box`).
+        let name = self.qualified_name(name);
         // Handle generic types: Option<T>, Result<T, E>
         if self.peek_is(&Token::Lt) {
             // This is "<" which we also parse, but our tokenizer uses it for less-than
@@ -636,7 +638,8 @@ impl Parser {
         if self.peek_is(&Token::Colon) {
             self.advance();
             loop {
-                implements.push(self.expect_identifier()?);
+                let first = self.expect_identifier()?;
+                implements.push(self.qualified_name(first));
                 if !self.peek_is(&Token::Comma) {
                     break;
                 }
@@ -2784,6 +2787,19 @@ impl Parser {
 
     /// `describe "..."` and `it "..."`: words that start a spec or a test
     /// only before a quoted name, and are plain names everywhere else.
+    /// `name` or, followed by `.Member`, the name a file imported `as name`
+    /// gives its `Member`: `name_Member`.
+    fn qualified_name(&mut self, name: String) -> String {
+        if self.peek_is(&Token::Dot) {
+            if let Some(Token::Identifier(member)) = self.tok_at(1).cloned() {
+                self.advance();
+                self.advance();
+                return format!("{}_{}", name, member);
+            }
+        }
+        name
+    }
+
     /// `interface Name {` starts an interface.
     fn peek_interface(&self) -> bool {
         matches!(self.tok_at(0), Some(Token::Identifier(n)) if n == "interface")

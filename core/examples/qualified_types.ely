@@ -1,0 +1,38 @@
+/// Summary: Types of a file imported `as` a name: `kinds.Box`, `kinds.Shape`.
+
+import "./shape_kinds.ely" as kinds
+
+class Disc: kinds.Shape {
+    let r: Float
+
+    func area() -> Float {
+        3.0 * r * r
+    }
+}
+
+/// Summary: The widest box.
+func widest(boxes: [kinds.Box]) -> kinds.Box {
+    var best = boxes[0]
+    for b in boxes {
+        if b.w > best.w {
+            best = b
+        }
+    }
+    best
+}
+
+/// Summary: The areas of some shapes, as text.
+func areas(shapes: [kinds.Shape]) -> String {
+    var out = ""
+    for s in shapes {
+        out = out + s.area() + " "
+    }
+    out
+}
+
+func main() {
+    let boxes = [kinds.Box(1.0, 5.0), kinds.Box(3.0, 2.0)]
+    print("widest: " + widest(boxes).w)
+    let shapes: [kinds.Shape] = [kinds.Box(2.0, 2.0), Disc(1.0)]
+    print(areas(shapes))
+}

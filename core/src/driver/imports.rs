@@ -21,7 +21,13 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
 
     for item in &root_program.items {
         match &item.value {
-            ast::Item::Import(import_path, alias) => import_into(file, import_path, alias, &mut state)?,
+            ast::Item::Import(import_path, alias) => {
+                import_into(file, import_path, alias, &mut state)?;
+                // Kept (the backends skip it), so errors can say `lib.Box`.
+                if alias.is_some() {
+                    state.items.push(item.clone());
+                }
+            }
             _ => state.items.push(item.clone()),
         }
     }

@@ -302,6 +302,16 @@ interface is expected without saying it meets it, and a method an interface
 doesn't list called through it. A class can meet several:
 `class Square: Shape, Named`. Nothing is made from an interface itself.
 
+A class or interface from a file imported with a name is written with that
+name in front, in types too:
+
+```elysium
+import "./shapes.ely" as shapes
+
+class Disc: shapes.Shape { ... }
+func widest(boxes: [shapes.Box]) -> shapes.Box { ... }
+```
+
 ### 6.3 Record Literals (Dictionary-like Values)
 
 Inline key-value records can be created with `{ key: value }` syntax (desugared to `json.buildObject`):
