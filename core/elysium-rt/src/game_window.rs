@@ -441,9 +441,12 @@ impl App {
         let now = seconds();
         let dt = (now - self.last).min(0.1);
         self.last = now;
+        // Screen pixels per game pixel (text is drawn at the screen's size).
+        let ratio = self.gpu.as_ref().map_or(0.0, |g| g.config.width as f32 / self.size.0.max(1.0) as f32);
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.time = now - self.start;
+            s.ratio = ratio;
             s.reset();
         });
         if let Err(e) = call(&self.frame, vec![V::Float(dt)]) {

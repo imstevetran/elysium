@@ -16,6 +16,8 @@ use std::collections::HashSet;
 /// What the frame drew and what the player is doing.
 #[derive(Default)]
 pub(crate) struct State {
+    /// Screen pixels per game pixel (0 until the window has drawn).
+    pub ratio: f32,
     /// x, y, u, v, r, g, b, a for each corner of each triangle, in game
     /// pixels; u, v say where in the image the corner is (shapes use a
     /// white image).
@@ -759,31 +761,31 @@ fn run(a: &[V]) -> R {
 // ---------- text ----------
 
 /// Text `size` tall at x, y. In a browser the letters come from its own
-/// fonts (every alphabet, ², ₫, Vietnamese), as on the canvas target; a
-/// window draws them in the 5×7 font below. Each letter is 0.6 of `size`
+/// fonts (every alphabet, ², ₫, Vietnamese), as on the canvas target, and a
+/// window with the system's monospace font; without one, the 5×7 font below. Each letter is 0.6 of `size`
 /// across, on every target.
 fn write_text(t: &str, x: f32, y: f32, size: f32, c: [f32; 4]) -> R {
-    #[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+    #[cfg(feature = "gpu")]
     {
-        if web_font::write(t, x, y, size, c) {
+        if font_atlas::write(t, x, y, size, c) {
             return Ok(V::Nil);
         }
     }
     draw(|v| text(v, t, x, y, size, c))
 }
 
-/// The browser's letters, drawn once each (white, at the screen's own
-/// pixel size) into one picture, a glyph atlas, and then tinted.
-#[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
-mod web_font {
+/// Letters drawn once each (white, at the screen's own pixel size) into
+/// one picture, a glyph atlas, and then tinted. A browser draws them with
+/// its fonts; a window with the system's monospace font (Menlo, DejaVu Sans
+/// Mono, Consolas: the browser's list).
+#[cfg(feature = "gpu")]
+mod font_atlas {
     use super::*;
-    use wasm_bindgen::JsCast;
 
     const SIDE: u32 = 1024;
 
     struct Atlas {
         id: usize,
-        ctx: web_sys::CanvasRenderingContext2d,
         /// Where the next letter goes: x, y, and the height of the row.
         at: (u32, u32, u32),
         /// Each letter at a pixel size: its place in the atlas (x, y, w, h).
@@ -794,32 +796,122 @@ mod web_font {
         static ATLAS: RefCell<Option<Atlas>> = const { RefCell::new(None) };
     }
 
-    fn open() -> Option<Atlas> {
-        let doc = web_sys::window()?.document()?;
-        let canvas: web_sys::HtmlCanvasElement = doc.create_element("canvas").ok()?.dyn_into().ok()?;
-        canvas.set_width(256);
-        canvas.set_height(256);
-        let ctx: web_sys::CanvasRenderingContext2d = canvas.get_context("2d").ok()??.dyn_into().ok()?;
-        let id = STATE.with(|s| {
-            let mut s = s.borrow_mut();
-            s.images.push(Image { width: SIDE, height: SIDE, rgba: vec![0; (SIDE * SIDE * 4) as usize], version: 0 });
-            s.images.len() - 1
-        });
-        Some(Atlas { id, ctx, at: (0, 0, 0), cells: Default::default() })
+    /// Room above a letter for stacked marks (Ế, Ấ).
+    fn pad_of(px: u32) -> u32 {
+        (px as f64 * 0.35).ceil() as u32
     }
 
-    /// Letter `ch`, `px` tall, drawn into the atlas (None when it can't be).
+    /// The letter's picture (w, h, rgba), white with its edges see-through:
+    /// its top `pad` + 1 pixels down, `px` tall, at 1 pixel from the left.
+    #[cfg(target_arch = "wasm32")]
+    fn raster(ch: char, px: u32, pad: u32) -> Option<(u32, u32, Vec<u8>)> {
+        use wasm_bindgen::JsCast;
+        thread_local! {
+            static CTX: Option<web_sys::CanvasRenderingContext2d> = (|| {
+                let doc = web_sys::window()?.document()?;
+                let canvas: web_sys::HtmlCanvasElement = doc.create_element("canvas").ok()?.dyn_into().ok()?;
+                canvas.set_width(256);
+                canvas.set_height(256);
+                canvas.get_context("2d").ok()??.dyn_into().ok()
+            })();
+        }
+        CTX.with(|ctx| {
+            let ctx = ctx.as_ref()?;
+            ctx.set_font(&format!("bold {}px ui-monospace, Menlo, Consolas, monospace", px));
+            let text = ch.to_string();
+            let wide = ctx.measure_text(&text).map(|m| m.width()).unwrap_or(px as f64 * 0.6);
+            let (w, h) = cell_size(wide, px, pad);
+            ctx.clear_rect(0.0, 0.0, 256.0, 256.0);
+            ctx.set_text_baseline("top");
+            ctx.set_fill_style_str("#ffffff");
+            let _ = ctx.fill_text(&text, 1.0, 1.0 + pad as f64 + px as f64 * 0.1);
+            let data = ctx.get_image_data(0.0, 0.0, w as f64, h as f64).ok()?.data().0;
+            Some((w, h, data))
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn raster(ch: char, px: u32, pad: u32) -> Option<(u32, u32, Vec<u8>)> {
+        use ab_glyph::{Font, ScaleFont};
+        thread_local! {
+            static FONTS: Vec<ab_glyph::FontVec> = system_fonts();
+        }
+        FONTS.with(|fonts| {
+            // The first font that has the letter, as a browser falls back.
+            let (font, id) = fonts.iter().map(|f| (f, f.glyph_id(ch))).find(|(_, id)| id.0 != 0)?;
+            // `px` is the em, as in a browser: the font's own height is more.
+            let (ascent, descent) = (font.ascent_unscaled(), font.descent_unscaled());
+            let em = font.units_per_em().unwrap_or(ascent - descent);
+            let scale = ab_glyph::PxScale::from(px as f32 * (ascent - descent) / em);
+            let wide = font.as_scaled(scale).h_advance(id) as f64;
+            let (w, h) = cell_size(wide, px, pad);
+            // A browser's "top" is the em's top: the baseline is the ascent's share of the em below it.
+            let baseline = 1.0 + pad as f32 + px as f32 * 0.1 + px as f32 * ascent / (ascent - descent);
+            let mut rgba = vec![0u8; (w * h * 4) as usize];
+            if let Some(outline) = font.outline_glyph(id.with_scale_and_position(scale, ab_glyph::point(1.0, baseline))) {
+                let b = outline.px_bounds();
+                outline.draw(|x, y, cover| {
+                    let (x, y) = (b.min.x as i32 + x as i32, b.min.y as i32 + y as i32);
+                    if x >= 0 && y >= 0 && (x as u32) < w && (y as u32) < h {
+                        let at = ((y as u32 * w + x as u32) * 4) as usize;
+                        rgba[at..at + 4].copy_from_slice(&[255, 255, 255, (cover.min(1.0) * 255.0) as u8]);
+                    }
+                });
+            }
+            Some((w, h, rgba))
+        })
+    }
+
+    /// The bold monospace font the browser would pick, from where each
+    /// system keeps it, then fonts for the letters it lacks (none: the 5×7
+    /// font is used).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn system_fonts() -> Vec<ab_glyph::FontVec> {
+        const MONO: &[(&str, u32)] = &[
+            ("/System/Library/Fonts/Menlo.ttc", 1),
+            ("/System/Library/Fonts/SFNSMono.ttf", 0),
+            ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", 0),
+            ("/usr/share/fonts/dejavu/DejaVuSansMono-Bold.ttf", 0),
+            ("/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf", 0),
+            ("/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono-Bold.ttf", 0),
+            ("/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf", 0),
+            ("/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf", 0),
+            ("C:\\Windows\\Fonts\\consolab.ttf", 0),
+            ("C:\\Windows\\Fonts\\courbd.ttf", 0),
+        ];
+        const MORE: &[(&str, u32)] = &[
+            ("/System/Library/Fonts/SFNSMono.ttf", 0),
+            ("/System/Library/Fonts/Supplemental/Courier New Bold.ttf", 0),
+            ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 0),
+            ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
+            ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
+            ("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", 0),
+            ("C:\\Windows\\Fonts\\arialbd.ttf", 0),
+            ("C:\\Windows\\Fonts\\seguisb.ttf", 0),
+        ];
+        // A variable font (SF Mono) at its bold weight.
+        let open = |&(path, index): &(&str, u32)| {
+            let mut f = ab_glyph::FontVec::try_from_vec_and_index(std::fs::read(path).ok()?, index).ok()?;
+            ab_glyph::VariableFont::set_variation(&mut f, b"wght", 700.0);
+            Some(f)
+        };
+        let mut fonts: Vec<_> = MONO.iter().find_map(open).into_iter().collect();
+        if !fonts.is_empty() {
+            fonts.extend(MORE.iter().filter_map(open));
+        }
+        fonts
+    }
+
+    fn cell_size(wide: f64, px: u32, pad: u32) -> (u32, u32) {
+        ((wide.max(px as f64 * 0.6).ceil() as u32 + 2).min(255), ((px as f64 * 1.3).ceil() as u32 + 2 + pad).min(255))
+    }
+
+    /// Letter `ch`, `px` tall, in the atlas (None when it can't be drawn).
     fn cell(a: &mut Atlas, ch: char, px: u32) -> Option<(u32, u32, u32, u32)> {
         if let Some(c) = a.cells.get(&(ch, px)) {
             return Some(*c);
         }
-        let font = format!("bold {}px ui-monospace, Menlo, Consolas, monospace", px);
-        a.ctx.set_font(&font);
-        let text = ch.to_string();
-        let wide = a.ctx.measure_text(&text).map(|m| m.width()).unwrap_or(px as f64 * 0.6);
-        // Room above the letter for stacked marks (Ế, Ấ) and below for tails.
-        let pad = pad_of(px);
-        let (w, h) = ((wide.max(px as f64 * 0.6).ceil() as u32 + 2).min(255), ((px as f64 * 1.3).ceil() as u32 + 2 + pad).min(255));
+        let (w, h, data) = raster(ch, px, pad_of(px))?;
         // A full atlas starts again: this frame's letters are drawn anew.
         if a.at.0 + w > SIDE {
             a.at = (0, a.at.1 + a.at.2, 0);
@@ -828,11 +920,6 @@ mod web_font {
             a.cells.clear();
             a.at = (0, 0, 0);
         }
-        a.ctx.clear_rect(0.0, 0.0, 256.0, 256.0);
-        a.ctx.set_text_baseline("top");
-        a.ctx.set_fill_style_str("#ffffff");
-        let _ = a.ctx.fill_text(&text, 1.0, 1.0 + pad as f64 + px as f64 * 0.1);
-        let data = a.ctx.get_image_data(0.0, 0.0, w as f64, h as f64).ok()?.data().0;
         let (x0, y0) = (a.at.0, a.at.1);
         STATE.with(|s| {
             let mut s = s.borrow_mut();
@@ -845,32 +932,51 @@ mod web_font {
             img.version = img.version.wrapping_add(1);
         });
         a.at = (x0 + w, y0, a.at.2.max(h));
-        let c = (x0, y0, w, h);
-        a.cells.insert((ch, px), c);
-        Some(c)
+        a.cells.insert((ch, px), (x0, y0, w, h));
+        Some((x0, y0, w, h))
     }
 
-    fn pad_of(px: u32) -> u32 {
-        (px as f64 * 0.35).ceil() as u32
+    /// Screen pixels per game pixel.
+    fn ratio() -> f32 {
+        let r = STATE.with(|s| s.borrow().ratio);
+        if r > 0.0 {
+            return r;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            return web_sys::window().map(|w| w.device_pixel_ratio() as f32).unwrap_or(1.0).max(1.0);
+        }
+        #[allow(unreachable_code)]
+        1.0
     }
 
-    /// Draws `t`; false when there's no page to draw letters with.
+    /// Draws `t`; false when there are no letters to draw it with (no font):
+    /// then the 5×7 font draws it.
     pub(crate) fn write(t: &str, x: f32, y: f32, size: f32, c: [f32; 4]) -> bool {
-        let ratio = web_sys::window().map(|w| w.device_pixel_ratio()).unwrap_or(1.0).max(1.0) as f32;
+        #[cfg(not(target_arch = "wasm32"))]
+        if raster('M', 8, 0).is_none() {
+            return false;
+        }
+        let ratio = ratio();
         let px = ((size * ratio).round() as u32).clamp(1, 190);
+        let pad = pad_of(px);
         ATLAS.with(|atlas| {
             let mut atlas = atlas.borrow_mut();
-            if atlas.is_none() {
-                *atlas = open();
-            }
-            let Some(a) = atlas.as_mut() else { return false };
+            let a = atlas.get_or_insert_with(|| {
+                let id = STATE.with(|s| {
+                    let mut s = s.borrow_mut();
+                    s.images.push(Image { width: SIDE, height: SIDE, rgba: vec![0; (SIDE * SIDE * 4) as usize], version: 0 });
+                    s.images.len() - 1
+                });
+                Atlas { id, at: (0, 0, 0), cells: Default::default() }
+            });
             let mut quads = Vec::new();
             for (i, ch) in t.chars().enumerate() {
                 if ch.is_whitespace() {
                     continue;
                 }
                 if let Some(cell) = cell(a, ch, px) {
-                    quads.push((x + i as f32 * size * 0.6 - 1.0 / ratio, y - (1 + pad_of(px)) as f32 / ratio, cell));
+                    quads.push((x + i as f32 * size * 0.6 - 1.0 / ratio, y - (1 + pad) as f32 / ratio, cell));
                 }
             }
             let side = SIDE as f32;
