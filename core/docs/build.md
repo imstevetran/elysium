@@ -157,6 +157,15 @@ The port is then shared for review, so the next person gets it ready-made.
 Only that package is sent, never your code. Use `--private` or
 `"share": false` in `elysium.json` to keep ports to yourself.
 
+The registry reviews each pull request by itself (`elysium registry
+review`): only that package changes, its publisher may publish it, its
+tarball holds plain files, its license is open source and the same as npm's,
+its code type-checks and its tests pass. It has no hidden characters and no
+text that tries to give an AI agent orders, because `elysium add` shows what
+a package has to the agent that added it. When every check passes, it's
+merged. Code that reaches files, the network or the environment waits for a
+person.
+
 ## Testing
 
 Tests sit next to the code they test, and every target runs them:

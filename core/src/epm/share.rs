@@ -76,6 +76,45 @@ pub fn insert_entry(index: &str, key: &str, entry: &str, version: &str) -> Resul
     Ok(format!("{}\n    \"{}\": {},{}", &index[..open], key, entry, &index[open..]))
 }
 
+/// Pack the package in `dir` as a tarball: its files, plain
+/// files only, in name order, with no owner, times or the system's own
+/// metadata (macOS's `._` files, .DS_Store), and no hidden files or
+/// folders, build output or modules.
+pub fn pack(dir: &Path, tarball: &Path) -> Result<(), String> {
+    fn walk(root: &Path, at: &Path, out: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
+        let mut entries: Vec<_> = fs::read_dir(at)?.filter_map(|e| e.ok()).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || ["target", "elysium_modules", "node_modules", "build"].contains(&name.as_str()) {
+                continue;
+            }
+            let kind = e.file_type()?;
+            if kind.is_dir() {
+                walk(root, &e.path(), out)?;
+            } else if kind.is_file() {
+                out.push(e.path().strip_prefix(root).unwrap().to_path_buf());
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files).map_err(|e| e.to_string())?;
+    let file = fs::File::create(tarball).map_err(|e| e.to_string())?;
+    let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(file, flate2::Compression::default()));
+    for f in files {
+        let bytes = fs::read(dir.join(&f)).map_err(|e| e.to_string())?;
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        header.set_mtime(0);
+        header.set_entry_type(tar::EntryType::Regular);
+        let name = format!("{}", f.to_string_lossy().replace('\\', "/"));
+        builder.append_data(&mut header, name, bytes.as_slice()).map_err(|e| e.to_string())?;
+    }
+    builder.into_inner().and_then(|gz| gz.finish()).map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Share the port in `dir`; the pull request's link.
 pub fn share(dir: &Path) -> Result<String, String> {
     let manifest = manifest(dir)?;
@@ -135,7 +174,7 @@ fn send(dir: &Path, manifest: &serde_json::Value, own: bool) -> Result<String, S
     let packages = work.join("packages").join(format!("@{}", org));
     fs::create_dir_all(&packages).map_err(|e| e.to_string())?;
     let tarball = packages.join(format!("{}-{}.tar.gz", name, version));
-    run(Command::new("tar").arg("-czf").arg(&tarball).arg("-C").arg(dir).arg(".")).map_err(|e| format!("couldn't pack it: {}", e))?;
+    pack(dir, &tarball).map_err(|e| format!("couldn't pack it: {}", e))?;
     let index_path = work.join("registry.json");
     let index = fs::read_to_string(&index_path).map_err(|e| e.to_string())?;
     let (key, entry) = if own { own_entry(manifest, &login)? } else { registry_entry(manifest, &login) };
@@ -184,6 +223,23 @@ fn send(dir: &Path, manifest: &serde_json::Value, own: bool) -> Result<String, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packs_without_hidden_files() {
+        let dir = std::env::temp_dir().join(format!("ely-pack-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("lib")).unwrap();
+        for (f, t) in [("elysium.json", "{}"), ("lib/a.ely", "func a() {}"), ("._a.ely", "junk"), (".DS_Store", "junk"), ("LICENSE", "MIT")] {
+            fs::write(dir.join(f), t).unwrap();
+        }
+        let out = dir.with_extension("tar.gz");
+        pack(&dir, &out).unwrap();
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(&out).unwrap()));
+        let names: Vec<String> = archive.entries().unwrap().map(|e| e.unwrap().path().unwrap().to_string_lossy().to_string()).collect();
+        assert_eq!(names, vec!["LICENSE", "elysium.json", "lib/a.ely"]);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_file(&out);
+    }
 
     #[test]
     fn entries_go_into_the_index() {

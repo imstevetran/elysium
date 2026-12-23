@@ -116,6 +116,24 @@ fn main() {
         }),
         cli::Commands::Install { package } => install::cmd_install(package.as_deref()),
         cli::Commands::Publish { path } => publish::cmd_publish(path.as_deref()),
+        cli::Commands::Registry(cli::RegistryCommand::Review { dir, base, author, run_tests, json, markdown }) => {
+            let review = elysium::epm::review::review(&elysium::epm::review::ReviewOptions { registry: dir, base, author, run_tests: *run_tests, ask_npm: true });
+            let md = review.markdown();
+            print!("{}", md);
+            let written = json
+                .as_ref()
+                .map(|p| std::fs::write(p, serde_json::to_string_pretty(&review.to_json()).unwrap()))
+                .unwrap_or(Ok(()))
+                .and(markdown.as_ref().map(|p| std::fs::write(p, &md)).unwrap_or(Ok(())));
+            match (written, review.verdict()) {
+                (Err(e), _) => Err(elysium::error::CompileError::new(format!("couldn't write the review: {}", e))),
+                (_, "change") => Err(elysium::error::CompileError::new("the pull request can't be merged as it is")),
+                _ => Ok(()),
+            }
+        }
+        cli::Commands::Registry(cli::RegistryCommand::MergeIndex { base, ours, theirs }) => {
+            elysium::epm::review::merge_index(base, ours, theirs).map_err(elysium::error::CompileError::new)
+        }
         cli::Commands::PortJs { file, output, lang } => driver::port_js_file(file, output, lang),
         cli::Commands::Port { dir, output } => {
             let out = output.clone().unwrap_or_else(|| {

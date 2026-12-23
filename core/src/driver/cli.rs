@@ -260,4 +260,34 @@ pub enum Commands {
         /// Path to the package directory (default: current directory)
         path: Option<PathBuf>,
     },
+    /// The registry's own tools: its automated reviewer and its merge driver
+    #[command(subcommand)]
+    Registry(RegistryCommand),
+}
+
+#[derive(Subcommand)]
+pub enum RegistryCommand {
+    /// Review a pull request to the registry (checked out at its head): merge, a person, or change
+    Review {
+        /// The registry checkout
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// The branch it goes into
+        #[arg(long, default_value = "origin/main")]
+        base: String,
+        /// Who opened the pull request (their GitHub login)
+        #[arg(long)]
+        author: String,
+        /// Also run the package's own tests (only where nothing can be written)
+        #[arg(long)]
+        run_tests: bool,
+        /// Write the review as JSON here
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// Write the review as a pull request comment here
+        #[arg(long)]
+        markdown: Option<PathBuf>,
+    },
+    /// git's merge driver for registry.json (`%O %A %B`): both sides' additions go in
+    MergeIndex { base: PathBuf, ours: PathBuf, theirs: PathBuf },
 }

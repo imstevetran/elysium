@@ -8,5 +8,6 @@ pub mod module;
 pub mod port_exact;
 pub mod port_js;
 pub mod publish;
+pub mod review;
 pub mod share;
 pub mod update;
