@@ -605,25 +605,58 @@ const __ely = (() => {
 
   // Development pages (`elysium dev`): the program's top-level variables
   // live through a reload after a save. The page registers how to read and
-  // set them; just before reloading, the plain values (numbers, text, lists
-  // and records of them) go to sessionStorage, and the new build puts back
-  // each one whose kind hasn't changed, when its game starts (or before a
-  // page shows).
+  // set them, and its classes by name; just before reloading, the values go
+  // to sessionStorage (numbers, text, lists, records, and class instances by
+  // their class's name), and the new build puts each one back whose kind
+  // hasn't changed, when its game starts (or before a page shows). All or
+  // nothing: when one value can't be kept (a function, a socket) or put
+  // back (its class is gone), none is, so the state is never half old.
   let kept = null;
   const keepKey = () => "elysium:keep:" + (typeof location !== "undefined" ? location.pathname : "");
-  const plain = (v) => v === null || ["number", "string", "boolean"].includes(typeof v) ||
-    (Array.isArray(v) && v.every(plain)) ||
-    (typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype && Object.values(v).every(plain));
-  const kindOf = (v) => (v === null ? "nil" : Array.isArray(v) ? "list" : typeof v);
-  function keep(get, set) {
+  const CLASS = "\u0000class";
+  const kindOf = (v) => (v === null || v === undefined ? "nil" : Array.isArray(v) ? "list" : typeof v === "object" && Object.getPrototypeOf(v) !== Object.prototype ? "class " + v.constructor.name : typeof v);
+  function encodeKept(v, classes) {
+    if (v === null || v === undefined || ["number", "string", "boolean"].includes(typeof v)) return v ?? null;
+    if (Array.isArray(v)) return v.map((x) => encodeKept(x, classes));
+    if (typeof v === "object") {
+      const proto = Object.getPrototypeOf(v);
+      const fields = {};
+      for (const [k, x] of Object.entries(v)) fields[k] = encodeKept(x, classes);
+      if (proto === Object.prototype || proto === null) return fields;
+      const name = v.constructor && v.constructor.name;
+      if (name && classes[name] && classes[name].prototype === proto) return { [CLASS]: name, fields };
+    }
+    throw new Error("can't keep");
+  }
+  function decodeKept(v, classes) {
+    if (v === null || typeof v !== "object") return v;
+    if (Array.isArray(v)) return v.map((x) => decodeKept(x, classes));
+    if (CLASS in v) {
+      const cls = classes[v[CLASS]];
+      if (!cls) throw new Error("class gone");
+      const obj = Object.create(cls.prototype);
+      for (const [k, x] of Object.entries(v.fields)) obj[k] = decodeKept(x, classes);
+      return obj;
+    }
+    const out = {};
+    for (const [k, x] of Object.entries(v)) out[k] = decodeKept(x, classes);
+    return out;
+  }
+  function keep(get, set, classes) {
     if (typeof sessionStorage === "undefined") return null;
-    kept = { get, set, restored: false };
+    const named = () => (classes ? classes() : {});
+    kept = { get, set, named, restored: false };
     globalThis.__elysiumKeep = () => {
       try {
-        const now = get(), out = {};
-        for (const [k, v] of Object.entries(now)) if (plain(v)) out[k] = v;
-        sessionStorage.setItem(keepKey(), JSON.stringify(out));
-      } catch {}
+        const now = get(), out = {}, kinds = {};
+        for (const [k, v] of Object.entries(now)) {
+          out[k] = encodeKept(v, named());
+          kinds[k] = kindOf(v);
+        }
+        sessionStorage.setItem(keepKey(), JSON.stringify({ values: out, kinds }));
+      } catch {
+        try { sessionStorage.removeItem(keepKey()); } catch {}
+      }
     };
     return null;
   }
@@ -635,7 +668,15 @@ const __ely = (() => {
       if (!text) return null;
       sessionStorage.removeItem(keepKey());
       const saved = JSON.parse(text), now = kept.get(), back = {};
-      for (const [k, v] of Object.entries(saved)) if (k in now && kindOf(now[k]) === kindOf(v)) back[k] = v;
+      if (!saved || !saved.values) return null;
+      for (const [k, v] of Object.entries(saved.values)) {
+        // A variable gone from the program, or now of another kind, starts
+        // fresh; a nil one takes the kept value (a list filled later).
+        if (!(k in now)) continue;
+        const was = saved.kinds[k], is = kindOf(now[k]);
+        if (was !== is && is !== "nil" && was !== "nil") continue;
+        back[k] = decodeKept(v, kept.named());
+      }
       kept.set(back);
     } catch {}
     return null;

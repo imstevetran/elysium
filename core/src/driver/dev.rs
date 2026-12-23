@@ -193,7 +193,15 @@ fn dev_flutter(file: &PathBuf, env: &str, target: &str) -> error::Result<()> {
 
 fn dev_web(file: &PathBuf, env: &str) -> error::Result<()> {
     let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
-    let dir = super::compile::native_cache().with_file_name("web").join(format!("{stem}-dev"));
+    // Named after the file's whole path: two projects' app.elyx (or a test's)
+    // must not build into one folder, or one dev server serves the other.
+    let place = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        file.canonicalize().unwrap_or_else(|_| file.clone()).hash(&mut h);
+        h.finish()
+    };
+    let dir = super::compile::native_cache().with_file_name("web").join(format!("{stem}-{:012x}-dev", place & 0xffff_ffff_ffff));
     let root = file.canonicalize().ok().and_then(|f| f.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
     let shared: Shared = Default::default();
 

@@ -522,7 +522,17 @@ impl<'a> JsEmitter<'a> {
             if self.time_travel {
                 let get: Vec<String> = names.iter().map(|n| format!("{}: {}", crate::backend::js::js_string(n), n)).collect();
                 let set: Vec<String> = names.iter().map(|n| format!("if ({k} in o) {n} = o[{k}];", k = crate::backend::js::js_string(n), n = n)).collect();
-                self.line(&format!("__ely.keep(() => ({{{}}}), (o) => {{ {} }});", get.join(", "), set.join(" ")));
+                // Its classes by name, read when it saves (they're defined further down).
+                let classes: Vec<String> = program
+                    .items
+                    .iter()
+                    .filter_map(|i| match &i.value {
+                        Item::Class(c) => Some(mangle(&c.name)),
+                        _ => None,
+                    })
+                    .map(|n| format!("{}: {}", crate::backend::js::js_string(&n), n))
+                    .collect();
+                self.line(&format!("__ely.keep(() => ({{{}}}), (o) => {{ {} }}, () => ({{{}}}));", get.join(", "), set.join(" "), classes.join(", ")));
             }
         }
 
