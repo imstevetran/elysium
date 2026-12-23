@@ -435,6 +435,12 @@ pub fn is_module(name: &str) -> bool {
         || matches!(name, "unique" | "jsobject" | "jsreflect" | "langchain" | "langgraph" | "webworker")
 }
 
+/// Every module function and its signature in the notation above (for an
+/// editor's completion).
+pub fn all() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    TABLE.iter().copied()
+}
+
 /// The functions of a module, for "did you mean" messages.
 pub fn functions_of(module: &str) -> Vec<&'static str> {
     TABLE.iter().filter(|(m, _, _)| *m == module).map(|(_, f, _)| *f).collect()

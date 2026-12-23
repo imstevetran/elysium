@@ -3,8 +3,8 @@
 // Backed by C runtime for compiled builds.
 
 func main() {
-  let id1 = unique()
-  let id2 = unique()
-  let named = unique("myKey")
-  print("All unique values created successfully")
+    let id1 = unique()
+    let id2 = unique()
+    let named = unique("myKey")
+    print("All unique values created successfully")
 }

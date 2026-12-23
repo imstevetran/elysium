@@ -1,59 +1,59 @@
 func main() {
-  // Test basic break
-  var i = 0
-  while i < 10 {
-    if i == 5 {
-      break
+    // Test basic break
+    var i = 0
+    while i < 10 {
+        if i == 5 {
+            break
+        }
+        i = i + 1
     }
-    i = i + 1
-  }
-  print(i)
+    print(i)
 
-  // Test continue
-  var j = 0
-  var sum = 0
-  while j < 10 {
-    j = j + 1
-    if j == 5 {
-      continue
+    // Test continue
+    var j = 0
+    var sum = 0
+    while j < 10 {
+        j = j + 1
+        if j == 5 {
+            continue
+        }
+        sum = sum + j
     }
-    sum = sum + j
-  }
-  print(sum)
+    print(sum)
 
-  // Test break in for loop (desugared to while)
-  var total = 0
-  for item in [1, 2, 3, 4, 5] {
-    if item == 3 {
-      break
+    // Test break in for loop (desugared to while)
+    var total = 0
+    for item in [1, 2, 3, 4, 5] {
+        if item == 3 {
+            break
+        }
+        total = total + item
     }
-    total = total + item
-  }
-  print(total)
+    print(total)
 
-  // Test continue in for loop
-  var evens = 0
-  for x in [1, 2, 3, 4, 5, 6] {
-    if x % 2 == 1 {
-      continue
+    // Test continue in for loop
+    var evens = 0
+    for x in [1, 2, 3, 4, 5, 6] {
+        if x % 2 == 1 {
+            continue
+        }
+        evens = evens + x
     }
-    evens = evens + x
-  }
-  print(evens)
+    print(evens)
 
-  // Test nested break
-  var outer_sum = 0
-  var a = 0
-  while a < 5 {
-    var b = 0
-    while b < 5 {
-      if b == 3 {
-        break
-      }
-      outer_sum = outer_sum + 1
-      b = b + 1
+    // Test nested break
+    var outer_sum = 0
+    var a = 0
+    while a < 5 {
+        var b = 0
+        while b < 5 {
+            if b == 3 {
+                break
+            }
+            outer_sum = outer_sum + 1
+            b = b + 1
+        }
+        a = a + 1
     }
-    a = a + 1
-  }
-  print(outer_sum)
+    print(outer_sum)
 }

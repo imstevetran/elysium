@@ -10,8 +10,33 @@ pub fn is_elyx_file(file: &PathBuf) -> bool {
 }
 
 pub fn read_source(file: &PathBuf) -> error::Result<String> {
+    if let Some(text) = OPEN.with(|o| o.borrow().get(&key(file)).cloned()) {
+        return Ok(text);
+    }
     fs::read_to_string(file)
         .map_err(|e| error::CompileError::new(format!("couldn't read {}: {}", file.display(), e)))
+}
+
+thread_local! {
+    /// Files open in an editor (the language server): their text as it is
+    /// there, read in place of what's saved.
+    static OPEN: std::cell::RefCell<std::collections::HashMap<PathBuf, String>> = Default::default();
+}
+
+fn key(file: &std::path::Path) -> PathBuf {
+    file.canonicalize().unwrap_or_else(|_| file.to_path_buf())
+}
+
+/// Read `file` as `text` from now on (an editor's unsaved text), or as it
+/// is on disk again with None.
+pub fn set_open(file: &std::path::Path, text: Option<String>) {
+    OPEN.with(|o| {
+        let mut o = o.borrow_mut();
+        match text {
+            Some(t) => o.insert(key(file), t),
+            None => o.remove(&key(file)),
+        };
+    });
 }
 
 /// Quick check whether a file contains any `import` statements.

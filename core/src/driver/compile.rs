@@ -63,6 +63,40 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
     Ok(())
 }
 
+/// Every problem `check` would find in `file`, without printing anything
+/// (for the language server): the type checker's, else the first from
+/// loading or ownership.
+pub fn diagnose(file: &PathBuf, env: &str) -> Vec<error::CompileError> {
+    let loaded = (|| -> error::Result<ast::Program> {
+        let mut program = if has_imports(file)? {
+            let (_, p, aliases) = load_with_imports(file)?;
+            filter_stubs(p, &aliases, env)
+        } else {
+            let source = read_source(file)?;
+            filter_stubs_raw(crate::elyx::parse_file(file, &source)?, env)
+        };
+        super::platform::select_platform(&mut program, None)?;
+        desugar_destructuring(&mut program);
+        desugar_implicit_self(&mut program);
+        desugar_contracts(&mut program);
+        Ok(program)
+    })();
+    let program = match loaded {
+        Ok(p) => p,
+        Err(e) => return vec![e],
+    };
+    let mut type_checker = type_checker::TypeChecker::new();
+    if let Err(first) = type_checker.check_program(&program) {
+        let all = type_checker.errors();
+        return if all.is_empty() { vec![first] } else { all.to_vec() };
+    }
+    let mut ownership = ownership::OwnershipChecker::new();
+    match ownership.check_program(&program) {
+        Ok(_) => Vec::new(),
+        Err(e) => vec![e],
+    }
+}
+
 // ==================== JavaScript target (Phase 6) ====================
 
 /// Load, desugar and check a program for the JavaScript backend, then write

@@ -272,3 +272,66 @@ pub fn gen_test_file(file: &PathBuf, output: &Option<PathBuf>) -> error::Result<
 pub fn port_js_file(file: &PathBuf, output: &Option<PathBuf>, lang: &Option<String>) -> error::Result<()> {
     port_js::port_js_file(file.as_path(), output.as_ref().map(|p| p.as_path()), lang)
 }
+
+/// `elysium fmt`: format the Elysium files in `paths` (files or folders;
+/// the current folder when none), or with `check` only say which aren't.
+pub fn format_paths(paths: &[PathBuf], check: bool) -> error::Result<()> {
+    let roots = if paths.is_empty() { vec![PathBuf::from(".")] } else { paths.to_vec() };
+    let mut files = Vec::new();
+    for root in &roots {
+        collect_sources(root, &mut files);
+    }
+    let (mut changed, mut failed) = (Vec::new(), Vec::new());
+    for file in &files {
+        let Ok(text) = std::fs::read_to_string(file) else { continue };
+        let markup = file.extension().is_some_and(|e| e == "elyx");
+        match crate::formatter::format(&text, markup) {
+            Ok(done) if done != text => {
+                if !check {
+                    std::fs::write(file, &done).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", file.display(), e)))?;
+                }
+                changed.push(file.display().to_string());
+            }
+            Ok(_) => {}
+            Err(why) => failed.push(format!("{}: {}", file.display(), why)),
+        }
+    }
+    for f in &failed {
+        eprintln!("{}", f);
+    }
+    if check {
+        for f in &changed {
+            println!("not formatted: {}", f);
+        }
+        if !changed.is_empty() {
+            return Err(error::CompileError::new(format!("{} file{} not formatted (run `elysium fmt`)", changed.len(), if changed.len() == 1 { "" } else { "s" })));
+        }
+    } else if !changed.is_empty() {
+        println!("Formatted {} file{}.", changed.len(), if changed.len() == 1 { "" } else { "s" });
+    }
+    if !failed.is_empty() {
+        return Err(error::CompileError::new("some files couldn't be formatted"));
+    }
+    Ok(())
+}
+
+/// The .ely and .elyx files at `path` (or under it, leaving out build
+/// output, installed packages and hidden folders).
+fn collect_sources(path: &std::path::Path, out: &mut Vec<PathBuf>) {
+    if path.is_file() {
+        if path.extension().is_some_and(|e| e == "ely" || e == "elyx") {
+            out.push(path.to_path_buf());
+        }
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else { return };
+    let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if p.is_dir() && (name.starts_with('.') || matches!(name, "target" | "elysium_modules" | "node_modules" | "build")) {
+            continue;
+        }
+        collect_sources(&p, out);
+    }
+}

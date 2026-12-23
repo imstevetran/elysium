@@ -16,13 +16,14 @@ pub(crate) mod desugar;
 pub(crate) mod platform;
 pub mod targets;
 mod imports;
+mod lsp;
+pub use lsp::serve as serve_lsp;
 mod source;
 mod stubs;
 
 pub use commands::{
-    cmd_test, dep_graph_file, doc_file, gen_test_file, highlight_file, lint_file, port_js_file,
-};
-pub use compile::{build_dart, build_flutter, build_js, build_native, check_file, run_dart, run_js, run_native, run_native_status};
+    cmd_test, dep_graph_file, doc_file, gen_test_file, highlight_file, lint_file, port_js_file, format_paths};
+pub use compile::{build_dart, build_flutter, build_js, build_native, check_file, diagnose, run_dart, run_js, run_native, run_native_status};
 pub use targets::{build_for, run_for};
 pub use source::is_elyx_file;
 pub use stubs::resolve_env_alias;

@@ -1,8 +1,8 @@
 {
   "name": "elysium-lang",
   "displayName": "Elysium Language",
-  "description": "Syntax highlighting, CLI commands, and snippets for Elysium — a human-friendly, AI-compatible programming language",
-  "version": "0.3.0",
+  "description": "Problems marked as you type, syntax highlighting, CLI commands, and snippets for Elysium — a human-friendly, AI-compatible programming language",
+  "version": "0.4.0",
   "publisher": "SteveTran",
   "license": "MIT",
   "engines": {
@@ -37,6 +37,16 @@
     "onCommand:elysium.update"
   ],
   "contributes": {
+    "configuration": {
+      "title": "Elysium",
+      "properties": {
+        "elysium.languageServer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Mark problems as you type, with the Elysium language server (`elysium lsp`)."
+        }
+      }
+    },
     "commands": [
       {
         "command": "elysium.run",

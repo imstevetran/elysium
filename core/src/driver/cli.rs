@@ -102,12 +102,23 @@ pub enum Commands {
         target: String,
     },
     /// Type-check an Elysium source file without compiling
+    /// Serve the Language Server Protocol on stdin and stdout, so an
+    /// editor marks Elysium's problems as you type
+    Lsp,
     Check {
         /// Path to the .ely or .elyx source file
         file: PathBuf,
         /// Target environment for stub resolution (default: local)
         #[arg(long, default_value = "local")]
         env: String,
+    },
+    /// Lay out Elysium files the one way (indentation and blank lines;
+    /// only whitespace changes). Files or folders; the current folder by default
+    Fmt {
+        paths: Vec<PathBuf>,
+        /// Change nothing: list the files that aren't formatted, and fail if any
+        #[arg(long)]
+        check: bool,
     },
     /// Highlight an Elysium source file with syntax coloring
     Highlight {

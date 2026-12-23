@@ -1,23 +1,23 @@
 func main() {
-  // Basic for-in loop over an array
-  let items = [10, 20, 30]
-  for item in items {
-    print(item)
-  }
-
-  // Nested for loop inside a while
-  var i = 0
-  while i < 2 {
-    for x in [1, 2] {
-      print(x)
+    // Basic for-in loop over an array
+    let items = [10, 20, 30]
+    for item in items {
+        print(item)
     }
-    i = i + 1
-  }
 
-  // For loop inside another for loop
-  for a in [3, 4] {
-    for b in [5, 6] {
-      print(a + b)
+    // Nested for loop inside a while
+    var i = 0
+    while i < 2 {
+        for x in [1, 2] {
+            print(x)
+        }
+        i = i + 1
     }
-  }
+
+    // For loop inside another for loop
+    for a in [3, 4] {
+        for b in [5, 6] {
+            print(a + b)
+        }
+    }
 }

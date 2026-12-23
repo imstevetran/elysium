@@ -37,6 +37,8 @@ fn main() {
             let env = driver::resolve_env_alias(file, env);
             driver::dev(file, &env, target)
         }
+        cli::Commands::Lsp => driver::serve_lsp(),
+        cli::Commands::Fmt { paths, check } => driver::format_paths(paths, *check),
         cli::Commands::Check { file, env } => {
             let env = driver::resolve_env_alias(file, env);
             driver::check_file(file, &env)

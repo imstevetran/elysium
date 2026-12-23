@@ -6,6 +6,8 @@ Elysium is a human-friendly, AI-compatible language with: ARC memory management,
 
 ## Features
 
+- **Problems as you type**: the extension starts `elysium lsp`, Elysium's language server, and marks each mistake where it is (in the code and in the Problems panel), before you save. The setting `elysium.languageServer` turns it off.
+- **Completion, go to definition, hover**: a module's functions after `game.`, the program's own names, a function's signature and `///` summary.
 - **Syntax highlighting** for `.ely` and `.elyx` files
 - **CLI commands** — run, build, check, test, init, install, publish, update (via `Ctrl+Alt+R/B/T` or right-click menu)
 - **Code snippets** for common Elysium constructs (func, let, var, for, if, class, component, spec, extension, switch, render, etc.)

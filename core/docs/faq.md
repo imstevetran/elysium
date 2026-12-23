@@ -90,6 +90,18 @@ same tests run on every target (`--target js`, `--target dart`).
 builds can be locked to your own domains (`ui.browser.domains` in
 `elysium.json`). Source maps stay on your computer unless you ask for them.
 
+## Which editors does it work in?
+
+Any editor that speaks the Language Server Protocol: `elysium lsp` is
+Elysium's language server. It marks each problem where it is as you type
+(in the files a file imports too), completes names (a module's functions
+after `game.` or `server.`, the program's own functions, classes and
+`let`s), goes to where a name is declared, and shows a function's
+signature and summary on hover. The VS Code extension (`vscode-elysium`)
+starts it for you; for Neovim, Helix, Zed or another editor, set
+`elysium lsp` as the server for `.ely` and `.elyx` files. Rename and
+find-references aren't there yet.
+
 ## What can't it do yet?
 
 The game module's 3D is simple (animated glTF models, with bones and morph targets, pictures on shapes and shadows on the ground, but shadows only on planes, the added lights' and lamps' soft and coarse, and no physics or scene editor). The `server` module serves HTTPS with a certificate you give it, but not

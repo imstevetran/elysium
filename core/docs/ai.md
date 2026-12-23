@@ -70,6 +70,7 @@ elysium run --target js app.ely        # run on Node
 elysium run tool.ely -- notes.txt -v   # arguments: env.args() or env.flags(); input: console.readLine()
 elysium test app.ely                   # run the file's spec blocks
 elysium check app.ely                  # type-check only
+elysium lsp                            # the language server, for editors (problems as you type)
 elysium dev app.elyx                   # web app: serve, rebuild on save, reload the page
 elysium build --target web app.elyx -o site/    # a web page
 elysium build --target flutter app.elyx -o app/ # a Flutter app (iOS, Android, desktop)

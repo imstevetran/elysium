@@ -1,8 +1,8 @@
 /**
  * Elysium Language — VS Code Extension
  *
- * Provides CLI commands (run, build, check, test, init, install, publish, update)
- * and syntax highlighting for the Elysium programming language.
+ * Provides CLI commands (run, build, check, test, init, install, publish, update),
+ * syntax highlighting, and problems marked as you type (from `elysium lsp`).
  */
 const vscode = require('vscode');
 const path = require('path');
@@ -146,7 +146,12 @@ function activate(context) {
     context.subscriptions.push(disposable);
   }
 
-  console.log('Elysium extension activated — CLI commands registered');
+  // Problems as you type, from the language server.
+  if (vscode.workspace.getConfiguration('elysium').get('languageServer', true)) {
+    context.subscriptions.push(require('./lsp-client').start(findBinary(), context));
+  }
+
+  console.log('Elysium extension activated');
 }
 
 function deactivate() {}

@@ -22,6 +22,10 @@ semver = "1"
 dirs = "5"
 swc_core = { version = "61", features = ["common", "ecma_ast", "ecma_parser", "ecma_visit", "ecma_minifier", "ecma_codegen", "ecma_transforms"] }
 
+[target.'cfg(unix)'.dependencies]
+# The language server keeps stdout for its messages (driver/lsp.rs).
+libc = "0.2"
+
 [features]
 default = []
 

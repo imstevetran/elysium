@@ -180,3 +180,25 @@ fn clean_empties_the_cache() {
     assert!(caches.iter().filter(|c| !c.exists()).count() == 1, "one of {:?} is the cache, and it's gone", caches);
     std::fs::remove_dir_all(&home).unwrap();
 }
+
+/// `elysium fmt` lays a file out the one way; `--check` only reports. Every
+/// example and package in the repository is already laid out that way.
+#[test]
+fn fmt_formats_and_checks() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!("ely-fmt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("app.ely");
+    std::fs::write(&file, "func main() {\n  print(1)   \n\n\n}\n").unwrap();
+    let (ok, text) = elysium(&["fmt", "--check", "app.ely"], &dir);
+    assert!(!ok && text.contains("not formatted: app.ely"), "{}", text);
+    let (ok, text) = elysium(&["fmt"], &dir);
+    assert!(ok && text.contains("Formatted 1 file."), "{}", text);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "func main() {\n    print(1)\n\n}\n");
+    assert!(elysium(&["fmt", "--check"], &dir).0);
+    let _ = std::fs::remove_dir_all(&dir);
+    let packages = root.parent().unwrap().join("packages/@elysium");
+    let (ok, text) = elysium(&["fmt", "--check", "examples", packages.to_str().unwrap()], root);
+    assert!(ok, "run `elysium fmt core/examples packages/@elysium`:\n{}", text);
+}
