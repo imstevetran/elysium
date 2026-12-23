@@ -1144,7 +1144,23 @@ Replay puts back the recorded states; it doesn't run the handlers again.
 `--record` works for apps run on Flutter (`--target flutter`, `ios`,
 `android`, or a desktop app with components).
 
-### 12.8.1 Debug builds: `build.debug`
+### 12.8.1 Debug and release builds: one rule
+
+On every target, for `elysium run` and `elysium build` alike: a build is a
+**debug build** unless you pass `--release`. A debug build has the dev tools
+(the step bar above, the inspector below, `build.debug` true); a `--release`
+build is the one to ship: optimized, obfuscated where the target can be, and
+without the dev tools. `elysium dev` is always a debug build.
+
+### 12.8.2 The inspector
+
+A web page in a debug build has a small "ely" button in its corner; it or
+Alt+Shift+D opens the inspector. It shows how many
+frames a second the page draws, each component on screen with its state, the
+program's top-level values, and the errors so far, each at its Elysium file
+and line (`app.elyx:24`). A `--release` page leaves the inspector out.
+
+### 12.8.3 `build.debug`
 
 `build.debug` is `true` in every build but a `--release` one, on every
 target. It's a constant, so a release build leaves out what

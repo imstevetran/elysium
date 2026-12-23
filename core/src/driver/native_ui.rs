@@ -105,7 +105,7 @@ fn s(v: &str) -> String {
 
 /// `elysium build --target swiftui` (the iOS Simulator) or `swiftui-macos`:
 /// `<dir>/<Name>.app`. Returns the app and its bundle id.
-/// `time_travel`: a development build (`elysium run`), with the bar that steps back.
+/// `time_travel`: a debug build (any build without `--release`), with the bar that steps back.
 pub fn build_swiftui(file: &PathBuf, dir: &Path, env: &str, apple: Apple, time_travel: bool) -> Result<(PathBuf, String)> {
     // The core: the app's components and logic, as a static library.
     let code = screen_code(file, env, time_travel)?;
@@ -416,7 +416,7 @@ pub fn run_on_android(apk: &Path, id: &str) -> Result<()> {
 /// Build it again after changing the source: the project stays, its
 /// pieces are written over. Returns the project.
 pub fn build_xcode(file: &PathBuf, dir: &Path, env: &str) -> Result<PathBuf> {
-    let code = screen_code(file, env, false)?;
+    let code = screen_code(file, env, super::targets::debug_build())?;
     let (name, id) = identity(file);
     let crate_name = format!("ely_{}_ui", name);
     let krate = native_cache().join("apps").join(&crate_name);

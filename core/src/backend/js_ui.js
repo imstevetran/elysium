@@ -252,6 +252,7 @@ const __ui = (() => {
       root = r;
     }
     bar.update();
+    inspector.draw();
   }
 
   // ---------- time travel ----------
@@ -373,6 +374,155 @@ const __ui = (() => {
     },
   };
 
+  // <debug> (a release build has a stub in place of this part: see js.rs)
+  // ---------- the inspector (debug builds) ----------
+  // A panel over the page: frames a second, the components with their
+  // state, the program's top-level values, and errors at their Elysium
+  // line. Opened by the "ely" button or Alt+Shift+D; a release build has none.
+  const inspector = {
+    el: null,
+    open: false,
+    frames: 0,
+    fps: 0,
+    errors: [],
+    map: undefined,
+    start() {
+      if (!history.enabled || !host || this.el) return;
+      const button = document.createElement("button");
+      button.className = "ely-inspect-button";
+      button.textContent = "ely";
+      button.title = "Inspector (Alt+Shift+D)";
+      button.setAttribute("aria-label", "Open the inspector");
+      button.onclick = () => this.toggle();
+      this.el = document.createElement("aside");
+      this.el.className = "ely-inspector";
+      this.el.hidden = true;
+      this.el.setAttribute("aria-label", "Inspector");
+      document.body.append(button, this.el);
+      document.addEventListener("keydown", (e) => {
+        if (e.altKey && e.shiftKey && e.code === "KeyD") {
+          e.preventDefault();
+          this.toggle();
+        }
+      });
+      const tick = () => {
+        this.frames++;
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      setInterval(() => {
+        this.fps = this.frames * 2;
+        this.frames = 0;
+        if (this.open) this.draw();
+      }, 500);
+      addEventListener("error", (e) => this.fail(e.error || e.message));
+      addEventListener("unhandledrejection", (e) => this.fail(e.reason));
+    },
+    toggle() {
+      this.open = !this.open;
+      this.el.hidden = !this.open;
+      if (this.open) this.draw();
+    },
+    fail(err) {
+      const message = err && err.message ? err.message : String(err);
+      const entry = { message, where: "" };
+      this.errors.push(entry);
+      if (this.errors.length > 20) this.errors.shift();
+      this.place(err && err.stack ? String(err.stack) : "").then((where) => {
+        entry.where = where;
+        if (this.open) this.draw();
+      });
+      if (this.open) this.draw();
+    },
+    // The Elysium file and line of the first frame of a stack in the page's
+    // own script, read from its source map.
+    // (The runtime's own frames have no Elysium line: the first that has one.)
+    async place(stack) {
+      const frames = [...stack.matchAll(/([^\s()@]+\.js):(\d+):(\d+)/g)];
+      if (!frames.length) return "";
+      try {
+        if (this.map === undefined) {
+          const text = await (await fetch(frames[0][1] + ".map")).text();
+          this.map = JSON.parse(text);
+        }
+        for (const m of frames) {
+          const found = this.map && lookup(this.map, Number(m[2]) - 1, Number(m[3]) - 1);
+          if (found) return found.file + ":" + (found.line + 1);
+        }
+        return "";
+      } catch {
+        this.map = null;
+        return "";
+      }
+    },
+    draw() {
+      if (!this.open) return;
+      const parts = [];
+      const row = (k, v) => `<div class="ely-row-kv"><b>${esc(k)}</b> <span>${esc(v)}</span></div>`;
+      parts.push(`<h2>${this.fps} frames a second</h2>`);
+      parts.push("<h3>Components</h3>");
+      const walk = (rec, depth) => {
+        if (!rec) return;
+        if (rec.inst) {
+          const name = (rec.inst.constructor.name || "Component").replace(/^ely_/, "");
+          parts.push(`<div class="ely-comp" style="padding-left:${depth * 12}px">${esc(name)}</div>`);
+          for (const [k, v] of Object.entries(rec.inst.$state())) parts.push(`<div style="padding-left:${depth * 12 + 12}px">${row(k, __ely.show(v))}</div>`);
+          walk(rec.kid, depth + 1);
+        } else if (rec.kids) {
+          for (const k of rec.kids) walk(k, depth);
+        } else if (rec.kid) {
+          walk(rec.kid, depth);
+        }
+      };
+      walk(root, 0);
+      const globals = __ely.globals();
+      if (globals && Object.keys(globals).length) {
+        parts.push("<h3>Top-level values</h3>");
+        for (const [k, v] of Object.entries(globals)) parts.push(row(k, __ely.show(v)));
+      }
+      parts.push(`<h3>Errors (${this.errors.length})</h3>`);
+      if (!this.errors.length) parts.push("<div>none</div>");
+      for (const e of this.errors) parts.push(`<div class="ely-err">${esc(e.message)}${e.where ? `<br><small>${esc(e.where)}</small>` : ""}</div>`);
+      this.el.innerHTML = parts.join("");
+    },
+  };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+  // A source map's mappings: the source position of a generated one.
+  function lookup(map, line, col) {
+    const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let src = 0, sLine = 0, sCol = 0, best = null;
+    const lines = map.mappings.split(";");
+    for (let l = 0; l < lines.length && l <= line; l++) {
+      let gCol = 0;
+      for (const seg of lines[l].split(",")) {
+        if (!seg) continue;
+        const vals = [];
+        let value = 0, shift = 0;
+        for (const ch of seg) {
+          const d = B64.indexOf(ch);
+          value += (d & 31) << shift;
+          if (d & 32) shift += 5;
+          else {
+            vals.push(value & 1 ? -(value >> 1) : value >> 1);
+            value = 0;
+            shift = 0;
+          }
+        }
+        gCol += vals[0];
+        if (vals.length >= 4) {
+          src += vals[1];
+          sLine += vals[2];
+          sCol += vals[3];
+          if (l === line && gCol <= col) best = { file: map.sources[src], line: sLine };
+          else if (l === line && !best) best = { file: map.sources[src], line: sLine };
+        }
+      }
+    }
+    return best;
+  }
+  // </debug>
+
   const STYLE = `
     .ely-app { font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1c1b1f; }
     .ely-screen > h1 { font-size: 22px; font-weight: 400; margin: 0; padding: 16px; }
@@ -397,6 +547,20 @@ const __ui = (() => {
     .ely-timebar[hidden] { display: none; }
     .ely-timebar button { background: none; border: 0; color: #fff; font-size: 20px; cursor: pointer; }
     .ely-timebar button:disabled { opacity: .35; cursor: default; }
+    /* <debug> */
+    .ely-inspect-button { position: fixed; right: 12px; bottom: 12px; z-index: 2147483646; border: 0; border-radius: 14px;
+      padding: 4px 10px; background: #2b2930; color: #fff; font: 12px ui-monospace, monospace; opacity: .7; cursor: pointer; }
+    .ely-inspect-button:hover { opacity: 1; }
+    .ely-inspector { position: fixed; top: 0; right: 0; bottom: 0; width: min(340px, 90vw); z-index: 2147483647; overflow: auto;
+      padding: 12px 14px 56px; background: #1d1b20; color: #e6e1e5; font: 12px/1.5 ui-monospace, monospace;
+      box-shadow: -2px 0 8px rgba(0,0,0,.4); box-sizing: border-box; }
+    .ely-inspector[hidden] { display: none; }
+    .ely-inspector h2 { font-size: 14px; margin: 0 0 8px; }
+    .ely-inspector h3 { font-size: 12px; margin: 12px 0 4px; color: #cac4d0; text-transform: uppercase; letter-spacing: .05em; }
+    .ely-inspector .ely-comp { color: #d0bcff; }
+    .ely-inspector .ely-row-kv span { word-break: break-all; }
+    .ely-inspector .ely-err { color: #f2b8b5; margin: 4px 0; }
+    /* </debug> */
   `;
 
   // Show a component as the page.
@@ -409,12 +573,13 @@ const __ui = (() => {
     root = create(comp(cls, {}));
     host.appendChild(root.dom);
     bar.update();
+    inspector.start();
     if (lazies.length) {
       const idle = globalThis.requestIdleCallback || ((f) => setTimeout(f, 300));
       idle(() => lazies.forEach((s) => s.load()));
     }
     // For the browser's console and for tests: `elysium.history.back()`.
-    globalThis.elysium = { history };
+    globalThis.elysium = { history, inspector };
   }
 
   return { Component, view, comp, change, mount, history, copy, lazy };

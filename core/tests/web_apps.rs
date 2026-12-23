@@ -70,23 +70,30 @@ fn example_apps_work_in_the_browser() {
     } else {
         eprintln!("wasm32-unknown-unknown isn't installed; skipping the shop page");
     }
-    for (app, source) in apps {
-        let dir = work.join(app);
-        let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
-            .args(["build", "--target", "web"])
+    // Each page twice: the debug build a developer sees, and the --release one that ships.
+    let builds: Vec<(&str, &str, bool)> = apps.iter().flat_map(|&(a, s)| [(a, s, false), (a, s, true)]).collect();
+    for (app, source, release) in builds {
+        let app_name = if release { format!("{} (--release)", app) } else { app.to_string() };
+        let dir = work.join(if release { format!("{}-release", app) } else { app.to_string() });
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_elysium"));
+        cmd.args(["build", "--target", "web"]);
+        if release {
+            cmd.arg("--release");
+        }
+        let build = cmd
             .arg(root.join("examples").join(source))
             .arg("-o")
             .arg(&dir)
             .output()
             .unwrap();
         if !build.status.success() {
-            failures.push(format!("{}: build failed\n{}", app, String::from_utf8_lossy(&build.stderr)));
+            failures.push(format!("{}: build failed\n{}", app_name, String::from_utf8_lossy(&build.stderr)));
             continue;
         }
         std::fs::copy(root.join("tests/web/harness.html"), dir.join("test.html")).unwrap();
         std::fs::copy(root.join(format!("tests/web/{}.test.js", app)), dir.join("app.test.js")).unwrap();
         let port = serve(dir.clone());
-        let profile = work.join(format!("{}-profile", app));
+        let profile = work.join(format!("{}-{}-profile", app, release));
         let out = Command::new("node")
             .arg(root.join("tests/web/drive.mjs"))
             .arg(&chrome)
@@ -96,7 +103,7 @@ fn example_apps_work_in_the_browser() {
             .unwrap();
         let title = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if title != "PASS" {
-            failures.push(format!("{}: {}", app, title));
+            failures.push(format!("{}: {}", app_name, title));
         }
     }
     let _ = std::fs::remove_dir_all(&work);

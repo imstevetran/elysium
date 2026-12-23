@@ -19,6 +19,36 @@ const RUNTIME: &str = include_str!("js_runtime.js");
 /// The browser UI runtime (Phase 9): components drawn into the DOM.
 pub const UI_RUNTIME: &str = include_str!("js_ui.js");
 
+/// The UI runtime for a page. A debug build has all of it; any other leaves
+/// out the parts marked `<debug>` (the inspector and its styles), so a
+/// release page doesn't carry them.
+pub fn ui_runtime(debug: bool) -> String {
+    if debug {
+        return UI_RUNTIME.to_string();
+    }
+    let mut out = String::with_capacity(UI_RUNTIME.len());
+    let mut skipping = false;
+    for line in UI_RUNTIME.lines() {
+        let t = line.trim();
+        if t.starts_with("// <debug>") || t == "/* <debug> */" {
+            skipping = true;
+            if t.starts_with("// <debug>") {
+                out.push_str("  const inspector = { start() {}, draw() {} };\n");
+            }
+            continue;
+        }
+        if t == "// </debug>" || t == "/* </debug> */" {
+            skipping = false;
+            continue;
+        }
+        if !skipping {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// Built-in modules: `fs.readFile(...)` → `__ely.fs.readFile(...)`.
 const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js",
@@ -425,7 +455,8 @@ impl<'a> JsEmitter<'a> {
         let Some(at) = self.out.find(RUNTIME) else { return };
         let program_code = self.out.split_off(at + RUNTIME.len());
         self.out.truncate(at);
-        let ui = if mode == JsMode::Web { UI_RUNTIME } else { "" };
+        let ui_text = ui_runtime(self.time_travel);
+        let ui = if mode == JsMode::Web { ui_text.as_str() } else { "" };
         let program_code = super::shake::program(&program_code);
         let uses = format!("{}\n{}", ui, program_code);
         self.out.push_str(&super::shake::runtime(RUNTIME, &uses));
@@ -457,7 +488,7 @@ impl<'a> JsEmitter<'a> {
         self.out.push_str(RUNTIME);
         self.out.push('\n');
         if mode == JsMode::Web {
-            self.out.push_str(UI_RUNTIME);
+            self.out.push_str(&ui_runtime(self.time_travel));
             self.out.push('\n');
         }
         // (The UI runtime goes through `shake::program` with the program:

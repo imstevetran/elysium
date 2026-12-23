@@ -98,7 +98,7 @@ fn a_page_has_a_source_map() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let out = std::env::temp_dir().join(format!("ely-js-map-{}", std::process::id()));
     let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
-        .args(["build", "--target", "web", "--source-maps"])
+        .args(["build", "--release", "--target", "web", "--source-maps"])
         .arg(root.join("examples/todo_app.elyx"))
         .arg("-o")
         .arg(&out)
@@ -132,7 +132,7 @@ fn a_page_does_not_ship_its_source() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let out = std::env::temp_dir().join(format!("ely-js-private-{}", std::process::id()));
     let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
-        .args(["build", "--target", "web"])
+        .args(["build", "--release", "--target", "web"])
         .arg(root.join("examples/todo_app.elyx"))
         .arg("-o")
         .arg(&out)
@@ -164,7 +164,7 @@ fn a_page_can_be_kept_to_its_own_site() {
         r#"{"name": "locked", "version": "0.1.0", "entry": "src/app.elyx", "ui": {"browser": {"domains": ["shop.example.com", "*.example.org"]}}}"#,
     )
     .unwrap();
-    let build = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["build", "--target", "web", "src/app.elyx", "-o", "out"]).current_dir(&dir).output().unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["build", "--release", "--target", "web", "src/app.elyx", "-o", "out"]).current_dir(&dir).output().unwrap();
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
     let js = std::fs::read_to_string(dir.join("out/app.js")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);

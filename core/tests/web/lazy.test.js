@@ -1,9 +1,13 @@
 // lazy_panel.elyx in the browser: the Settings panel is in its own file,
 // loaded when it first shows (or when the page is idle), and works.
 export default async (t) => {
-  const main = await (await fetch("./app.js")).text();
-  if (!main.includes("lazy-Settings.js")) throw new Error("app.js doesn't load lazy-Settings.js");
-  if (main.includes("Option number")) throw new Error("the panel's code is in app.js");
+  // A --release page is split into files; a debug page is one file (the split is for shipping).
+  const debug = globalThis.elysium && globalThis.elysium.history.enabled;
+  if (!debug) {
+    const main = await (await fetch("./app.js")).text();
+    if (!main.includes("lazy-Settings.js")) throw new Error("app.js doesn't load lazy-Settings.js");
+    if (main.includes("Option number")) throw new Error("the panel's code is in app.js");
+  }
   t.click("Tap");
   t.click("Settings");
   for (let i = 0; i < 50 && !document.querySelector(".ely-card"); i++) await new Promise((r) => setTimeout(r, 20));

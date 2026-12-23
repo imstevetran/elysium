@@ -34,6 +34,13 @@ fn unknown(target: &str) -> CompileError {
     CompileError::new(format!("unknown target `{}`. The targets are:\n{}", target, list.join("\n")))
 }
 
+/// The one rule on every target: a build is a debug build, with the dev
+/// tools (the inspector, the step bar, `build.debug`), unless `--release`
+/// asks for the one to ship. (Flutter follows it through its own debug mode.)
+pub(crate) fn debug_build() -> bool {
+    !super::options::get().release
+}
+
 /// How Flutter builds: `--debug`, or with `--release` an obfuscated
 /// release build (class and function names scrambled); the symbols that
 /// turn its crash reports back into names are kept in Elysium's cache, not
@@ -114,13 +121,13 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
         "swiftui" | "swiftui-macos" => {
             let apple = if target == "swiftui" { Apple::Simulator } else { Apple::Macos };
             let dir = native_dir(file, output, target);
-            let (app, _) = super::native_ui::build_swiftui(file, &dir, env, apple, false)?;
+            let (app, _) = super::native_ui::build_swiftui(file, &dir, env, apple, debug_build())?;
             println!("Wrote {}", app.display());
             Ok(true)
         }
         "compose" => {
             let dir = native_dir(file, output, target);
-            let (apk, _) = super::native_ui::build_compose(file, &dir, env, true, false)?;
+            let (apk, _) = super::native_ui::build_compose(file, &dir, env, true, debug_build())?;
             println!("Wrote the Android project in {} and {}", dir.display(), apk.display());
             Ok(true)
         }
@@ -186,7 +193,7 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
         }
         "web" => {
             let dir = web_dir(file, output);
-            let index = super::compile::build_web(file, &dir, env, false)?;
+            let index = super::compile::build_web(file, &dir, env, debug_build())?;
             println!("Wrote {} (serve the folder to open it: `elysium run --target web`)", index.display());
             Ok(true)
         }
@@ -294,10 +301,10 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str, record: Option<&PathBuf>
             Ok(true)
         }
         "web" => {
-            // A development build, with time travel, in the cache (not next to the source).
+            // In the cache (not next to the source); a debug build unless `--release`.
             let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
             let dir = super::compile::native_cache().with_file_name("web").join(stem);
-            super::compile::build_web(file, &dir, env, true)?;
+            super::compile::build_web(file, &dir, env, debug_build())?;
             super::compile::serve_dir(&dir)?;
             Ok(true)
         }
@@ -311,7 +318,7 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str, record: Option<&PathBuf>
         "swiftui" | "swiftui-macos" => {
             let apple = if target == "swiftui" { Apple::Simulator } else { Apple::Macos };
             let dir = native_dir(file, None, target);
-            let (app, id) = super::native_ui::build_swiftui(file, &dir, env, apple, true)?;
+            let (app, id) = super::native_ui::build_swiftui(file, &dir, env, apple, debug_build())?;
             if apple == Apple::Simulator {
                 super::native_ui::run_on_simulator(&app, &id)?;
             } else {
@@ -324,7 +331,7 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str, record: Option<&PathBuf>
         }
         "compose" => {
             let dir = native_dir(file, None, target);
-            let (apk, id) = super::native_ui::build_compose(file, &dir, env, true, true)?;
+            let (apk, id) = super::native_ui::build_compose(file, &dir, env, true, debug_build())?;
             super::native_ui::run_on_android(&apk, &id)?;
             Ok(true)
         }

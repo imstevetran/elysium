@@ -667,6 +667,8 @@ const __ely = (() => {
     };
     return null;
   }
+  // A debug page's top-level values, for its inspector.
+  function globals() { return kept ? kept.get() : null; }
   function restoreKept() {
     if (!kept || kept.restored) return null;
     kept.restored = true;
@@ -3052,7 +3054,7 @@ const __ely = (() => {
     Panic, Propagate, print, show, write, iadd, isub, imul, idiv, imod, div, mod, add, eq, is, typeName,
     length, at, setAt, member, range, iter, enumerate, destruct, method, ok, err, isOk, isErr, propagate,
     toThrow, caught, isPanic, checkFailed, noMatch, panic, expect, todo, question, runSpecs, sleep, sleepAsync, httpAsync,
-    benchStart, benchEnd, schedule, toInt, toFloat, str, runMain, keep, restoreKept, seal, spawn, tasks, asTask,
+    benchStart, benchEnd, schedule, toInt, toFloat, str, runMain, keep, restoreKept, globals, seal, spawn, tasks, asTask,
     floor: Math.floor, ceil: Math.ceil, round: Math.round,
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },

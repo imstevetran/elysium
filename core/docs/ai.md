@@ -107,7 +107,7 @@ elysium run --target arduino --port /dev/ttyUSB0 blink.ely   # an ESP32: build, 
 ELYSIUM_GPIO=sim elysium run blink.ely  # a board's program without the board: pin changes printed
 elysium hardware Esp32S3               # what a device has (its profile); no name: every profile and hardware kind
 ELYSIUM_DEVICE=Esp32S3 elysium check app.ely   # refuse a device that can't run the program ("device" in elysium.json)
-elysium build --release ...            # optimized, obfuscated where the target can be
+elysium build --release ...            # the build to ship: optimized, obfuscated, no dev tools (every target)
 elysium add date-fns                   # a library: from the registry, or ported from npm on the spot
 elysium share <name>                   # send a port for review later (when add couldn't)
 elysium publish packages/my-lib         # your own package (@org/name) to the registry, as a pull request
