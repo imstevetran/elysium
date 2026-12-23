@@ -199,7 +199,20 @@ pub fn show_float(f: f64) -> String {
 
 pub fn json_quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
+    json_quote_into(&mut out, text);
+    out
+}
+
+/// `text` as a JSON string, onto the end of `out`. Runs of plain characters
+/// are copied in one piece.
+pub fn json_quote_into(out: &mut String, text: &str) {
     out.push('"');
+    let plain = |b: u8| b >= 0x20 && b != b'"' && b != b'\\';
+    if text.bytes().all(plain) {
+        out.push_str(text);
+        out.push('"');
+        return;
+    }
     for c in text.chars() {
         match c {
             '"' => out.push_str("\\\""),
@@ -216,7 +229,6 @@ pub fn json_quote(text: &str) -> String {
         }
     }
     out.push('"');
-    out
 }
 
 fn join_shown(items: &[V]) -> String {

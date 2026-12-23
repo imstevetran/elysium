@@ -37,7 +37,7 @@ minute).
 | strings | **65 ms** | 87 ms | 448 ms | 1316 KB | 34 KB |
 | sort | 505 ms | **350 ms** | 1025 ms | 1332 KB | 34 KB |
 | nbody | 345 ms | **215 ms** | 497 ms | 425 KB | 36 KB |
-| json | 180 ms | **79 ms** | 642 ms | 1575 KB | 34 KB |
+| json | **60 ms** | 79 ms | 642 ms | 1575 KB | 34 KB |
 
 (The Dart column runs `dart run`, which compiles as it starts; its start
 is in every number. Dart's size is only the program's own file, without
@@ -46,9 +46,9 @@ the runtime it shares, so it isn't listed.)
 What this says, plainly:
 
 - **Native code is fastest at plain calls and arithmetic on numbers**
-  (`fib`), and ahead of Node on strings and on a loop over whole numbers.
+  (`fib`), and ahead of Node on strings, JSON and a loop over whole numbers.
 - **Native code is still behind Node where programs share lists and
-  objects** (`sort`, `nbody`, `json`): every value carries its type and a
+  objects** (`sort`, `nbody`): every value carries its type and a
   count of who shares it, which Node's compiler and garbage collector
   avoid. It was twice as far behind before (sort 1007 ms, nbody 726 ms):
   values are now read where they are instead of copied, fields are found

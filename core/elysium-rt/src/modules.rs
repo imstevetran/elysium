@@ -601,15 +601,15 @@ impl<'a> JsonParser<'a> {
                 if !self.eat("}") {
                     loop {
                         self.ws();
-                        let k = self.string()?;
+                        let k = self.key()?;
                         self.ws();
                         if !self.eat(":") {
                             return None;
                         }
                         let v = self.value()?;
-                        match fields.iter_mut().find(|(key, _)| **key == *k) {
+                        match fields.iter_mut().find(|(key, _)| *key == k) {
                             Some(slot) => slot.1 = v,
-                            None => fields.push((Rc::from(k.as_str()), v)),
+                            None => fields.push((k, v)),
                         }
                         self.ws();
                         if self.eat(",") {
@@ -642,7 +642,10 @@ impl<'a> JsonParser<'a> {
                 }
                 Some(list(items))
             }
-            b'"' => self.string().map(string),
+            b'"' => match self.plain_string() {
+                Some(t) => Some(V::Str(Rc::from(t))),
+                None => self.string().map(string),
+            },
             b't' => self.eat("true").then_some(V::Bool(true)),
             b'f' => self.eat("false").then_some(V::Bool(false)),
             b'n' => self.eat("null").then_some(V::Nil),
@@ -667,7 +670,39 @@ impl<'a> JsonParser<'a> {
         t.parse::<f64>().ok().map(V::Float)
     }
 
+    /// A string with no escapes, read in one piece (the text came from a
+    /// `&str`, so a slice between two quotes is whole UTF-8).
+    fn plain_string(&mut self) -> Option<&'a str> {
+        if self.b.get(self.i) != Some(&b'"') {
+            return None;
+        }
+        let start = self.i + 1;
+        let mut j = start;
+        while j < self.b.len() {
+            match self.b[j] {
+                b'"' => {
+                    let t = std::str::from_utf8(&self.b[start..j]).ok()?;
+                    self.i = j + 1;
+                    return Some(t);
+                }
+                b'\\' => return None,
+                _ => j += 1,
+            }
+        }
+        None
+    }
+
+    fn key(&mut self) -> Option<Str> {
+        match self.plain_string() {
+            Some(t) => Some(Rc::from(t)),
+            None => self.string().map(|k| Rc::from(k.as_str())),
+        }
+    }
+
     fn string(&mut self) -> Option<String> {
+        if let Some(t) = self.plain_string() {
+            return Some(t.to_string());
+        }
         if !self.eat("\"") {
             return None;
         }
@@ -724,10 +759,6 @@ impl<'a> JsonParser<'a> {
     }
 }
 
-fn json_fields<'a>(it: impl Iterator<Item = (&'a str, &'a V)>, wire: bool) -> String {
-    format!("{{{}}}", it.map(|(k, v)| format!("{}:{}", json_quote(k), stringify(v, wire))).collect::<Vec<_>>().join(","))
-}
-
 pub fn json_stringify(v: &V) -> String {
     stringify(v, false)
 }
@@ -739,34 +770,82 @@ pub fn wire_stringify(v: &V) -> String {
 }
 
 fn stringify(v: &V, wire: bool) -> String {
-    let again = |x: &V| stringify(x, wire);
+    let mut out = String::new();
+    write_json(&mut out, v, wire);
+    out
+}
+
+/// Writes `v` as JSON onto the end of `out`: one buffer for the whole text.
+fn write_json(out: &mut String, v: &V, wire: bool) {
+    use std::fmt::Write as _;
     match v {
-        V::Nil => "null".into(),
-        V::Bool(b) => b.to_string(),
-        V::Int(n) => n.to_string(),
+        V::Nil => out.push_str("null"),
+        V::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        V::Int(n) => {
+            let _ = write!(out, "{}", n);
+        }
         V::Float(x) => {
             if !x.is_finite() {
-                "null".into()
+                out.push_str("null");
             } else if !wire && *x == x.trunc() && x.abs() < 1e21 {
-                format!("{}", *x as i64)
+                let _ = write!(out, "{}", *x as i64);
             } else {
-                show_float(*x)
+                out.push_str(&show_float(*x));
             }
         }
-        V::Str(t) => json_quote(t),
-        V::List(l) | V::Set(l) => format!("[{}]", l.borrow().iter().map(again).collect::<Vec<_>>().join(",")),
-        V::Rec(r) => json_fields(r.borrow().iter().map(|(k, v)| (&**k, v)).collect::<Vec<_>>().into_iter(), wire),
-        V::Obj(o) => json_fields(o.fields.borrow().iter().map(|(k, v)| (*k, v)).collect::<Vec<_>>().into_iter(), wire),
+        V::Str(t) => json_quote_into(out, t),
+        V::List(l) | V::Set(l) => {
+            out.push('[');
+            for (i, x) in l.borrow().iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_json(out, x, wire);
+            }
+            out.push(']');
+        }
+        V::Rec(r) => {
+            out.push('{');
+            for (i, (k, x)) in r.borrow().iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                json_quote_into(out, k);
+                out.push(':');
+                write_json(out, x, wire);
+            }
+            out.push('}');
+        }
+        V::Obj(o) => {
+            out.push('{');
+            for (i, (k, x)) in o.fields.borrow().iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                json_quote_into(out, k);
+                out.push(':');
+                write_json(out, x, wire);
+            }
+            out.push('}');
+        }
         V::Res(r) => {
-            if r.ok {
-                format!("{{\"$result\":\"ok\",\"value\":{}}}", again(&r.value))
-            } else {
-                format!("{{\"$result\":\"err\",\"error\":{}}}", again(&r.value))
-            }
+            out.push_str(if r.ok { "{\"$result\":\"ok\",\"value\":" } else { "{\"$result\":\"err\",\"error\":" });
+            write_json(out, &r.value, wire);
+            out.push('}');
         }
-        V::Var(x) => format!("{{\"$enum\":{},\"$tag\":{}}}", json_quote(x.enum_name), json_quote(x.tag)),
-        V::Exc(e) => format!("{{\"$exception\":true,\"message\":{}}}", json_quote(&e.message)),
-        _ => "null".into(),
+        V::Var(x) => {
+            out.push_str("{\"$enum\":");
+            json_quote_into(out, x.enum_name);
+            out.push_str(",\"$tag\":");
+            json_quote_into(out, x.tag);
+            out.push('}');
+        }
+        V::Exc(e) => {
+            out.push_str("{\"$exception\":true,\"message\":");
+            json_quote_into(out, &e.message);
+            out.push('}');
+        }
+        _ => out.push_str("null"),
     }
 }
 
