@@ -678,7 +678,10 @@ pub fn is_type(v: &V, t: &str) -> bool {
 // ---------- collections ----------
 
 fn char_count(text: &str) -> usize {
-    // UTF-16 units, as JavaScript counts them.
+    // UTF-16 units, as JavaScript counts them. Plain ASCII text has one per byte.
+    if text.is_ascii() {
+        return text.len();
+    }
     text.encode_utf16().count()
 }
 
@@ -694,8 +697,12 @@ pub fn length(x: &V) -> Result<i64, Ctl> {
 }
 
 fn utf16_at(text: &str, i: usize) -> String {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    String::from_utf16_lossy(&units[i..i + 1])
+    // ASCII text: the byte itself; otherwise walk to the unit, nothing copied.
+    if text.is_ascii() {
+        return text[i..i + 1].to_string();
+    }
+    let unit = text.encode_utf16().nth(i).unwrap_or(0xfffd);
+    String::from_utf16_lossy(&[unit])
 }
 
 pub fn at(t: V, i: V) -> R {
