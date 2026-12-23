@@ -21,15 +21,16 @@ fn the_repositorys_agent_files_are_the_ones_elysium_agents_writes() {
         if let Ok(text) = std::fs::read_to_string(repo.join(file)) {
             let to = work.join(file);
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::write(to, text).unwrap();
+            std::fs::write(to, text.replace("\r\n", "\n")).unwrap();
         }
     }
     let changed = elysium::driver::new_project::write_agent_files_except(&work, None, &skip).unwrap();
     let mut drifted = Vec::new();
     for path in changed {
         let rel = path.strip_prefix(&work).unwrap();
-        let now = std::fs::read_to_string(repo.join(rel)).unwrap_or_default();
-        if now != std::fs::read_to_string(&path).unwrap() {
+        // Git may check text out with Windows line breaks: those aren't drift.
+        let now = std::fs::read_to_string(repo.join(rel)).unwrap_or_default().replace("\r\n", "\n");
+        if now != std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n") {
             drifted.push(rel.display().to_string());
         }
     }
