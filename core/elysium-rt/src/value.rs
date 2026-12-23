@@ -838,6 +838,25 @@ pub fn get_slot_r(t: &V, i: usize, f: &str) -> R {
     get_field_r(t, f)
 }
 
+/// A field the class declares `Float`, read as a plain number (a whole
+/// number stored there widens, as in arithmetic).
+pub fn get_slot_f(t: &V, i: usize, f: &str) -> Result<f64, Ctl> {
+    match get_slot_r(t, i, f)? {
+        V::Float(x) => Ok(x),
+        V::Int(n) => Ok(n as f64),
+        other => Err(Ctl::Panic(format!("`{}` must be a Float, not {}", f, show_in(&other, true)))),
+    }
+}
+
+/// A field the class declares `Int`, read as a plain whole number.
+pub fn get_slot_i(t: &V, i: usize, f: &str) -> Result<i64, Ctl> {
+    match get_slot_r(t, i, f)? {
+        V::Int(n) => Ok(n),
+        V::Float(x) if x.fract() == 0.0 && x.abs() < 9.0e15 => Ok(x as i64),
+        other => Err(Ctl::Panic(format!("`{}` must be an Int, not {}", f, show_in(&other, true)))),
+    }
+}
+
 /// `t.f = v` where the field's place is known (see `get_slot_r`).
 pub fn set_slot_r(t: &V, i: usize, f: &str, v: V) -> R {
     if let V::Obj(o) = t {

@@ -21,14 +21,14 @@ pub enum S {
 }
 
 impl S {
-    fn rust(self) -> &'static str {
+    pub fn rust(self) -> &'static str {
         match self {
             S::Int => "i64",
             S::Float => "f64",
             S::Bool => "bool",
         }
     }
-    fn wrap(self) -> &'static str {
+    pub fn wrap(self) -> &'static str {
         match self {
             S::Int => "V::Int",
             S::Float => "V::Float",
@@ -44,7 +44,7 @@ impl S {
     }
 }
 
-fn scalar(t: Option<&TypeExpr>) -> Option<S> {
+pub fn scalar(t: Option<&TypeExpr>) -> Option<S> {
     match t? {
         TypeExpr::Named(n) => match n.as_str() {
             "Int" => Some(S::Int),
@@ -66,7 +66,7 @@ fn rust_str(s: &str) -> String {
     format!("{:?}", s)
 }
 
-fn float_text(f: f64) -> String {
+pub fn float_text(f: f64) -> String {
     if f.is_nan() {
         "f64::NAN".into()
     } else if f.is_infinite() {

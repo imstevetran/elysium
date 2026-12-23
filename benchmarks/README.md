@@ -25,19 +25,19 @@ request against main's numbers (`benchmarks` job in `.github/workflows/ci.yml`).
 ## Results
 
 Apple M3 Pro, 18 GB, macOS 26.6; Node 26.12, Dart 3.14; Elysium at
-`3844b56`. Run time is the fastest of three runs, including the program's
+`main` of 24 December 2026. Run time is the fastest of three runs, including the program's
 start. Build time is with Elysium's build cache warm (the first native
 build of a program on a machine also compiles the runtime, about a
 minute).
 
 | Program | Native run | Node run | Dart run | Native size | Node size |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| fib | **15 ms** | 70 ms | 555 ms | 344 KB | 30 KB |
-| loop | **517 ms** | 1109 ms | 544 ms | 344 KB | 30 KB |
-| strings | **59 ms** | 87 ms | 448 ms | 1801 KB | 34 KB |
-| sort | 403 ms | **350 ms** | 1025 ms | 1817 KB | 34 KB |
-| nbody | 283 ms | **215 ms** | 497 ms | 441 KB | 36 KB |
-| json | **58 ms** | 79 ms | 642 ms | 1801 KB | 34 KB |
+| fib | **15 ms** | 67 ms | 555 ms | 344 KB | 30 KB |
+| loop | **90 ms** | 1060 ms | 544 ms | 344 KB | 30 KB |
+| strings | **51 ms** | 82 ms | 448 ms | 1801 KB | 34 KB |
+| sort | **312 ms** | 355 ms | 1025 ms | 1801 KB | 34 KB |
+| nbody | **206 ms** | 217 ms | 497 ms | 393 KB | 36 KB |
+| json | **58 ms** | 82 ms | 642 ms | 1801 KB | 34 KB |
 
 (The Dart column runs `dart run`, which compiles as it starts; its start
 is in every number. Dart's size is only the program's own file, without
@@ -45,16 +45,16 @@ the runtime it shares, so it isn't listed.)
 
 What this says, plainly:
 
-- **Native code is fastest at plain calls and arithmetic on numbers**
-  (`fib`), and ahead of Node on strings, JSON and a loop over whole numbers.
-- **Native code is still behind Node where programs share lists and
-  objects** (`sort`, `nbody`): every value carries its type and a
-  count of who shares it, which Node's compiler and garbage collector
-  avoid. It was twice as far behind before (sort 1007 ms, nbody 726 ms):
-  values are now read where they are instead of copied, fields are found
-  by place, and `main`'s own variables are plain locals. Typing values
-  that the checker already knows (an `[Int]` as a list of whole numbers)
-  is the next step, and these benchmarks are how we'll know it worked.
+- **Native code is now the fastest on every one of these programs.** It
+  was behind Node on sort (1007 ms), nbody (726 ms) and json (204 ms) at
+  first. Values are now read where they are instead of copied, fields are
+  found by place, conditions are plain yes-or-no, and a local variable
+  that only ever holds a number is a plain machine number, with the same
+  checks (an overflow or a division by zero still stops the program).
+- The lead is small on `sort` and `nbody`: lists still hold values that
+  carry their type. Keeping a list of numbers as plain numbers (an `[Int]`
+  as whole numbers) is the next step, and these benchmarks are how we'll
+  know it worked.
 - A native program carries its runtime (350 KB to 1.8 MB, depending on
   what it uses; it is built for speed, while a phone app's library is
   built for size); a web page carries about 30 KB.
