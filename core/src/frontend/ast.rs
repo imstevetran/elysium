@@ -33,6 +33,66 @@ pub enum Item {
     Spec(Spec),
     Worker(WorkerDef),
     Extension(ExtensionStmt),
+    /// `hardware gps { accuracy: m  rate: Hz  probe { ... } }`: a kind of
+    /// hardware, its figures (with units) and how to read them on a device.
+    Hardware(HardwareDef),
+    /// `profile Board: Chip { ram = 8 MB  gps { accuracy = 2.5 m } }`: what
+    /// a device has.
+    Profile(ProfileDef),
+}
+
+/// A number with the unit it was written in (`2.5 m`, `512 KB`, `1080p`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Quantity {
+    pub value: f64,
+    pub unit: Option<String>,
+}
+
+/// One figure a need or guard asks for: `accuracy <= 5 m`.
+#[derive(Debug, Clone)]
+pub struct SpecTest {
+    pub field: String,
+    pub op: String,
+    pub value: Quantity,
+    pub span: crate::error::SourceSpan,
+}
+
+/// `gps(accuracy <= 5 m, rate >= 5 Hz)`, or just `ble`; a bare figure for a
+/// kind with one (`ram >= 256 KB`) has the field "".
+#[derive(Debug, Clone)]
+pub struct Need {
+    pub kind: String,
+    pub tests: Vec<SpecTest>,
+    pub span: crate::error::SourceSpan,
+}
+
+/// `when has gps(accuracy <= 5 m) as g`: the condition of an `if`.
+#[derive(Debug, Clone)]
+pub struct HardwareGuard {
+    pub need: Need,
+    pub binding: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HardwareDef {
+    pub name: String,
+    /// Each figure with its unit (`accuracy: m`); None for a plain number.
+    pub fields: Vec<(String, Option<String>)>,
+    /// The function that reads it: its figures as a record, or nil.
+    pub probe: Option<String>,
+    pub doc_comment: Option<String>,
+    pub span: crate::error::SourceSpan,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProfileDef {
+    pub name: String,
+    pub base: Option<String>,
+    /// Each kind the device has: its figures (`gps { accuracy = 2.5 m }`),
+    /// a single figure (`ram = 8 MB`, field ""), or none (`ble`).
+    pub kinds: Vec<(String, Vec<(String, Quantity)>)>,
+    pub doc_comment: Option<String>,
+    pub span: crate::error::SourceSpan,
 }
 
 #[derive(Debug, Clone)]
@@ -55,6 +115,8 @@ pub struct Function {
     pub is_throws: bool,
     /// `expect func` / `actual(js) func` for platform code (decision 8).
     pub platform: Platform,
+    /// `needs gps(accuracy <= 10 m)`: hardware it can't run without.
+    pub needs: Vec<Need>,
 }
 
 #[derive(Debug, Clone)]
@@ -296,6 +358,8 @@ pub struct If {
     pub then_block: Block,
     pub else_block: Option<Block>,
     pub is_expression: bool,
+    /// `when has camera as cam { ... }`: the program checks the device.
+    pub hardware: Option<Box<HardwareGuard>>,
 }
 
 #[derive(Debug, Clone)]

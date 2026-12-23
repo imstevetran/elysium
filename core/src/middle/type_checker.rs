@@ -1304,6 +1304,7 @@ impl TypeChecker {
                                 type_params: vec![],
                                 is_throws: true,
                                 platform: Platform::Common,
+                                needs: Vec::new(),
                             };
                             self.check_func_body(&f).map_err(placed)?;
                         }

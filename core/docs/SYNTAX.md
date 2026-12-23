@@ -1307,6 +1307,25 @@ Every contract is also checked when the function runs. `elysium check` lists
 the calls the compiler couldn't prove. A `bc` check that is always false is a
 compile error.
 
+### Hardware needs
+
+What a program needs of the device it runs on ([the guide](make/devices.md)):
+
+```elysium no-run
+hardware gps { accuracy: m  rate: Hz  probe { ... } }   // a kind: figures with units, and how to read them
+func speed() -> Float needs gps(accuracy <= 10 m) { ... } // can't run without it
+when has gps(accuracy <= 5 m) as g { ... } else { ... }    // check the device; g has its figures
+when has ram >= 256 KB { ... }                             // a kind with a single figure
+profile Hud: Esp32S3 { flash = 16 MB  gps { accuracy = 2.5 m } }  // what a device has
+```
+
+Needs travel up through calls. Where the program starts (`main`, a
+scheduled job, a component), each call that needs hardware must be inside a
+`when has` that asks for at least as much, or the need must be promised in
+elysium.json (`"needs"`), which the program checks when it starts. Figures
+are compared in their units (`512 KB < 1 MB`); a unit of another kind
+(`accuracy <= 5 MB`) is an error.
+
 ### Keywords and arrows
 
 - `and` / `or` mean `&&` / `||`; `not(x)` means `!x`.

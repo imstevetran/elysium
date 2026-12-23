@@ -119,6 +119,17 @@ pub enum Commands {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// What a device has: `elysium hardware Esp32S3` prints its profile
+    /// (what it inherits included, and where each figure comes from).
+    /// With no name, the profiles and the hardware kinds there are. Give the
+    /// program's file to include the profiles and kinds it declares or imports
+    Hardware {
+        /// A profile (`Esp32S3`, `RaspberryPi5`, or one the program declares)
+        name: Option<String>,
+        /// The program's entry file, for its own profiles and kinds
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
     /// Serve the Language Server Protocol on stdin and stdout, so an
     /// editor marks Elysium's problems as you type
     Lsp,

@@ -11,6 +11,7 @@ Install with `npm install -g elysium-lang`, then `elysium run app.ely`. UI compo
 - [A web app that can become a phone app](https://elysiumlang.github.io/make/web-app.html): live reload, small builds; compared with React, Svelte and Flutter Web
 - [A desktop app or a command-line tool](https://elysiumlang.github.io/make/desktop-and-cli.html): native through Rust and LLVM
 - [A web service or a JSON API](https://elysiumlang.github.io/make/web-service.html): the same language as the app; native or Node; compared with Express, Go, Axum and FastAPI
+- [One app across devices](https://elysiumlang.github.io/make/devices.html): say what hardware a program needs, with units (`needs gps(accuracy <= 10 m)`), check what a device has (`when has camera as cam`), device profiles that inherit, and a compiler that refuses a device that can't run it
 - [A Raspberry Pi, an ESP32 or an Arduino](https://elysiumlang.github.io/make/boards.html): the `gpio` module natively on a Pi, an Arduino sketch for an ESP32, simulated pins to test without a board; compared with MicroPython, Arduino and ESPHome
 - [All of them, with one command each](https://elysiumlang.github.io/build.md)
 - [Questions people ask](https://elysiumlang.github.io/faq.md)

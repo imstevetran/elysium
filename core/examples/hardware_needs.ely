@@ -1,0 +1,56 @@
+// What a program needs of the device it runs on, and what it does when a
+// device has less. A real program imports its hardware kinds from the
+// packages that drive them; here the probes report fixed figures.
+
+/// Summary: A GPS receiver: how close its fixes are, and how often they come.
+hardware gps {
+    accuracy: m
+    rate: Hz
+    probe {
+        {"accuracy": 3.1, "rate": 10.0}
+    }
+}
+
+/// Summary: A camera: its picture height and frames per second.
+hardware camera {
+    resolution: p
+    fps: Hz
+    probe {
+        // This device has none.
+        nil
+    }
+}
+
+/// Summary: Speed from two GPS fixes, in km/h.
+func speedKmh(metres: Float, seconds: Float) -> Float needs gps(accuracy <= 10 m) {
+    metres / seconds * 3.6
+}
+
+/// Summary: Records a clip for the dash cam.
+func recordClip(seconds: Int) -> String needs camera(resolution >= 720p) {
+    "recorded " + seconds + " s"
+}
+
+func main() {
+    when has gps(accuracy <= 5 m) as g {
+        print("precise GPS: " + g.accuracy + " m, " + g.rate + " fixes a second")
+        print("speed: " + speedKmh(25.0, 2.0) + " km/h")
+    } else when has gps(accuracy <= 10 m) {
+        print("rough GPS: turn-by-turn only")
+        print("speed: " + speedKmh(25.0, 2.0) + " km/h")
+    } else {
+        print("no GPS: use the phone's location")
+    }
+
+    when has camera(resolution >= 720p) as cam {
+        let height = if cam.resolution >= 1080.0 { 1080 } else { 720 }
+        print("camera at " + height + "p: " + recordClip(10))
+    } else {
+        print("no dash cam on this device")
+    }
+
+    // A core kind: with no device chosen, it counts as there.
+    when has ram >= 256 KB {
+        print("enough memory for the map")
+    }
+}

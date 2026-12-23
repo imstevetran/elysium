@@ -37,6 +37,15 @@ impl Parser {
                 items.push(self.parse_interface_def()?);
                 continue;
             }
+            // `hardware gps { ... }` and `profile Board: Chip { ... }`: words too.
+            if self.peek_decl("hardware") {
+                items.extend(self.parse_hardware_def()?);
+                continue;
+            }
+            if self.peek_decl("profile") {
+                items.push(self.parse_profile_def()?);
+                continue;
+            }
             // Check for modifiers (private, lazy) before items and statements
             let is_mod = self.peek_is(&Token::Private) || self.peek_is(&Token::Lazy);
 
@@ -129,6 +138,7 @@ impl Parser {
                 type_params: Vec::new(),
                 is_throws: false,
                 platform: Platform::Common,
+                needs: Vec::new(),
             }),
             saved_span,
             ));
@@ -225,6 +235,7 @@ impl Parser {
         let is_throws = self.parse_throws();
         let return_type = self.parse_return_type()?;
         let bc_reason = self.parse_bc_annotation()?;
+        let needs = self.parse_needs_clause()?;
         let (stub_envs, body) = if self.next_platform == Platform::Expect {
             (None, Block { statements: vec![] })
         } else {
@@ -249,6 +260,7 @@ impl Parser {
                 type_params,
                 is_throws,
                 platform: std::mem::take(&mut self.next_platform),
+                needs,
             }),
             crate::error::SourceSpan::new(start, end - start),
         ))
@@ -265,6 +277,7 @@ impl Parser {
         self.expect(&Token::RParen)?;
         let is_throws = self.parse_throws();
         let return_type = self.parse_return_type()?;
+        let needs = self.parse_needs_clause()?;
         let (stub_envs, body) = if self.next_platform == Platform::Expect {
             (None, Block { statements: vec![] })
         } else {
@@ -289,6 +302,7 @@ impl Parser {
                 type_params,
                 is_throws,
                 platform: std::mem::take(&mut self.next_platform),
+                needs,
             }),
             crate::error::SourceSpan::new(start, end - start),
         ))
@@ -725,6 +739,7 @@ impl Parser {
                 type_params,
                 is_throws,
                 platform: Platform::Common,
+                needs: Vec::new(),
             });
         }
         self.expect(&Token::RBrace)?;
@@ -806,6 +821,7 @@ impl Parser {
                     type_params: Vec::new(),
                     is_throws: is_throws,
                     platform: Platform::Common,
+                    needs: Vec::new(),
                 }),
                 crate::error::SourceSpan::new(0, end),
             ))
@@ -837,6 +853,7 @@ impl Parser {
                         type_params: Vec::new(),
                         is_throws: false,
                         platform: Platform::Common,
+                        needs: Vec::new(),
                     }),
                     crate::error::SourceSpan::new(0, end),
                 ))
@@ -875,6 +892,7 @@ impl Parser {
                         type_params: Vec::new(),
                         is_throws: false,
                         platform: Platform::Common,
+                        needs: Vec::new(),
                     }),
                     crate::error::SourceSpan::new(0, end),
                 ))
@@ -1415,6 +1433,8 @@ impl Parser {
             } else {
                 Err(self.error("expected `let` or `var` after `private`"))
             }
+        } else if self.peek_when_has() {
+            self.parse_when_has_stmt()
         } else if self.peek_is(&Token::If) {
             self.parse_if_stmt()
         } else if self.peek_is(&Token::For) {
@@ -1707,6 +1727,9 @@ impl Parser {
                 // `else if ...`: an else block holding the next if.
                 let nested = self.parse_if_stmt()?;
                 Some(Block { statements: vec![nested] })
+            } else if self.peek_when_has() {
+                let nested = self.parse_when_has_stmt()?;
+                Some(Block { statements: vec![nested] })
             } else {
                 Some(self.parse_block()?)
             }
@@ -1721,6 +1744,7 @@ impl Parser {
                     then_block,
                     else_block,
                     is_expression: false,
+                    hardware: None,
                 },
                 crate::error::SourceSpan::new(start, end - start),
             ))),
@@ -2621,6 +2645,261 @@ impl Parser {
         }
         self.expect(&Token::RBrace)?;
         Ok(Expr::Record(fields))
+    }
+
+    // ==================== HARDWARE ====================
+
+    /// `word Name {` or `word Name: Base {` starts a declaration (`hardware`,
+    /// `profile`), so the word stays a name everywhere else.
+    fn peek_decl(&self, word: &str) -> bool {
+        matches!(self.tok_at(0), Some(Token::Identifier(n)) if n == word)
+            && matches!(self.tok_at(1), Some(Token::Identifier(_)))
+            && (matches!(self.tok_at(2), Some(Token::LBrace))
+                || (matches!(self.tok_at(2), Some(Token::Colon)) && matches!(self.tok_at(3), Some(Token::Identifier(_))) && matches!(self.tok_at(4), Some(Token::LBrace))))
+    }
+
+    fn peek_when_has(&self) -> bool {
+        matches!(self.tok_at(0), Some(Token::Identifier(n)) if n == "when") && matches!(self.tok_at(1), Some(Token::Identifier(n)) if n == "has")
+    }
+
+    fn peek_word(&self, word: &str) -> bool {
+        matches!(self.tok_at(0), Some(Token::Identifier(n)) if n == word)
+    }
+
+    fn token_span(&self) -> crate::error::SourceSpan {
+        match self.tokens.get(self.pos) {
+            Some((start, _, end)) => crate::error::SourceSpan::new(*start, end - start),
+            None => crate::error::SourceSpan::new(self.source.len(), 0),
+        }
+    }
+
+    /// `2.5 m`, `512 KB`, `1080p`, `5`: a number and the unit after it on
+    /// the same line, if it's one Elysium knows.
+    fn parse_quantity(&mut self) -> Result<crate::frontend::ast::Quantity> {
+        let negative = matches!(self.tok_at(0), Some(Token::Minus));
+        if negative {
+            self.advance();
+        }
+        let value = match self.tok_at(0) {
+            Some(Token::IntLiteral(n)) => *n as f64,
+            Some(Token::FloatLiteral(f)) => *f,
+            _ => return Err(self.error("expected a number, with its unit (`5 m`, `512 KB`, `60 Hz`)")),
+        };
+        self.advance();
+        let unit = match self.tok_at(0) {
+            Some(Token::Identifier(u)) if !self.newline_before() && crate::middle::units::unit(u).is_some() => {
+                let u = u.clone();
+                self.advance();
+                Some(u)
+            }
+            _ => None,
+        };
+        Ok(crate::frontend::ast::Quantity { value: if negative { -value } else { value }, unit })
+    }
+
+    fn parse_compare_op(&mut self) -> Option<String> {
+        let op = match self.tok_at(0) {
+            Some(Token::LtEq) => "<=",
+            Some(Token::GtEq) => ">=",
+            Some(Token::Lt) => "<",
+            Some(Token::Gt) => ">",
+            Some(Token::EqEq) => "==",
+            Some(Token::NotEq) => "!=",
+            _ => return None,
+        };
+        self.advance();
+        Some(op.to_string())
+    }
+
+    /// `gps(accuracy <= 5 m, rate >= 5 Hz)`, `ble`, or `ram >= 256 KB`.
+    fn parse_need(&mut self) -> Result<crate::frontend::ast::Need> {
+        use crate::frontend::ast::{Need, SpecTest};
+        let start = self.token_span();
+        let kind = self.expect_member_name()?;
+        let mut tests = Vec::new();
+        if matches!(self.tok_at(0), Some(Token::LParen)) {
+            self.advance();
+            while !matches!(self.tok_at(0), Some(Token::RParen) | None) {
+                let at = self.token_span();
+                let field = self.expect_member_name()?;
+                let op = self.parse_compare_op().ok_or_else(|| self.error(&format!("expected a comparison after `{}` (`<=`, `>=`, `<`, `>`, `==`)", field)))?;
+                let value = self.parse_quantity()?;
+                tests.push(SpecTest { field, op, value, span: at });
+                if matches!(self.tok_at(0), Some(Token::Comma)) {
+                    self.advance();
+                }
+            }
+            self.expect(&Token::RParen)?;
+        } else if let Some(op) = self.parse_compare_op() {
+            let at = self.token_span();
+            let value = self.parse_quantity()?;
+            tests.push(SpecTest { field: String::new(), op, value, span: at });
+        }
+        let (_, end) = self.last_span();
+        Ok(Need { kind, tests, span: crate::error::SourceSpan::new(start.offset, end.saturating_sub(start.offset)) })
+    }
+
+    /// `needs gps(accuracy <= 10 m), camera` after a function's signature.
+    fn parse_needs_clause(&mut self) -> Result<Vec<crate::frontend::ast::Need>> {
+        let mut needs = Vec::new();
+        if !self.peek_word("needs") || !matches!(self.tok_at(1), Some(Token::Identifier(_))) {
+            return Ok(needs);
+        }
+        self.advance(); // "needs"
+        loop {
+            needs.push(self.parse_need()?);
+            if matches!(self.tok_at(0), Some(Token::Comma)) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        Ok(needs)
+    }
+
+    /// `when has gps(accuracy <= 5 m) as g { ... } else when has gps { ... } else { ... }`:
+    /// an `if` that checks the device.
+    fn parse_when_has_stmt(&mut self) -> Result<Node<Stmt>> {
+        let start = self.advance_span_start(); // "when"
+        self.advance(); // "has"
+        let need = self.parse_need()?;
+        let binding = if self.peek_is(&Token::As) {
+            self.advance();
+            Some(self.expect_identifier()?)
+        } else {
+            None
+        };
+        let then_block = self.parse_block()?;
+        let else_block = if self.peek_is(&Token::Else) {
+            self.advance();
+            if self.peek_when_has() {
+                Some(Block { statements: vec![self.parse_when_has_stmt()?] })
+            } else if self.peek_is(&Token::If) {
+                Some(Block { statements: vec![self.parse_if_stmt()?] })
+            } else {
+                Some(self.parse_block()?)
+            }
+        } else {
+            None
+        };
+        let (_, end) = self.last_span();
+        let span = crate::error::SourceSpan::new(start, end - start);
+        Ok(Node::new(
+            Stmt::If(Box::new(Node::new(
+                If {
+                    condition: Box::new(Node::new(Expr::Literal(Node::new(Literal::Bool(true), span.clone())), span.clone())),
+                    then_block,
+                    else_block,
+                    is_expression: false,
+                    hardware: Some(Box::new(crate::frontend::ast::HardwareGuard { need, binding })),
+                },
+                span.clone(),
+            ))),
+            span,
+        ))
+    }
+
+    /// `hardware gps { accuracy: m  rate: Hz  fix: number  probe { ... } }`:
+    /// the kind, and its probe as a function of its own (`gps_probe`), so an
+    /// imported package's probe can call the package's other functions.
+    fn parse_hardware_def(&mut self) -> Result<Vec<Node<Item>>> {
+        let start = self.advance_span_start(); // "hardware"
+        let name = self.expect_identifier()?;
+        self.expect(&Token::LBrace)?;
+        let mut fields = Vec::new();
+        let mut probe = None;
+        while !matches!(self.tok_at(0), Some(Token::RBrace) | None) {
+            if self.peek_word("probe") && matches!(self.tok_at(1), Some(Token::LBrace)) {
+                let at = self.advance_span_start();
+                let body = self.parse_block()?;
+                let (_, end) = self.last_span();
+                probe = Some(Node::new(
+                    Item::Function(Function {
+                        name: format!("{}_probe", name),
+                        params: vec![],
+                        return_type: Some(TypeExpr::Option(Box::new(TypeExpr::Named("Any".into())))),
+                        body,
+                        is_async: false,
+                        is_private: false,
+                        is_lazy: false,
+                        is_getter: false,
+                        is_setter: false,
+                        schedule_expr: None,
+                        doc_comment: Some(format!("Summary: Reads the device's {} (its figures, or nil without one).", name)),
+                        bc_reason: None,
+                        stub_envs: None,
+                        type_params: vec![],
+                        is_throws: false,
+                        platform: Platform::Common,
+                        needs: vec![],
+                    }),
+                    crate::error::SourceSpan::new(at, end - at),
+                ));
+                continue;
+            }
+            let field = self.expect_member_name()?;
+            self.expect(&Token::Colon)?;
+            let unit = match self.tok_at(0) {
+                Some(Token::Identifier(u)) if u == "number" => None,
+                Some(Token::Identifier(u)) if crate::middle::units::unit(u).is_some() => Some(u.clone()),
+                _ => return Err(self.error(&format!("expected the unit of `{}` (like `m`, `KB`, `Hz`, `px`, `p`), or `number`", field))),
+            };
+            self.advance();
+            fields.push((field, unit));
+            if matches!(self.tok_at(0), Some(Token::Comma)) {
+                self.advance();
+            }
+        }
+        self.expect(&Token::RBrace)?;
+        let (_, end) = self.last_span();
+        let span = crate::error::SourceSpan::new(start, end - start);
+        let mut items = vec![Node::new(
+            Item::Hardware(crate::frontend::ast::HardwareDef { name: name.clone(), fields, probe: probe.as_ref().map(|_| format!("{}_probe", name)), doc_comment: None, span: span.clone() }),
+            span,
+        )];
+        items.extend(probe);
+        Ok(items)
+    }
+
+    /// `profile Board: Chip { ram = 8 MB  ble  gps { accuracy = 2.5 m, rate = 10 Hz } }`.
+    fn parse_profile_def(&mut self) -> Result<Node<Item>> {
+        let start = self.advance_span_start(); // "profile"
+        let name = self.expect_identifier()?;
+        let base = if matches!(self.tok_at(0), Some(Token::Colon)) {
+            self.advance();
+            Some(self.expect_identifier()?)
+        } else {
+            None
+        };
+        self.expect(&Token::LBrace)?;
+        let mut kinds = Vec::new();
+        while !matches!(self.tok_at(0), Some(Token::RBrace) | None) {
+            let kind = self.expect_member_name()?;
+            let mut figures = Vec::new();
+            if matches!(self.tok_at(0), Some(Token::Assign)) {
+                self.advance();
+                figures.push((String::new(), self.parse_quantity()?));
+            } else if matches!(self.tok_at(0), Some(Token::LBrace)) && !self.newline_before() {
+                self.advance();
+                while !matches!(self.tok_at(0), Some(Token::RBrace) | None) {
+                    let field = self.expect_member_name()?;
+                    self.expect(&Token::Assign)?;
+                    figures.push((field, self.parse_quantity()?));
+                    if matches!(self.tok_at(0), Some(Token::Comma)) {
+                        self.advance();
+                    }
+                }
+                self.expect(&Token::RBrace)?;
+            }
+            kinds.push((kind, figures));
+            if matches!(self.tok_at(0), Some(Token::Comma)) {
+                self.advance();
+            }
+        }
+        self.expect(&Token::RBrace)?;
+        let (_, end) = self.last_span();
+        let span = crate::error::SourceSpan::new(start, end - start);
+        Ok(Node::new(Item::Profile(crate::frontend::ast::ProfileDef { name, base, kinds, doc_comment: None, span: span.clone() }), span))
     }
 
     // ==================== TOKEN HELPERS ====================

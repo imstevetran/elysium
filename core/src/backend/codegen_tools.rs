@@ -209,6 +209,7 @@ pub fn generate_doc(source: &str, program: &Program) -> String {
     for item in &program.items {
         let doc = extract_doc_comment(source, item.span.offset);
         match &item.value {
+            Item::Hardware(_) | Item::Profile(_) => {}
             Item::Function(f) => {
                 doc_fn(&mut out, source, f, &doc);
             }

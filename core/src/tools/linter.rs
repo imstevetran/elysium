@@ -120,6 +120,7 @@ impl<'a> Linter<'a> {
 
     fn check_item(&mut self, item: &Node<Item>) {
         match &item.value {
+            Item::Hardware(_) | Item::Profile(_) => {}
             Item::Function(f) => self.check_function(item, f),
             Item::Class(c) => self.check_class(item, c),
             Item::Enum(e) => self.check_enum(item, e),

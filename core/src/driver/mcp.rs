@@ -25,6 +25,7 @@ const SYNTAX: &str = include_str!("../../docs/SYNTAX.md");
 const UI: &str = include_str!("../../docs/UI.md");
 const PORT: &str = include_str!("../../docs/PORT.md");
 const BUILD: &str = include_str!("../../docs/build.md");
+const DEVICES: &str = include_str!("../../docs/make/devices.md");
 
 /// Serve until stdin closes.
 pub fn serve(root: Option<PathBuf>) -> crate::error::Result<()> {
@@ -438,7 +439,7 @@ pub fn docs(query: &str) -> String {
     }
     // Reference sections, scored by how often the words appear (headings count more).
     let mut sections: Vec<(usize, String, String)> = Vec::new();
-    for (name, text) in [("ai.md", super::new_project::AI_GUIDE), ("SYNTAX.md", SYNTAX), ("UI.md", UI), ("PORT.md", PORT), ("build.md", BUILD)] {
+    for (name, text) in [("ai.md", super::new_project::AI_GUIDE), ("SYNTAX.md", SYNTAX), ("UI.md", UI), ("PORT.md", PORT), ("build.md", BUILD), ("make/devices.md", DEVICES)] {
         for (heading, body) in split_sections(text) {
             let h = heading.to_lowercase();
             let b = body.to_lowercase();

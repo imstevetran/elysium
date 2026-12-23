@@ -890,6 +890,11 @@ fn infra(files: &[File]) -> String {
         out.push(format!("    pins[\"GPIO pins {}\"]", label(&i.pins.iter().cloned().collect::<Vec<_>>().join(", "))));
         out.push("    app --- pins".into());
     }
+    let hardware = crate::middle::hardware::mentioned(&ast::Program { items: files.iter().flat_map(|f| f.program.items.clone()).collect() });
+    if !hardware.is_empty() {
+        out.push(format!("    needs[/\"device needs:<br/>{}\"/]", hardware.iter().map(|h| label(h)).collect::<Vec<_>>().join("<br/>")));
+        out.push("    needs --- app".into());
+    }
     for (n, d) in i.devices.iter().enumerate() {
         out.push(format!("    dev{}[\"{}\"]", n, label(d)));
         out.push(format!("    app --- dev{}", n));

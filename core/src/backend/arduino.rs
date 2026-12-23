@@ -193,6 +193,7 @@ impl Emitter {
         let mut inits: Vec<String> = Vec::new();
         for item in &program.items {
             match &item.value {
+                Item::Hardware(_) | Item::Profile(_) => {}
                 Item::Function(f) => {
                     if f.params.iter().any(|p| p.is_rest) {
                         return Err(not_yet(&format!("`{}`'s `...` parameter", f.name)));

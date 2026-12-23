@@ -35,7 +35,7 @@ TODAY="$(date -u +%Y-%m-%d)"
   echo "# Elysium: the full guide for AI assistants"
   echo
   echo "Made from $BASE on $TODAY. Start with the first part; the language reference and the UI guide follow."
-  for doc in ai.md build.md faq.md make/game.md make/mobile-app.md make/web-app.md make/desktop-and-cli.md make/web-service.md SYNTAX.md UI.md PORT.md; do
+  for doc in ai.md build.md faq.md make/game.md make/mobile-app.md make/web-app.md make/desktop-and-cli.md make/web-service.md make/boards.md make/devices.md SYNTAX.md UI.md PORT.md; do
     if [[ -f "$SITE/$doc" ]]; then
       printf '\n\n---\n\n<!-- %s/%s -->\n\n' "$BASE" "$doc"
       cat "$SITE/$doc"

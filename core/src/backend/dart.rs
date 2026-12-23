@@ -482,6 +482,7 @@ impl<'a> DartEmitter<'a> {
             let m = self.marks.mark(&item.span);
             self.out.push_str(&m);
             match &item.value {
+                Item::Hardware(_) | Item::Profile(_) => {}
                 Item::Function(f) => {
                     if f.name == "main" {
                         has_main = true;
@@ -521,6 +522,7 @@ impl<'a> DartEmitter<'a> {
                         type_params: vec![],
                         is_throws: false,
                         platform: Platform::Common,
+                        needs: Vec::new(),
                     };
                     self.emit_function(&f, None);
                 }

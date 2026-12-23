@@ -48,6 +48,7 @@ fn method(name: &str, params: Vec<Param>, statements: Vec<Node<Stmt>>, returns: 
         type_params: vec![],
         is_throws: false,
         platform: Platform::Common,
+        needs: Vec::new(),
     }
 }
 

@@ -452,7 +452,7 @@ impl TypeChecker {
     }
 }
 
-fn closest(name: &str, names: &[String]) -> Option<String> {
+pub(crate) fn closest(name: &str, names: &[String]) -> Option<String> {
     fn distance(a: &str, b: &str) -> usize {
         let a: Vec<char> = a.to_lowercase().chars().collect();
         let b: Vec<char> = b.to_lowercase().chars().collect();

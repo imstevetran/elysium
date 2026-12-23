@@ -105,6 +105,8 @@ elysium run --target swiftui app.elyx  # native iOS UI in the Simulator
 elysium build --target webgpu game.ely -o out/  # a game as a WebGPU page
 elysium run --target arduino --port /dev/ttyUSB0 blink.ely   # an ESP32: build, upload, show its output
 ELYSIUM_GPIO=sim elysium run blink.ely  # a board's program without the board: pin changes printed
+elysium hardware Esp32S3               # what a device has (its profile); no name: every profile and hardware kind
+ELYSIUM_DEVICE=Esp32S3 elysium check app.ely   # refuse a device that can't run the program ("device" in elysium.json)
 elysium build --release ...            # optimized, obfuscated where the target can be
 elysium add date-fns                   # a library: from the registry, or ported from npm on the spot
 elysium share <name>                   # send a port for review later (when add couldn't)
@@ -227,6 +229,40 @@ func main() {
 }
 ```
 
+Hardware the program needs (an app across devices): a hardware kind lists
+its figures with units and how to read them (usually from the package that
+drives it). A function that can't run without it says `needs`, and its
+callers check with `when has`, which also gives the device's real figures.
+What the whole app needs goes in elysium.json (`"needs": {"gps":
+{"accuracy": "<= 10 m"}}`), checked at start-up and against the chosen
+device's profile (`"device": "Esp32S3"`).
+
+```elysium
+/// Summary: A GPS receiver: how close its fixes are, and how often they come.
+hardware gps {
+    accuracy: m
+    rate: Hz
+    probe {
+        {"accuracy": 3.1, "rate": 10.0}
+    }
+}
+
+/// Summary: Speed from two fixes, in km/h.
+func speedKmh(metres: Float, seconds: Float) -> Float needs gps(accuracy <= 10 m) {
+    metres / seconds * 3.6
+}
+
+func main() {
+    when has gps(accuracy <= 5 m) as g {
+        print("GPS within " + g.accuracy + " m: " + speedKmh(25.0, 2.0) + " km/h")
+    } else when has ram >= 256 KB {
+        print("no precise GPS: use the phone's location")
+    } else {
+        print("this device is too small")
+    }
+}
+```
+
 ## Things models often get wrong
 
 - There's no `?:` ternary. Write `if c { a } else { b }`.
@@ -241,6 +277,7 @@ func main() {
 - Strings join with `+`, and numbers join in too: `"Count: " + n`.
 - An interface lists methods without bodies (`interface Shape { func area() -> Float }`); a class says it meets one: `class Square: Shape { ... }`.
 - Every public function has a `/// Summary:` doc comment.
+- Hardware needs are `needs` and `when has`, with units on figures (`accuracy <= 5 m`, `ram >= 256 KB`, `1080p`). Calling a function that `needs` something outside a `when has` for it is an error unless elysium.json promises it. (`requires` is not for hardware.)
 
 ## Where to read more
 

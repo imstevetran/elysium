@@ -165,6 +165,13 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                                 ast::Item::Component(c) => {
                                     c.name = format!("{}_{}", alias_name, c.name);
                                 }
+                                // A kind keeps its name (`needs gps` anywhere); its probe
+                                // is one of the module's functions, renamed above.
+                                ast::Item::Hardware(h) => {
+                                    if let Some(p) = &mut h.probe {
+                                        *p = format!("{}_{}", alias_name, p);
+                                    }
+                                }
                                 _ => {}
                             }
                         }

@@ -38,6 +38,31 @@ pub use stubs::resolve_env_alias;
 
 /// `elysium diagram`: print the diagram, or write it to `out` (.html is a
 /// page that draws it, .md a Markdown block, anything else Mermaid).
+/// `elysium hardware [Board] [--file app.ely]`.
+pub fn hardware(name: Option<&str>, file: Option<&std::path::Path>) -> crate::error::Result<()> {
+    use crate::middle::hardware as hw;
+    let program = match file {
+        Some(f) => {
+            let path = f.to_path_buf();
+            if source::has_imports(&path)? {
+                imports::load_with_imports(&path)?.1
+            } else {
+                crate::elyx::parse_file(&path, &source::read_source(&path)?)?
+            }
+        }
+        None => crate::frontend::ast::Program { items: vec![] },
+    };
+    match name {
+        Some(n) => print!("{}", hw::describe(&program, n)?),
+        None => {
+            println!("Device profiles: {}", hw::profile_names(&program).join(", "));
+            println!("Hardware kinds: {}", hw::kind_names(&program).join(", "));
+            println!("Show one with `elysium hardware <profile>`; declare your own board with `profile MyBoard: Esp32S3 {{ ... }}`.");
+        }
+    }
+    Ok(())
+}
+
 pub fn diagram(kind: &str, file: &std::path::Path, func: Option<&str>, out: Option<&std::path::Path>) -> crate::error::Result<()> {
     use crate::tools::diagram as d;
     let mermaid = d::diagram(kind, file, func)?;

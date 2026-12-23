@@ -73,16 +73,43 @@ whether or not the project uses Elysium yet.
 - Drop to a lower-level language only when Elysium truly can't do it yet: a platform API with no Elysium module, or a driver. Keep that code small, put it behind a module that Elysium code calls, and say why in a comment.
 - Don't edit generated output (`target/`, build folders, the `*_xcode` and Android projects the compiler writes). Change the `.ely`/`.elyx` source and build again.
 
+## For coding agents: the MCP server
+
+`elysium mcp` serves the Model Context Protocol, so an agent can use
+Elysium through tools instead of a shell:
+
+| Tool | What it does |
+| --- | --- |
+| `elysium_check` | Type-check a file or a snippet: each problem with its line, or "no problems" |
+| `elysium_run` | Run a program (`js`, `native` or `dart`) with arguments and input; gives what it printed |
+| `elysium_test` | Run a file's `spec` blocks |
+| `elysium_build` | Build for a target (web, webgpu, flutter, swiftui, compose, xcode, arduino, native) |
+| `elysium_add` | Add a library: from the registry, or ported from npm |
+| `elysium_docs` | Look up a module, a function, a view or syntax in the reference |
+| `elysium_diagram` | Draw the program as Mermaid: a function's flow chart, the call graph, the module chart, a UML class diagram, or its infrastructure |
+
+It works on the project it was started in (only its files), and stops a
+program that runs past its time limit. `elysium new` and `elysium agents`
+list it in `.mcp.json` (Claude Code) and `.cursor/mcp.json` (Cursor), and
+the agent asks before starting it. To add it yourself:
+
+```sh
+claude mcp add elysium -- elysium mcp
+```
+
 ## Commands
 
 ```sh
 npm install -g elysium-lang            # or: cargo install --path core (from the repo)
+elysium new app my-app                 # a project that runs: app, web, game, cli, server, or service (background jobs)
 elysium run app.ely                    # compile natively and run (on Node if Rust isn't installed)
 elysium run --target js app.ely        # run on Node
 elysium run tool.ely -- notes.txt -v   # arguments: env.args() or env.flags(); input: console.readLine()
 elysium test app.ely                   # run the file's spec blocks
 elysium check app.ely                  # type-check only
+elysium diagram flow app.ely --func main   # a picture as Mermaid: flow, calls, modules, data (UML) or infra (-o chart.html)
 elysium lsp                            # the language server, for editors (problems as you type)
+elysium mcp                            # the MCP server, for coding agents (check, run, test, build, add, docs)
 elysium dev app.elyx                   # web app: serve, rebuild on save, reload the page
 elysium build --target web app.elyx -o site/    # a web page
 elysium build --target flutter app.elyx -o app/ # a Flutter app (iOS, Android, desktop)
@@ -90,6 +117,8 @@ elysium run --target swiftui app.elyx  # native iOS UI in the Simulator
 elysium build --target webgpu game.ely -o out/  # a game as a WebGPU page
 elysium run --target arduino --port /dev/ttyUSB0 blink.ely   # an ESP32: build, upload, show its output
 ELYSIUM_GPIO=sim elysium run blink.ely  # a board's program without the board: pin changes printed
+elysium hardware Esp32S3               # what a device has (its profile); no name: every profile and hardware kind
+ELYSIUM_DEVICE=Esp32S3 elysium check app.ely   # refuse a device that can't run the program ("device" in elysium.json)
 elysium build --release ...            # optimized, obfuscated where the target can be
 elysium add date-fns                   # a library: from the registry, or ported from npm on the spot
 elysium share <name>                   # send a port for review later (when add couldn't)
@@ -185,6 +214,67 @@ func main() {
 }
 ```
 
+A background service (`elysium new service my-job`): a function runs on a
+schedule while the program waits, here a server with a health page. The
+jobs run on the program's own thread between requests, so they share its
+variables. A schedule is `"every 10 seconds"`, `"every 5 minutes"`,
+`"hourly"`, `"daily"` or cron (`"*/5 * * * *"`).
+
+```elysium
+var runs = 0
+
+schedule "every 10 seconds" func job() {
+    runs = runs + 1
+}
+
+/// Summary: The service's health, for the host to check.
+func handle(req: Any) -> Any {
+    let path: String = req.path
+    if path == "/health" {
+        return {"ok": true, "runs": runs}
+    }
+    nil
+}
+
+func main() {
+    server.listen(8080, handle)
+}
+```
+
+Hardware the program needs (an app across devices): a hardware kind lists
+its figures with units and how to read them (usually from the package that
+drives it). A function that can't run without it says `needs`, and its
+callers check with `when has`, which also gives the device's real figures.
+What the whole app needs goes in elysium.json (`"needs": {"gps":
+{"accuracy": "<= 10 m"}}`), checked at start-up and against the chosen
+device's profile (`"device": "Esp32S3"`).
+
+```elysium
+/// Summary: A GPS receiver: how close its fixes are, and how often they come.
+hardware gps {
+    accuracy: m
+    rate: Hz
+    probe {
+        {"accuracy": 3.1, "rate": 10.0}
+    }
+}
+
+/// Summary: Speed from two fixes, in km/h.
+func speedKmh(metres: Float, seconds: Float) -> Float needs gps(accuracy <= 10 m) {
+    metres / seconds * 3.6
+}
+
+func main() {
+    when has gps(accuracy <= 5 m) as g {
+        print("GPS within " + g.accuracy + " m: " + speedKmh(25.0, 2.0) + " km/h")
+    } else when has ram >= 256 KB {
+        print("no precise GPS: use the phone's location")
+    } else {
+        print("this device is too small")
+    }
+}
+```
+
 ## Things models often get wrong
 
 - There's no `?:` ternary. Write `if c { a } else { b }`.
@@ -199,6 +289,7 @@ func main() {
 - Strings join with `+`, and numbers join in too: `"Count: " + n`.
 - An interface lists methods without bodies (`interface Shape { func area() -> Float }`); a class says it meets one: `class Square: Shape { ... }`.
 - Every public function has a `/// Summary:` doc comment.
+- Hardware needs are `needs` and `when has`, with units on figures (`accuracy <= 5 m`, `ram >= 256 KB`, `1080p`). Calling a function that `needs` something outside a `when has` for it is an error unless elysium.json promises it. (`requires` is not for hardware.)
 
 ## Where to read more
 
