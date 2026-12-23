@@ -152,3 +152,21 @@ fn every_runnable_example_on_the_website_compiles() {
     assert!(count > 100, "only {} examples found", count);
     assert!(failed.is_empty(), "{} of {} examples on the website don't compile:\n{}", failed.len(), count, failed.join("\n"));
 }
+
+/// What the playground compiles runs, standard modules written in Elysium
+/// included (their calls are linked as in a file, not left as `input.bind`).
+#[test]
+fn a_playground_program_runs() {
+    let source = "func main() {\n    let a: Int? = nil\n    let b: Int? = 2\n    print(a ?? b)\n    input.bind(\"jump\", [\"Space\"])\n    print(input.bindings())\n}\n";
+    let js = elysium::driver::js_of_source(source, elysium::driver::Playground::Program).expect("compiles");
+    let dir = std::env::temp_dir().join(format!("ely_playground_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.js");
+    std::fs::write(&file, js).unwrap();
+    let Ok(run) = std::process::Command::new("node").arg(&file).output() else {
+        eprintln!("node isn't installed: skipped");
+        return;
+    };
+    let out = String::from_utf8_lossy(&run.stdout);
+    assert_eq!(out, "2\n{\"jump\": [\"Space\"]}\n", "{}", String::from_utf8_lossy(&run.stderr));
+}

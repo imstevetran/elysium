@@ -8,6 +8,11 @@ on:
     branches: [main]
     paths:
       - 'core/docs/**'
+      # The playground's compiler is built from these, so it always
+      # matches the compiler on main.
+      - 'core/src/**'
+      - 'core/elysium-web/**'
+      - 'core/Cargo.toml'
       - '.github/workflows/docs-mirror.yml'
   workflow_dispatch:
 
@@ -17,6 +22,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      # The compiler in the playground (play/compiler), from this commit.
+      - name: Build the playground's compiler
+        run: |
+          cargo install wasm-bindgen-cli --version 0.2.129 --locked
+          sh core/docs/play/build-wasm.sh
 
       - name: Push core/docs to Pages repo
         env:

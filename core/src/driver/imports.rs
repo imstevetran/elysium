@@ -63,10 +63,11 @@ pub(crate) fn std_modules_used(source: &str) -> Vec<&'static str> {
 
 /// A program given as text (the playground), with the standard modules it
 /// uses put in front, as `load_with_imports` does for a file.
-pub fn with_std_modules(file: &PathBuf, source: &str, program: ast::Program) -> error::Result<ast::Program> {
+/// Also gives the aliases, whose calls are renamed as for a file.
+pub fn with_std_modules(file: &PathBuf, source: &str, program: ast::Program) -> error::Result<(ast::Program, std::collections::HashSet<String>)> {
     let used = std_modules_used(source);
     if used.is_empty() {
-        return Ok(program);
+        return Ok((program, std::collections::HashSet::new()));
     }
     let mut state = Loading { items: Vec::new(), aliases: std::collections::HashSet::new(), init_count: 0, loaded: std::collections::HashMap::new(), stack: Vec::new() };
     let span = program.items.first().map(|i| i.span.clone()).unwrap_or_else(|| crate::error::SourceSpan::new(0, 0));
@@ -76,7 +77,7 @@ pub fn with_std_modules(file: &PathBuf, source: &str, program: ast::Program) -> 
         state.items.push(ast::Node::new(ast::Item::Import(path, Some(name.to_string())), span.clone()));
     }
     state.items.extend(program.items);
-    Ok(ast::Program { items: state.items })
+    Ok((ast::Program { items: state.items }, state.aliases))
 }
 
 pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program, std::collections::HashSet<String>)> {
