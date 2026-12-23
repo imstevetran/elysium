@@ -1,5 +1,9 @@
 name: Release
 
+# A tag v1.2.3 builds the binaries for every system, makes the GitHub
+# release, checks that `npm install -g` of the package works on Linux,
+# macOS and Windows (a new project made, run, tested, a package added), and
+# only then publishes to npm and the VS Code extension stores.
 on:
   push:
     tags:
@@ -8,10 +12,10 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  ##############################################################################
-  # Build native binaries for each supported platform
-  ##############################################################################
   build-binaries:
     name: Build binary (${{ matrix.target }})
     strategy:
@@ -23,35 +27,43 @@ jobs:
           # A Raspberry Pi 4 or 5 (64-bit Raspberry Pi OS), and other ARM Linux.
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-latest
+          # GitHub's Apple-silicon runners queue for good on this repository
+          # (see ci.yml), so the Intel runner builds both Mac binaries: its own,
+          # and Apple silicon's by cross-compiling.
+          - os: macos-26-intel
+            target: x86_64-apple-darwin
+          - os: macos-26-intel
             target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Check the tag matches the package version
+        shell: bash
+        run: test "v$(node -p "require('./npm-package/package.json').version")" = "$GITHUB_REF_NAME"
 
-      - name: Add cross-compilation target
-        run: rustup target add ${{ matrix.target }}
+      - name: Install ALSA (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - name: Build binaries
-        continue-on-error: true
         working-directory: npm-package
-        run: node scripts/build-binaries.js
+        run: node scripts/build-binaries.js --target ${{ matrix.target }}
 
       - uses: actions/upload-artifact@v4
-        continue-on-error: true
         with:
           name: binary-${{ matrix.target }}
           path: npm-package/dist/*.gz
 
-  ##############################################################################
-  # Create a GitHub Release and attach all binary tarballs
-  ##############################################################################
   create-release:
     name: Create GitHub Release
     needs: build-binaries
-    if: always()
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -59,24 +71,68 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: actions/download-artifact@v4
-        continue-on-error: true
         with:
           pattern: binary-*
           merge-multiple: true
+
+      - name: The changelog's part for this version
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '$0 ~ "^## " v "( |$)" {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          test -s notes.md
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           files: '*.gz'
-          generate_release_notes: true
+          body_path: notes.md
 
-  ##############################################################################
-  # Publish the npm package via Trusted Publishing (OIDC).
-  ##############################################################################
+  # What a new user does first, from the package npm would get.
+  check-install:
+    name: Check npm install (${{ matrix.os }})
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-26-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install the package
+        run: |
+          cd npm-package && npm pack && cd ..
+          npm install -g ./npm-package/elysium-lang-*.tgz
+          elysium --version
+
+      - name: A new project
+        run: |
+          cd "$RUNNER_TEMP"
+          elysium new cli demo
+          cd demo
+          elysium check src/main.ely
+          elysium test src/main.ely
+          elysium run --target js src/main.ely -- notes.txt | grep "words on"
+          elysium run src/main.ely -- notes.txt | grep "words on"
+          elysium fmt --check
+
+      - name: A package from npm
+        run: |
+          cd "$RUNNER_TEMP/demo"
+          elysium add ms --private
+          test -d elysium_modules
+
   publish-npm:
     name: Publish to npm
-    needs: create-release
-    if: always()
+    needs: check-install
     permissions:
       id-token: write
       contents: read
@@ -89,6 +145,43 @@ jobs:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
 
+      # Trusted Publishing (OIDC): npm trusts this workflow, no token is kept.
+      # Needs npm 11.5 or later.
+      - run: npm install -g npm@latest
+
       - name: Publish package
         working-directory: npm-package
-        run: npm publish
+        run: npm publish --provenance
+
+  publish-extension:
+    name: Publish the VS Code extension
+    needs: check-install
+    runs-on: ubuntu-latest
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Package
+        working-directory: vscode-elysium
+        run: npx --yes @vscode/vsce@3 package -o elysium.vsix
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vscode-extension
+          path: vscode-elysium/elysium.vsix
+
+      - name: VS Code Marketplace
+        if: env.VSCE_PAT != ''
+        working-directory: vscode-elysium
+        run: npx --yes @vscode/vsce@3 publish --packagePath elysium.vsix
+
+      - name: Open VSX
+        if: env.OVSX_PAT != ''
+        working-directory: vscode-elysium
+        run: npx --yes ovsx@0 publish elysium.vsix

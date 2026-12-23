@@ -9,6 +9,7 @@
  * Usage:
  *   node scripts/build-binaries.js             # build for current platform
  *   node scripts/build-binaries.js --all       # build for all platforms
+ *   node scripts/build-binaries.js --target aarch64-apple-darwin   # one target
  *
  * Requires Rust cross-compilation targets:
  *   rustup target add x86_64-apple-darwin aarch64-apple-darwin \
@@ -95,8 +96,12 @@ async function main() {
   const args = process.argv.slice(2);
   const buildAll = args.includes('--all');
 
+  // `--target T`: one target (as the release workflow builds them).
+  const at = args.indexOf('--target');
   let targets;
-  if (buildAll) {
+  if (at >= 0 && args[at + 1]) {
+    targets = [args[at + 1]];
+  } else if (buildAll) {
     targets = TARGETS;
   } else {
     targets = [getHostTarget()];
