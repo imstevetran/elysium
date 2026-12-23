@@ -1,4 +1,4 @@
-## UI Coding in Elysium 2.0
+## UI Coding in Elysium
 
 Elysium has a **declarative, reactive UI layer** built from the language's own constructs (`state`, `if`, `for`, `bc`, `only`). A UI reads like a description of what's on screen, with no manual wiring between state and views.
 
@@ -502,4 +502,4 @@ Targets are set in `elysium.json`:
 
 ### Summary for AI
 
-Elysium 2.0’s UI coding is **declarative, reactive, and component‑based**. Use `state` for mutable data, `if … then` for conditionals, `only` for guards, `…` for list spreading, and `bc` for documentation. All views are functions that return a view tree. No manual DOM or state management required. The syntax is designed to be self‑explanatory and easy to generate or parse by an AI.
+Elysium’s UI coding is **declarative, reactive, and component‑based**. Use `state` for mutable data, `if … then` for conditionals, `only` for guards, `…` for list spreading, and `bc` for documentation. All views are functions that return a view tree. No manual DOM or state management required. The syntax is designed to be self‑explanatory and easy to generate or parse by an AI.
