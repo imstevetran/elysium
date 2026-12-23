@@ -1,0 +1,18 @@
+/// Summary: Turning records into JSON text and back, 20 times over 5,000 records.
+func main() {
+    var items: [Any] = []
+    var i = 0
+    while i < 5000 {
+        items.push({"id": i, "name": "item " + i, "tags": ["a", "b"], "price": i * 1.5})
+        i = i + 1
+    }
+    var total = 0
+    var round = 0
+    while round < 20 {
+        let text = json.stringify(items)
+        let back: [Any] = json.parse(text)
+        total = total + text.length + back.length
+        round = round + 1
+    }
+    print(total)
+}

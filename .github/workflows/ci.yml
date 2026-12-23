@@ -65,3 +65,34 @@ jobs:
       - name: Validate package structure
         working-directory: npm-package
         run: npm pack --dry-run
+
+  # A pull request mustn't make programs clearly slower or bigger: the
+  # benchmarks run with main's compiler and with the pull request's, on the
+  # same machine, and the second must keep up (benchmarks/README.md).
+  benchmarks:
+    name: Benchmarks (no slower than main)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: dart-lang/setup-dart@v1
+
+      - name: Main's numbers
+        run: |
+          git worktree add ../base origin/main
+          (cd ../base && cargo build --release -p elysium)
+          ELYSIUM=$PWD/../base/target/release/elysium ../base/target/release/elysium run benchmarks/run.ely -- --save base.json
+
+      - name: This pull request's numbers, against main's
+        run: |
+          cargo build --release -p elysium
+          ELYSIUM=$PWD/target/release/elysium target/release/elysium run benchmarks/run.ely -- --compare base.json

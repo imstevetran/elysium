@@ -1,0 +1,16 @@
+/// Summary: Building, splitting and joining text.
+func main() {
+    var parts: [String] = []
+    var i = 0
+    while i < 200000 {
+        parts.push("item" + i)
+        i = i + 1
+    }
+    let text = parts.join(",")
+    let back = text.split(",")
+    var letters = 0
+    for p in back {
+        letters = letters + p.length
+    }
+    print(back.length + " " + letters)
+}

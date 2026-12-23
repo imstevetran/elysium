@@ -1,0 +1,178 @@
+/// Summary: Elysium's benchmarks: builds each program here for native code, Node and Dart, times the build and the run, measures the output, and checks every target printed the same answer.
+///
+///     elysium run benchmarks/run.ely                       # a table
+///     elysium run benchmarks/run.ely -- --save now.json     # also the numbers, for later
+///     elysium run benchmarks/run.ely -- --compare main.json # fails when something got clearly slower
+///
+/// ELYSIUM names the compiler to use (default: elysium on the PATH).
+
+let programs = ["fib", "loop", "strings", "sort", "nbody", "json"]
+/// How much slower than the saved run counts as slower: run time by half again (machines vary), size by a tenth. Build time is shown, not judged.
+let slowerRun = 1.5
+let biggerSize = 1.1
+/// Below this many milliseconds a difference is noise.
+let noiseMs = 60
+
+/// Summary: The compiler to build with.
+func compiler() -> String {
+    env.get("ELYSIUM") ?? "elysium"
+}
+
+/// Summary: The folder the benchmarks are in (this file's).
+func here() -> String {
+    if fs.exists("benchmarks/run.ely") { "benchmarks" } else { "." }
+}
+
+/// Summary: Whether a command can be run here.
+func has(command: String) -> Bool {
+    let r = process.run(command, ["--version"], nil, 20)
+    r.code == 0
+}
+
+/// Summary: A file's size in bytes, or -1 when it can't be told.
+func sizeOf(path: String) -> Int {
+    let r = process.run("wc", ["-c", path], nil, 20)
+    if r.code != 0 {
+        return -1
+    }
+    r.out.trim().split(" ")[0].toInt() ?? -1
+}
+
+/// Summary: Build one program for one target; the command that runs it, the milliseconds the build took, and the size of what it wrote.
+func build(name: String, target: String, out: String) -> Result<{run: [String], ms: Int, size: Int}, String> {
+    let source = here() + "/" + name + ".ely"
+    var args = ["build", "--release"]
+    var artifact = out + "/" + name
+    if target == "js" {
+        args = args.concat(["--target", "js"])
+        artifact = artifact + ".js"
+    } else if target == "dart" {
+        args = args.concat(["--target", "dart"])
+        artifact = artifact + "_dart"
+    }
+    args = args.concat([source, "-o", artifact])
+    let started = datetime.nowMs()
+    let r = process.run(compiler(), args, nil, 900)
+    let ms = datetime.nowMs() - started
+    if r.code != 0 {
+        return err(name + " on " + target + " didn't build:\n" + r.err + r.out)
+    }
+    if target == "js" {
+        return ok({"run": ["node", artifact], "ms": ms, "size": sizeOf(artifact)})
+    }
+    if target == "dart" {
+        return ok({"run": ["dart", "run", artifact + "/main.dart"], "ms": ms, "size": sizeOf(artifact + "/main.dart")})
+    }
+    ok({"run": [artifact], "ms": ms, "size": sizeOf(artifact)})
+}
+
+/// Summary: Run a built program three times: the fastest run in milliseconds, and what it printed.
+func time(command: [String]) -> Result<{ms: Int, out: String}, String> {
+    var best = -1
+    var printed = ""
+    var n = 0
+    while n < 3 {
+        let started = datetime.nowMs()
+        let r = process.run(command[0], command.slice(1, command.length), nil, 600)
+        let ms = datetime.nowMs() - started
+        if r.code != 0 {
+            return err(command.join(" ") + " failed:\n" + r.err)
+        }
+        printed = r.out.trim()
+        if best < 0 || ms < best {
+            best = ms
+        }
+        n = n + 1
+    }
+    ok({"ms": best, "out": printed})
+}
+
+/// Summary: A size for the table: 336 KB, 31 KB, 945 B.
+func showSize(bytes: Int) -> String {
+    if bytes < 0 { "?" } else if bytes < 10240 { bytes + " B" } else { (bytes / 1024) + " KB" }
+}
+
+func main() throws {
+    let flags = env.flags()
+    let out = "target/benchmarks"
+    process.run("mkdir", ["-p", out], nil, 20)
+    var targets = ["native", "js"]
+    if has("dart") {
+        targets.push("dart")
+    } else {
+        print("(Dart isn't installed: its column is left out)")
+    }
+    var results: [Any] = []
+    var failed = false
+    print("| Program | Target | Build | Size | Run |")
+    print("| --- | --- | ---: | ---: | ---: |")
+    for name in programs {
+        var answer = ""
+        for target in targets {
+            match build(name, target, out) {
+                case ok(b) => {
+                    match time(b.run) {
+                        case ok(t) => {
+                            print("| " + name + " | " + target + " | " + b.ms + " ms | " + showSize(b.size) + " | " + t.ms + " ms |")
+                            results.push({"program": name, "target": target, "build": b.ms, "size": b.size, "run": t.ms})
+                            if answer == "" {
+                                answer = t.out
+                            } else if t.out != answer {
+                                print("  " + name + " printed something else on " + target + ": " + t.out + " (not " + answer + ")")
+                                failed = true
+                            }
+                        }
+                        case err(e) => {
+                            print("  " + e)
+                            failed = true
+                        }
+                    }
+                }
+                case err(e) => {
+                    print("  " + e)
+                    failed = true
+                }
+            }
+        }
+    }
+    let saveTo: String? = flags.save
+    if saveTo != nil {
+        fs.writeFile(saveTo ?? "", json.stringify(results))
+        print("Saved to " + (saveTo ?? ""))
+    }
+    let compareTo: String? = flags.compare
+    if compareTo != nil {
+        let before: [Any] = json.parse(fs.readFile(compareTo ?? "") ?? "[]")
+        for now in results {
+            for was in before {
+                if was.program == now.program && was.target == now.target {
+                    let nowRun: Int = now.run
+                    let wasRun: Int = was.run
+                    let nowBuild: Int = now.build
+                    let wasBuild: Int = was.build
+                    let nowSize: Int = now.size
+                    let wasSize: Int = was.size
+                    let label = "" + now.program + " on " + now.target
+                    if nowRun.toFloat() > wasRun.toFloat() * slowerRun && nowRun - wasRun > noiseMs {
+                        print("SLOWER: " + label + " runs in " + nowRun + " ms (was " + wasRun + " ms)")
+                        failed = true
+                    }
+                    // Build time depends on what's cached and what else the machine is doing: it's shown, not judged.
+                    if nowBuild.toFloat() > wasBuild.toFloat() * slowerRun && nowBuild - wasBuild > noiseMs * 10 {
+                        print("(note: " + label + " builds in " + nowBuild + " ms, was " + wasBuild + " ms)")
+                    }
+                    if wasSize > 0 && nowSize.toFloat() > wasSize.toFloat() * biggerSize {
+                        print("BIGGER: " + label + " is " + showSize(nowSize) + " (was " + showSize(wasSize) + ")")
+                        failed = true
+                    }
+                }
+            }
+        }
+        if !failed {
+            print("No slower than " + (compareTo ?? "") + ".")
+        }
+    }
+    if failed {
+        throw "the benchmarks found a problem (above)"
+    }
+}
