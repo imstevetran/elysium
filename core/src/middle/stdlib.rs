@@ -35,7 +35,8 @@ pub enum StdType {
 /// Modules whose every function is listed here: any other name is a mistake.
 pub const COMPLETE_MODULES: &[&str] = &[
     "console", "fs", "string", "regex", "datetime", "math", "json", "set", "dict", "env", "exception",
-    "worker", "game", "js", "parent",
+    "worker", "game", "js", "parent", "process", "http", "transport", "server", "gpio", "i2c", "spi",
+    "mqtt", "wifi", "bits", "auth", "screen",
 ];
 
 const TABLE: &[(&str, &str, &str)] = &[
@@ -378,6 +379,25 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("auth", "verifyPassword", "(String, String) -> Bool"),
     ("auth", "sha256", "(String) -> String"),
     ("auth", "md5", "(String) -> String"),
+    ("auth", "createSession", "(Any) -> String"),
+    ("auth", "getSession", "(String) -> Any"),
+    ("auth", "destroySession", "(String) -> Bool"),
+    ("auth", "grantRole", "(String, String) -> Bool"),
+    ("auth", "revokeRole", "(String, String) -> Bool"),
+    ("auth", "hasRole", "(String, String) -> Bool"),
+    ("auth", "setRoles", "(String, ...Any) -> Bool"),
+    ("auth", "grantPermission", "(String, String) -> Bool"),
+    ("auth", "revokePermission", "(String, String) -> Bool"),
+    ("auth", "checkPermission", "(String, String) -> Bool"),
+    ("auth", "checkAccess", "(String, String) -> Bool"),
+    ("auth", "setPermissions", "(String, ...Any) -> Bool"),
+    ("auth", "hasScope", "(String, String) -> Bool"),
+    ("auth", "generateApiKey", "(Any=) -> String"),
+    ("auth", "validateApiKey", "(String) -> Bool"),
+    ("auth", "createTenant", "(String) -> String"),
+    ("auth", "getTenant", "(String) -> String?"),
+    ("auth", "listTenants", "() -> [String]"),
+    ("auth", "tenantContext", "(String) -> String?"),
 ];
 
 fn parse_type(s: &str) -> StdType {

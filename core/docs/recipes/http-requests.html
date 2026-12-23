@@ -54,30 +54,11 @@
 }</code></pre>
     </section>
     <section class="content-section animate-on-scroll">
-      <h2>WebSocket</h2>
-<div class="code-header"><span>transport_ws.ely</span></div>
-<pre><code><span class="hl-kw">let</span> ws = transport.wsConnect(<span class="hl-str">"wss://echo.example.com"</span>)
-transport.wsSend(ws, <span class="hl-str">"hello from Elysium"</span>)
-transport.wsClose(ws)</code></pre>
-    </section>
-    <section class="content-section animate-on-scroll">
-      <h2>MQTT</h2>
-<div class="code-header"><span>transport_mqtt.ely</span></div>
-<pre><code><span class="hl-kw">let</span> client = transport.mqttConnect(
-    <span class="hl-str">"mqtt://broker.example.com"</span>,
-    <span class="hl-str">"elysium-client"</span>)
-transport.mqttPublish(client, <span class="hl-str">"topic/hello"</span>, <span class="hl-str">"world"</span>)
-transport.mqttSubscribe(client, <span class="hl-str">"topic/#"</span>)
-transport.mqttDisconnect(client)</code></pre>
-    </section>
-    <section class="content-section animate-on-scroll">
-      <h2>Backend Details</h2>
-      <ul>
-        <li><strong>JS runtime</strong>: HTTP via native <code>fetch</code> (Node 18+ / browser), WebSocket via <code>WebSocket</code> API, MQTT via <code>mqtt</code> package.</li>
-      </ul>
+      <h2>WebSockets and MQTT</h2>
+      <p>A server takes WebSockets: <code>server.listen</code> with <code>live</code>, then <code>server.send</code> and <code>server.broadcast</code>. Messages through an MQTT broker are <code>mqtt.publish</code> and <code>mqtt.receive</code>, on every target. A WebSocket <em>client</em> isn't there yet.</p>
     </section>
   </main>
-  <footer class="footer"><p>Elysium 2.0 &middot; <a href="https://github.com/imstevetran/elysium">GitHub</a></p></footer>
+  <footer class="footer"><p>Elysium &middot; <a href="https://github.com/imstevetran/elysium">GitHub</a></p></footer>
   <script src="../assets/js/main.js"></script>
   <script src="../assets/js/playground.js" defer></script>
 </body>

@@ -1207,8 +1207,6 @@ const __ely = (() => {
     getTenant: (id) => tenants.get(id) ?? null,
     listTenants: () => [...tenants.keys()],
     tenantContext: (id) => (tenants.has(id) ? id : null),
-    passkeyRegister: () => panic("auth.passkeyRegister needs a browser with passkeys"),
-    passkeyAuthenticate: () => panic("auth.passkeyAuthenticate needs a browser with passkeys"),
   };
   // Strings are text (UTF-8 when encoded). Decoding bytes that aren't text
   // (hexDecode of a hash, say) gives a string of byte values, which the
@@ -1275,13 +1273,10 @@ const __ely = (() => {
       return null;
     }
   }
-  const unavailable = (what) => () => panic(what + " isn't available on the JavaScript target yet");
   const transport = {
     get: (u, h) => httpSync("GET", u, null, h), post: (u, b, h) => httpSync("POST", u, b, h),
     put: (u, b, h) => httpSync("PUT", u, b, h), delete: (u, h) => httpSync("DELETE", u, null, h),
     patch: (u, b, h) => httpSync("PATCH", u, b, h),
-    mqttConnect: unavailable("MQTT"), mqttPublish: unavailable("MQTT"), mqttSubscribe: unavailable("MQTT"), mqttDisconnect: unavailable("MQTT"),
-    wsConnect: unavailable("WebSocket"), wsSend: unavailable("WebSocket"), wsClose: unavailable("WebSocket"),
   };
   const http = { request: (m, u, b, h) => httpSync(String(m).toUpperCase(), u, b, h), get: transport.get, post: transport.post };
 

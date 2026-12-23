@@ -176,7 +176,7 @@
     <!-- Transport -->
     <section id="transport" class="content-section animate-on-scroll">
       <h2><code>transport</code> — Networking</h2>
-      <p>HTTP and WebSocket networking utilities. The JS runtime uses <code>fetch</code> and <code>WebSocket</code>.</p>
+      <p>HTTP requests, on every target (the JavaScript one uses <code>fetch</code>). WebSockets are on the server (<code>server.listen</code> with <code>live</code>); a WebSocket client isn't there yet.</p>
 
       <h3>HTTP</h3>
       <div class="api-item">
@@ -196,30 +196,11 @@
         <p>Perform an HTTP DELETE request.</p>
       </div>
 
-      <h3>WebSocket</h3>
-      <div class="api-item">
-        <div class="signature">transport.wsConnect(url: String) -> String</div>
-        <p>Connect to a WebSocket server. Returns a connection handle.</p>
-      </div>
-      <div class="api-item">
-        <div class="signature">transport.wsSend(conn: String, data: String) -> Nil</div>
-        <p>Send data over an open WebSocket connection.</p>
-      </div>
-      <div class="api-item">
-        <div class="signature">transport.wsClose(conn: String) -> Nil</div>
-        <p>Close a WebSocket connection.</p>
-      </div>
-
       <h3>MQTT</h3>
       <p>MQTT has a module of its own: <a href="#gpio"><code>mqtt.publish</code> and <code>mqtt.receive</code></a>, on every target.</p>
 
 <pre><code><span class="hl-comment">// HTTP</span>
-<span class="hl-kw">let</span> data = transport.get(<span class="hl-str">"https://api.example.com/data"</span>)
-
-<span class="hl-comment">// WebSocket</span>
-<span class="hl-kw">let</span> ws = transport.wsConnect(<span class="hl-str">"wss://echo.example.com"</span>)
-transport.wsSend(ws, <span class="hl-str">"hello from Elysium"</span>)
-transport.wsClose(ws)</code></pre>
+<span class="hl-kw">let</span> data = transport.get(<span class="hl-str">"https://api.example.com/data"</span>)</code></pre>
     </section>
 
     <!-- Server -->
