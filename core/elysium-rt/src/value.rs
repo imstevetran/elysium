@@ -1660,7 +1660,7 @@ thread_local! {
 /// A function's result on its way out: an error that isn't handled notes
 /// the function and the line it was on, as Node and Dart print them.
 #[inline]
-pub fn traced(r: R, func: &'static str, file: &'static str, line: u32) -> R {
+pub fn traced<T>(r: Result<T, Ctl>, func: &'static str, file: &'static str, line: u32) -> Result<T, Ctl> {
     if let Err(Ctl::Panic(_) | Ctl::Thrown(_)) = &r {
         TRACE.with(|t| {
             let mut t = t.borrow_mut();

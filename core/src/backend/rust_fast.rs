@@ -153,20 +153,35 @@ struct E<'a> {
     indent: usize,
     loops: usize,
     n: usize,
+    /// Whether statements note their line (`__at`).
+    lines: bool,
 }
 
 type Fx<T> = Option<T>;
 
 fn emit(f: &Function, sigs: &Sigs) -> Option<String> {
     let (ps, ret) = sigs.get(&f.name)?.clone();
-    let mut e = E { sigs, ret, scopes: vec![HashMap::new()], out: String::new(), indent: 1, loops: 0, n: 0 };
+    let mut e = E { sigs, ret, scopes: vec![HashMap::new()], out: String::new(), indent: 1, loops: 0, n: 0, lines: false };
     let mut params = Vec::new();
     for (p, s) in f.params.iter().zip(&ps) {
         let r = e.declare(&p.name, *s);
         params.push(format!("mut {}: {}", r, s.rust()));
     }
     e.line("use elysium_rt::fast::*;");
+    // An error leaving it notes the line it was on, as in other functions.
+    let file = f.body.statements.first().and_then(|s| crate::error::sources::locate(&s.span)).map(|(p, _, _)| super::rust::shown_path(&p));
+    e.lines = file.is_some();
+    if e.lines {
+        e.line("let mut __at: u32 = 0;");
+        e.line(&format!("let __r = (|| -> elysium_rt::fast::F<{}> {{", ret.rust()));
+        e.indent += 1;
+    }
     e.tail_block(&f.body)?;
+    if let Some(file) = &file {
+        e.indent -= 1;
+        e.line("})();");
+        e.line(&format!("elysium_rt::value::traced(__r, {}, {}, __at)", rust_str(&f.name), rust_str(file)));
+    }
     let n = ident(&f.name);
     let wrapper_params: Vec<String> = f.params.iter().map(|p| format!("l_{}: V", ident(&p.name))).collect();
     let wrapper_args: Vec<String> = f
@@ -208,9 +223,19 @@ impl<'a> E<'a> {
         self.scopes.iter().rev().find_map(|s| s.get(name).cloned())
     }
 
+    /// `__at = N;` before a statement, for an error's places.
+    fn at(&mut self, s: &Node<Stmt>) {
+        if self.lines {
+            if let Some((_, line, _)) = crate::error::sources::locate(&s.span) {
+                self.line(&format!("__at = {};", line));
+            }
+        }
+    }
+
     fn block(&mut self, b: &Block) -> Fx<()> {
         self.scopes.push(HashMap::new());
         for s in &b.statements {
+            self.at(s);
             self.stmt(&s.value)?;
         }
         self.scopes.pop();
@@ -222,8 +247,10 @@ impl<'a> E<'a> {
         let (last, rest) = b.statements.split_last()?;
         self.scopes.push(HashMap::new());
         for s in rest {
+            self.at(s);
             self.stmt(&s.value)?;
         }
+        self.at(last);
         match &last.value {
             Stmt::Expr(e) => {
                 let v = self.value(&e.value, self.ret)?;

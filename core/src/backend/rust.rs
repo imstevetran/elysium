@@ -2097,7 +2097,7 @@ impl<'a> RustEmitter<'a> {
 /// A source file's name as an error shows it: from the folder the build runs
 /// in when it's there, else just the file's name. Never a whole path, so a
 /// built program doesn't carry the folders it was built in.
-fn shown_path(p: &std::path::Path) -> String {
+pub(crate) fn shown_path(p: &std::path::Path) -> String {
     let text = p.display().to_string();
     let p = std::path::PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text));
     if p.is_relative() {
