@@ -522,7 +522,7 @@ let text = fs.readFile("a.txt") ?? ""           // fine
 ```
 
 The complete list of functions and their types is in
-`core/src/middle/stdlib.rs`. The common ones:
+`core/src/middle/stdlib.rs` (and, for the modules written in Elysium, `core/src/std`). The common ones:
 
 | Module | Functions |
 |--------|-----------|
@@ -543,6 +543,7 @@ The complete list of functions and their types is in
 | `bits` | `and(a, b)`, `or(a, b)`, `xor(a, b)`, `not(a)`, `shiftLeft(a, n)`, `shiftRight(a, n)` (keeps the sign), `signed(value, width)` (a two's-complement number of `width` bits): an Int's bits, 64 of them, on every target |
 | `spi` | `transfer(chip, bytes, speedHz?, mode?) → [Int]`: a device on a Raspberry Pi's or an ESP32's SPI bus (one byte back for each sent) |
 | `i2c` | `write(address, bytes)`, `read(address, count) → [Int]`, `readRegister(address, register, count) → [Int]`: sensors on a Raspberry Pi's or an ESP32's I2C bus |
+| `input` | controls in a game, from keyboards, mice, controllers and joysticks alike (written in Elysium: `core/src/std/input.ely`): `bind(action, ["Space", "pad:A", "Ctrl+S", "Down, Right, pad:A"])`, `axis(name, negative, positive)`, `pressed(action) → Bool`, `down → Bool`, `value → Float`, `rebind`, `nextPress → String?`, `bindings`, `load`, `devices → [InputDevice]`, `simulate(control, amount)`, `tick(seconds)` (UI.md, "Controls") |
 | `server` | `listen(port, handler)`, `text(t, status?)`, `html`, `json(v, status?)`, `response(status, body, headers?)`, `file(path)`, `route(pattern, path)` (see 7.7) |
 
 Values from outside the program (parsed JSON, a `dict` entry) have the type

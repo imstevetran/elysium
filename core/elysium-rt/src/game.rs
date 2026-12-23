@@ -39,6 +39,15 @@ pub(crate) struct State {
     pub mouse: (f64, f64),
     pub mouse_down: bool,
     pub mouse_pressed: bool,
+    /// Each mouse button held (0 left, 1 middle, 2 right, 3 back, 4 forward), and those pressed in this frame.
+    pub buttons: HashSet<u8>,
+    pub buttons_pressed: HashSet<u8>,
+    /// The frames drawn so far.
+    pub frame: i64,
+    /// The game controllers and joysticks, read at the start of each frame.
+    pub pads: Vec<Pad>,
+    /// Their buttons a frame before (for padPressed).
+    pub pads_before: Vec<Vec<f64>>,
     /// How far the mouse wheel turned this frame, in lines (down is positive).
     pub wheel: f64,
     /// What was typed this frame, for a TextField ('\u{8}' for Backspace, '\n' for Enter).
@@ -86,6 +95,17 @@ impl State {
             self.runs.push((self.verts.len() / STRIDE, id));
         }
     }
+}
+
+/// One game controller or joystick: its name, its buttons (0 to 1, in the
+/// standard layout's order: A, B, X, Y, LB, RB, LT, RT, Back, Start, LS, RS,
+/// Up, Down, Left, Right, Home) and its axes (-1 to 1: LX, LY, RX, RY, down
+/// positive, as on the web).
+#[derive(Default, Clone)]
+pub struct Pad {
+    pub name: String,
+    pub buttons: Vec<f64>,
+    pub axes: Vec<f64>,
 }
 
 thread_local! {
@@ -615,6 +635,35 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "mouseY" => Ok(V::Float(STATE.with(|s| s.borrow().mouse.1))),
         "mouseDown" => Ok(V::Bool(STATE.with(|s| s.borrow().mouse_down))),
         "mousePressed" => Ok(V::Bool(STATE.with(|s| s.borrow().mouse_pressed))),
+        "mouseButton" => Ok(V::Bool(STATE.with(|s| s.borrow().buttons.contains(&(num_at(a, 0) as u8))))),
+        "mouseButtonPressed" => Ok(V::Bool(STATE.with(|s| s.borrow().buttons_pressed.contains(&(num_at(a, 0) as u8))))),
+        "keysDown" | "keysPressed" => {
+            let mut keys: Vec<String> = STATE.with(|s| {
+                let s = s.borrow();
+                if name == "keysDown" { s.down.iter().cloned().collect() } else { s.pressed.iter().cloned().collect() }
+            });
+            keys.sort();
+            Ok(crate::value::list(keys.into_iter().map(crate::value::string).collect()))
+        }
+        "frame" => Ok(V::Int(STATE.with(|s| s.borrow().frame))),
+        "pads" => Ok(V::Int(STATE.with(|s| s.borrow().pads.len()) as i64)),
+        "padName" => Ok(crate::value::string(STATE.with(|s| s.borrow().pads.get(num_at(a, 0) as usize).map(|p| p.name.clone()).unwrap_or_default()))),
+        "padButton" | "padAxis" | "padPressed" => {
+            let (i, k) = (num_at(a, 0) as usize, num_at(a, 1) as usize);
+            STATE.with(|s| {
+                let s = s.borrow();
+                let pad = s.pads.get(i);
+                Ok(match name {
+                    "padButton" => V::Float(pad.and_then(|p| p.buttons.get(k).copied()).unwrap_or(0.0)),
+                    "padAxis" => V::Float(pad.and_then(|p| p.axes.get(k).copied()).unwrap_or(0.0)),
+                    _ => {
+                        let now = pad.and_then(|p| p.buttons.get(k).copied()).unwrap_or(0.0);
+                        let before = s.pads_before.get(i).and_then(|b| b.get(k).copied()).unwrap_or(0.0);
+                        V::Bool(now > 0.5 && before <= 0.5)
+                    }
+                })
+            })
+        }
         "wheel" => Ok(V::Float(STATE.with(|s| s.borrow().wheel))),
         "touches" => Ok(V::Int(STATE.with(|s| s.borrow().touches.len()) as i64)),
         "touchX" | "touchY" => {

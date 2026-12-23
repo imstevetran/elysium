@@ -197,6 +197,7 @@ pub fn js_of_source(source: &str, what: Playground) -> error::Result<String> {
     let name = if source.contains("component ") || source.contains("render {") { "main.elyx" } else { "main.ely" };
     let file = PathBuf::from(name);
     let program = crate::elyx::parse_file(&file, source)?;
+    let program = super::imports::with_std_modules(&file, source, program)?;
     let mut program = filter_stubs_raw(program, "local");
     super::platform::select_platform(&mut program, Some(if page { "web" } else { "js" }))?;
     desugar_destructuring(&mut program);

@@ -10,6 +10,75 @@ use crate::manifest;
 
 use super::source::read_source;
 
+/// Elysium's own modules that are written in Elysium. A program has them
+/// with no import: using `input.` loads `input` (unless the program has a
+/// name `input` of its own). `import "std/input" as input` works too.
+pub const STD_MODULES: &[(&str, &str)] = &[("input", include_str!("../std/input.ely"))];
+
+/// The standard modules a file's source uses (`input.x`, not after a dot)
+/// and doesn't name itself (`let input`, a parameter `input:`, `as input`).
+pub(crate) fn std_modules_used(source: &str) -> Vec<&'static str> {
+    // The source's words, each with the characters around it.
+    let chars: Vec<char> = source.chars().collect();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut words: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if word(chars[i]) {
+            let start = i;
+            while i < chars.len() && word(chars[i]) {
+                i += 1;
+            }
+            words.push((start, i));
+        } else {
+            i += 1;
+        }
+    }
+    let text = |(a, b): (usize, usize)| chars[a..b].iter().collect::<String>();
+    STD_MODULES
+        .iter()
+        .map(|(n, _)| *n)
+        .filter(|n| {
+            let mut used = false;
+            for (k, &(a, b)) in words.iter().enumerate() {
+                if text((a, b)) != *n {
+                    continue;
+                }
+                let before = if k > 0 { text(words[k - 1]) } else { String::new() };
+                if matches!(before.as_str(), "let" | "var" | "func" | "class" | "state" | "for" | "as") {
+                    return false;
+                }
+                let next = chars[b..].iter().find(|c| **c != ' ' && **c != '\t');
+                if next == Some(&':') {
+                    return false;
+                }
+                if chars.get(b) == Some(&'.') && (a == 0 || chars[a - 1] != '.') {
+                    used = true;
+                }
+            }
+            used
+        })
+        .collect()
+}
+
+/// A program given as text (the playground), with the standard modules it
+/// uses put in front, as `load_with_imports` does for a file.
+pub fn with_std_modules(file: &PathBuf, source: &str, program: ast::Program) -> error::Result<ast::Program> {
+    let used = std_modules_used(source);
+    if used.is_empty() {
+        return Ok(program);
+    }
+    let mut state = Loading { items: Vec::new(), aliases: std::collections::HashSet::new(), init_count: 0, loaded: std::collections::HashMap::new(), stack: Vec::new() };
+    let span = program.items.first().map(|i| i.span.clone()).unwrap_or_else(|| crate::error::SourceSpan::new(0, 0));
+    for name in used {
+        let path = format!("std/{}", name);
+        import_into(file, &path, &Some(name.to_string()), &mut state)?;
+        state.items.push(ast::Node::new(ast::Item::Import(path, Some(name.to_string())), span.clone()));
+    }
+    state.items.extend(program.items);
+    Ok(ast::Program { items: state.items })
+}
+
 pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program, std::collections::HashSet<String>)> {
     let source = read_source(file)?;
 
@@ -18,6 +87,13 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
 
     // Resolve imports by loading referenced files
     let mut state = Loading { items: Vec::new(), aliases: std::collections::HashSet::new(), init_count: 0, loaded: std::collections::HashMap::new(), stack: Vec::new() };
+    // The standard modules it uses come first, as an import would.
+    for name in std_modules_used(&source) {
+        let path = format!("std/{}", name);
+        import_into(file, &path, &Some(name.to_string()), &mut state)?;
+        // Kept, as an `import ... as input` is (see below).
+        state.items.push(ast::Node::new(ast::Item::Import(path, Some(name.to_string())), root_program.items.first().map(|i| i.span.clone()).unwrap_or_else(|| ast::Node::new((), crate::error::SourceSpan::new(0, 0)).span)));
+    }
 
     for item in &root_program.items {
         match &item.value {
@@ -50,11 +126,24 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
     {
         {
             {
-                // Resolve relative to the importing file's directory
-                let from_dir = file.parent().unwrap_or(Path::new("."));
-                let resolved = find_import_file(from_dir, import_path)
-                    .map_err(|e| error::CompileError::new(e))?;
-                let resolved = resolved.canonicalize().unwrap_or(resolved);
+                // A standard module comes from the compiler itself (so the
+                // playground, with no files, has it too).
+                let std_text = import_path.trim().trim_matches('"').strip_prefix("std/").map(|n| {
+                    STD_MODULES.iter().find(|(m, _)| *m == n).map(|(_, t)| *t).ok_or_else(|| error::CompileError::new(format!("there's no standard module `{}` (there are: {})", n, STD_MODULES.iter().map(|(m, _)| *m).collect::<Vec<_>>().join(", "))))
+                });
+                let std_text = match std_text {
+                    Some(t) => Some(t?),
+                    None => None,
+                };
+                let resolved = if std_text.is_some() {
+                    PathBuf::from(format!("std/{}.ely", import_path.trim().trim_matches('"').trim_start_matches("std/")))
+                } else {
+                    // Resolve relative to the importing file's directory
+                    let from_dir = file.parent().unwrap_or(Path::new("."));
+                    let resolved = find_import_file(from_dir, import_path)
+                        .map_err(|e| error::CompileError::new(e))?;
+                    resolved.canonicalize().unwrap_or(resolved)
+                };
                 if alias.is_some() {
                     match state.loaded.get(alias) {
                         Some(earlier) if *earlier == resolved => return Ok(()),
@@ -74,7 +163,10 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                 }
 
                 // Read and parse the imported file
-                let imported_source = read_source(&resolved)?;
+                let imported_source = match std_text {
+                    Some(t) => t.to_string(),
+                    None => read_source(&resolved)?,
+                };
                 let imported_program = elyx::parse_file(&resolved, &imported_source)?;
 
                 // What it imports comes first.
@@ -405,6 +497,7 @@ pub fn find_import_file(from_dir: &std::path::Path, import_path: &str) -> std::r
     let absolute = if from_dir.as_os_str().is_empty() { std::path::PathBuf::from(".") } else { from_dir.to_path_buf() };
     let absolute = absolute.canonicalize().unwrap_or(absolute);
     let from_dir = absolute.as_path();
+
 
     // Resolve @/ prefix: relative to project root
     if let Some(rest) = clean.strip_prefix("@/") {

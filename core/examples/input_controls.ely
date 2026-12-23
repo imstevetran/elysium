@@ -1,0 +1,113 @@
+/// Summary: Named actions for a game: keys, a controller, combinations, a sequence and remapping, tried with simulated input (the same on every target).
+
+/// Summary: Press a control for one frame, asking about an action in that frame as a game does every frame; then let go.
+func tap(control: String, action: String) -> Bool {
+    input.simulate(control, 1.0)
+    let happened = input.pressed(action)
+    input.tick(0.016)
+    input.simulate(control, 0.0)
+    input.tick(0.016)
+    happened
+}
+
+/// Summary: The game's controls.
+func setUp() {
+    input.bind("jump", ["Space", "pad:A"])
+    input.bind("save", ["Ctrl+S"])
+    input.bind("back", ["S"])
+    input.bind("dash", ["Down, Right, pad:A"])
+    input.axis("moveX", ["Left", "A"], ["Right", "D", "pad:LX"])
+}
+
+func main() {
+    setUp()
+    // A key and a button do the same thing.
+    input.simulate("Space", 1.0)
+    print("jump by Space: " + input.pressed("jump") + " " + input.down("jump"))
+    input.tick(0.016)
+    print("still held, not new: " + input.pressed("jump") + " " + input.down("jump"))
+    input.simulate("Space", 0.0)
+    input.tick(0.016)
+    print("jump by pad:A: " + tap("pad:A", "jump"))
+
+    // Ctrl+S saves; S alone walks back, but not while Ctrl is held.
+    input.simulate("Ctrl", 1.0)
+    input.tick(0.016)
+    input.simulate("S", 1.0)
+    print("Ctrl+S: save " + input.pressed("save") + ", back " + input.pressed("back"))
+    input.simulate("S", 0.0)
+    input.simulate("Ctrl", 0.0)
+    input.tick(0.016)
+    input.simulate("S", 1.0)
+    print("S: save " + input.pressed("save") + ", back " + input.pressed("back"))
+    input.simulate("S", 0.0)
+    input.tick(0.016)
+
+    // A sequence, each step in time.
+    tap("Down", "dash")
+    tap("Right", "dash")
+    print("Down, Right, A in time: dash " + tap("pad:A", "dash"))
+    // Too slow between two steps.
+    tap("Down", "dash")
+    input.tick(1.0)
+    tap("Right", "dash")
+    print("too slow: dash " + tap("pad:A", "dash"))
+    // Another key in between starts it again.
+    tap("Down", "dash")
+    tap("Up", "dash")
+    tap("Right", "dash")
+    print("Down, Up, Right, A: dash " + tap("pad:A", "dash"))
+    // All three in one slow frame still count; one press is one step.
+    input.simulate("Down", 1.0)
+    input.simulate("Right", 1.0)
+    print("Down and Right together, then A: dash " + tap("pad:A", "dash"))
+    input.simulate("Down", 0.0)
+    input.simulate("Right", 0.0)
+    input.tick(0.016)
+    input.bind("double", ["A, A"])
+    print("one A for A, A: " + tap("A", "double") + "; a second A: " + tap("A", "double"))
+
+    // An axis: keys and a stick.
+    input.simulate("D", 1.0)
+    print("moveX by D: " + input.value("moveX"))
+    input.simulate("D", 0.0)
+    input.simulate("pad:LX", -0.5)
+    print("moveX by the stick: " + input.value("moveX"))
+    input.simulate("pad:LX", 0.1)
+    print("a stick at rest: " + input.value("moveX"))
+    input.simulate("pad:LX", 0.0)
+    input.tick(0.016)
+
+    // A settings menu: "press a key", then save and load.
+    input.simulate("Shift", 1.0)
+    input.simulate("J", 1.0)
+    let chosen = input.nextPress() ?? "nothing"
+    print("pressed for jump: " + chosen)
+    input.rebind("jump", [chosen])
+    input.tick(0.016)
+    input.simulate("Shift", 0.0)
+    input.simulate("J", 0.0)
+    input.tick(0.016)
+    let saved = input.bindings()
+    input.bind("jump", [])
+    input.load(saved)
+    input.simulate("Shift", 1.0)
+    input.simulate("J", 1.0)
+    print("jump after load: " + input.pressed("jump"))
+    print(saved.jump)
+
+    // The devices.
+    for d in input.devices() {
+        print(d.kind + " " + d.number + ": " + d.name + ", connected " + d.connected())
+    }
+}
+
+spec "input" {
+    it "keeps Ctrl+S apart from S" {
+        setUp()
+        input.simulate("Ctrl", 1.0)
+        input.simulate("S", 1.0)
+        expect input.pressed("save")
+        expect !input.pressed("back")
+    }
+}

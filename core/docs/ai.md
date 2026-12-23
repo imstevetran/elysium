@@ -181,6 +181,37 @@ func main() {
 
 In 3D, a frame sets `game.camera(x, y, z, lookX, lookY, lookZ)` and `game.light(x, y, z)` (plus `game.addLight(x, y, z, strength)` for more lights and `game.lamp(x, y, z, reach)` for a light at a point; each takes a colour last), then draws `game.cube`, `game.box`, `game.sphere`, `game.plane` or `game.model("ship.obj", x, y, z)`; its 2D drawing goes on top. `game.shadows(true)` casts the shapes' shadows on the planes, and `game.pose("hero.glb", "Run", game.time())` plays a glTF model's animation on its next draws.
 
+Controls go through `input` (no import): keyboards, mice, game controllers
+and joysticks are each an `InputDevice` (`input.devices()`, with `down`,
+`pressed`, `value`, `connected`). Name actions instead of reading keys, so
+players can remap them. A binding is a key or a button (`"Space"`,
+`"pad:A"`, `"mouse:right"`), a combination (`"Ctrl+S"`, `"pad:LB+A"`) or a
+sequence (`"Down, Right, pad:A"`, each step within half a second). Ask
+`input.pressed` every frame.
+
+```elysium
+func main() {
+    input.bind("jump", ["Space", "pad:A"])
+    input.bind("save", ["Ctrl+S"])
+    input.axis("moveX", ["Left", "A"], ["Right", "D", "pad:LX"])
+    var x = 240.0
+    game.run("Controls", 480, 320, (dt) -> {
+        x = x + 200.0 * input.value("moveX") * dt
+        if input.pressed("save") {
+            print(json.stringify(input.bindings()))
+        }
+        game.clear("#14161f")
+        game.circle(x, 160.0, 20.0, if input.down("jump") { "#ffbe0b" } else { "#3a86ff" })
+    })
+}
+```
+
+A settings menu rebinds with `input.rebind("jump", [input.nextPress() ?? "Space"])`
+(`nextPress` gives the combination just pressed, like `"Shift+J"`), and
+`input.load(saved)` brings saved bindings back. Specs try controls without
+the devices: `input.simulate("pad:A", 1.0)`, then `input.tick(0.016)` for
+the next frame.
+
 A web service (`elysium new server my-api`):
 
 ```elysium

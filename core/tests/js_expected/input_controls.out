@@ -1,0 +1,19 @@
+jump by Space: true true
+still held, not new: false true
+jump by pad:A: true
+Ctrl+S: save true, back false
+S: save false, back true
+Down, Right, A in time: dash true
+too slow: dash false
+Down, Up, Right, A: dash false
+Down and Right together, then A: dash true
+one A for A, A: false; a second A: true
+moveX by D: 1.0
+moveX by the stick: -0.5
+a stick at rest: 0.0
+pressed for jump: Shift+J
+jump after load: true
+["Shift+J"]
+keyboard 1: Keyboard, connected true
+mouse 1: Mouse, connected true
+gamepad 1: Simulated controller, connected true

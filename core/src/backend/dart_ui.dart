@@ -102,6 +102,14 @@ class _Game {
   double mouseX = 0, mouseY = 0;
   bool mouseDown = false, mousePressed = false;
   double wheel = 0;
+  /// The mouse buttons held (0 left, 1 middle, 2 right, 3 back, 4 forward), and those pressed this frame.
+  final Set<int> buttons = {}, buttonsPressed = {};
+  int frames = 0;
+  /// A game controller's buttons held, and a frame before (one controller:
+  /// Flutter doesn't say which one sent a key).
+  bool padSeen = false;
+  final Set<int> padDown = {};
+  Set<int> padBefore = {};
   /// What was typed this frame, for a TextField ('\b' for Backspace, '\n' for Enter).
   String typed = '';
   Color clear = const Color(0xFF000000);
@@ -394,6 +402,16 @@ class _Game {
     },
     'keyDown': (a) => down.contains('${a[0]}'),
     'keyPressed': (a) => pressed.contains('${a[0]}'),
+    'keysDown': (a) => down.toList(),
+    'keysPressed': (a) => pressed.toList(),
+    'frame': (a) => frames,
+    'mouseButton': (a) => buttons.contains((a[0] as num).toInt()),
+    'mouseButtonPressed': (a) => buttonsPressed.contains((a[0] as num).toInt()),
+    'pads': (a) => padSeen ? 1 : 0,
+    'padName': (a) => padSeen && (a[0] as num).toInt() == 0 ? 'Game controller' : '',
+    'padButton': (a) => (a[0] as num).toInt() == 0 && padDown.contains((a[1] as num).toInt()) ? 1.0 : 0.0,
+    'padAxis': (a) => 0.0,
+    'padPressed': (a) => (a[0] as num).toInt() == 0 && padDown.contains((a[1] as num).toInt()) && !padBefore.contains((a[1] as num).toInt()),
     'mouseX': (a) => mouseX,
     'touches': (a) => touches.length,
     'touchX': (a) => touches.values.elementAtOrNull((a[0] as num).toInt())?.dx ?? 0.0,
@@ -436,6 +454,18 @@ List<List<double>> get gameTriangles3d => List.unmodifiable(_game.triangles3d);
 
 /// Keys named as on the web (`ArrowLeft`, `Space`, `KeyA`, `Digit1`), from
 /// where they are on the keyboard (USB usage codes, which release builds keep).
+/// A game controller's buttons as Flutter gives them (Android sends them as
+/// keys), by their place in the standard layout. Its sticks don't come as keys.
+final Map<PhysicalKeyboardKey, int> _padButtons = {
+  PhysicalKeyboardKey.gameButtonA: 0, PhysicalKeyboardKey.gameButtonB: 1,
+  PhysicalKeyboardKey.gameButtonX: 2, PhysicalKeyboardKey.gameButtonY: 3,
+  PhysicalKeyboardKey.gameButtonLeft1: 4, PhysicalKeyboardKey.gameButtonRight1: 5,
+  PhysicalKeyboardKey.gameButtonLeft2: 6, PhysicalKeyboardKey.gameButtonRight2: 7,
+  PhysicalKeyboardKey.gameButtonSelect: 8, PhysicalKeyboardKey.gameButtonStart: 9,
+  PhysicalKeyboardKey.gameButtonThumbLeft: 10, PhysicalKeyboardKey.gameButtonThumbRight: 11,
+  PhysicalKeyboardKey.gameButtonMode: 16,
+};
+
 String? _keyName(PhysicalKeyboardKey k) {
   final u = k.usbHidUsage & 0xFFFF;
   if (u >= 0x04 && u <= 0x1d) return 'Key${String.fromCharCode(0x41 + u - 0x04)}';
@@ -443,7 +473,8 @@ String? _keyName(PhysicalKeyboardKey k) {
   return const {
     0x27: 'Digit0', 0x28: 'Enter', 0x29: 'Escape', 0x2a: 'Backspace', 0x2b: 'Tab', 0x2c: 'Space',
     0x4f: 'ArrowRight', 0x50: 'ArrowLeft', 0x51: 'ArrowDown', 0x52: 'ArrowUp',
-    0xe0: 'ControlLeft', 0xe1: 'ShiftLeft', 0xe2: 'AltLeft', 0xe5: 'ShiftRight',
+    0xe0: 'ControlLeft', 0xe1: 'ShiftLeft', 0xe2: 'AltLeft', 0xe3: 'MetaLeft',
+    0xe4: 'ControlRight', 0xe5: 'ShiftRight', 0xe6: 'AltRight', 0xe7: 'MetaRight',
   }[u];
 }
 
@@ -488,6 +519,9 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
     }
     _game.pressed.clear();
     _game.mousePressed = false;
+    _game.buttonsPressed.clear();
+    _game.padBefore = {..._game.padDown};
+    _game.frames++;
     _game.wheel = 0;
     _game.typed = '';
     setState(() {});
@@ -508,6 +542,17 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
     }
     _game.mouseX = p.dx;
     _game.mouseY = p.dy;
+    if (e.kind == ui.PointerDeviceKind.mouse) {
+      // Flutter's button bits: 1 left, 2 right, 4 middle, 8 back, 16 forward.
+      const order = [(1, 0), (4, 1), (2, 2), (8, 3), (16, 4)];
+      for (final (bit, b) in order) {
+        if (e.buttons & bit != 0) {
+          if (_game.buttons.add(b)) _game.buttonsPressed.add(b);
+        } else {
+          _game.buttons.remove(b);
+        }
+      }
+    }
     if (down == true) _game.mousePressed = true;
     if (down != null) _game.mouseDown = down;
   }
@@ -561,6 +606,16 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
           } else if (e.character != null && e.character!.runes.every((r) => r >= 32 && r != 127)) {
             _game.typed += e.character!;
           }
+        }
+        final button = _padButtons[e.physicalKey];
+        if (button != null) {
+          if (e is KeyDownEvent) {
+            _game.padSeen = true;
+            _game.padDown.add(button);
+          } else if (e is KeyUpEvent) {
+            _game.padDown.remove(button);
+          }
+          return KeyEventResult.handled;
         }
         final name = _keyName(e.physicalKey);
         if (name == null) return KeyEventResult.ignored;

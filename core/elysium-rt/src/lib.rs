@@ -24,6 +24,8 @@ pub mod spi;
 pub mod game_ui;
 #[cfg(feature = "gpu")]
 mod game_window;
+#[cfg(feature = "gpu")]
+mod pads;
 pub mod host;
 pub mod modules;
 pub mod screen;

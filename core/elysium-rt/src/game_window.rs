@@ -449,6 +449,7 @@ impl App {
             s.ratio = ratio;
             s.reset();
         });
+        crate::pads::read();
         if let Err(e) = call(&self.frame, vec![V::Float(dt)]) {
             self.fail(event_loop, e);
             return;
@@ -458,6 +459,8 @@ impl App {
             let mut s = s.borrow_mut();
             s.pressed.clear();
             s.mouse_pressed = false;
+            s.buttons_pressed.clear();
+            s.frame += 1;
             s.wheel = 0.0;
             s.typed.clear();
             (std::mem::take(&mut s.verts), std::mem::take(&mut s.verts3), std::mem::take(&mut s.runs), std::mem::take(&mut s.runs3), s.clear)
@@ -649,11 +652,34 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::PixelDelta(p) => -p.y / 20.0,
                 }
             }),
+            WindowEvent::MouseInput { state, button, .. } if button != MouseButton::Left => STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                let b = match button {
+                    MouseButton::Middle => 1,
+                    MouseButton::Right => 2,
+                    MouseButton::Back => 3,
+                    MouseButton::Forward => 4,
+                    MouseButton::Other(n) => n.min(250) as u8 + 5,
+                    MouseButton::Left => 0,
+                };
+                if state == ElementState::Pressed {
+                    if s.buttons.insert(b) {
+                        s.buttons_pressed.insert(b);
+                    }
+                } else {
+                    s.buttons.remove(&b);
+                }
+            }),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 s.mouse_down = state == ElementState::Pressed;
                 if s.mouse_down {
                     s.mouse_pressed = true;
+                    if s.buttons.insert(0) {
+                        s.buttons_pressed.insert(0);
+                    }
+                } else {
+                    s.buttons.remove(&0);
                 }
             }),
             _ => {}

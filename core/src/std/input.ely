@@ -1,0 +1,675 @@
+/// Summary: Input from every kind of device through one type: keyboards, mice, game controllers and joysticks. Name your actions, bind them to keys, key combinations ("Ctrl+S") and sequences ("Down, Right, pad:A"), and let players remap them.
+
+/// Summary: How long a sequence may wait between two of its steps, in seconds.
+var sequenceGap = 0.5
+/// Summary: How far a stick must move before it counts (0 to 1).
+var deadzone = 0.15
+
+var actions = dict.create()
+var axes = dict.create()
+var progress = dict.create()
+var lastStep = dict.create()
+var checkedAt = dict.create()
+var checked = dict.create()
+var aloneMod = ""
+var frameSeen = -1
+var heldBefore: [String] = []
+
+/// Summary: One device that gives input: the keyboard, the mouse, or a game controller or joystick. Its controls are named as in bindings, without the device part: "A", "Space", "Ctrl" on a keyboard; "left", "right", "middle" on a mouse; "A", "LB", "LX", "button5", "axis3" on a controller.
+class InputDevice {
+    /// Summary: "keyboard", "mouse" or "gamepad" (a game controller or a joystick).
+    let kind: String
+    /// Summary: Which one of its kind, from 1 (controllers are numbered as they connect).
+    let number: Int
+    /// Summary: What the device calls itself ("Keyboard", "Xbox Wireless Controller").
+    let name: String
+
+    /// Summary: Whether a control is held now.
+    func down(control: String) -> Bool {
+        held(full(kind, number, control))
+    }
+
+    /// Summary: Whether a control went down in this frame.
+    func pressed(control: String) -> Bool {
+        hit(full(kind, number, control))
+    }
+
+    /// Summary: A control's value: -1 to 1 for a stick, 0 to 1 for a trigger, 0 or 1 for a button or a key.
+    func value(control: String) -> Float {
+        amount(full(kind, number, control))
+    }
+
+    /// Summary: Whether the device is still there (a controller can be unplugged).
+    func connected() -> Bool {
+        if kind == "gamepad" {
+            return number <= rawPads()
+        }
+        true
+    }
+}
+
+/// The control's full name, with its device: "pad2:A", "mouse:left", "Space".
+func full(kind: String, number: Int, control: String) -> String {
+    if control.contains(":") {
+        return control
+    }
+    if kind == "gamepad" {
+        return "pad" + number + ":" + control
+    }
+    if kind == "mouse" {
+        return "mouse:" + control
+    }
+    control
+}
+
+/// Summary: Every input device there is now: the keyboard, the mouse, then each controller and joystick.
+func devices() -> [InputDevice] {
+    var all = [InputDevice("keyboard", 1, "Keyboard"), InputDevice("mouse", 1, "Mouse")]
+    var i = 0
+    while i < rawPads() {
+        all.push(InputDevice("gamepad", i + 1, rawPadName(i)))
+        i = i + 1
+    }
+    all
+}
+
+/// Summary: The keyboard.
+func keyboard() -> InputDevice {
+    InputDevice("keyboard", 1, "Keyboard")
+}
+
+/// Summary: The mouse.
+func mouse() -> InputDevice {
+    InputDevice("mouse", 1, "Mouse")
+}
+
+/// Summary: A game controller or joystick, from 1; nil when there's no such one now.
+func pad(number: Int) -> InputDevice? {
+    if number < 1 || number > rawPads() {
+        return nil
+    }
+    InputDevice("gamepad", number, rawPadName(number - 1))
+}
+
+/// Summary: Name an action and what does it: keys ("Space"), buttons ("pad:A", "mouse:left"), combinations ("Ctrl+S", "pad:LB+A") and sequences ("Down, Right, pad:A"). It replaces what the action had.
+func bind(action: String, controls: [String]) {
+    dict.set(actions, action, controls)
+    dict.delete(progress, action)
+}
+
+/// Summary: The same as bind, for a player's new choice in a settings menu.
+func rebind(action: String, controls: [String]) {
+    bind(action, controls)
+}
+
+/// Summary: An axis from -1 to 1: the negative controls pull it down, the positive ones up, and a stick ("pad:LX") gives its own value.
+func axis(name: String, negative: [String], positive: [String]) {
+    dict.set(axes, name, {"negative": negative, "positive": positive})
+}
+
+/// Summary: Every action with its controls, to save (with storage) and give back to load.
+func bindings() -> Any {
+    var out = {}
+    for name in dict.keys(actions) {
+        out[name] = dict.get(actions, name)
+    }
+    out
+}
+
+/// Summary: Bring back actions saved from bindings.
+func load(saved: Any) {
+    for name in saved {
+        let controls: [String] = saved[name]
+        bind(name, controls)
+    }
+}
+
+/// Summary: Whether an action is held: one of its controls (or all the keys of one of its combinations) is down.
+func down(action: String) -> Bool {
+    let ax = dict.get(axes, action)
+    if ax != nil {
+        return value(action) != 0.0
+    }
+    let controls: [String]? = dict.get(actions, action)
+    if controls == nil {
+        return false
+    }
+    for c in controls ?? [] {
+        if !c.contains(",") && comboHeld(c) {
+            return true
+        }
+    }
+    false
+}
+
+/// Summary: Whether an action happened in this frame: one of its controls went down, a combination was completed, or a sequence's last step came in time. Ask it every frame (sequences are followed frame by frame).
+func pressed(action: String) -> Bool {
+    let now = rawTime()
+    let frame = rawFrame()
+    let at: Int? = dict.get(checkedAt, action)
+    if at == frame {
+        let was: Bool = dict.get(checked, action)
+        return was
+    }
+    let controls: [String] = dict.get(actions, action) ?? []
+    var result = false
+    for c in controls {
+        if c.contains(",") {
+            if followSequence(action + "\u0000" + c, c, now) {
+                result = true
+            }
+        } else if comboPressed(c) {
+            result = true
+        }
+    }
+    dict.set(checkedAt, action, frame)
+    dict.set(checked, action, result)
+    result
+}
+
+/// Summary: An action's value: an axis from -1 to 1, a stick's or a trigger's own value, or 1 while a key or a button is held.
+func value(action: String) -> Float {
+    let ax = dict.get(axes, action)
+    if ax != nil {
+        let negative: [String] = ax.negative
+        let positive: [String] = ax.positive
+        var v = 0.0
+        for c in positive {
+            v = v + amount(c)
+        }
+        for c in negative {
+            v = v - amount(c)
+        }
+        return clamp(v)
+    }
+    let controls: [String] = dict.get(actions, action) ?? []
+    var best = 0.0
+    for c in controls {
+        let v = if c.contains(",") { 0.0 } else if c.contains("+") && parts(c).length > 1 { if comboHeld(c) { 1.0 } else { 0.0 } } else { amount(c) }
+        if abs(v) > abs(best) {
+            best = v
+        }
+    }
+    best
+}
+
+/// Summary: The control (or combination) first pressed in this frame, named as bindings name it ("A", "Ctrl+S", "pad:A", "mouse:right"); nil when none was. For a settings menu that says "press a key". A modifier on its own ("Shift") counts when it's let go with no other key.
+func nextPress() -> String? {
+    let downNow = rawKeysDown().concat(rawKeysPressed())
+    let mods = heldMods(downNow)
+    var found: String? = nil
+    for code in rawKeysPressed() {
+        let name = keyName(code)
+        if found == nil && !isMod(name) {
+            found = if mods.length > 0 { mods.join("+") + "+" + name } else { name }
+        }
+    }
+    // A modifier pressed alone, then let go.
+    if found == nil && aloneMod != "" && !mods.contains(aloneMod) {
+        found = aloneMod
+    }
+    if found != nil {
+        aloneMod = ""
+    } else if mods.length == 1 && rawKeysPressed().length > 0 {
+        aloneMod = mods[0]
+    } else if mods.length != 1 {
+        aloneMod = ""
+    }
+    if found == nil {
+        for b in ["left", "right", "middle"] {
+            if found == nil && hit("mouse:" + b) {
+                found = "mouse:" + b
+            }
+        }
+    }
+    if found == nil {
+        var i = 0
+        while i < rawPads() {
+            var b = 0
+            while b < 17 {
+                if found == nil && rawPadPressed(i, b) {
+                    let prefix = if rawPads() > 1 { "pad" + (i + 1) } else { "pad" }
+                    found = prefix + ":" + buttonName(b)
+                }
+                b = b + 1
+            }
+            i = i + 1
+        }
+    }
+    heldBefore = downNow
+    found
+}
+
+// ---- Combinations and sequences ----
+
+/// The keys of a combination: "Ctrl+S" is ["Ctrl", "S"]; "pad:LX+" (a stick pushed right) stays one.
+func parts(combo: String) -> [String] {
+    var out: [String] = []
+    for p in combo.split("+") {
+        let t = p.trim()
+        if t == "" {
+            if out.length > 0 {
+                out[out.length - 1] = out[out.length - 1] + "+"
+            }
+        } else {
+            out.push(t)
+        }
+    }
+    out
+}
+
+func comboHeld(combo: String) -> Bool {
+    let ps = parts(combo)
+    if ps.length == 0 {
+        return false
+    }
+    ps.all((p) -> held(p))
+}
+
+/// A combination is pressed when all its keys are held and one went down now. One with
+/// modifiers (Ctrl, Shift, Alt, Cmd) needs exactly those held; a plain one doesn't
+/// count when a combination with modifiers that has its key is pressed instead.
+func comboPressed(combo: String) -> Bool {
+    let ps = parts(combo)
+    if ps.length == 0 || !ps.all((p) -> held(p)) || !ps.any((p) -> hit(p)) {
+        return false
+    }
+    let want = ps.filter((p) -> isMod(p))
+    let have = heldMods(rawKeysDown().concat(rawKeysPressed()))
+    if want.length > 0 {
+        return have.all((m) -> want.contains(m))
+    }
+    if have.length > 0 {
+        // Ctrl+S for "save" wins over S for "walk back".
+        for name in dict.keys(actions) {
+            let controls: [String] = dict.get(actions, name)
+            for other in controls {
+                let ops = parts(other)
+                if !other.contains(",") && ops.any((p) -> isMod(p)) && ops.length > ps.length && ps.all((p) -> ops.contains(p)) && have.all((m) -> ops.contains(m)) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+/// One step of a sequence ("Down, Right, pad:A"): its next step pressed in time moves
+/// it on; another press starts it again.
+func followSequence(key: String, sequence: String, now: Float) -> Bool {
+    let steps = sequence.split(",").map((s) -> s.trim()).filter((s) -> s != "")
+    if steps.length == 0 {
+        return false
+    }
+    var at: Int = dict.get(progress, key) ?? 0
+    let last: Float = dict.get(lastStep, key) ?? 0.0
+    if at > 0 && now - last > sequenceGap {
+        at = 0
+    }
+    // Several steps can come in one frame (a slow frame, or fast fingers),
+    // but the same press doesn't count for two steps.
+    var used: [String] = []
+    while at < steps.length && !used.contains(steps[at]) && comboPressed(steps[at]) {
+        used.push(steps[at])
+        at = at + 1
+        dict.set(lastStep, key, now)
+    }
+    if at == steps.length {
+        dict.set(progress, key, 0)
+        return true
+    }
+    if used.length == 0 && anyPress() {
+        at = if comboPressed(steps[0]) { 1 } else { 0 }
+        dict.set(lastStep, key, now)
+    }
+    dict.set(progress, key, at)
+    false
+}
+
+/// Whether anything at all went down in this frame.
+func anyPress() -> Bool {
+    if rawKeysPressed().length > 0 || rawMousePressed(0) {
+        return true
+    }
+    var i = 0
+    while i < rawPads() {
+        var b = 0
+        while b < 17 {
+            if rawPadPressed(i, b) {
+                return true
+            }
+            b = b + 1
+        }
+        i = i + 1
+    }
+    false
+}
+
+// ---- One control ----
+
+/// Whether one control is held: "A", "Space", "mouse:left", "pad:A", "pad2:LX+", "pad:button5".
+func held(control: String) -> Bool {
+    let v = amount(control)
+    v > 0.5 || v < -0.5
+}
+
+/// Whether one control went down in this frame.
+func hit(control: String) -> Bool {
+    let c = control.trim()
+    if c.startsWith("mouse:") {
+        let b = mouseButton(c.substring(6))
+        if b < 0 {
+            let w = game.wheel()
+            return (c == "mouse:wheelUp" && w < 0.0) || (c == "mouse:wheelDown" && w > 0.0)
+        }
+        return rawMousePressed(b)
+    }
+    if c.startsWith("pad") && c.contains(":") {
+        let at = c.indexOf(":")
+        let which = padsOf(c.substring(0, at))
+        let what = c.substring(at + 1)
+        let b = buttonIndex(what)
+        for i in which {
+            if b >= 0 && rawPadPressed(i, b) {
+                return true
+            }
+        }
+        return false
+    }
+    let pressedNow = rawKeysPressed()
+    codes(c).any((k) -> pressedNow.contains(k))
+}
+
+/// One control's value: 0 or 1 for a key or a button, 0 to 1 for a trigger, -1 to 1 for a stick.
+func amount(control: String) -> Float {
+    let c = control.trim()
+    if c.startsWith("mouse:") {
+        let b = mouseButton(c.substring(6))
+        if b < 0 {
+            let w = game.wheel()
+            if c == "mouse:wheelUp" && w < 0.0 { return 1.0 }
+            if c == "mouse:wheelDown" && w > 0.0 { return 1.0 }
+            return 0.0
+        }
+        return if rawMouse(b) || rawMousePressed(b) { 1.0 } else { 0.0 }
+    }
+    if c.startsWith("pad") && c.contains(":") {
+        let at = c.indexOf(":")
+        let which = padsOf(c.substring(0, at))
+        var what = c.substring(at + 1)
+        // A stick pushed one way, as a button: "pad:LX+", "pad:LY-".
+        var sign = 0.0
+        if what.endsWith("+") || what.endsWith("-") {
+            sign = if what.endsWith("+") { 1.0 } else { -1.0 }
+            what = what.substring(0, what.length - 1)
+        }
+        let a = axisIndex(what)
+        let b = buttonIndex(what)
+        var best = 0.0
+        for i in which {
+            let v = if a >= 0 { stick(rawPadAxis(i, a)) } else if b >= 0 { rawPadButton(i, b) } else { 0.0 }
+            if abs(v) > abs(best) {
+                best = v
+            }
+        }
+        if sign != 0.0 {
+            return if best * sign > 0.0 { best * sign } else { 0.0 }
+        }
+        return best
+    }
+    // A key tapped faster than a frame is held for that frame.
+    let downNow = rawKeysDown().concat(rawKeysPressed())
+    if codes(c).any((k) -> downNow.contains(k)) { 1.0 } else { 0.0 }
+}
+
+/// The controllers a prefix means: "pad" is any of them, "pad2" the second.
+func padsOf(prefix: String) -> [Int] {
+    let n = rawPads()
+    if prefix == "pad" {
+        var all: [Int] = []
+        var i = 0
+        while i < n {
+            all.push(i)
+            i = i + 1
+        }
+        return all
+    }
+    let k = prefix.substring(3).toInt() ?? 0
+    if k >= 1 && k <= n { [k - 1] } else { [] }
+}
+
+func stick(v: Float) -> Float {
+    if abs(v) < deadzone { 0.0 } else { v }
+}
+
+func clamp(v: Float) -> Float {
+    if v > 1.0 { 1.0 } else if v < -1.0 { -1.0 } else { v }
+}
+
+func abs(v: Float) -> Float {
+    if v < 0.0 { 0.0 - v } else { v }
+}
+
+// ---- Names ----
+
+/// A controller's buttons, in the standard layout's order (the web's Gamepad API, SDL, Xbox names).
+let buttons = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start", "LS", "RS", "Up", "Down", "Left", "Right", "Home"]
+
+func buttonIndex(name: String) -> Int {
+    let n = name.toLower()
+    if n.startsWith("button") {
+        return n.substring(6).toInt() ?? -1
+    }
+    let other = {"cross": 0, "circle": 1, "square": 2, "triangle": 3, "l1": 4, "r1": 5, "l2": 6, "r2": 7, "select": 8, "share": 8, "view": 8, "options": 9, "menu": 9, "l3": 10, "r3": 11, "guide": 16, "ps": 16}
+    var i = 0
+    while i < buttons.length {
+        if buttons[i].toLower() == n {
+            return i
+        }
+        i = i + 1
+    }
+    let k: Int? = other[n]
+    k ?? -1
+}
+
+func buttonName(b: Int) -> String {
+    if b < buttons.length { buttons[b] } else { "button" + b }
+}
+
+func axisIndex(name: String) -> Int {
+    let n = name.toLower()
+    if n.startsWith("axis") {
+        return n.substring(4).toInt() ?? -1
+    }
+    if n == "lx" { 0 } else if n == "ly" { 1 } else if n == "rx" { 2 } else if n == "ry" { 3 } else { -1 }
+}
+
+func mouseButton(name: String) -> Int {
+    if name == "left" { 0 } else if name == "middle" { 1 } else if name == "right" { 2 } else if name == "back" { 3 } else if name == "forward" { 4 } else { -1 }
+}
+
+let modifiers = ["Ctrl", "Shift", "Alt", "Cmd"]
+
+func isMod(name: String) -> Bool {
+    modifiers.contains(keyName(codes(name)[0]))
+}
+
+/// The modifiers held, in order: ["Ctrl", "Shift"].
+func heldMods(downNow: [String]) -> [String] {
+    modifiers.filter((m) -> codes(m).any((k) -> downNow.contains(k)))
+}
+
+/// The key codes a key's name means (the web's KeyboardEvent.code names, which every
+/// target uses): "A" is KeyA, "1" Digit1, "Ctrl" either Control key, "Up" ArrowUp.
+func codes(name: String) -> [String] {
+    let n = name.trim()
+    let l = n.toLower()
+    if n.length == 1 {
+        let u = n.toUpper()
+        if u != n.toLower() {
+            return ["Key" + u]
+        }
+        if "0123456789".contains(n) {
+            return ["Digit" + n, "Numpad" + n]
+        }
+    }
+    if l == "ctrl" || l == "control" { return ["ControlLeft", "ControlRight"] }
+    if l == "shift" { return ["ShiftLeft", "ShiftRight"] }
+    if l == "alt" || l == "option" { return ["AltLeft", "AltRight"] }
+    if l == "cmd" || l == "meta" || l == "super" || l == "win" || l == "command" { return ["MetaLeft", "MetaRight", "SuperLeft", "SuperRight"] }
+    if l == "up" || l == "down" || l == "left" || l == "right" { return ["Arrow" + n.substring(0, 1).toUpper() + l.substring(1)] }
+    if l == "esc" || l == "escape" { return ["Escape"] }
+    if l == "enter" || l == "return" { return ["Enter", "NumpadEnter"] }
+    if l == "space" { return ["Space"] }
+    if l == "tab" { return ["Tab"] }
+    if l == "backspace" { return ["Backspace"] }
+    if l == "delete" || l == "del" { return ["Delete"] }
+    [n]
+}
+
+/// A key code's name as bindings write it: KeyA is "A", ControlLeft "Ctrl".
+func keyName(code: String) -> String {
+    if code.startsWith("Key") && code.length == 4 { return code.substring(3) }
+    if code.startsWith("Digit") && code.length == 6 { return code.substring(5) }
+    if code.startsWith("Arrow") { return code.substring(5) }
+    if code.startsWith("Control") { return "Ctrl" }
+    if code.startsWith("Shift") { return "Shift" }
+    if code.startsWith("Alt") { return "Alt" }
+    if code.startsWith("Meta") || code.startsWith("Super") { return "Cmd" }
+    if code == "Escape" { return "Esc" }
+    code
+}
+
+// ---- Trying controls without the devices (specs, demos) ----
+
+var simHeld = dict.create()
+var simBefore = dict.create()
+var simTime = 0.0
+var simFrames = 0
+
+/// Summary: Act as if a control were held at a value until changed: 1.0 for a key or a button ("Space", "pad:A", "mouse:left"), -1 to 1 for a stick ("pad:LX"), 0.0 to let go. For specs and demos; it takes effect now, and input.tick moves on a frame.
+func simulate(control: String, amount: Float) {
+    dict.set(simHeld, control, amount)
+}
+
+/// Summary: Move simulated input on by one frame of so many seconds: what went down before is no longer new.
+func tick(seconds: Float) {
+    dict.clear(simBefore)
+    for c in dict.keys(simHeld) {
+        let v: Float = dict.get(simHeld, c)
+        dict.set(simBefore, c, v)
+    }
+    simTime = simTime + seconds
+    simFrames = simFrames + 1
+}
+
+func simValue(control: String) -> Float {
+    let v: Float? = dict.get(simHeld, control)
+    v ?? 0.0
+}
+
+func simNew(control: String) -> Bool {
+    let was: Float? = dict.get(simBefore, control)
+    let now = simValue(control)
+    now > 0.5 && (was ?? 0.0) <= 0.5
+}
+
+/// The simulated controls that are keys, as codes.
+func simKeys(onlyNew: Bool) -> [String] {
+    var out: [String] = []
+    for c in dict.keys(simHeld) {
+        if !c.contains(":") && (if onlyNew { simNew(c) } else { simValue(c) > 0.5 }) {
+            for k in codes(c) {
+                out.push(k)
+            }
+        }
+    }
+    out
+}
+
+/// A simulated controller's control for button or axis number k: "pad:A", "pad1:A" or "pad:button0".
+func simPad(k: Int, isAxis: Bool) -> String {
+    let names: [String] = if isAxis { ["LX", "LY", "RX", "RY"] } else { buttons }
+    for c in dict.keys(simHeld) {
+        if c.startsWith("pad:") || c.startsWith("pad1:") {
+            let what = c.substring(c.indexOf(":") + 1)
+            let n = if isAxis { axisIndex(what) } else { buttonIndex(what) }
+            if n == k {
+                return c
+            }
+        }
+    }
+    ""
+}
+
+func simHasPad() -> Bool {
+    dict.keys(simHeld).any((c) -> c.startsWith("pad:") || c.startsWith("pad1:"))
+}
+
+// ---- The devices' readings, with the simulated ones ----
+
+func rawFrame() -> Int {
+    game.frame() + simFrames
+}
+
+func rawTime() -> Float {
+    game.time() + simTime
+}
+
+func rawKeysDown() -> [String] {
+    game.keysDown().concat(simKeys(false))
+}
+
+func rawKeysPressed() -> [String] {
+    game.keysPressed().concat(simKeys(true))
+}
+
+func rawMouse(b: Int) -> Bool {
+    game.mouseButton(b) || simValue("mouse:" + mouseName(b)) > 0.5
+}
+
+func rawMousePressed(b: Int) -> Bool {
+    game.mouseButtonPressed(b) || simNew("mouse:" + mouseName(b))
+}
+
+func mouseName(b: Int) -> String {
+    if b == 0 { "left" } else if b == 1 { "middle" } else if b == 2 { "right" } else if b == 3 { "back" } else { "forward" }
+}
+
+func rawPads() -> Int {
+    let n = game.pads()
+    if n == 0 && simHasPad() { 1 } else { n }
+}
+
+func rawPadName(i: Int) -> String {
+    if i == 0 && game.pads() == 0 && simHasPad() { "Simulated controller" } else { game.padName(i) }
+}
+
+func rawPadButton(i: Int, b: Int) -> Float {
+    let real = game.padButton(i, b)
+    if i != 0 {
+        return real
+    }
+    let c = simPad(b, false)
+    if c == "" { real } else if simValue(c) > real { simValue(c) } else { real }
+}
+
+func rawPadAxis(i: Int, a: Int) -> Float {
+    let real = game.padAxis(i, a)
+    if i != 0 {
+        return real
+    }
+    let c = simPad(a, true)
+    if c == "" { real } else { simValue(c) }
+}
+
+func rawPadPressed(i: Int, b: Int) -> Bool {
+    if game.padPressed(i, b) {
+        return true
+    }
+    if i != 0 {
+        return false
+    }
+    let c = simPad(b, false)
+    c != "" && simNew(c)
+}

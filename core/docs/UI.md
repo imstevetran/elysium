@@ -331,7 +331,10 @@ func main() {
 | `game.mouseX()`, `game.mouseY()`, `game.mouseDown()`, `game.mousePressed()` | The mouse; on phones, the finger |
 | `game.wheel()` | How far the mouse wheel (or a touchpad) turned this frame, in lines; down is positive. For zooming a camera |
 | `game.touches()`, `game.touchX(i)`, `game.touchY(i)` | How many fingers are on the screen, and where finger `i` is (0 is the one that touched first). The mouse follows the first finger, so one-finger games need only the mouse |
-| `game.width()`, `game.height()`, `game.time()` | The game's size, and seconds since it started |
+| `game.keysDown()`, `game.keysPressed()` | Every key held, and every key pressed since the last frame |
+| `game.mouseButton(b)`, `game.mouseButtonPressed(b)` | A mouse button held or just pressed: 0 left, 1 middle, 2 right, 3 back, 4 forward |
+| `game.pads()`, `game.padName(i)`, `game.padButton(i, b)`, `game.padAxis(i, a)`, `game.padPressed(i, b)` | Game controllers and joysticks (from 0), their buttons (0 to 1) and axes (-1 to 1) in the standard layout's order. Most games use `input` instead (below) |
+| `game.width()`, `game.height()`, `game.time()`, `game.frame()` | The game's size, seconds since it started, and frames drawn so far |
 | `game.image(name, x, y, w?, h?)` | Draws the picture `assets/<name>` (a PNG), at its own size unless `w` and `h` are given. Pixels stay crisp when it's scaled up |
 | `game.sprite(name, sx, sy, sw, sh, x, y, w?, h?)` | Draws part of a picture: the `sw` by `sh` pixels from (`sx`, `sy`), such as one frame of a sprite sheet, at `x`, `y` (stretched to `w` by `h` if given). See `examples/sprites` |
 | `game.video(name, x, y, w?, h?)` | Draws the current picture of the video `assets/<name>` (an MP4); it starts, with its sound, the first time it's drawn, and its last picture stays when it ends |
@@ -343,6 +346,56 @@ func main() {
 | `game.uiLayout(name, w?, h?, props?)` | Where each view of the component goes, as `{view, x, y, w, h}` from the root down, without drawing: for specs, or to know where something is |
 
 Colours are names (`"orange"`) or hex (`"#f5b041"`). The game keeps its size and is scaled to fit the window or screen.
+
+##### Controls: `input`
+
+`input` (no import needed) reads every kind of device the same way:
+keyboards, mice, game controllers (Xbox, PlayStation, Switch Pro, 8BitDo)
+and joysticks. Each is an `InputDevice` with `kind` (`"keyboard"`,
+`"mouse"`, `"gamepad"`), `number`, `name`, and `down(control)`,
+`pressed(control)`, `value(control)` and `connected()`. Name the game's
+actions instead of reading keys, and players can remap them:
+
+```elysium
+func main() {
+    input.bind("jump", ["Space", "pad:A"])
+    input.bind("pause", ["Esc", "pad:Start"])
+    input.bind("save", ["Ctrl+S", "Cmd+S"])
+    input.bind("spin", ["Down, Right, pad:A"])
+    input.axis("moveX", ["Left", "A"], ["Right", "D", "pad:LX"])
+    var x = 240.0
+    game.run("Controls", 480, 320, (dt) -> {
+        x = x + 200.0 * input.value("moveX") * dt
+        game.clear("#14161f")
+        game.circle(x, 160.0, 20.0, if input.pressed("spin") { "#ffbe0b" } else { "#3a86ff" })
+    })
+}
+```
+
+| Function | What it does |
+| -------- | ------------ |
+| `input.bind(action, controls)` | Gives an action its controls (replacing what it had). `input.rebind` is the same, for a settings menu |
+| `input.axis(name, negative, positive)` | An axis from -1 to 1: keys pull it each way, and a stick gives its own value |
+| `input.pressed(action)`, `input.down(action)`, `input.value(action)` | Whether it happened this frame, whether it's held, and its amount (an axis, a stick, a trigger; 1 for a key) |
+| `input.nextPress()` | The control or combination just pressed (`"Shift+J"`, `"pad:B"`, `"mouse:right"`), or nil: for "press a key" menus. A modifier alone counts when it's let go |
+| `input.bindings()`, `input.load(saved)` | Every action's controls as a record (to save), and putting saved ones back |
+| `input.devices()`, `input.keyboard()`, `input.mouse()`, `input.pad(n)` | The devices; `pad(n)` is controller `n` from 1, or nil |
+| `input.simulate(control, amount)`, `input.tick(seconds)` | Act as if a control were held (for specs and demos), and move on a frame |
+| `input.sequenceGap`, `input.deadzone` | Seconds allowed between a sequence's steps (0.5), and how far a stick must move to count (0.15) |
+
+How controls are written:
+
+- **Keys** by name: `"A"`, `"1"`, `"Space"`, `"Enter"`, `"Esc"`, `"Tab"`, `"Up"`/`"Down"`/`"Left"`/`"Right"`, `"F1"`; the modifiers `"Ctrl"`, `"Shift"`, `"Alt"` and `"Cmd"` (either side); or the web's key codes (`"KeyA"`, `"Numpad5"`, `"Minus"`).
+- **Mouse**: `"mouse:left"`, `"mouse:right"`, `"mouse:middle"`, `"mouse:back"`, `"mouse:forward"`, `"mouse:wheelUp"`, `"mouse:wheelDown"`.
+- **Controllers**: `"pad:A"` is any controller, `"pad2:A"` the second. Buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LT`, `RT`, `Back`, `Start`, `LS`, `RS`, `Up`, `Down`, `Left`, `Right`, `Home` (PlayStation names work too: `Cross`, `Circle`, `Square`, `Triangle`, `L1`, `R2`, `Options`…). Sticks are `LX`, `LY`, `RX`, `RY` (down and right positive); `"pad:LX+"` is the left stick pushed right, as a button. A joystick's other controls are `"pad:button12"` and `"pad:axis5"`.
+- **Combinations** join with `+`: `"Ctrl+S"`, `"Ctrl+Shift+Z"`, `"pad:LB+A"`. One with modifiers needs exactly those held, and while it's pressed a plain `"S"` binding doesn't count, so Ctrl+S saves without also walking back.
+- **Sequences** are steps with commas: `"Down, Right, pad:A"`. Each step comes within `input.sequenceGap` seconds of the last, and another press in between starts it again. Ask `input.pressed` every frame for sequences to be followed.
+
+Where controllers come from: on the desktop and in a WebGPU page, every
+controller the system knows (XInput and DirectInput on Windows, evdev on
+Linux, IOKit on macOS; the Gamepad API in a browser); on a canvas page,
+the Gamepad API. In a Flutter app a controller's buttons come in as keys
+(Android sends them that way), so its sticks read 0 there.
 
 Each target draws with its own best tool. A native build draws with **wgpu** (Metal, Vulkan or DirectX) in a **winit** window; only programs that use `game` include them. The web draws on a `<canvas>`. Phones draw through Flutter (Impeller). With no screen (Node, `dart`, specs), input reads as idle and drawing does nothing. So the rules of a game can be tested with `spec` like any other code. To check what a native game draws without a window, set `ELYSIUM_GAME_CAPTURE=shot.bmp` (and `ELYSIUM_GAME_FRAMES=n`): it runs n frames of 1/60 s and saves the last one.
 

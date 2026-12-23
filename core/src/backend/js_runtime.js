@@ -1746,6 +1746,17 @@ const __ely = (() => {
     const videos = new Map();
     const down = new Set(), pressed = new Set();
     let mx = 0, my = 0, mdown = false, mpressed = false, wheel = 0;
+    const mbuttons = new Set(), mbpressed = new Set();
+    let frames = 0;
+    // Game controllers and joysticks, read once a frame (the web's Gamepad
+    // API; "standard" ones have their buttons in the standard order), and
+    // their buttons a frame before, for padPressed.
+    let pads = [], padsBefore = [];
+    const readPads = () => {
+      padsBefore = pads.map((p) => p.buttons.map((b) => b.value));
+      const all = typeof navigator !== "undefined" && navigator.getGamepads ? [...navigator.getGamepads()] : [];
+      pads = all.filter((p) => p && p.connected);
+    };
     // What was typed this frame, for a TextField ("\b" for a Backspace, "\n" for Enter).
     let typed = "";
     // Fingers and pens on the screen, by pointer id, in the order they touched.
@@ -1791,11 +1802,22 @@ const __ely = (() => {
         if (e.key === "Backspace") typed += "\b";
         else if (e.key === "Enter") typed += "\n";
         else if ([...e.key].length === 1 && !e.ctrlKey && !e.metaKey) typed += e.key;
+        syncMods(e);
         if (!down.has(key(e))) pressed.add(key(e));
         down.add(key(e));
         if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
       });
-      addEventListener("keyup", (e) => down.delete(key(e)));
+      addEventListener("keyup", (e) => { down.delete(key(e)); syncMods(e); });
+      // The event says which modifiers are held: a Ctrl let go while the
+      // page wasn't looking (or never seen going down) is put right.
+      const syncMods = (e) => {
+        for (const [flag, l, r] of [["ctrlKey", "ControlLeft", "ControlRight"], ["shiftKey", "ShiftLeft", "ShiftRight"], ["altKey", "AltLeft", "AltRight"], ["metaKey", "MetaLeft", "MetaRight"]]) {
+          if (e[flag] && !down.has(l) && !down.has(r)) { down.add(l); pressed.add(l); }
+          if (!e[flag] && e.code !== l && e.code !== r) { down.delete(l); down.delete(r); }
+        }
+      };
+      // Keys held when the page loses the keyboard would stay down for ever.
+      addEventListener("blur", () => down.clear());
       // Where a pointer is, in game pixels. A finger that isn't the first
       // one on the screen moves only its touch, not the mouse.
       const at = (e) => {
@@ -1818,7 +1840,10 @@ const __ely = (() => {
         touches.delete(e.pointerId);
         if (first) mdown = false;
       };
-      canvas.addEventListener("pointerdown", (e) => { if (at(e)) { mdown = true; mpressed = true; } try { canvas.setPointerCapture(e.pointerId); } catch {} });
+      canvas.addEventListener("pointerdown", (e) => { if (at(e)) { mdown = true; mpressed = true; } if (e.pointerType === "mouse") { if (!mbuttons.has(e.button)) mbpressed.add(e.button); mbuttons.add(e.button); } try { canvas.setPointerCapture(e.pointerId); } catch {} });
+      // Each mouse button (0 left, 1 middle, 2 right, 3 back, 4 forward); the page's menu stays away.
+      canvas.addEventListener("pointerup", (e) => { if (e.pointerType === "mouse") mbuttons.delete(e.button); });
+      canvas.addEventListener("contextmenu", (e) => e.preventDefault());
       // In lines (a page's pixels at about 20 a line), down positive; the page doesn't scroll.
       canvas.addEventListener("wheel", (e) => { e.preventDefault(); wheel += e.deltaMode === 1 ? e.deltaY : e.deltaMode === 2 ? e.deltaY * 20 : e.deltaY / 20; }, { passive: false });
       canvas.addEventListener("pointermove", at);
@@ -1829,6 +1854,7 @@ const __ely = (() => {
       const tick = (now) => {
         const dt = Math.min((now - last) / 1000, 0.1);
         last = now;
+        readPads();
         try {
           frame(dt);
           flush3();
@@ -1838,6 +1864,8 @@ const __ely = (() => {
         }
         pressed.clear();
         mpressed = false;
+        mbpressed.clear();
+        frames++;
         wheel = 0;
         typed = "";
         requestAnimationFrame(tick);
@@ -2777,6 +2805,16 @@ const __ely = (() => {
       touchY: (i) => [...touches.values()][i]?.[1] ?? 0,
       keyDown: (k) => down.has(k),
       keyPressed: (k) => pressed.has(k),
+      keysDown: () => [...down],
+      keysPressed: () => [...pressed],
+      frame: () => frames,
+      mouseButton: (b) => mbuttons.has(b),
+      mouseButtonPressed: (b) => mbpressed.has(b),
+      pads: () => pads.length,
+      padName: (i) => pads[i]?.id ?? "",
+      padButton: (i, b) => pads[i]?.buttons[b]?.value ?? 0,
+      padAxis: (i, a) => pads[i]?.axes[a] ?? 0,
+      padPressed: (i, b) => (pads[i]?.buttons[b]?.value ?? 0) > 0.5 && !((padsBefore[i]?.[b] ?? 0) > 0.5),
       mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed, wheel: () => wheel,
       width: () => W, height: () => H,
       time: () => (start ? (performance.now() - start) / 1000 : 0),
@@ -2788,7 +2826,7 @@ const __ely = (() => {
       ...three,
     };
     // 3D goes under 2D: the triangles so far are drawn before any 2D drawing.
-    const queries = new Set(["run", "clear", "keyDown", "keyPressed", "mouseX", "mouseY", "mouseDown", "mousePressed", "wheel", "touches", "touchX", "touchY", "width", "height", "time", "videoTime", "videoDone", "uiLayout", "component", "sound", "tone", "_draw", ...Object.keys(three)]);
+    const queries = new Set(["run", "clear", "keyDown", "keyPressed", "keysDown", "keysPressed", "frame", "mouseButton", "mouseButtonPressed", "pads", "padName", "padButton", "padAxis", "padPressed", "mouseX", "mouseY", "mouseDown", "mousePressed", "wheel", "touches", "touchX", "touchY", "width", "height", "time", "videoTime", "videoDone", "uiLayout", "component", "sound", "tone", "_draw", ...Object.keys(three)]);
     for (const k of Object.keys(api)) {
       if (queries.has(k)) continue;
       const f = api[k];
