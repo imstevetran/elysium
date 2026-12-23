@@ -110,3 +110,11 @@ fn template_strings() {
     // error message, and how values read in text (null, undefined, lists).
     port_and_test("template-strings", &[("describeSize_test.ely", 5)]);
 }
+
+/// An ES module package (`import`, `export`, `export default`, arrows,
+/// functions held in variables, an `exports` entry), tests written as an ES
+/// module too.
+#[test]
+fn an_es_module_package_passes_its_own_tests() {
+    port_and_test("esm-words", &[("esmWords_test.ely", 2)]);
+}

@@ -35,7 +35,15 @@ pub fn port_package(dir: &Path, out: &Path) -> Result<Vec<PathBuf>> {
         dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "lib".into())
     });
     let name = identifier_for(&package);
-    let main = manifest["main"].as_str().unwrap_or("index.js");
+    // The entry: `main`, or for an ES module package `exports` (a file, or
+    // the "." entry's `import` / `require` / `default`).
+    let entry = &manifest["exports"];
+    let dot = if entry.get(".").is_some() { &entry["."] } else { entry };
+    let from_exports = dot.as_str().or_else(|| ["require", "import", "node", "default"].iter().find_map(|k| match &dot[*k] {
+        serde_json::Value::String(s) => Some(s.as_str()),
+        v => v["default"].as_str(),
+    }));
+    let main = manifest["main"].as_str().or(from_exports).unwrap_or("index.js");
     let main = if dir.join(main).is_file() { dir.join(main) } else { dir.join(format!("{}.js", main.trim_end_matches(".js"))) };
     let source = std::fs::read_to_string(&main).map_err(|e| fail(format!("couldn't read {}: {}", main.display(), e)))?;
 
@@ -125,6 +133,9 @@ fn test_files(dir: &Path, manifest: &serde_json::Value) -> Vec<PathBuf> {
 // ---------------------------------------------------------------- parsing
 
 fn parse(source: &str, label: &str) -> Result<(Script, Arc<SourceMap>)> {
+    // An ES module (`import`, `export`) is ported as the CommonJS it means.
+    let converted = esm_to_cjs(source, label)?;
+    let source = converted.as_deref().unwrap_or(source);
     let cm: Arc<SourceMap> = Default::default();
     let fm = cm.new_source_file(FileName::Custom(label.to_string()).into(), source.to_string());
     let syntax = Syntax::Es(EsSyntax { allow_return_outside_function: true, ..Default::default() });
@@ -134,6 +145,172 @@ fn parse(source: &str, label: &str) -> Result<(Script, Arc<SourceMap>)> {
         CompileError::new(format!("{}:{}: this JavaScript doesn't parse: {}", label, line, e.kind().msg()))
     })?;
     Ok((script, cm))
+}
+
+/// An ES module as CommonJS, keeping every line where it was (so problems
+/// are reported at the module's own lines): `import x from './y.js'` is
+/// `var x = require('./y.js')`, `import { a, b as c }` takes them out
+/// (`var { a, b: c } = require(...)`), `export function f` is followed by
+/// `module.exports.f = f`, and `export default` is `module.exports =`.
+/// None when the file has no `import` or `export` (a CommonJS file).
+fn esm_to_cjs(source: &str, label: &str) -> Result<Option<String>> {
+    if !(source.contains("export") || source.contains("import")) {
+        return Ok(None);
+    }
+    let cm: Arc<SourceMap> = Default::default();
+    let fm = cm.new_source_file(FileName::Custom(label.to_string()).into(), source.to_string());
+    let mut parser = Parser::new(Syntax::Es(EsSyntax::default()), StringInput::from(&*fm), None);
+    let Ok(module) = parser.parse_module() else { return Ok(None) };
+    let has_esm = module.body.iter().any(|i| matches!(i, ModuleItem::ModuleDecl(_)));
+    if !has_esm {
+        return Ok(None);
+    }
+    let base = fm.start_pos.0;
+    let at = |p: swc_core::common::BytePos| (p.0 - base) as usize;
+    let text = |s: Span| &source[at(s.lo)..at(s.hi)];
+    let fail = |s: Span, what: &str| {
+        let line = cm.lookup_char_pos(s.lo).line;
+        CompileError::new(format!("{}:{}: {} isn't supported yet", label, line, what))
+    };
+    // Replacements: (from, to, new text), in order.
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    // Each name a declaration gives, for `module.exports.name = name`.
+    fn declared(d: &Decl) -> Vec<String> {
+        match d {
+            Decl::Fn(f) => vec![f.ident.sym.to_string()],
+            Decl::Class(c) => vec![c.ident.sym.to_string()],
+            Decl::Var(v) => v.decls.iter().filter_map(|d| match &d.name {
+                Pat::Ident(i) => Some(i.id.sym.to_string()),
+                _ => None,
+            }).collect(),
+            _ => vec![],
+        }
+    }
+    let quote = |s: &Str| format!("{:?}", s.value.to_string_lossy());
+    let lines_of = |s: &str| "\n".repeat(s.matches('\n').count());
+    for item in &module.body {
+        let ModuleItem::ModuleDecl(decl) = item else { continue };
+        match decl {
+            ModuleDecl::Import(i) => {
+                if i.type_only {
+                    edits.push((at(i.span.lo), at(i.span.hi), lines_of(text(i.span))));
+                    continue;
+                }
+                let mut parts = Vec::new();
+                let mut named = Vec::new();
+                for spec in &i.specifiers {
+                    match spec {
+                        ImportSpecifier::Default(d) => parts.push(format!("var {} = require({});", d.local.sym, quote(&i.src))),
+                        ImportSpecifier::Namespace(n) => parts.push(format!("var {} = require({});", n.local.sym, quote(&i.src))),
+                        ImportSpecifier::Named(n) => {
+                            let local = n.local.sym.to_string();
+                            match &n.imported {
+                                Some(ModuleExportName::Ident(x)) if *x.sym != *local => named.push(format!("{}: {}", x.sym, local)),
+                                Some(ModuleExportName::Str(x)) => named.push(format!("{:?}: {}", x.value.to_string_lossy(), local)),
+                                _ => named.push(local),
+                            }
+                        }
+                    }
+                }
+                if !named.is_empty() {
+                    parts.push(format!("var {{ {} }} = require({});", named.join(", "), quote(&i.src)));
+                }
+                if parts.is_empty() {
+                    // `import './side-effect.js'`
+                    parts.push(format!("require({});", quote(&i.src)));
+                }
+                edits.push((at(i.span.lo), at(i.span.hi), parts.join(" ") + lines_of(text(i.span)).as_str()));
+            }
+            ModuleDecl::ExportDecl(e) => {
+                let names = declared(&e.decl);
+                if names.is_empty() {
+                    return Err(fail(e.span, "exporting a pattern or a type"));
+                }
+                // `export ` goes; the names are exported after it.
+                edits.push((at(e.span.lo), at(e.decl.span().lo), String::new()));
+                let after: Vec<String> = names.iter().map(|n| format!("module.exports.{} = {};", n, n)).collect();
+                edits.push((at(e.span.hi), at(e.span.hi), format!(" {}", after.join(" "))));
+            }
+            ModuleDecl::ExportDefaultDecl(e) => match &e.decl {
+                DefaultDecl::Fn(f) => {
+                    // `export default function f() {}` is the function, exported.
+                    edits.push((at(e.span.lo), at(f.function.span.lo).min(at(e.span.hi)), "module.exports = ".into()));
+                    let _ = f;
+                }
+                DefaultDecl::Class(_) => edits.push((at(e.span.lo), at(e.span.lo) + text(e.span).find("class").unwrap_or(0), "module.exports = ".into())),
+                _ => return Err(fail(e.span, "a default export of a type")),
+            },
+            ModuleDecl::ExportDefaultExpr(e) => {
+                edits.push((at(e.span.lo), at(e.expr.span().lo), "module.exports = ".into()));
+                if !text(e.span).trim_end().ends_with(';') {
+                    edits.push((at(e.span.hi), at(e.span.hi), ";".into()));
+                }
+            }
+            ModuleDecl::ExportNamed(e) if e.src.is_none() && !e.type_only => {
+                let mut out = Vec::new();
+                for spec in &e.specifiers {
+                    let ExportSpecifier::Named(n) = spec else { return Err(fail(e.span, "this kind of export")) };
+                    let name = |x: &ModuleExportName| match x {
+                        ModuleExportName::Ident(i) => i.sym.to_string(),
+                        ModuleExportName::Str(s) => s.value.to_string_lossy().to_string(),
+                    };
+                    let local = name(&n.orig);
+                    let exported = n.exported.as_ref().map(name).unwrap_or_else(|| local.clone());
+                    out.push(if exported == "default" { format!("module.exports = {};", local) } else { format!("module.exports.{} = {};", exported, local) });
+                }
+                edits.push((at(e.span.lo), at(e.span.hi), out.join(" ") + lines_of(text(e.span)).as_str()));
+            }
+            ModuleDecl::ExportNamed(e) if e.type_only => edits.push((at(e.span.lo), at(e.span.hi), lines_of(text(e.span)))),
+            ModuleDecl::ExportNamed(e) => return Err(fail(e.span, "`export { ... } from` (passing on another module's names)")),
+            ModuleDecl::ExportAll(e) => return Err(fail(e.span, "`export * from`")),
+            other => return Err(fail(other.span(), "this kind of import or export")),
+        }
+    }
+    edits.sort_by_key(|e| (e.0, e.1));
+    let mut out = String::with_capacity(source.len());
+    let mut pos = 0;
+    for (from, to, with) in edits {
+        if from < pos {
+            continue;
+        }
+        out.push_str(&source[pos..from]);
+        out.push_str(&with);
+        pos = to;
+    }
+    out.push_str(&source[pos..]);
+    Ok(Some(out))
+}
+
+/// `const f = (a, b) => ...` at a module's top is `function f(a, b) {...}`:
+/// there an arrow has no `this` or `arguments` of its own to differ by.
+fn top_arrows_to_functions(script: &mut Script) {
+    for stmt in &mut script.body {
+        let Stmt::Decl(Decl::Var(v)) = stmt else { continue };
+        if v.decls.len() != 1 || !matches!(v.decls[0].name, Pat::Ident(_)) {
+            continue;
+        }
+        let Some(Expr::Arrow(a)) = v.decls[0].init.as_deref() else { continue };
+        let body = match &*a.body {
+            BlockStmtOrExpr::BlockStmt(b) => b.clone(),
+            BlockStmtOrExpr::Expr(e) => BlockStmt {
+                span: e.span(),
+                ctxt: Default::default(),
+                stmts: vec![Stmt::Return(ReturnStmt { span: e.span(), arg: Some(e.clone()) })],
+            },
+        };
+        let function = Function {
+            params: a.params.iter().map(|p| Param { span: p.span(), decorators: vec![], pat: p.clone() }).collect(),
+            decorators: vec![],
+            span: a.span,
+            ctxt: a.ctxt,
+            body: Some(body),
+            is_generator: a.is_generator,
+            is_async: a.is_async,
+            type_params: None,
+            return_type: None,
+        };
+        v.decls[0].init = Some(Box::new(Expr::Fn(FnExpr { ident: None, function: Box::new(function) })));
+    }
 }
 
 /// What the library port tells the test port: its functions and how many
@@ -307,7 +484,8 @@ fn prototype_of(e: &Expr) -> Option<String> {
 /// Port one CommonJS file of the library: its functions (one of them the
 /// export), constructors with prototype methods, and the files it requires.
 fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, name: &str) -> Result<(Library, String)> {
-    let (script, cm) = parse(source, label)?;
+    let (mut script, cm) = parse(source, label)?;
+    top_arrows_to_functions(&mut script);
     let mut p = Porter::new(cm, label);
     let mut imports_code = String::new();
     let module = name.to_string();
@@ -338,7 +516,10 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
         if let Stmt::Decl(Decl::Var(v)) = stmt {
             if v.decls.iter().all(|d| d.init.as_deref().and_then(required).is_some_and(|r| r.starts_with('.') || modules.resolve(file, &r).is_some())) {
                 for d in &v.decls {
-                    let (Pat::Ident(i), Some(spec)) = (&d.name, d.init.as_deref().and_then(required)) else { continue };
+                    let Some(spec) = d.init.as_deref().and_then(required) else { continue };
+                    if !matches!(&d.name, Pat::Ident(_) | Pat::Object(_)) {
+                        continue;
+                    }
                     let Some(target) = modules.resolve(file, &spec) else {
                         p.unsupported(d.span, &format!("requiring `{}`, which isn't there", spec));
                         continue;
@@ -346,14 +527,54 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
                     let module = modules.module_for(&target);
                     let lib = modules.port(&target, &module)?;
                     let alias = escape_name(&format!("m_{}", identifier_for(&spec.replace(['.', '/'], "_"))));
-                    let _ = writeln!(imports_code, "import \"./{}.ely\" as {}", lib.module, alias);
-                    p.imports.insert(i.id.sym.to_string(), Import { alias, lib });
+                    if !imports_code.contains(&format!(" as {}\n", alias)) {
+                        let _ = writeln!(imports_code, "import \"./{}.ely\" as {}", lib.module, alias);
+                    }
+                    match &d.name {
+                        Pat::Ident(i) => {
+                            p.imports.insert(i.id.sym.to_string(), Import { alias, lib });
+                        }
+                        // `const { a, b: c } = require('./y')`: y's functions, by name here.
+                        Pat::Object(o) => {
+                            for prop in &o.props {
+                                let (local, member) = match prop {
+                                    ObjectPatProp::Assign(a) if a.value.is_none() => (a.key.sym.to_string(), a.key.sym.to_string()),
+                                    ObjectPatProp::KeyValue(kv) => match (&kv.key, &*kv.value) {
+                                        (PropName::Ident(k), Pat::Ident(v)) => (v.id.sym.to_string(), k.sym.to_string()),
+                                        (PropName::Str(k), Pat::Ident(v)) => (v.id.sym.to_string(), k.value.to_string_lossy().to_string()),
+                                        _ => {
+                                            p.unsupported(d.span, "a nested pattern in what's taken from a module");
+                                            continue;
+                                        }
+                                    },
+                                    _ => {
+                                        p.unsupported(d.span, "a default or `...rest` in what's taken from a module");
+                                        continue;
+                                    }
+                                };
+                                let f = escape_name(&member);
+                                if !lib.arity.contains_key(&f) {
+                                    p.unsupported(d.span, &format!("`{}`, which `{}` doesn't have as a function", member, spec));
+                                    continue;
+                                }
+                                p.picked.insert(local, (alias.clone(), lib.clone(), f));
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 continue;
             }
         }
         match stmt {
             Stmt::Decl(Decl::Fn(f)) => funcs.push((escape_name(&f.ident.sym), &f.function)),
+            // `var shout = function (s) {...}`: a function of the module too.
+            Stmt::Decl(Decl::Var(v))
+                if v.decls.len() == 1 && matches!((&v.decls[0].name, v.decls[0].init.as_deref()), (Pat::Ident(_), Some(Expr::Fn(_)))) =>
+            {
+                let (Pat::Ident(i), Some(Expr::Fn(f))) = (&v.decls[0].name, v.decls[0].init.as_deref()) else { unreachable!() };
+                funcs.push((escape_name(&i.id.sym), &f.function))
+            }
             Stmt::Expr(ExprStmt { expr, .. }) if is_directive(expr) => {}
             // `F.prototype.m = function () {...}`, or another method's name.
             Stmt::Expr(ExprStmt { expr, .. }) if prototype_assign(expr).is_some() => {
@@ -841,6 +1062,10 @@ struct Porter {
     throwing: HashSet<String>,
     /// Names bound to another module with `require`.
     imports: HashMap<String, Import>,
+    /// Names taken out of another module: `const { a, b: c } = require('./y')`
+    /// (or `import { a, b as c } from './y.js'`): the module's alias, what it
+    /// has, and the function's name there.
+    picked: HashMap<String, (String, Rc<Library>, String)>,
     /// This module's methods (method → functions) and constructors.
     methods: HashMap<String, Vec<String>>,
     classes: HashMap<String, String>,
@@ -901,6 +1126,7 @@ impl Porter {
             arity: HashMap::new(),
             throwing: HashSet::new(),
             imports: HashMap::new(),
+            picked: HashMap::new(),
             methods: HashMap::new(),
             classes: HashMap::new(),
             this_scope: false,
@@ -1804,6 +2030,10 @@ impl Porter {
                     let (alias, lib) = (i.alias.clone(), i.lib.clone());
                     let args = self.pass(lib.variadic.contains(&lib.name), lib.arity.get(&lib.name).copied(), args, c.span);
                     return (format!("{}.{}({})", alias, lib.name, args.join(", ")), Kind::Any);
+                }
+                if let Some((alias, lib, f)) = self.picked.get(n).cloned() {
+                    let args = self.pass(lib.variadic.contains(&f), lib.arity.get(&f).copied(), args, c.span);
+                    return (format!("{}.{}({})", alias, f, args.join(", ")), Kind::Any);
                 }
                 let f = escape_name(n);
                 if self.arity.contains_key(&f) {

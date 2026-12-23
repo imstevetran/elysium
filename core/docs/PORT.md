@@ -167,5 +167,13 @@ Template strings (`` `${n} items` ``) join their text and each value as
 JavaScript writes it in text (`String(x)`, so `null`, `undefined`, `1,2`).
 Tagged templates don't port yet.
 
-Not yet: ES modules, `class`
-syntax, and changes inside an `else if` or `for` test.
+ES modules port as the CommonJS they mean: `import x from './y.js'`,
+`import { a, b as c } from './y.js'` (and `const { a } = require('./y')`),
+`export function`, `export const`, `export { a }` and `export default`.
+A package with only an `exports` entry (no `main`) is found through it.
+Functions held in variables (`const f = function () {}`, and arrows at a
+module's top, `const f = (a) => a + 1`) port as functions.
+
+Not yet: `export * from` and `export { a } from` (passing on another
+module's names), `class` syntax, and changes inside an `else if` or `for`
+test.

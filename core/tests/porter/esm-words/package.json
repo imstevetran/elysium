@@ -1,0 +1,9 @@
+{
+  "name": "esm-words",
+  "version": "1.0.0",
+  "description": "A test fixture for elysium port: an ES module package (import, export, arrows, functions in variables).",
+  "type": "module",
+  "exports": "./index.js",
+  "license": "MIT",
+  "scripts": { "test": "mocha" }
+}
