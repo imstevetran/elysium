@@ -202,6 +202,16 @@ func first<T>(arr: [T]) -> T? {
 }
 ```
 
+A type annotation can give a generic type its arguments: `Task<Int>`,
+`Result<Int, String>`, `Option<String>` (the same as `String?`), and
+`Array<Int>` (the same as `[Int]`).
+
+```elysium
+func count() -> Int { 3 }
+
+var job: Task<Int> = spawn count()
+```
+
 ### 5.5 Pattern Matching on Enums
 
 ```elysium

@@ -1,0 +1,32 @@
+// Type annotations with type arguments: Task<Int>, Result<Int, String>,
+// Option<String>, [Int], Int?.
+
+/// Summary: 0 + 1 + ... + (n - 1).
+func countTo(n: Int) -> Int {
+    var total = 0
+    for i in 0..n { total = total + i }
+    total
+}
+
+var job: Task<Int> = spawn countTo(10)
+
+/// Summary: The first item of a list, or nil.
+func head<T>(xs: [T]) -> T? {
+    if xs.length == 0 { nil } else { xs[0] }
+}
+
+func main() {
+    var a: [Int] = []
+    a.push(3)
+    var c: Result<Int, String> = ok(1)
+    var d: Int? = nil
+    var h: Option<String> = head(["x"])
+    var waited = 0
+    while !job.done() { waited = waited + 1 }
+    let r: Int = job.result()
+    print(a.length)
+    print(c)
+    print(d ?? 5)
+    print(h ?? "none")
+    print(r)
+}

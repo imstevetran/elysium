@@ -599,6 +599,32 @@ impl Parser {
         }
     }
 
+    /// At `<` after a type's name: whether a type's arguments follow
+    /// (`Task<Int>`, `Box<[Int]>`) and close with `>`, rather than a
+    /// comparison (`x as Int < y`).
+    fn closes_type_args(&self) -> bool {
+        let mut depth = 0;
+        let mut i = 0;
+        let mut seen = false;
+        while let Some(t) = self.tok_at(i) {
+            match t {
+                Token::Lt => depth += 1,
+                Token::Gt => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return seen;
+                    }
+                }
+                Token::Identifier(_) => seen = true,
+                Token::Comma | Token::LBracket | Token::RBracket | Token::Question | Token::Dot
+                | Token::LParen | Token::RParen | Token::Arrow | Token::Colon | Token::LBrace | Token::RBrace => {}
+                _ => return false,
+            }
+            i += 1;
+        }
+        false
+    }
+
     fn parse_record_type(&mut self) -> Result<TypeExpr> {
         self.advance(); // "{"
         let mut fields = Vec::new();
@@ -623,8 +649,9 @@ impl Parser {
         if self.peek_is(&Token::Lt) {
             // This is "<" which we also parse, but our tokenizer uses it for less-than
             // For simplicity, handle known generic types
-            match name.as_str() {
-                "Result" | "Option" | "Array" => {
+            let known = matches!(name.as_str(), "Result" | "Option" | "Array");
+            match known || self.closes_type_args() {
+                true => {
                     self.advance(); // "<"
                     let mut params = Vec::new();
                     params.push(self.parse_type_expr()?);
@@ -635,7 +662,7 @@ impl Parser {
                     self.expect(&Token::Gt)?;
                     Ok(TypeExpr::Generic(name, params))
                 }
-                _ => Ok(TypeExpr::Named(name)),
+                false => Ok(TypeExpr::Named(name)),
             }
         } else {
             Ok(TypeExpr::Named(name))
