@@ -616,6 +616,20 @@ pub fn eqv(a: V, b: V) -> V {
 pub fn nev(a: V, b: V) -> V {
     V::Bool(!eq(&a, &b))
 }
+// Comparisons for a condition: a plain yes or no, no Bool value made.
+pub fn lt_b(a: &V, b: &V) -> Result<bool, Ctl> {
+    Ok(!has_nan(a, b) && cmp(a, b)?.is_lt())
+}
+pub fn gt_b(a: &V, b: &V) -> Result<bool, Ctl> {
+    Ok(!has_nan(a, b) && cmp(a, b)?.is_gt())
+}
+pub fn le_b(a: &V, b: &V) -> Result<bool, Ctl> {
+    Ok(!has_nan(a, b) && cmp(a, b)?.is_le())
+}
+pub fn ge_b(a: &V, b: &V) -> Result<bool, Ctl> {
+    Ok(!has_nan(a, b) && cmp(a, b)?.is_ge())
+}
+
 pub fn eqv_r(a: &V, b: &V) -> V {
     V::Bool(eq(a, b))
 }

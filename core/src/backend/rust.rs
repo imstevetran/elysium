@@ -913,8 +913,8 @@ impl<'a> RustEmitter<'a> {
                         self.line("}");
                     }
                     Expr::IfThenElse { condition, then_expr, else_expr } if *tail != Tail::None => {
-                        let c = self.expr(&condition.value);
-                        self.line(&format!("if truthy(&{}) {{", c));
+                        let c = self.cond(&condition.value);
+                        self.line(&format!("if {} {{", c));
                         self.indent += 1;
                         self.emit_stmt(&Stmt::Expr(then_expr.clone()), tail);
                         self.indent -= 1;
@@ -969,8 +969,8 @@ impl<'a> RustEmitter<'a> {
             }
             Stmt::If(i) => {
                 let i = &i.value;
-                let c = self.expr(&i.condition.value);
-                self.line(&format!("if truthy(&{}) {{", c));
+                let c = self.cond(&i.condition.value);
+                self.line(&format!("if {} {{", c));
                 self.indent += 1;
                 self.emit_block(&i.then_block, tail);
                 self.indent -= 1;
@@ -1027,8 +1027,8 @@ impl<'a> RustEmitter<'a> {
             }
             Stmt::While(w) => {
                 let w = &w.value;
-                let c = self.expr(&w.condition.value);
-                self.line(&format!("while truthy(&{}) {{", c));
+                let c = self.cond(&w.condition.value);
+                self.line(&format!("while {} {{", c));
                 self.loops += 1;
                 self.indent += 1;
                 self.emit_block(&w.body, &Tail::None);
@@ -1043,8 +1043,8 @@ impl<'a> RustEmitter<'a> {
             Stmt::TryCatch(t) => self.emit_try(&t.value, tail),
             Stmt::OnlyGuard(g) => {
                 let g = &g.value;
-                let c = self.expr(&g.condition.value);
-                self.line(&format!("if truthy(&{}) {{", c));
+                let c = self.cond(&g.condition.value);
+                self.line(&format!("if {} {{", c));
                 self.indent += 1;
                 self.emit_block(&g.body, tail);
                 self.indent -= 1;
@@ -1335,13 +1335,13 @@ impl<'a> RustEmitter<'a> {
             }
             Expr::MethodCall { object, method, args } => self.method_call(e, &object.value, method, args),
             Expr::IfThenElse { condition, then_expr, else_expr } => {
-                let c = self.expr(&condition.value);
+                let c = self.cond(&condition.value);
                 let t = self.expr(&then_expr.value);
                 let f = match else_expr {
                     Some(x) => self.expr(&x.value),
                     None => "V::Nil".into(),
                 };
-                format!("(if truthy(&{}) {{ {} }} else {{ {} }})", c, t, f)
+                format!("(if {} {{ {} }} else {{ {} }})", c, t, f)
             }
             Expr::Lambda { params, body } => self.lambda(params, &body.value),
             Expr::Block(b) => {
@@ -1532,6 +1532,37 @@ impl<'a> RustEmitter<'a> {
         format!("&({})", self.expr(e))
     }
 
+    /// A condition as a Rust `bool`: comparisons, `&&`, `||` and `!` are
+    /// worked out directly instead of making a Bool value and reading it back.
+    fn cond(&mut self, e: &Expr) -> String {
+        use BinaryOpKind::*;
+        match e {
+            Expr::Literal(l) if matches!(l.value, Literal::Bool(_)) => matches!(l.value, Literal::Bool(true)).to_string(),
+            Expr::BinaryOp { op, left, right } => match op {
+                And | Or => {
+                    let a = self.cond(&left.value);
+                    let b = self.cond(&right.value);
+                    format!("({} {} {})", a, if *op == And { "&&" } else { "||" }, b)
+                }
+                Lt | Gt | Le | Ge | Eq | Ne => {
+                    let a = self.by_ref(&left.value);
+                    let b = self.by_ref(&right.value);
+                    match op {
+                        Lt => format!("lt_b({}, {})?", a, b),
+                        Gt => format!("gt_b({}, {})?", a, b),
+                        Le => format!("le_b({}, {})?", a, b),
+                        Ge => format!("ge_b({}, {})?", a, b),
+                        Eq => format!("eq({}, {})", a, b),
+                        _ => format!("!eq({}, {})", a, b),
+                    }
+                }
+                _ => format!("truthy(&{})", self.expr(e)),
+            },
+            Expr::UnaryOp { op: UnaryOpKind::Not, operand } => format!("!({})", self.cond(&operand.value)),
+            _ => format!("truthy(&{})", self.expr(e)),
+        }
+    }
+
     /// Where a field is in its object, when the expression's class is known.
     fn slot_of(&self, target: &Expr, field: &str) -> Option<usize> {
         let c = self.class_of(target)?;
@@ -1540,6 +1571,11 @@ impl<'a> RustEmitter<'a> {
 
     fn binary(&mut self, op: BinaryOpKind, l: &Expr, r: &Expr) -> String {
         use BinaryOpKind::*;
+        if matches!(op, And | Or) {
+            let a = self.cond(l);
+            let b = self.cond(r);
+            return format!("V::Bool({} {} {})", a, if op == And { "&&" } else { "||" }, b);
+        }
         if matches!(op, Lt | Gt | Le | Ge | Eq | Ne) {
             let a = self.by_ref(l);
             let b = self.by_ref(r);
@@ -1570,8 +1606,7 @@ impl<'a> RustEmitter<'a> {
             Gt => format!("gt({}, {})?", a, b),
             Le => format!("le({}, {})?", a, b),
             Ge => format!("ge({}, {})?", a, b),
-            And => format!("b(truthy(&{}) && truthy(&{}))", a, b),
-            Or => format!("b(truthy(&{}) || truthy(&{}))", a, b),
+            And | Or => unreachable!(),
             Coalesce => format!("{{ let __c: V = {}; if __c.is_nil() {{ {} }} else {{ __c }} }}", a, b),
         }
     }
