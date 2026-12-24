@@ -1,0 +1,21 @@
+// Volumetric fog: game.volumetric(0.06) fills the air with a haze that the
+// sun lights where it reaches, so the shadows of these pillars cut dark
+// shafts through it (with game.shadows(true)). game.fog's colour, when set,
+// is the haze's colour. Clear with the haze's colour, as it's drawn over the
+// shapes. Natively and on WebGPU.
+
+func main() {
+    game.shadows(true)
+    game.volumetric(0.06)
+    game.run("Volumetric", 640, 400, (dt) -> {
+        game.clear("#9a9488")
+        game.camera(-6.0, 2.0, 7.0, 0.0, 1.2, 0.0)
+        game.light(1.0, 0.6, -0.6, 0.15)
+        game.plane(0.0, 0.0, 0.0, 24.0, 24.0, "#bdb6a8")
+        game.box(0.0, 3.0, -6.0, 16.0, 6.0, 0.3, "#d8d2c4")
+        for i in 0..7 {
+            game.box(5.0, 2.5, -5.0 + i * 1.6, 0.6, 5.0, 0.8, "#6a5a48")
+        }
+        game.box(5.0, 5.2, 0.0, 0.6, 0.4, 12.0, "#6a5a48")
+    })
+}

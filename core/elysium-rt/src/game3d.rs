@@ -101,6 +101,9 @@ struct Scene {
     /// Fog (`game.fog`): its colour, and the distances from the eye where it
     /// starts and where it hides everything.
     fog: Option<([f32; 3], f32, f32)>,
+    /// Volumetric fog's thickness (game.volumetric): how much of the light
+    /// a metre of air takes in; 0 when it's off.
+    volumetric: f32,
     /// Soft corners (`game.occlusion`): how strongly creases darken, and
     /// how far (in metres) a surface hides the light from another.
     occlusion: (f32, f32),
@@ -291,6 +294,7 @@ pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
         if s.sky >= 0 {
             u[FOG_AT + 6] = 1.0;
         }
+        u[FOG_AT + 7] = s.volumetric;
         if let Some((c, start, end)) = s.fog {
             u[FOG_AT..FOG_AT + 3].copy_from_slice(&c);
             u[FOG_AT + 3] = 1.0;
@@ -708,6 +712,7 @@ thread_local! {
         sun_view: None,
         shadow_area: None,
         cascades: Vec::new(),
+        volumetric: 0.0,
         fog: None,
         occlusion: (0.0, 0.5),
         bounce: (0.0, 2.0),
@@ -1893,6 +1898,13 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
             let strength = n(a, 0, 0.0).clamp(0.0, 2.0);
             let reach = n(a, 1, 0.5).clamp(0.02, 10.0);
             SCENE.with(|s| s.borrow_mut().occlusion = (strength, reach));
+            Ok(V::Nil)
+        }
+        "volumetric" => {
+            // Fog that light shines through (0 turns it off): its thickness, a
+            // metre of air taking in that much (0.02 is a light haze, 0.1 thick).
+            let k = n(a, 0, 0.0).clamp(0.0, 2.0);
+            SCENE.with(|s| s.borrow_mut().volumetric = k);
             Ok(V::Nil)
         }
         "fog" => {

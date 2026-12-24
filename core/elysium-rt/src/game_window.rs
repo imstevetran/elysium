@@ -150,6 +150,27 @@ fn lamplight(k: u32, world: vec3<f32>, geo: vec3<f32>) -> f32 {
     let uv = vec2<f32>(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
     return textureSampleCompareLevel(lampMap, sunPick, uv, i32(layer), q.z - 0.0002);
 }
+// Whether the sun reaches `p` (one look at its shadow map, the sharpest
+// that covers it): for volumetric fog.
+fn sun_once(p: vec3<f32>) -> f32 {
+    if scene.shadow.x < 0.5 { return 1.0; }
+    var view = scene.sunView;
+    var bias = scene.shadow.z;
+    var layer = 0;
+    if scene.cascade.z > 0.5 && length(p - scene.balls[0].xyz) < scene.balls[0].w {
+        view = scene.cascades[0];
+        bias = scene.cascade.x;
+        layer = 1;
+    } else if scene.cascade.z > 1.5 && length(p - scene.balls[1].xyz) < scene.balls[1].w {
+        view = scene.cascades[1];
+        bias = scene.cascade.y;
+        layer = 2;
+    }
+    let q = view * vec4<f32>(p, 1.0);
+    let uv = vec2<f32>(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+    if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || q.z > 1.0 || q.z < 0.0 { return 1.0; }
+    return textureSampleCompareLevel(sunMap, sunPick, uv, layer, q.z - bias);
+}
 // Physically based shine, after Bevy's bevy_pbr (MIT or Apache-2.0), which
 // follows Filament: GGX highlights, Smith visibility, Schlick's Fresnel.
 const PI: f32 = 3.14159265;
@@ -307,6 +328,26 @@ fn bounce_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
     if scene.fog.w > 0.5 {
         let far = clamp((length(scene.eye.xyz - i.world) - scene.fogRange.x) / max(scene.fogRange.y - scene.fogRange.x, 1e-3), 0.0, 1.0);
         out = mix(out, lin(scene.fog.rgb), far);
+    }
+    // Volumetric fog (game.volumetric): the air between the eye and here
+    // takes in light where the sun reaches it (its shadow map, at 32 points
+    // along the way, each pixel's points shifted a little so the steps don't
+    // show) and the ambient everywhere, and hides what's behind by its
+    // thickness: shadows cut dark shafts through it, as in Bevy's and Godot's.
+    let density = scene.fogRange.w;
+    if density > 0.0 {
+        let to = i.world - scene.eye.xyz;
+        let far = length(to);
+        let jitter = fract(52.9829189 * fract(dot(i.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
+        var lit = 0.0;
+        for (var k = 0; k < 32; k++) {
+            lit += sun_once(scene.eye.xyz + to * ((f32(k) + jitter) / 32.0));
+        }
+        lit = lit / 32.0;
+        let kept = exp(-density * far);
+        let air = select(vec3<f32>(1.0), lin(scene.fog.rgb), scene.fog.w > 0.5);
+        let glow = air * (lin(vec3<f32>(scene.sky.w)) + scene.sunColor.xyz * lit * 0.7);
+        out = out * kept + glow * (1.0 - kept);
     }
     return vec4<f32>(out, tex.a * i.color.a);
 }

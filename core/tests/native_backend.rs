@@ -758,3 +758,13 @@ fn near_shadows_are_sharp_in_a_wide_world() {
     let wide = row.iter().filter(|&&v| v < 170).count();
     assert!(darkest < 95 && wide < 30, "the near shadow: darkest {}, {} pixels across", darkest, wide);
 }
+
+/// Volumetric fog: the air takes in the sun's light, so the far wall (turned
+/// away from the sun, 34 bright without the haze) shows through a lit haze.
+#[test]
+fn volumetric_fog_lights_the_air() {
+    let Some(px) = capture("game3d/volumetric", 2, 640, 400) else { return };
+    let c = px(250, 150);
+    let l = (c.0 as i32 + c.1 as i32 + c.2 as i32) / 3;
+    assert!(l > 80, "the far wall through the lit haze: {:?}", c);
+}
