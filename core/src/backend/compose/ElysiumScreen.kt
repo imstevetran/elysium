@@ -32,6 +32,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -178,6 +180,15 @@ fun color(v: String?): Color? {
 /** Inside a view that scrolls already: a ScrollView doesn't scroll again. */
 private val Scrolling = compositionLocalOf { false }
 
+/** A cursor attribute as Compose's pointer: its four kinds, else none (the arrow). */
+private fun pointerIcon(c: String?): PointerIcon? = when (c?.trim()?.split(Regex("\\s+"))?.first()) {
+    null, "" -> null
+    "pointer", "grab", "grabbing", "move" -> PointerIcon.Hand
+    "text" -> PointerIcon.Text
+    "crosshair" -> PointerIcon.Crosshair
+    else -> PointerIcon.Default
+}
+
 @Composable
 private fun Kids(node: Node, screen: Screen) {
     node.children.forEach { child -> key(child.key) { NodeView(child, screen) } }
@@ -191,6 +202,8 @@ fun NodeView(node: Node, screen: Screen) {
     node.number("height")?.let { m = m.height(it.dp) }
     color(node.text("background"))?.let { m = m.background(it) }
     node.number("padding")?.let { m = m.padding(it.dp) }
+    // The mouse pointer over it (a mouse on a tablet or a Chromebook).
+    pointerIcon(node.text("cursor"))?.let { m = m.pointerHoverIcon(it) }
     val spacing = Arrangement.spacedBy((node.number("spacing") ?: 8.0).dp)
     val tint = color(node.text("color"))
     CompositionLocalProvider(LocalContentColor provides (tint ?: LocalContentColor.current)) {

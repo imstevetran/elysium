@@ -69,6 +69,14 @@ const __ui = (() => {
     return rec;
   }
 
+  // A view's cursor attribute as CSS: a name as it is, a picture (with its
+  // hot spot after it, "hand.png 4 2") from the page's folder.
+  function cursorCss(c) {
+    if (c === undefined || c === null || c === "") return "";
+    const [name, x, y] = String(c).trim().split(/\s+/);
+    return name.includes(".") ? `url("${name}") ${Number(x) || 0} ${Number(y) || 0}, auto` : name;
+  }
+
   function fire(rec, event, value) {
     const on = rec.v.on;
     if (on["$bind"]) on["$bind"](value);
@@ -107,6 +115,7 @@ const __ui = (() => {
     s.padding = px(a.padding) || "";
     s.width = px(a.width) || "";
     s.height = px(a.height) || "";
+    s.cursor = cursorCss(a.cursor);
     const gap = px(a.spacing) || "";
     switch (v.name) {
       case "Text":
@@ -117,6 +126,10 @@ const __ui = (() => {
       case "Button":
         set(d, "textContent", text(a.label ?? first(v) ?? ""));
         d.disabled = a.enabled === false || !v.on.onClick;
+        break;
+      case "Card":
+        // A card that answers a click shows the pointer and lightens under it.
+        d.classList.toggle("ely-clickable", typeof v.on.onClick === "function");
         break;
       case "TextField":
         set(d, "value", String(a.value ?? ""));
@@ -536,6 +549,10 @@ const __ui = (() => {
     .ely-text { margin: 0; }
     .ely-button { font: inherit; border: 0; border-radius: 20px; padding: 10px 24px; background: #4f5b92; color: #fff; cursor: pointer; }
     .ely-button:disabled { opacity: .38; cursor: default; }
+    .ely-button, .ely-card { transition: filter .12s; }
+    .ely-button:not(:disabled):hover, .ely-card.ely-clickable:hover { filter: brightness(1.1); }
+    .ely-button:not(:disabled):active, .ely-card.ely-clickable:active { filter: brightness(.9); }
+    .ely-card.ely-clickable { cursor: pointer; }
     .ely-textfield { font: inherit; padding: 14px 16px; border: 1px solid #77767a; border-radius: 4px; min-width: 0; }
     .ely-checkbox, .ely-switch { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
     .ely-card { border-radius: 12px; padding: 12px; background: #f3f0f7; box-shadow: 0 1px 2px rgba(0,0,0,.2); }

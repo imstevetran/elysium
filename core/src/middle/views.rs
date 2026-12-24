@@ -56,6 +56,10 @@ pub const COMMON: &[(&str, ArgType, bool)] = &[
     ("height", ArgType::Num, false),
     ("color", ArgType::String, false),
     ("background", ArgType::String, false),
+    // The mouse pointer over the view: a CSS name ("pointer", "grab", "text",
+    // "crosshair", "none"...) or a picture ("hand.png", its hot spot at the
+    // corner, or "hand.png 4 2").
+    ("cursor", ArgType::String, false),
 ];
 
 pub const VIEWS: &[ViewSpec] = &[

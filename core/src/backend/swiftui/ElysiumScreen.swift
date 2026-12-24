@@ -299,7 +299,46 @@ struct NodeView: View {
             .frame(width: node.number("width"), height: node.number("height"))
             .modifier(Tint(color: color(node.text("color"))))
             .background(color(node.text("background")) ?? .clear)
+            .modifier(Pointer(name: node.text("cursor")))
     }
+}
+
+/// The pointer over a view (a mouse or trackpad on an iPad or a Mac). On
+/// a Mac: a hand for links and dragging, an I-beam for text. On an iPad the
+/// pointer is a dot that takes the view's shape when it's something to tap.
+struct Pointer: ViewModifier {
+    let name: String?
+
+    func body(content: Content) -> some View {
+        let kind = name?.split(separator: " ").first.map(String.init) ?? ""
+        #if os(macOS)
+        if #available(macOS 15.0, *), let style = style(kind) {
+            content.pointerStyle(style)
+        } else {
+            content
+        }
+        #else
+        if ["pointer", "grab", "grabbing"].contains(kind) {
+            content.hoverEffect(.highlight)
+        } else {
+            content
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    @available(macOS 15.0, *)
+    private func style(_ kind: String) -> PointerStyle? {
+        switch kind {
+        case "pointer": return .link
+        case "grab": return .grabIdle
+        case "grabbing": return .grabActive
+        case "text": return .horizontalText
+        case "crosshair": return .rectSelection
+        default: return nil
+        }
+    }
+    #endif
 }
 
 /// A text color only where the app gives one: buttons keep their own.

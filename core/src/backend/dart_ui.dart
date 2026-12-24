@@ -632,25 +632,6 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
     if (down != null) _game.mouseDown = down;
   }
 
-  /// A CSS cursor name as Flutter's.
-  MouseCursor _cursor(String name) => switch (name) {
-        'pointer' => SystemMouseCursors.click,
-        'grab' => SystemMouseCursors.grab,
-        'grabbing' => SystemMouseCursors.grabbing,
-        'text' => SystemMouseCursors.text,
-        'crosshair' => SystemMouseCursors.precise,
-        'move' => SystemMouseCursors.move,
-        'wait' => SystemMouseCursors.wait,
-        'progress' => SystemMouseCursors.progress,
-        'not-allowed' => SystemMouseCursors.forbidden,
-        'help' => SystemMouseCursors.help,
-        'zoom-in' => SystemMouseCursors.zoomIn,
-        'zoom-out' => SystemMouseCursors.zoomOut,
-        'col-resize' => SystemMouseCursors.resizeColumn,
-        'row-resize' => SystemMouseCursors.resizeRow,
-        'none' => SystemMouseCursors.none,
-        _ => SystemMouseCursors.basic,
-      };
 
   double _scale(Size screen) =>
       _game.width == 0 ? 1 : (screen.width / _game.width) < (screen.height / _game.height) ? screen.width / _game.width : screen.height / _game.height;
@@ -1127,8 +1108,31 @@ Color? _color(dynamic v) {
   return i == null ? null : Color(i);
 }
 
-/// `padding`, `width`, `height`, `background`: what every view takes.
+/// A CSS cursor name as Flutter's (a picture's name: the system arrow;
+/// Flutter has no cursors made from pictures).
+MouseCursor _cursor(String name) => switch (name) {
+      'pointer' => SystemMouseCursors.click,
+      'grab' => SystemMouseCursors.grab,
+      'grabbing' => SystemMouseCursors.grabbing,
+      'text' => SystemMouseCursors.text,
+      'crosshair' => SystemMouseCursors.precise,
+      'move' => SystemMouseCursors.move,
+      'wait' => SystemMouseCursors.wait,
+      'progress' => SystemMouseCursors.progress,
+      'not-allowed' => SystemMouseCursors.forbidden,
+      'help' => SystemMouseCursors.help,
+      'zoom-in' => SystemMouseCursors.zoomIn,
+      'zoom-out' => SystemMouseCursors.zoomOut,
+      'col-resize' => SystemMouseCursors.resizeColumn,
+      'row-resize' => SystemMouseCursors.resizeRow,
+      'none' => SystemMouseCursors.none,
+      _ => SystemMouseCursors.basic,
+    };
+
+/// `padding`, `width`, `height`, `background`, `cursor`: what every view takes.
 Widget _common(Widget w, Map<String, dynamic> a) {
+  final cursor = a['cursor'];
+  if (cursor is String && cursor.trim().isNotEmpty) w = MouseRegion(cursor: _cursor(cursor.trim().split(RegExp(r'\s+')).first), child: w);
   final bg = _color(a['background']);
   final pad = _num(a['padding']);
   if (pad != null || bg != null) {
@@ -1165,10 +1169,16 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       );
     case 'Button':
       final click = on['onClick'];
+      // Its background is the button's own colour, so Flutter lightens it
+      // under the pointer and darkens it while pressed.
+      final fill = _color(a['background']);
       w = FilledButton(
         onPressed: a['enabled'] == false || click == null ? null : () => click(),
+        style: fill == null && color == null ? null : FilledButton.styleFrom(backgroundColor: fill, foregroundColor: color),
         child: Text(ely.show(a['label'] ?? first() ?? '')),
       );
+      w = _common(w, {...a}..remove('background'));
+      return w;
     case 'TextField':
       w = _TextFieldView(
         value: '${a['value'] ?? ''}',

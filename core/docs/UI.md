@@ -160,6 +160,18 @@ component Warning {
 }
 ```
 
+**The mouse pointer.** A `Button`, or a `Card` with an `onClick`, shows the pointing hand by itself. It lightens under the mouse and darkens while pressed, coloured ones included. `cursor="..."` on any view sets its own pointer: a CSS name (`"pointer"`, `"grab"`, `"grabbing"`, `"text"`, `"crosshair"`, `"move"`, `"none"`...) or a picture beside the page (`cursor="hand.png 4 2"`, with its hot spot after the name).
+
+| Where | What it shows |
+| --- | --- |
+| Web | Every CSS name and pictures |
+| Flutter | The names; a picture shows the arrow |
+| Mac (SwiftUI) | Pointer, grab, grabbing, text and crosshair |
+| iPad (SwiftUI) | The pointer takes the view's shape for pointer and grab |
+| Android with a mouse (Compose) | A hand for pointer, grab and move; text; crosshair |
+
+See `examples/pointer.elyx`.
+
 ---
 
 ### Built‑in Views
@@ -584,7 +596,7 @@ func main() {
 The views are laid out by the same rules on every target. Natively and in the WebGPU build **Taffy** (the flexbox engine of Servo and Dioxus) does it; the JavaScript and Dart runtimes follow the same rules in a few lines, and `game.uiLayout` gives the same numbers on all of them (`examples/game_ui.elyx` checks it).
 
 - `Column` (and `Card`, `ListView`) stacks its children from the top and stretches them to its width; `Row` lines them up from the left and centres them up and down. `spacing` is the gap between them.
-- `padding`, `width` and `height` (the outer size, padding included), `background` and `color` work on every view. A `Card` has 12 of padding and a dark background unless it says otherwise.
+- `padding`, `width` and `height` (the outer size, padding included), `background`, `color` and `cursor` work on every view. A `Card` has 12 of padding and a dark background unless it says otherwise.
 - `Text` is `size` tall (16 unless given) and 0.6 of that wide per letter, the game font. Given a `width`, it wraps at spaces to fit inside it (a word longer than a line is cut), with lines `size` and a quarter apart. A `Button` is its label at 16 with 16 on each side and 10 above and below; it lightens under the pointer and is grey when `enabled` is false. An `Image` is its picture's size unless given one.
 - A `Spacer` with a `size` takes that much along its parent; without one it takes an equal share of the room that's left.
 - Nothing shrinks, and sizes aren't rounded.

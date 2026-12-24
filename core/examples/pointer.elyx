@@ -1,0 +1,19 @@
+// The mouse pointer in an app: buttons and cards that answer a click show
+// the pointing hand and lighten under it by themselves; cursor="..." on any
+// view sets its own (a CSS name, or a picture: "hand.png 4 2").
+
+component Pointer {
+    state picked = "nothing"
+
+    render {
+        <Column spacing={12} padding={16}>
+            <Text>"Picked: " + picked</Text>
+            <Button label="Save" background="#2a9d8f" onClick={picked = "save"} />
+            <Card onClick={picked = "card"}>
+                <Text bold={true}>"A card you can open"</Text>
+            </Card>
+            <Text cursor="grab" background="#e9c46a" padding={8}>"Drag me"</Text>
+            <Text cursor="crosshair" padding={8}>"Aim here"</Text>
+        </Column>
+    }
+}
