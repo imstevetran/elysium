@@ -288,6 +288,9 @@ struct App {
     start: f64,
     last: f64,
     error: Option<Ctl>,
+    /// The cursor on show ("n:pointer", "p:arrow.png"), and pictures made into cursors.
+    shown: String,
+    cursors: std::collections::HashMap<String, winit::window::CustomCursor>,
 }
 
 /// Seconds on a steady clock.
@@ -316,6 +319,8 @@ impl App {
             start: now,
             last: now,
             error: None,
+            shown: String::new(),
+            cursors: Default::default(),
         }
     }
 }
@@ -472,6 +477,49 @@ impl App {
             gpu.draw(&verts, &verts3, &runs, &runs3, clear, self.size);
             gpu.window.request_redraw();
         }
+        self.show_cursor(event_loop, now - self.start);
+    }
+
+    /// Show the cursor a menu wants this frame, else the one the game chose.
+    fn show_cursor(&mut self, event_loop: &ActiveEventLoop, time: f64) {
+        let Some(gpu) = self.gpu.as_ref() else { return };
+        let (want, hot) = STATE.with(|s| {
+            let s = s.borrow();
+            if s.cursor_ui.is_empty() { (s.cursor.at(time), s.cursor.hot) } else { (format!("n:{}", s.cursor_ui), (0.0, 0.0)) }
+        });
+        if want == self.shown {
+            return;
+        }
+        let window = &gpu.window;
+        if let Some(name) = want.strip_prefix("n:") {
+            if name == "none" {
+                window.set_cursor_visible(false);
+            } else {
+                window.set_cursor_visible(true);
+                window.set_cursor(name.parse::<winit::window::CursorIcon>().unwrap_or_default());
+            }
+        } else if let Some(file) = want.strip_prefix("p:") {
+            if !self.cursors.contains_key(file) {
+                // Not loaded yet (a page fetches it): try again next frame.
+                let Some((rgba, w, h)) = crate::game::image_rgba(file) else { return };
+                let (w, h) = (w.min(u16::MAX as u32) as u16, h.min(u16::MAX as u32) as u16);
+                let (hx, hy) = ((hot.0.max(0.0) as u16).min(w.saturating_sub(1)), (hot.1.max(0.0) as u16).min(h.saturating_sub(1)));
+                match winit::window::CustomCursor::from_rgba(rgba, w, h, hx, hy) {
+                    Ok(src) => {
+                        self.cursors.insert(file.to_string(), event_loop.create_custom_cursor(src));
+                    }
+                    Err(e) => {
+                        eprintln!("can't use assets/{} as a cursor: {}", file, e);
+                        self.cursors.clear();
+                        self.shown = want;
+                        return;
+                    }
+                }
+            }
+            window.set_cursor_visible(true);
+            window.set_cursor(self.cursors[file].clone());
+        }
+        self.shown = want;
     }
 }
 

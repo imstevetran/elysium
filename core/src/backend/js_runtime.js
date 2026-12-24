@@ -1911,6 +1911,25 @@ const __ely = (() => {
       pink: "#d81b60", teal: "#00897b", transparent: "#00000000",
     };
     const col = (c) => (typeof c === "string" ? named[c.toLowerCase()] || (c[0] === "#" ? c : "#" + c) : "#fff");
+    // A colour lighter (k > 0, toward white) or darker (k < 0, toward black), as hex.
+    const shade = (c, k) => {
+      let h = col(c).slice(1);
+      if (h.length === 3 || h.length === 4) h = [...h].map((x) => x + x).join("");
+      const t = k > 0 ? 255 : 0, a = Math.abs(k);
+      const part = (i) => Math.round(parseInt(h.slice(i, i + 2), 16) + (t - parseInt(h.slice(i, i + 2), 16)) * a).toString(16).padStart(2, "0");
+      return "#" + part(0) + part(2) + part(4) + h.slice(6);
+    };
+    // The cursor the game chose (game.cursor): a CSS name, or pictures from
+    // its assets with a hot spot and frames a second; the one a menu wants
+    // this frame ("pointer" over a button); and the one on show.
+    let cursor = { name: "default", pictures: [], hot: [0, 0], fps: 0 }, cursorUi = "", shownCursor = "";
+    const cursorAt = (t) => {
+      if (cursorUi) return cursorUi;
+      const ps = cursor.pictures;
+      if (!ps.length) return cursor.name;
+      const p = ps[cursor.fps > 0 ? Math.floor(t * cursor.fps) % ps.length : 0];
+      return `url("assets/${p}") ${Math.round(cursor.hot[0])} ${Math.round(cursor.hot[1])}, auto`;
+    };
     function run(title, width, height, frame) {
       if (typeof document === "undefined") panic("a game needs a window or a browser: run it with `elysium run` or `--target web`");
       restoreKept();
@@ -2020,6 +2039,7 @@ const __ely = (() => {
         last = now;
         fit();
         readPads();
+        cursorUi = "";
         try {
           frame(dt);
           flush3();
@@ -2027,6 +2047,8 @@ const __ely = (() => {
           if (e instanceof Panic) { writeErr("panic: " + e.message + "\n"); return; }
           throw e;
         }
+        const want = cursorAt((now - start) / 1000);
+        if (want !== shownCursor) { canvas.style.cursor = want; shownCursor = want; }
         pressed.clear();
         mpressed = false;
         mbpressed.clear();
@@ -3187,7 +3209,14 @@ const __ely = (() => {
       uiLayout: (name, w, h, props) => gameUi.layoutOf(name, w, h, props),
       component: (name, make) => gameUi.component(name, make),
       // For game.ui: what it draws with, and the press it answers.
-      _draw: () => ({ ctx, picture, mouse: () => [mx, my, mpressed, mdown], used: () => { mpressed = false; }, typed: () => { const t = typed; typed = ""; return t; } }),
+      cursor: (c, hx, hy, fps) => {
+        const hot = [Number(hx) || 0, Number(hy) || 0];
+        if (Array.isArray(c)) cursor = { name: "", pictures: c.map(String), hot, fps: fps === undefined || fps === null ? 10 : Number(fps) };
+        else if (String(c).includes(".")) cursor = { name: "", pictures: [String(c)], hot, fps: 0 };
+        else cursor = { name: String(c ?? "default").trim().toLowerCase(), pictures: [], hot: [0, 0], fps: 0 };
+        return null;
+      },
+      _draw: () => ({ ctx, picture, shade, wantCursor: (c) => { cursorUi = c; }, mouse: () => [mx, my, mpressed, mdown], used: () => { mpressed = false; }, typed: () => { const t = typed; typed = ""; return t; } }),
       ...three,
     };
     // 3D goes under 2D: the triangles so far are drawn before any 2D drawing.
@@ -3371,6 +3400,11 @@ const __ely = (() => {
         const answers = typeof v.on.onClick === "function" && on;
         const over = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
         if (answers && over) clicked = v.on.onClick;
+        // The pointer over what answers (the innermost wins); a text cursor over a text field.
+        if (on && over) {
+          const want = v.name === "TextField" ? "text" : v.name === "Slider" || v.name === "Switch" || v.name === "Checkbox" || answers ? "pointer" : "";
+          if (want) d.wantCursor(want);
+        }
         if (controls.has(v.name) && on && pressed && over) {
           used = true;
           if (v.name === "Slider") grabbed = id;
@@ -3415,8 +3449,10 @@ const __ely = (() => {
           if (focused === id) game.rect(bx + 8 + letters(shown) * 16 * 0.6, by + 7, 2, 18, "#e8e6f0");
           return;
         }
-        const bg = colour(v.a.background) ??
-          (v.name === "Card" ? "#24273a" : v.name === "Button" ? (v.a.enabled === false ? "#4b5563" : answers && over ? "#60a5fa" : "#3b82f6") : null);
+        let bg = colour(v.a.background) ??
+          (v.name === "Card" ? "#24273a" : v.name === "Button" ? (v.a.enabled === false ? "#4b5563" : "#3b82f6") : null);
+        // Anything that answers a click lightens under the pointer and darkens while pressed, whatever its colour.
+        if (bg && answers && over) bg = d.shade(bg, held ? -0.12 : 0.18);
         if (bg) game.rect(bx, by, bw, bh, bg);
         const p = pad(v);
         if (v.name === "Text") lines(v).forEach((l, k) => game.text(l, bx + p, by + p + k * lineGap(textSize(v)), textSize(v), colour(v.a.color) ?? "#e8e6f0"));

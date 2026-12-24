@@ -62,7 +62,73 @@ pub(crate) struct State {
     pub min: (f64, f64),
     /// Points (CSS pixels) per game pixel, as shown (0 before the first frame: 1).
     pub scale: f64,
+    /// The cursor the game asked for with `game.cursor`.
+    pub cursor: Cursor,
+    /// The cursor a menu wants this frame ("pointer" over a button, "text"
+    /// over a text field), or "" for the game's own.
+    pub cursor_ui: &'static str,
     pub time: f64,
+}
+
+/// The mouse pointer a game shows: a CSS cursor name ("default",
+/// "pointer", "grab", "text", "crosshair", "none"...), or pictures from its
+/// assets with the hot spot (the pixel that points) and frames a second.
+#[derive(Default, Clone, PartialEq, Debug)]
+pub struct Cursor {
+    pub name: String,
+    pub pictures: Vec<String>,
+    pub hot: (f64, f64),
+    pub fps: f64,
+}
+
+impl Cursor {
+    /// What shows at `time` seconds: a name ("n:pointer") or a picture ("p:arrow.png").
+    pub fn at(&self, time: f64) -> String {
+        if self.pictures.is_empty() {
+            let n = if self.name.is_empty() { "default" } else { self.name.as_str() };
+            return format!("n:{}", n);
+        }
+        let i = if self.fps > 0.0 { (time * self.fps).floor().max(0.0) as usize % self.pictures.len() } else { 0 };
+        format!("p:{}", self.pictures[i])
+    }
+}
+
+/// `game.cursor(name)`, `game.cursor(picture, hotX, hotY)` or
+/// `game.cursor([pictures], hotX, hotY, fps)`.
+fn set_cursor(a: &[V]) -> R {
+    let hot = (num_at(a, 1) as f64, num_at(a, 2) as f64);
+    let c = match a.first() {
+        Some(V::List(l)) => {
+            let pictures: Vec<String> = l.borrow().iter().map(show).collect();
+            let fps = if a.len() > 3 { num_at(a, 3) as f64 } else { 10.0 };
+            Cursor { name: String::new(), pictures, hot, fps }
+        }
+        Some(v) => {
+            let t = show(v);
+            if t.contains('.') {
+                Cursor { name: String::new(), pictures: vec![t], hot, fps: 0.0 }
+            } else {
+                Cursor { name: t.trim().to_lowercase(), ..Default::default() }
+            }
+        }
+        None => Cursor::default(),
+    };
+    STATE.with(|s| s.borrow_mut().cursor = c);
+    Ok(V::Nil)
+}
+
+/// The picture `assets/<name>` as RGBA bytes, width and height (None while
+/// it loads, or if it can't be read).
+pub(crate) fn image_rgba(name: &str) -> Option<(Vec<u8>, u32, u32)> {
+    let id = load(name).ok()??;
+    STATE.with(|s| s.borrow().images.get(id).map(|i| (i.rgba.clone(), i.width, i.height)))
+}
+
+/// A colour lighter (k > 0, toward white) or darker (k < 0, toward black).
+pub(crate) fn shade(c: [f32; 4], k: f32) -> [f32; 4] {
+    let t = if k > 0.0 { 1.0 } else { 0.0 };
+    let k = k.abs();
+    [c[0] + (t - c[0]) * k, c[1] + (t - c[1]) * k, c[2] + (t - c[2]) * k, c[3]]
 }
 
 /// A filling game's size in game pixels, and points per game pixel, for a
@@ -102,6 +168,7 @@ impl State {
         self.runs.clear();
         self.verts3.clear();
         self.runs3.clear();
+        self.cursor_ui = "";
     }
 
     /// The 3D triangles that follow are drawn with image `id` (-1: none).
@@ -693,6 +760,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             let p = STATE.with(|s| s.borrow().touches.get(i).map(|t| t.1));
             Ok(V::Float(p.map_or(0.0, |(x, y)| if name == "touchX" { x } else { y })))
         }
+        "cursor" => set_cursor(a),
         "minSize" => {
             let (w, h) = (num_at(a, 0) as f64, num_at(a, 1) as f64);
             STATE.with(|s| s.borrow_mut().min = (w.max(0.0), h.max(0.0)));

@@ -1,0 +1,45 @@
+// The mouse pointer: a menu shows the pointing hand over its buttons by
+// itself, and game.cursor picks the game's own cursor: a name ("grab",
+// "crosshair", "none"...), a picture from the assets folder with its hot
+// spot (the pixel that points), or pictures that take turns, animating it.
+
+var tool = "default"
+var clicks = 0
+
+component Tools {
+    render {
+        <Column spacing={8} padding={12}>
+            <Text>"Clicks: " + clicks</Text>
+            <Button label="Point" background="#e76f51" onClick={
+                tool = "default"
+                clicks = clicks + 1
+            } />
+            <Button label="Grab" background="#2a9d8f" onClick={
+                tool = "grab"
+                clicks = clicks + 1
+            } />
+            <Button label="Aim" background="#264653" onClick={
+                tool = "crosshair"
+                clicks = clicks + 1
+            } />
+            <Button label="Arrow" background="#6d597a" onClick={
+                tool = "arrow"
+                clicks = clicks + 1
+            } />
+        </Column>
+    }
+}
+
+func main() {
+    game.run("Cursors", 480, 320, (dt) -> {
+        // The game's cursor; over the menu's buttons it's the pointing hand.
+        if tool == "arrow" {
+            // Two pictures, four times a second; the hot spot is the tip, at 0, 0.
+            game.cursor(["arrow-1.png", "arrow-2.png"], 0, 0, 4)
+        } else {
+            game.cursor(tool)
+        }
+        game.clear("#14161f")
+        game.ui("Tools", 16.0, 16.0)
+    })
+}

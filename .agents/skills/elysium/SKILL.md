@@ -189,7 +189,7 @@ func main() {
 }
 ```
 
-`game.run(title, 0, 0, frame)` fills the window or the phone's screen and follows it as it resizes or turns (draw from `game.width()` and `game.height()`); `game.minSize(w, h)` before it says the least the game needs, and a smaller screen draws it smaller.
+`game.cursor("grab")` sets the mouse pointer (a CSS name, or `game.cursor("arrow.png", hotX, hotY)` for a picture, or a list of pictures and a frame rate to animate it); a `game.ui` menu shows the pointing hand over its buttons by itself. `game.run(title, 0, 0, frame)` fills the window or the phone's screen and follows it as it resizes or turns (draw from `game.width()` and `game.height()`); `game.minSize(w, h)` before it says the least the game needs, and a smaller screen draws it smaller.
 
 In 3D, a frame sets `game.camera(x, y, z, lookX, lookY, lookZ)` and `game.light(x, y, z)` (plus `game.addLight(x, y, z, strength)` for more lights and `game.lamp(x, y, z, reach)` for a light at a point; each takes a colour last), then draws `game.cube`, `game.box`, `game.sphere`, `game.plane` or `game.model("ship.obj", x, y, z)`; its 2D drawing goes on top. `game.shadows(true)` casts the shapes' shadows on the planes, and `game.pose("hero.glb", "Run", game.time())` plays a glTF model's animation on its next draws.
 

@@ -342,6 +342,18 @@ pub fn ui(a: &[V]) -> R {
         if answers && inside(b) {
             clicked = Some(key(&v.on, "onClick"));
         }
+        // The pointer over what answers (the innermost wins); a text cursor over a text field.
+        if on && inside(b) {
+            let want = match v.name.as_str() {
+                "TextField" => "text",
+                "Slider" | "Switch" | "Checkbox" => "pointer",
+                _ if answers => "pointer",
+                _ => "",
+            };
+            if !want.is_empty() {
+                STATE.with(|s| s.borrow_mut().cursor_ui = want);
+            }
+        }
         let change = key(&v.on, "onChange");
         if matches!(v.name.as_str(), "Slider" | "Switch" | "TextField") && on && pressed && inside(b) {
             used = true;
@@ -438,7 +450,7 @@ pub fn ui(a: &[V]) -> R {
                     game::fill(bx + 8.0 + shown.chars().count() as f32 * 16.0 * 0.6, by + 7.0, 2.0, 18.0, game::color(&s("#e8e6f0")));
                 }
             }
-            _ => draw_view(v, *b, answers && inside(b)),
+            _ => draw_view(v, *b, answers && inside(b), held),
         }
     }
     // A press outside this component's TextField takes the typing away from it.
@@ -467,14 +479,19 @@ fn disc(x: f32, y: f32, r: f32, c: &str) -> Result<(), Ctl> {
     Ok(())
 }
 
-fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool) {
+/// `hover`: the pointer is over it and it answers a click; `held`: the mouse
+/// button is down.
+fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool, held: bool) {
     let bg = match (key(&v.args, "background"), v.name.as_str()) {
         (V::Nil, "Card") => Some(game::color(&s("#24273a"))),
         (V::Nil, "Button") if matches!(key(&v.args, "enabled"), V::Bool(false)) => Some(game::color(&s("#4b5563"))),
-        (V::Nil, "Button") => Some(game::color(&s(if hover { "#60a5fa" } else { "#3b82f6" }))),
+        (V::Nil, "Button") => Some(game::color(&s("#3b82f6"))),
         (V::Nil, _) => None,
         (c, _) => Some(game::color(&c)),
     };
+    // Anything that answers a click lightens under the pointer and darkens
+    // while pressed, whatever its colour (the default blue lightens to #60a5fa).
+    let bg = bg.map(|c| if !hover { c } else if held { game::shade(c, -0.12) } else { game::shade(c, 0.18) });
     if let Some(c) = bg {
         game::fill(x, y, w, h, c);
     }

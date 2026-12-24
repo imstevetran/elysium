@@ -131,6 +131,10 @@ class _Game {
   /// smallest size (`game.minSize`), and points per game pixel.
   bool fill = false;
   double minW = 0, minH = 0, scale = 1;
+  /// The cursor the game chose (`game.cursor`, a CSS name), and the one a
+  /// menu wants this frame ("pointer" over a button). Flutter has no
+  /// cursors made from pictures: those show the system arrow.
+  String cursorName = 'default', cursorUi = '';
 
   /// Take a screen of w × h points: a game pixel a point, or smaller to be
   /// at least the smallest size (as elysium-rt's fill_size).
@@ -482,6 +486,15 @@ class _Game {
       return null;
     },
     'scale': (a) => scale,
+    'cursor': (a) {
+      final c = a.isEmpty ? 'default' : a[0];
+      cursorName = c is String && !c.contains('.') ? c.trim().toLowerCase() : 'default';
+      return null;
+    },
+    '_wantCursor': (a) {
+      cursorUi = '${a[0]}';
+      return null;
+    },
     'width': (a) => width,
     'height': (a) => height,
     'time': (a) => time,
@@ -564,6 +577,7 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
     final dt = ((now - _last).inMicroseconds / 1e6).clamp(0.0, 0.1);
     _last = now;
     _game.time = now.inMicroseconds / 1e6;
+    _game.cursorUi = '';
     _game.drawing = [];
     _game.drawn.clear();
     try {
@@ -613,6 +627,26 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
     if (down == true) _game.mousePressed = true;
     if (down != null) _game.mouseDown = down;
   }
+
+  /// A CSS cursor name as Flutter's.
+  MouseCursor _cursor(String name) => switch (name) {
+        'pointer' => SystemMouseCursors.click,
+        'grab' => SystemMouseCursors.grab,
+        'grabbing' => SystemMouseCursors.grabbing,
+        'text' => SystemMouseCursors.text,
+        'crosshair' => SystemMouseCursors.precise,
+        'move' => SystemMouseCursors.move,
+        'wait' => SystemMouseCursors.wait,
+        'progress' => SystemMouseCursors.progress,
+        'not-allowed' => SystemMouseCursors.forbidden,
+        'help' => SystemMouseCursors.help,
+        'zoom-in' => SystemMouseCursors.zoomIn,
+        'zoom-out' => SystemMouseCursors.zoomOut,
+        'col-resize' => SystemMouseCursors.resizeColumn,
+        'row-resize' => SystemMouseCursors.resizeRow,
+        'none' => SystemMouseCursors.none,
+        _ => SystemMouseCursors.basic,
+      };
 
   double _scale(Size screen) =>
       _game.width == 0 ? 1 : (screen.width / _game.width) < (screen.height / _game.height) ? screen.width / _game.width : screen.height / _game.height;
@@ -695,7 +729,7 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
           } else {
             _game.scale = _scale(_screen);
           }
-          return Listener(
+          return MouseRegion(cursor: _cursor(_game.cursorUi.isNotEmpty ? _game.cursorUi : _game.cursorName), child: Listener(
             onPointerDown: (e) => _pointer(e, down: true),
             onPointerMove: (e) => _pointer(e),
             onPointerHover: (e) => _pointer(e),
@@ -706,7 +740,7 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
               if (e is PointerScrollEvent) _game.wheel += e.scrollDelta.dy / 20;
             },
             child: _layers(),
-          );
+          ));
         }),
       ),
     );

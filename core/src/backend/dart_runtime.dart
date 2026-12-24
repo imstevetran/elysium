@@ -1692,6 +1692,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
   for (final n in ['padButton', 'padAxis']) n: (a) => 0.0,
   for (final n in ['mouseX', 'mouseY', 'wheel', 'touchX', 'touchY', 'width', 'height', 'time', 'videoTime']) n: (a) => 0.0,
   'touches': (a) => 0,
+  'cursor': (a) => null,
   'minSize': (a) => null,
   'scale': (a) => 1.0,
   for (final n in scene3dNames) n: (a) => null,
@@ -2959,6 +2960,26 @@ double? _uiSizeArg(List a, int i) {
 /// `game.ui`, `game.uiLayout` and the registry, on every Dart target. It
 /// draws and reads the pointer through `modules['game']`, so a Flutter app's
 /// game module (which spreads these in) is the one it draws on.
+/// A colour lighter (k > 0, toward white) or darker (k < 0, toward black),
+/// as hex; names as the game draws them.
+String _uiShade(dynamic c, double k) {
+  const named = {
+    'red': 'e53935', 'green': '43a047', 'blue': '1e88e5', 'black': '000000', 'white': 'ffffff',
+    'grey': '9e9e9e', 'gray': '9e9e9e', 'orange': 'fb8c00', 'yellow': 'fdd835', 'purple': '8e24aa',
+    'pink': 'd81b60', 'teal': '00897b', 'transparent': '00000000',
+  };
+  final s = '$c';
+  var h = named[s.toLowerCase()] ?? (s.startsWith('#') ? s.substring(1) : s);
+  if (h.length == 3 || h.length == 4) h = h.split('').map((x) => x + x).join();
+  if (h.length < 6 || int.tryParse(h.substring(0, 6), radix: 16) == null) return s;
+  final t = k > 0 ? 255 : 0, a = k.abs();
+  String part(int i) {
+    final v = int.parse(h.substring(i, i + 2), radix: 16);
+    return (v + (t - v) * a).round().toRadixString(16).padLeft(2, '0');
+  }
+  return '#${part(0)}${part(2)}${part(4)}${h.substring(6)}';
+}
+
 final Map<String, dynamic Function(List<dynamic>)> gameUi = {
   'component': (a) {
     _uiMakers['${a[0]}'] = [a[1] as Function, a[2] as Function, a[3] as Function];
@@ -2985,6 +3006,11 @@ final Map<String, dynamic Function(List<dynamic>)> gameUi = {
       final answers = v.on['onClick'] is Function && on;
       final over = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
       if (answers && over) clicked = v.on['onClick'] as Function;
+      // The pointer over what answers (the innermost wins); a text cursor over a text field.
+      if (on && over) {
+        final want = v.name == 'TextField' ? 'text' : (v.name == 'Slider' || v.name == 'Switch' || v.name == 'Checkbox' || answers) ? 'pointer' : '';
+        if (want.isNotEmpty) g['_wantCursor']?.call([want]);
+      }
       final change = v.on['onChange'];
       if ((v.name == 'Slider' || v.name == 'Switch' || v.name == 'TextField') && on && pressed && over) {
         used = true;
@@ -3048,8 +3074,10 @@ final Map<String, dynamic Function(List<dynamic>)> gameUi = {
         if (focused) g['rect']!([bx + 8 + _uiLetters(shown) * 16 * 0.6, by + 7, 2.0, 18.0, '#e8e6f0']);
         continue;
       }
-      final bg = v.a['background'] ??
-          (v.name == 'Card' ? '#24273a' : v.name == 'Button' ? (v.a['enabled'] == false ? '#4b5563' : (answers && over ? '#60a5fa' : '#3b82f6')) : null);
+      var bg = v.a['background'] ??
+          (v.name == 'Card' ? '#24273a' : v.name == 'Button' ? (v.a['enabled'] == false ? '#4b5563' : '#3b82f6') : null);
+      // Anything that answers a click lightens under the pointer and darkens while pressed, whatever its colour.
+      if (bg != null && answers && over) bg = _uiShade(bg, g['mouseDown']!([]) == true ? -0.12 : 0.18);
       if (bg != null) g['rect']!([bx, by, bw, bh, bg]);
       final p = _uiPad(v);
       if (v.name == 'Text') {
