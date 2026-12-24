@@ -93,6 +93,9 @@ struct Scene {
     /// Where the sun's shadow map is spent (`game.shadowArea`): a ball's
     /// middle and radius, or everything that casts.
     shadow_area: Option<(V3, f32)>,
+    /// Fog (`game.fog`): its colour, and the distances from the eye where it
+    /// starts and where it hides everything.
+    fog: Option<([f32; 3], f32, f32)>,
     /// After the 3D is drawn: how strongly bright light spills into a glow
     /// (`game.bloom`, 0 none), how light is fitted to the screen
     /// (`game.tonemap`: 0 none, 1 ACES, 2 AgX, 3 Reinhard) and the exposure
@@ -168,9 +171,12 @@ pub const GROUND: f32 = 16.0;
 /// colour), how many lights and lamps, then up to 8 lights (direction,
 /// colour times strength) and 8 lamps (place and reach, colour).
 /// The sun's shadow map: its view (16 floats) and whether there is one.
-pub const UNIFORM: usize = 5 * 4 + 16 * 4 + 16 * 4 + 16 + 4;
+/// Then the fog: its colour (and whether there is any), where it starts and ends.
+pub const UNIFORM: usize = 5 * 4 + 16 * 4 + 16 * 4 + 16 + 4 + 8;
 /// Where the sun's view and its shadow settings are in `uniform`.
-const SUN_AT: usize = 5 * 4 + 16 * 4 + 16 * 4;
+pub const SUN_AT: usize = 5 * 4 + 16 * 4 + 16 * 4;
+/// Where the fog is in `uniform`.
+const FOG_AT: usize = SUN_AT + 20;
 /// The shadow map's size, in pixels each way.
 pub const SHADOW_MAP: u32 = 2048;
 
@@ -208,6 +214,12 @@ pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
             u[SUN_AT + 16] = 1.0;
             u[SUN_AT + 17] = 1.0 / SHADOW_MAP as f32;
             u[SUN_AT + 18] = bias;
+        }
+        if let Some((c, start, end)) = s.fog {
+            u[FOG_AT..FOG_AT + 3].copy_from_slice(&c);
+            u[FOG_AT + 3] = 1.0;
+            u[FOG_AT + 4] = start;
+            u[FOG_AT + 5] = end;
         }
     });
     u
@@ -323,6 +335,7 @@ thread_local! {
         sun_casters: Vec::new(),
         sun_view: None,
         shadow_area: None,
+        fog: None,
         bloom: 0.0,
         tonemap: 0,
         exposure: 0.0,
@@ -1062,6 +1075,20 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "exposure" => {
             let e = n(a, 0, 0.0).clamp(-16.0, 16.0);
             SCENE.with(|s| s.borrow_mut().exposure = e);
+            Ok(V::Nil)
+        }
+        "fog" => {
+            // Fog of a colour, from `start` metres from the eye (clear) to `end`
+            // (all fog); "none", or an end not past the start, takes it away.
+            let (start, end) = (n(a, 1, 0.0).max(0.0), n(a, 2, 0.0));
+            let fog = match a.first() {
+                Some(V::Str(c)) if &c[..] != "none" && end > start => {
+                    let rgba = color(&V::Str(c.clone()));
+                    Some(([rgba[0], rgba[1], rgba[2]], start, end))
+                }
+                _ => None,
+            };
+            SCENE.with(|s| s.borrow_mut().fog = fog);
             Ok(V::Nil)
         }
         "shadowArea" => {

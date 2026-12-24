@@ -1713,7 +1713,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'shadows', 'shadowArea', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'shadows', 'shadowArea', 'fog', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -2089,6 +2089,8 @@ class Scene3D {
   // Shadows (game.shadows), the same sums as game3d.rs: this frame's planes
   // and the triangles that face the light, cast at the end of the frame.
   bool shadows = false;
+  // Fog (game.fog): its colour (0-1), and where it starts and ends.
+  (List<double>, double, double)? fog;
   List<_Plane3> _planes = [];
   List<List<P3>> _casters = [];
   // Every triangle, to block the other lights and lamps (when there are any).
@@ -2200,7 +2202,17 @@ class Scene3D {
       // for the whole triangle (natively the shader works it per pixel).
       final add = glossy ? _gloss(face, n, t, c, ground) : null;
       List<double> paint(List<double> l) => add == null ? [c[0] * l[0], c[1] * l[1], c[2] * l[2], c[3]] : [for (var k = 0; k < 3; k++) c[k] * l[k] * (1 - _surface.$2) + add[k], c[3]];
-      final rgba = face.n == null && lamps.isEmpty && ground == null ? paint(flat) : [for (var k = 0; k < 3; k++) ...paint(lit(k))];
+      var rgba = face.n == null && lamps.isEmpty && ground == null ? paint(flat) : [for (var k = 0; k < 3; k++) ...paint(lit(k))];
+      // Fog over a plain colour, by each corner's distance from the eye.
+      final f = fog;
+      if (f != null && image == null) {
+        double far(P3 p) => ((math_.sqrt(_dot(_sub(eye, p), _sub(eye, p))) - f.$2) / (f.$3 - f.$2)).clamp(0.0, 1.0);
+        final ks = rgba.length >= 12 ? [far(t[0]), far(t[1]), far(t[2])] : [far([for (var k = 0; k < 3; k++) (t[0][k] + t[1][k] + t[2][k]) / 3])];
+        rgba = [
+          for (var q = 0; q < ks.length; q++)
+            for (var ch = 0; ch < 4; ch++) ch == 3 ? rgba[q * 4 + 3] : rgba[q * 4 + ch] + (f.$1[ch] - rgba[q * 4 + ch]) * ks[q]
+        ];
+      }
       final each = rgba.length >= 12;
       final corners = [for (var k = 0; k < 3; k++) (clip[k], k < face.uv.length ? face.uv[k] : const <double>[], each ? rgba.sublist(k * 4, k * 4 + 4) : rgba)];
       final pieces = clip.every((q) => q[3] >= _near) ? [corners] : _nearCut(corners);
@@ -2768,6 +2780,10 @@ class Scene3D {
       case 'addLight':
         if (lights.length < 8) lights.add((_norm([n(0, 0), n(1, 1), n(2, 0)]), n(3, 0.5).clamp(0, 1).toDouble(), lightColor(4)));
       // Bloom, tonemapping and exposure are the GPU's (native, WebGPU): Flutter leaves them out.
+      case 'fog':
+        final s = math_.max(0.0, a.length > 1 && a[1] is num ? (a[1] as num).toDouble() : 0.0), e = a.length > 2 && a[2] is num ? (a[2] as num).toDouble() : 0.0;
+        fog = a.isNotEmpty && a[0] is String && a[0] != 'none' && e > s ? (rgba(a[0]).sublist(0, 3), s, e) : null;
+        return null;
       case 'shadowArea':
       case 'bloom':
       case 'tonemap':
@@ -2820,10 +2836,12 @@ class Scene3D {
         final x = n(0, 0), y = n(1, 0), z = n(2, 0), hw = n(3, 10) / 2, hd = n(4, 10) / 2;
         // The picture's top is the far side (towards -z).
         final out = <Face3>[];
-        quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g(5), out, rep(5));
+        // A plane under fog is cut finer, so the fog thickens smoothly across it.
+        final gp = math_.max(g(5), fog != null ? 12 : 1);
+        quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], gp, out, rep(5));
         _surface = surf(5);
         emit(out, col(5), pic(5), w, h);
-        if (shadows && hw > 0 && hd > 0) _planes.add(_Plane3([x, y, z], [hw, hd], col(5), pic(5), g(5), [_times(2 * hw, rep(5)), _times(2 * hd, rep(5))], surf(5)));
+        if (shadows && hw > 0 && hd > 0) _planes.add(_Plane3([x, y, z], [hw, hd], col(5), pic(5), gp, [_times(2 * hw, rep(5)), _times(2 * hd, rep(5))], surf(5)));
       case 'pose':
         final file = '${a[0]}';
         if (a.length < 2 || a[1] == null) {

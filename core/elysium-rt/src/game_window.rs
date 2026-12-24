@@ -36,7 +36,7 @@ struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @loc
 const SHADER3: &str = r#"
 @group(0) @binding(0) var pic: texture_2d<f32>;
 @group(0) @binding(1) var pick: sampler;
-struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f32>, counts: vec4<f32>, lights: array<vec4<f32>, 16>, lamps: array<vec4<f32>, 16>, sunView: mat4x4<f32>, shadow: vec4<f32> };
+struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f32>, counts: vec4<f32>, lights: array<vec4<f32>, 16>, lamps: array<vec4<f32>, 16>, sunView: mat4x4<f32>, shadow: vec4<f32>, fog: vec4<f32>, fogRange: vec4<f32> };
 @group(1) @binding(0) var<uniform> scene: Scene;
 @group(1) @binding(1) var sunMap: texture_depth_2d;
 @group(1) @binding(2) var sunPick: sampler_comparison;
@@ -205,6 +205,11 @@ fn env_brdf(f0: vec3<f32>, rough: f32, nv: f32) -> vec3<f32> {
     let sharp = mix(sky * vec3<f32>(0.35, 0.32, 0.3), sky, smoothstep(-0.25, 0.35, r.y));
     let env = mix(sharp, sky * 0.7, rough * rough);
     out += spec + env * env_brdf(f0, rough, max(dot(n, v), 1e-4));
+    // Fog: from clear at its start to all fog at its end, by the distance from the eye.
+    if scene.fog.w > 0.5 {
+        let far = clamp((length(scene.eye.xyz - i.world) - scene.fogRange.x) / max(scene.fogRange.y - scene.fogRange.x, 1e-3), 0.0, 1.0);
+        out = mix(out, lin(scene.fog.rgb), far);
+    }
     return vec4<f32>(out, tex.a * i.color.a);
 }
 "#;
@@ -568,7 +573,7 @@ impl Painter {
         // The sun's shadow map: its view, and the corners that cast.
         let casters = crate::game3d::sun_casters();
         if !casters.is_empty() {
-            let at = crate::game3d::UNIFORM - 20;
+            let at = crate::game3d::SUN_AT;
             queue.write_buffer(&self.sun_view, 0, as_bytes(&u[at..at + 16]));
             let bytes = as_bytes(&casters);
             if self.casters.as_ref().map_or(true, |b| b.size() < bytes.len() as u64) {

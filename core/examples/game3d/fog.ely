@@ -1,0 +1,18 @@
+// Fog: a row of pillars fades into the mist, from clear at 4 m to all fog
+// at 22 m. The sky is cleared with the fog's own colour, so far things melt
+// into it.
+
+func main() {
+    game.fog("#c9d3de", 4.0, 22.0)
+    game.run("Fog", 640, 400, (dt) -> {
+        game.clear("#c9d3de")
+        game.camera(0.0, 1.6, 4.0, 0.0, 1.2, -10.0)
+        game.light(0.4, 1.0, 0.3)
+        game.plane(0.0, 0.0, -10.0, 12.0, 40.0, "#5f7a4a")
+        for k in 0..8 {
+            let z = 0.0 - 3.0 * k
+            game.box(-2.0, 1.25, z, 0.5, 2.5, 0.5, "#8a5a3c")
+            game.box(2.0, 1.25, z, 0.5, 2.5, 0.5, "#8a5a3c")
+        }
+    })
+}

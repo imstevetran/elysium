@@ -538,3 +538,13 @@ fn no_light_leaks_under_a_slab() {
     let (top, middle) = (px(320, 104), px(320, 250));
     assert!((top.0 as i32 - middle.0 as i32).abs() < 12 && middle.0 < 120, "the wall's top {:?} and middle {:?}", top, middle);
 }
+
+/// game.fog: the near pillar keeps its colour, the far one has nearly
+/// faded into the fog's.
+#[test]
+fn fog_thickens_with_distance() {
+    let Some(px) = capture("game3d/fog", 1, 640, 400) else { return };
+    let (near, far, fog) = (px(140, 250), px(282, 200), px(320, 60));
+    assert!(near.0 < 110 && near.0 > near.2 + 20, "the near pillar {:?}", near);
+    assert!((far.0 as i32 - fog.0 as i32).abs() < 45 && far.2 > 140, "the far pillar {:?} in the fog {:?}", far, fog);
+}

@@ -2218,7 +2218,13 @@ const __ely = (() => {
         // floor and walls beside you stay); one wholly behind it is left out.
         if (whole.every((q) => q[3] < NEAR)) continue;
         const pieces = whole.every((q) => q[3] >= NEAR) ? [[whole, tri.uv]] : nearCut(whole, tri.uv);
-        const lc = (x, k) => Math.min(255, Math.round(x * lit[k]));
+        // Fog (game.fog) over a plain colour, by the triangle's distance from the eye.
+        const fogK = (() => {
+          if (!scene.fog || img) return 0;
+          const mid = [0, 1, 2].map((k) => (t[0][k] + t[1][k] + t[2][k]) / 3);
+          return Math.min(1, Math.max(0, (Math.hypot(...sub3(scene.eye, mid)) - scene.fog[1]) / (scene.fog[2] - scene.fog[1])));
+        })();
+        const lc = (x, k) => { const c = Math.min(255, Math.round(x * lit[k])); return fogK > 0 ? Math.round(c + (scene.fog[0][k] - c) * fogK) : c; };
         const fill = `rgba(${lc(r, 0)},${lc(g, 1)},${lc(b, 2)},${a / 255})`;
         // On a picture, white light darkens it (a black veil); coloured light tints it (multiplied).
         const white = lit[0] === lit[1] && lit[1] === lit[2];
@@ -2843,7 +2849,8 @@ const __ely = (() => {
     };
     // `size`: how big the face (or the box) is across. Planes take soft
     // shadows in 8 pieces a side.
-    const grid = (c, size, plane, at) => Math.max(lampPieces(size, at), plane && scene.shadows && scene.lights.length ? 8 : 1, isPicture(c) || (matOf(c) && matOf(c).picture) ? 4 : 1);
+    // A plane under fog is cut finer, so the fog thickens smoothly across it.
+    const grid = (c, size, plane, at) => Math.max(lampPieces(size, at), plane && scene.shadows && scene.lights.length ? 8 : 1, plane && scene.fog ? 12 : 1, isPicture(c) || (matOf(c) && matOf(c).picture) ? 4 : 1);
     const repeatOf = (c) => (matOf(c) ? matOf(c).repeat : 0);
     function boxTris(at, size, spin, g, repeat) {
       const [hx, hy, hz] = size.map((v) => v / 2), sn = Math.sin(spin), cs = Math.cos(spin);
@@ -3143,6 +3150,11 @@ const __ely = (() => {
       // Bloom, tonemapping and exposure are the GPU's (native, WebGPU): the canvas leaves them out.
       // The shadow map's area is the GPU's; the canvas's shadows fall on planes.
       shadowArea: (_x, _y, _z, _r) => null,
+      fog: (color, start, end) => {
+        const s = Math.max(0, num(start, 0)), e = num(end, 0);
+        scene.fog = color != null && String(color) !== "none" && e > s ? [rgb(String(color)).slice(0, 3), s, e] : null;
+        return null;
+      },
       bloom: (_s) => null,
       tonemap: (_m) => null,
       exposure: (_e) => null,
