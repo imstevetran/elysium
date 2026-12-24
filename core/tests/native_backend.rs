@@ -611,3 +611,14 @@ fn a_spot_lights_only_its_cone() {
     let (oval, wall) = (px(250, 135), px(420, 100));
     assert!(oval.0 as i32 > wall.0 as i32 + 30 && oval.0 > oval.2, "a warm oval on the wall: {:?} {:?}", oval, wall);
 }
+
+/// Far off, a fine repeated picture's squares are smaller than a pixel: its
+/// smaller copies (mipmaps) blend them to an even grey instead of noise.
+#[test]
+fn a_far_floor_is_even_not_noise() {
+    let Some(px) = capture("game3d/far", 2, 640, 400) else { return };
+    let row: Vec<f64> = (220..420).map(|x| px(x, 240).0 as f64).collect();
+    let mean = row.iter().sum::<f64>() / row.len() as f64;
+    let spread = (row.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / row.len() as f64).sqrt();
+    assert!(spread < 4.0 && mean > 90.0 && mean < 200.0, "an even grey far off: mean {} spread {}", mean, spread);
+}

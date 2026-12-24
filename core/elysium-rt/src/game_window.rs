@@ -633,14 +633,70 @@ struct Painter {
     scene_bounce: Option<wgpu::BindGroup>,
 }
 
-/// Put `rgba` into all of `texture`.
+/// Put `rgba` into all of `texture`, and its smaller copies (mipmaps) into
+/// its other levels.
 fn write(queue: &wgpu::Queue, texture: &wgpu::Texture, w: u32, h: u32, rgba: &[u8]) {
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-        rgba,
-        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
-        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-    );
+    let srgb = texture.format() == wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut level = std::borrow::Cow::Borrowed(rgba);
+    let (mut lw, mut lh) = (w, h);
+    for mip in 0..texture.mip_level_count() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &level,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(lw * 4), rows_per_image: Some(lh) },
+            wgpu::Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+        );
+        if mip + 1 < texture.mip_level_count() {
+            let (next, nw, nh) = halve(&level, lw, lh, srgb);
+            level = std::borrow::Cow::Owned(next);
+            (lw, lh) = (nw, nh);
+        }
+    }
+}
+
+/// How many levels a 3D picture's mipmaps have: down to one pixel.
+fn mip_levels(w: u32, h: u32) -> u32 {
+    32 - w.max(h).max(1).leading_zeros()
+}
+
+/// A picture at half its size (each side at least one pixel): each pixel the
+/// mean of the two by two under it, in linear light for an sRGB picture, its
+/// colours weighed by how opaque they are, so a cut-out's edge doesn't darken.
+fn halve(rgba: &[u8], w: u32, h: u32, srgb: bool) -> (Vec<u8>, u32, u32) {
+    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+    let to_lin = |c: u8| {
+        let c = c as f32 / 255.0;
+        if !srgb { c } else if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let to_byte = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        let c = if !srgb { c } else if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+        (c * 255.0 + 0.5) as u8
+    };
+    let mut out = vec![0u8; (nw * nh * 4) as usize];
+    for y in 0..nh {
+        for x in 0..nw {
+            let mut sum = [0.0f32; 3];
+            let mut alpha = 0.0f32;
+            let mut n = 0.0f32;
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (sx, sy) = ((x * 2 + dx).min(w - 1), (y * 2 + dy).min(h - 1));
+                let i = ((sy * w + sx) * 4) as usize;
+                let a = rgba[i + 3] as f32 / 255.0;
+                for ch in 0..3 {
+                    sum[ch] += to_lin(rgba[i + ch]) * a;
+                }
+                alpha += a;
+                n += 1.0;
+            }
+            let o = ((y * nw + x) * 4) as usize;
+            for ch in 0..3 {
+                out[o + ch] = to_byte(if alpha > 0.0 { sum[ch] / alpha } else { 0.0 });
+            }
+            out[o + 3] = (alpha / n * 255.0 + 0.5) as u8;
+        }
+    }
+    (out, nw, nh)
 }
 
 impl Painter {
@@ -666,13 +722,18 @@ impl Painter {
                 },
             ],
         });
-        // Nearest: pixel art stays crisp when scaled, on every target.
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
+        // Nearest: pixel art stays crisp when scaled, on every target (and
+        // the full picture, not its smaller copies).
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor { lod_max_clamp: 0.0, ..Default::default() });
         let sampler3 = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("elysium 3d"),
             address_mode_u: wgpu::AddressMode::Repeat,
             address_mode_v: wgpu::AddressMode::Repeat,
-            // Nearest, as in 2D and on the other targets: small pictures stay crisp.
+            // Nearest up close, as in 2D and on the other targets: small
+            // pictures stay crisp. Far off, the picture's smaller copies,
+            // blended, so a repeated floor doesn't shimmer into noise.
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
         let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -867,7 +928,8 @@ impl Painter {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("elysium image"),
             size,
-            mip_level_count: 1,
+            // A video's picture has one level (the GPU copies it in each frame).
+            mip_level_count: if external { 1 } else { mip_levels(w, h) },
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: if self.srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },

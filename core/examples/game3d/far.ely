@@ -1,0 +1,14 @@
+// A floor that goes far: a fine checker repeated every quarter of a metre.
+// Far off its squares are smaller than a pixel; natively and on WebGPU the
+// picture's smaller copies (mipmaps) blend them to an even grey there, where
+// they would otherwise shimmer into noise.
+
+func main() {
+    game.material("checks", {"picture": "checker.png", "repeat": 0.25})
+    game.run("Far", 640, 400, (dt) -> {
+        game.clear("#9fb6cc")
+        game.camera(0.0, 1.6, 6.0, 0.0, 1.0, -20.0)
+        game.light(0.3, 1.0, 0.4)
+        game.plane(0.0, 0.0, -20.0, 12.0, 60.0, "checks")
+    })
+}
