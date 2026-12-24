@@ -723,3 +723,14 @@ fn decals_lie_on_the_surfaces() {
     let side = px(208, 215);
     assert!(side.2 > side.0 + 20, "the box's blue through the ring: {:?}", side);
 }
+
+/// Smooth filtering keeps a floor seen at a low angle sharp along the view:
+/// far down the striped floor (row 215) the stripes still go from light to
+/// dark (without it they've gone an even grey there).
+#[test]
+fn smooth_filtering_keeps_far_stripes() {
+    let Some(px) = capture("game3d/smooth_floor", 2, 640, 400) else { return };
+    let row: Vec<i32> = (240..400).map(|x| { let c = px(x, 215); (c.0 as i32 + c.1 as i32 + c.2 as i32) / 3 }).collect();
+    let spread = row.iter().max().unwrap() - row.iter().min().unwrap();
+    assert!(spread > 100, "far stripes: {}", spread);
+}

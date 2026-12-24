@@ -651,6 +651,8 @@ struct Painter {
     sampler: wgpu::Sampler,
     /// For 3D: pictures repeat (a material's `repeat`).
     sampler3: wgpu::Sampler,
+    /// Whether it's the smooth one (game.filtering("smooth")).
+    smooth3: bool,
     white: wgpu::BindGroup,
     /// Each image's bind group, texture and the version on the GPU (a
     /// video's picture changes: it is sent again when its version does),
@@ -818,17 +820,7 @@ impl Painter {
         // Nearest: pixel art stays crisp when scaled, on every target (and
         // the full picture, not its smaller copies).
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor { lod_max_clamp: 0.0, ..Default::default() });
-        let sampler3 = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("elysium 3d"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            // Nearest up close, as in 2D and on the other targets: small
-            // pictures stay crisp. Far off, the picture's smaller copies,
-            // blended, so a repeated floor doesn't shimmer into noise.
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            ..Default::default()
-        });
+        let sampler3 = sampler3(device, false);
         let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("elysium scene"),
             entries: &[
@@ -1030,7 +1022,7 @@ impl Painter {
             }],
         });
         let prepass3 = depth_pipeline3(device, &cameras_layout);
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, false), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, false), glass3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, true), glass3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, true), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None, sky_view: None };
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, false), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, false), glass3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, true), glass3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, true), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, smooth3: false, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None, sky_view: None };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
@@ -1131,6 +1123,17 @@ impl Painter {
                 self.images.push((g, t, image.version, g3));
             }
         });
+        // Smooth pictures in 3D (game.filtering): a new sampler, and each
+        // picture's 3D group made again with it.
+        let smooth = crate::game3d::smooth_filtering();
+        if smooth != self.smooth3 {
+            self.sampler3 = sampler3(device, smooth);
+            for (_, texture, _, g3) in self.images.iter_mut() {
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                *g3 = group(device, &self.layout, &view, &self.sampler3);
+            }
+            self.smooth3 = smooth;
+        }
         // The scene groups reflect the sky picture (made again when it changes).
         let sky_id = crate::game3d::sky().map(|(id, _)| id).filter(|&id| id < self.images.len());
         if self.sky_view.as_ref().map(|s| s.0) != sky_id {
@@ -2310,6 +2313,24 @@ fn shadow_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgp
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
         cache: None,
+    })
+}
+
+/// How 3D pictures are read. Nearest up close, as in 2D and on the other
+/// targets, so small pictures stay crisp; far off, the picture's smaller
+/// copies, blended, so a repeated floor doesn't shimmer into noise.
+/// `smooth` (game.filtering("smooth")): blended up close too, and 16 times
+/// anisotropic, so a floor seen at a low angle stays sharp along the view.
+fn sampler3(device: &wgpu::Device, smooth: bool) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("elysium 3d"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        mag_filter: if smooth { wgpu::FilterMode::Linear } else { wgpu::FilterMode::Nearest },
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        anisotropy_clamp: if smooth { 16 } else { 1 },
+        ..Default::default()
     })
 }
 

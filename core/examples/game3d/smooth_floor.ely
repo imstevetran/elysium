@@ -1,0 +1,16 @@
+// Smooth pictures: game.filtering("smooth") blends 3D pictures up close
+// (the default, "pixel", keeps small pictures crisp) and reads them 16 times
+// anisotropically, so a floor seen at a low angle stays sharp along the
+// view: these stripes running away stay stripes, not grey. Natively and on
+// WebGPU.
+
+func main() {
+    game.filtering("smooth")
+    game.material("stripes", {"picture": "stripes.png", "repeat": 1.0})
+    game.run("Smooth floor", 640, 400, (dt) -> {
+        game.clear("#101218")
+        game.camera(0.0, 0.6, 6.0, 0.0, 0.3, -20.0)
+        game.light(0.3, 1.0, 0.4)
+        game.plane(0.0, 0.0, -14.0, 8.0, 40.0, "stripes")
+    })
+}

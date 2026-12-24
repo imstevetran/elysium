@@ -117,6 +117,8 @@ struct Scene {
     /// Colour grading (game.grade): saturation, contrast, warmth, tint,
     /// gamma; nothing when it's off.
     grade: Option<[f32; 5]>,
+    /// Pictures read smoothly and anisotropically (game.filtering("smooth")).
+    smooth: bool,
     /// A picture of the sky all round (game.sky), or -1.
     sky: i32,
     /// A sky painted in code (game.sky("day") or "sunset"): its style and
@@ -346,6 +348,11 @@ pub fn post() -> ([f32; 4], bool) {
         // Smooth edges are made as the picture goes on the screen too.
         ([s.bloom, s.tonemap as f32, s.exposure, if s.antialias { 1.0 } else { 0.0 }], s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 || s.bounce.0 > 0.0 || s.antialias || s.grade.is_some())
     })
+}
+
+/// Whether 3D pictures are read smoothly (game.filtering("smooth")).
+pub fn smooth_filtering() -> bool {
+    SCENE.with(|s| s.borrow().smooth)
 }
 
 /// Colour grading's settings: saturation, contrast, warmth, tint, gamma
@@ -629,6 +636,7 @@ thread_local! {
         bloom: 0.0,
         antialias: false,
         grade: None,
+        smooth: false,
         sky: -1,
         sky_painted: None,
         decals: Vec::new(),
@@ -1710,6 +1718,13 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
             let u = [(u0[0] * c + v0[0] * s) * size, (u0[1] * c + v0[1] * s) * size, (u0[2] * c + v0[2] * s) * size];
             let v = [(v0[0] * c - u0[0] * s) * size, (v0[1] * c - u0[1] * s) * size, (v0[2] * c - u0[2] * s) * size];
             SCENE.with(|sc| sc.borrow_mut().decals.push((id, at, f, u, v)));
+            Ok(V::Nil)
+        }
+        "filtering" => {
+            // "smooth" (blended up close, sharp at low angles) or "pixel"
+            // (crisp up close, the default).
+            let smooth = matches!(a.first(), Some(V::Str(m)) if m.as_ref() as &str == "smooth");
+            SCENE.with(|s| s.borrow_mut().smooth = smooth);
             Ok(V::Nil)
         }
         "grade" => {
