@@ -347,7 +347,7 @@ class _Game {
           coords[i + 1] = uv[i + 1] * img.height;
         }
         final vertices = ui.Vertices.raw(ui.VertexMode.triangles, pos, textureCoordinates: coords, colors: colors);
-        final paint = Paint()..shader = ImageShader(img, TileMode.clamp, TileMode.clamp, Float64List.fromList(const [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), filterQuality: FilterQuality.none);
+        final paint = Paint()..shader = ImageShader(img, TileMode.repeated, TileMode.repeated, Float64List.fromList(const [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), filterQuality: FilterQuality.none);
         cv.drawVertices(vertices, BlendMode.modulate, paint);
       });
     }
@@ -367,6 +367,7 @@ class _Game {
     },
     'clear': (a) {
       clear = _c(a[0]);
+      three.sky = [clear.r, clear.g, clear.b];
       three.pending = [];
       drawing = [];
       drawn

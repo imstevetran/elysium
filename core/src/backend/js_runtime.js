@@ -2108,6 +2108,14 @@ const __ely = (() => {
     const tint = (c) => (typeof c === "string" ? rgb(c).slice(0, 3).map((v) => v / 255) : [1, 1, 1]);
     // A colour argument that names a picture covers the shape with it.
     const isPicture = (c) => typeof c === "string" && /\.(png|jpe?g|bmp|gif|webp)$/i.test(c);
+    // Materials (game.material): a name that paints with a colour or a
+    // picture, how often it repeats, and its surface (game3d.rs's Material).
+    const materials = new Map();
+    const matOf = (c) => (typeof c === "string" ? materials.get(c) : undefined);
+    // How many times a picture goes across `len` metres (game3d.rs's times).
+    const times = (len, repeat) => (repeat > 0 ? len / repeat : 1);
+    // The sky's colour (the clear colour), which smooth surfaces reflect.
+    let sky3 = [0.6, 0.75, 0.9];
     // Triangles are {p: three corners, uv: where each is on the picture}.
     // A closed shape gives its middle: faces turned away from the eye are left out.
     // `own` is a model part's own colour (0–255) and picture, for no `c`.
@@ -2117,8 +2125,10 @@ const __ely = (() => {
     function emit(tris, c, mid, own, opts) {
       if (!ctx) return;
       const m = cameraMatrix();
-      const img = own ? own.img : isPicture(c) ? picture(c) : null;
-      const [r, g, b, a] = own ? own.rgba : isPicture(c) ? [204, 204, 204, 255] : rgb(c);
+      const mat = matOf(c);
+      const img = own ? own.img : mat ? (mat.picture ? picture(mat.picture) : null) : isPicture(c) ? picture(c) : null;
+      const [r, g, b, a] = own ? own.rgba : mat ? mat.rgba : isPicture(c) ? [204, 204, 204, 255] : rgb(c);
+      const rough = mat ? mat.roughness : 1, metal = mat ? mat.metalness : 0;
       for (const tri of tris) {
         const t = tri.p;
         const n = norm3(cross3(sub3(t[1], t[0]), sub3(t[2], t[0])));
@@ -2152,15 +2162,44 @@ const __ely = (() => {
             return scene.ambient + (1 - scene.ambient) * Math.min(1, sum);
           });
         };
-        const lit = tri.n && !ground
+        let lit = tri.n && !ground
           ? (() => { const each = tri.n.map((d, k) => shine(d, false, t[k])); return [0, 1, 2].map((ch) => (each[0][ch] + each[1][ch] + each[2][ch]) / 3); })()
           : (() => { const each = t.map((p) => shine(n, true, p)); return [0, 1, 2].map((ch) => (each[0][ch] + each[1][ch] + each[2][ch]) / 3); })();
+        // A smooth or metal surface: the shine of each light and the sky in
+        // it, for the whole triangle (the GPU's shader works it per pixel).
+        if (rough < 1 || metal > 0) {
+          const centre = [0, 1, 2].map((k) => (t[0][k] + t[1][k] + t[2][k]) / 3);
+          const v = norm3(sub3(scene.eye, centre));
+          let d = tri.n && !ground ? norm3([0, 1, 2].map((k) => tri.n[0][k] + tri.n[1][k] + tri.n[2][k])) : n;
+          if (dot3(d, v) < 0) d = d.map((x) => -x);
+          const gloss = 1 - rough, power = Math.pow(2, gloss * 10 + 1);
+          const base = [r / 255, g / 255, b / 255];
+          const tintc = base.map((x) => 0.04 + (x - 0.04) * metal);
+          const spot = (l) => { const h = norm3([l[0] + v[0], l[1] + v[1], l[2] + v[2]]); return Math.pow(Math.max(0, dot3(d, h)), power) * (power + 8) / 25 * Math.max(0, dot3(d, l)); };
+          const spec = [0, 0, 0];
+          const add = (k, c3) => { for (let ch = 0; ch < 3; ch++) spec[ch] += k * c3[ch]; };
+          if (!(ground && !ground.main)) add(spot(scene.light), scene.tint);
+          for (const [l, s, c3] of scene.lights) add(spot(l) * s, c3);
+          for (const [p, reach, c3] of scene.lamps) { const to = sub3(p, centre), fade = Math.max(0, 1 - Math.hypot(...to) / reach); if (fade > 0) add(spot(norm3(to)) * fade * fade, c3); }
+          const rv = [0, 1, 2].map((k) => 2 * dot3(d, v) * d[k] - v[k]);
+          const grey = sky3[0] * 0.3 + sky3[1] * 0.59 + sky3[2] * 0.11;
+          const up = Math.min(1, Math.max(0, (rv[1] + 0.25) / 0.6));
+          const fres = Math.pow(1 - Math.max(0, dot3(d, v)), 5);
+          const reflects = gloss * gloss + (1 - 0.5 * rough - gloss * gloss) * metal;
+          // As a light on the colour (light × colour + shine), so a picture takes it too.
+          lit = [0, 1, 2].map((ch) => {
+            const s = (grey + (sky3[ch] - grey) * 0.45) * 1.15, env = s * (0.33 + 0.67 * up);
+            const extra = tintc[ch] * spec[ch] * gloss + env * (tintc[ch] + (1 - tintc[ch]) * fres) * reflects;
+            return lit[ch] * (1 - metal * 0.9) + extra / Math.max(0.05, base[ch]);
+          });
+        }
         const whole = t.map((p) => m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]));
         // A triangle partly behind the eye is cut at the near plane (so the
         // floor and walls beside you stay); one wholly behind it is left out.
         if (whole.every((q) => q[3] < NEAR)) continue;
         const pieces = whole.every((q) => q[3] >= NEAR) ? [[whole, tri.uv]] : nearCut(whole, tri.uv);
-        const fill = `rgba(${Math.round(r * lit[0])},${Math.round(g * lit[1])},${Math.round(b * lit[2])},${a / 255})`;
+        const lc = (x, k) => Math.min(255, Math.round(x * lit[k]));
+        const fill = `rgba(${lc(r, 0)},${lc(g, 1)},${lc(b, 2)},${a / 255})`;
         // On a picture, white light darkens it (a black veil); coloured light tints it (multiplied).
         const white = lit[0] === lit[1] && lit[1] === lit[2];
         // The pieces of a cut triangle keep its place in the far-to-near order
@@ -2175,7 +2214,7 @@ const __ely = (() => {
           const over = !!(opts && opts.key != null);
           const out = img
             ? { pts, depth, iw, over, img, uv, shade: white ? 1 - lit[0] : 0, tint: white ? null : lit }
-            : { pts, depth, iw, over, fill, rgba: [Math.round(r * lit[0]), Math.round(g * lit[1]), Math.round(b * lit[2]), a] };
+            : { pts, depth, iw, over, fill, rgba: [lc(r, 0), lc(g, 1), lc(b, 2), a] };
           // A plane's piece: where it is, so one under a higher plane can be left out.
           if (opts && opts.flat != null) out.flat = [opts.flat, Math.min(t[0][0], t[1][0], t[2][0]), Math.max(t[0][0], t[1][0], t[2][0]), Math.min(t[0][2], t[1][2], t[2][2]), Math.max(t[0][2], t[1][2], t[2][2])];
           tris3.push(out);
@@ -2349,7 +2388,7 @@ const __ely = (() => {
         // Drawn in the plane's own pieces (a lamp's are finer than the grid
         // the shadows are worked out in), so the lamp's light matches.
         const g = pl.g, h = pl.at[1] + LIFT / 2, others = scene.lights.length + scene.lamps.length;
-        const point = (i, j) => { const x = v.left + (v.w * i) / g, z = v.near - (v.d * j) / g; return [[x, h, z], [(x - v.left) / v.w, 1 - (v.near - z) / v.d]]; };
+        const point = (i, j) => { const x = v.left + (v.w * i) / g, z = v.near - (v.d * j) / g; return [[x, h, z], [((x - v.left) / v.w) * pl.rk[0], (1 - (v.near - z) / v.d) * pl.rk[1]]]; };
         const dark = (i, j) => { const at = point(i, j)[0]; for (let k = 0; k < others; k++) if (visAt(v, at, k) < 1) return true; return false; };
         for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
           if (!(dark(i, j) || dark(i + 1, j) || dark(i + 1, j + 1) || dark(i, j + 1))) continue;
@@ -2418,7 +2457,7 @@ const __ely = (() => {
             let area = 0;
             for (let i = 0; i < poly.length; i++) area += poly[i][0] * poly[(i + 1) % poly.length][1] - poly[(i + 1) % poly.length][0] * poly[i][1];
             if (Math.abs(area) < 1e-9) continue;
-            const at = (q) => [[q[0], h + LIFT, q[1]], [(q[0] - left) / w, 1 - (near - q[1]) / d]];
+            const at = (q) => [[q[0], h + LIFT, q[1]], [((q[0] - left) / w) * pl.rk[0], (1 - (near - q[1]) / d) * pl.rk[1]]];
             for (let k = 1; k + 1 < poly.length; k++) {
               const a = at(poly[0]), b2 = at(poly[k]), c = at(poly[k + 1]);
               tris.push({ p: [a[0], b2[0], c[0]], uv: [a[1], b2[1], c[1]] });
@@ -2542,8 +2581,9 @@ const __ely = (() => {
       // Each screen pixel takes the picture's nearest pixel, as below.
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      // A material's picture repeats (WebGL 2 repeats any size of picture).
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
       g.textures.set(img, t);
       return t;
     }
@@ -2709,7 +2749,9 @@ const __ely = (() => {
               if (tex) {
                 const e2 = 1 - e0 - e1;
                 const u = (e0 * U0 + e1 * U1 + e2 * U2) / z, v = (e0 * V0 + e1 * V1 + e2 * V2) / z;
-                const tx = Math.min(tex.w - 1, Math.max(0, Math.floor(u * tex.w))), ty = Math.min(tex.h - 1, Math.max(0, Math.floor(v * tex.h)));
+                // Past the picture's edge it repeats.
+                const fu = u - Math.floor(u), fv = v - Math.floor(v);
+                const tx = Math.min(tex.w - 1, Math.floor((u >= 1 && fu < 1e-6 ? 1 : fu) * tex.w)), ty = Math.min(tex.h - 1, Math.floor((v >= 1 && fv < 1e-6 ? 1 : fv) * tex.h));
                 const c4 = tex.data[ty * tex.w + tx];
                 pa = c4 >>> 24;
                 if (pa < 8) continue;
@@ -2754,12 +2796,14 @@ const __ely = (() => {
     }
     // A four-cornered face (a, b along the bottom, then c, d along the top),
     // cut into g by g pieces; the picture's top is along d to c.
-    function quad(a, b, c, d, g, out) {
+    // A picture that repeats every `repeat` metres goes across it that many times.
+    function quad(a, b, c, d, g, out, repeat) {
       const at = (u, v) => [0, 1, 2].map((k) => a[k] * (1 - u) * (1 - v) + b[k] * u * (1 - v) + c[k] * u * v + d[k] * (1 - u) * v);
+      const su = times(Math.hypot(...sub3(b, a)), repeat || 0), sv = times(Math.hypot(...sub3(d, a)), repeat || 0);
       for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
         const u0 = i / g, u1 = (i + 1) / g, v0 = j / g, v1 = (j + 1) / g;
         const p00 = at(u0, v0), p10 = at(u1, v0), p11 = at(u1, v1), p01 = at(u0, v1);
-        const t00 = [u0, 1 - v0], t10 = [u1, 1 - v0], t11 = [u1, 1 - v1], t01 = [u0, 1 - v1];
+        const t00 = [u0 * su, (1 - v0) * sv], t10 = [u1 * su, (1 - v0) * sv], t11 = [u1 * su, (1 - v1) * sv], t01 = [u0 * su, (1 - v1) * sv];
         out.push({ p: [p00, p10, p11], uv: [t00, t10, t11] }, { p: [p00, p11, p01], uv: [t00, t11, t01] });
       }
       return out;
@@ -2779,13 +2823,14 @@ const __ely = (() => {
     };
     // `size`: how big the face (or the box) is across. Planes take soft
     // shadows in 8 pieces a side.
-    const grid = (c, size, plane, at) => Math.max(lampPieces(size, at), plane && scene.shadows && scene.lights.length ? 8 : 1, isPicture(c) ? 4 : 1);
-    function boxTris(at, size, spin, g) {
+    const grid = (c, size, plane, at) => Math.max(lampPieces(size, at), plane && scene.shadows && scene.lights.length ? 8 : 1, isPicture(c) || (matOf(c) && matOf(c).picture) ? 4 : 1);
+    const repeatOf = (c) => (matOf(c) ? matOf(c).repeat : 0);
+    function boxTris(at, size, spin, g, repeat) {
       const [hx, hy, hz] = size.map((v) => v / 2), sn = Math.sin(spin), cs = Math.cos(spin);
       const p = (x, y, z) => [at[0] + x * cs + z * sn, at[1] + y, at[2] - x * sn + z * cs];
       const c = [p(-hx, -hy, -hz), p(hx, -hy, -hz), p(hx, hy, -hz), p(-hx, hy, -hz), p(-hx, -hy, hz), p(hx, -hy, hz), p(hx, hy, hz), p(-hx, hy, hz)];
       const out = [];
-      for (const f of [[4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6], [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]]) quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], g, out);
+      for (const f of [[4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6], [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]]) quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], g, out, repeat);
       return out;
     }
     function sphereTris(at, r) {
@@ -3076,16 +3121,28 @@ const __ely = (() => {
       // The names, once the model has loaded (in a page that's a moment).
       animations: (name) => { if (ctx) loadModel(name); const l = models.get(name); return l && l.model ? l.model.animations.map((a) => a.name) : []; },
       shadows: (on) => { scene.shadows = on !== false && on != null; if (!scene.shadows) { scene.planes = []; scene.casters = []; scene.blockers = []; } return null; },
-      cube: (x, y, z, s, c, spin) => { const t = boxTris([x, y, z], [s, s, s], num(spin, 0), grid(c, num(s, 1), false, [num(x, 0), num(y, 0), num(z, 0)])); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
-      box: (x, y, z, w, h, d, c, spin) => { const t = boxTris([x, y, z], [w, h, d], num(spin, 0), grid(c, Math.max(num(w, 1), num(h, 1), num(d, 1)), false, [num(x, 0), num(y, 0), num(z, 0)])); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
-      sphere: (x, y, z, r, c) => { const t = sphereTris([x, y, z], r); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
+      material: (name, rec) => {
+        const f = rec && typeof rec === "object" ? (rec instanceof Map ? Object.fromEntries(rec) : rec) : {};
+        const picture = typeof f.picture === "string" && f.picture ? f.picture : null;
+        const rgba = typeof f.color === "string" ? rgb(f.color) : picture ? [255, 255, 255, 255] : [204, 204, 204, 255];
+        const clamp = (x, d) => Math.min(1, Math.max(0, x == null ? d : Number(x)));
+        rgba[3] = Math.round(rgba[3] * clamp(f.opacity, 1));
+        materials.set(String(name), { rgba, picture, repeat: Math.max(0, num(f.repeat, 0)), roughness: clamp(f.roughness, 0.5), metalness: clamp(f.metalness, 0) });
+        return null;
+      },
+      cube: (x, y, z, s, c, spin) => { const t = boxTris([x, y, z], [s, s, s], num(spin, 0), grid(c, num(s, 1), false, [num(x, 0), num(y, 0), num(z, 0)]), repeatOf(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
+      box: (x, y, z, w, h, d, c, spin) => { const t = boxTris([x, y, z], [w, h, d], num(spin, 0), grid(c, Math.max(num(w, 1), num(h, 1), num(d, 1)), false, [num(x, 0), num(y, 0), num(z, 0)]), repeatOf(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
+      sphere: (x, y, z, r, c) => {
+        const t = sphereTris([x, y, z], r), rep = repeatOf(c);
+        // A repeating picture goes round it by its circumference, and over it by half that.
+        if (rep > 0) { const su = times(2 * Math.PI * r, rep), sv = times(Math.PI * r, rep); for (const tri of t) tri.uv = tri.uv.map(([u, v]) => [u * su, v * sv]); } cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
       plane: (x, y, z, w, d, c) => {
         const hw = w / 2, hd = d / 2;
         // The picture's top is the far side (towards -z).
         const g = grid(c, 2 * Math.max(hw, hd), true, [x, y, z]);
-        emit(quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g, []), c, null, null, { flat: y });
+        emit(quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g, [], repeatOf(c)), c, null, null, { flat: y });
         scene.flats.push([y, x - hw, x + hw, z - hd, z + hd]);
-        if (scene.shadows && hw > 0 && hd > 0) scene.planes.push({ at: [x, y, z], half: [hw, hd], c, g });
+        if (scene.shadows && hw > 0 && hd > 0) scene.planes.push({ at: [x, y, z], half: [hw, hd], c, g, rk: [times(2 * hw, repeatOf(c)), times(2 * hd, repeatOf(c))] });
         return null;
       },
       // A model from the assets (Wavefront OBJ, or glTF in parts with their
@@ -3113,7 +3170,7 @@ const __ely = (() => {
 
     const api = {
       run,
-      clear: (c) => { tris3 = []; if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(0, 0, W, H); } return null; },
+      clear: (c) => { tris3 = []; sky3 = tint(c); if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(0, 0, W, H); } return null; },
       rect: (x, y, w, h, c) => { if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(x, y, w, h); } return null; },
       circle: (x, y, r, c) => {
         if (ctx) { ctx.fillStyle = col(c); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }

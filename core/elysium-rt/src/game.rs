@@ -162,7 +162,11 @@ pub(crate) struct Image {
 /// Floats per corner.
 pub(crate) const STRIDE: usize = 8;
 /// A 3D corner: clip-space x, y, z, w, the picture's u, v, and rgba.
-pub(crate) const STRIDE3: usize = 10;
+/// A 3D corner: its place on screen (clip space, 4), on its picture (2),
+/// its colour (4), the light it gets from the sun and other lights (3,
+/// before the ambient), its place in the world (3), its direction (3),
+/// roughness, metalness and flags (`game3d::LAMPS_DONE` and the others).
+pub(crate) const STRIDE3: usize = 22;
 
 impl State {
     /// Start a frame: nothing drawn yet.
@@ -833,7 +837,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "height" => Ok(V::Float(STATE.with(|s| s.borrow().size.1))),
         "time" => Ok(V::Float(STATE.with(|s| s.borrow().time))),
         "video" => video(a),
-        "camera" | "light" | "addLight" | "lamp" | "shadows" | "pose" | "animations" | "cube" | "box" | "sphere" | "plane" | "model" => return crate::game3d::call(name, a),
+        "camera" | "light" | "addLight" | "lamp" | "shadows" | "pose" | "animations" | "material" | "cube" | "box" | "sphere" | "plane" | "model" => return crate::game3d::call(name, a),
         "ui" => crate::game_ui::ui(a),
         "uiLayout" => crate::game_ui::ui_layout(a),
         "videoTime" => Ok(V::Float(video_clock(a).0)),

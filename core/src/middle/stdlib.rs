@@ -342,6 +342,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "box", "(Num, Num, Num, Num, Num, Num, String, Num=) -> Nil"),
     ("game", "sphere", "(Num, Num, Num, Num, String) -> Nil"),
     ("game", "plane", "(Num, Num, Num, Num, Num, String) -> Nil"),
+    ("game", "material", "(String, Any) -> Nil"),
     ("game", "model", "(String, Num, Num, Num, Num=, Num=, String=) -> Nil"),
     ("game", "uiLayout", "(String, Num=, Num=, Any=) -> [{view: String, x: Float, y: Float, w: Float, h: Float}]"),
     // server: answer HTTP requests (the handler gets {method, path, query, headers, body})

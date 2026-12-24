@@ -28,19 +28,101 @@ struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @loc
 "#;
 
 /// 3D corners come already in clip space (game3d), with a place on their
-/// picture (white for a plain colour) and their lit colour.
+/// picture (white for a plain colour), their colour, the light the sun and
+/// other lights give them (worked out at the corners, with their shadows),
+/// and their place, direction and surface. Each pixel adds the lamps'
+/// light and the shine of every light, and a smooth surface reflects the
+/// sky (`game3d::uniform` has the scene's lights).
 const SHADER3: &str = r#"
 @group(0) @binding(0) var pic: texture_2d<f32>;
 @group(0) @binding(1) var pick: sampler;
-struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) color: vec4<f32> };
-@vertex fn vs(@location(0) pos: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>) -> Out {
+struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f32>, counts: vec4<f32>, lights: array<vec4<f32>, 16>, lamps: array<vec4<f32>, 16> };
+@group(1) @binding(0) var<uniform> scene: Scene;
+struct Out {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) lit: vec3<f32>,
+    @location(3) world: vec3<f32>,
+    @location(4) normal: vec3<f32>,
+    @location(5) surface: vec3<f32>,
+};
+@vertex fn vs(@location(0) pos: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>, @location(3) lit: vec3<f32>, @location(4) world: vec3<f32>, @location(5) normal: vec3<f32>, @location(6) surface: vec3<f32>) -> Out {
     var o: Out;
     o.pos = pos;
     o.uv = uv;
     o.color = color;
+    o.lit = lit;
+    o.world = world;
+    o.normal = normal;
+    o.surface = surface;
     return o;
 }
-@fragment fn fs(i: Out) -> @location(0) vec4<f32> { return textureSample(pic, pick, i.uv) * i.color; }
+fn lin(c: vec3<f32>) -> vec3<f32> {
+    if scene.counts.z > 0.5 { return pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2)); }
+    return c;
+}
+// Blinn-Phong: how much of a light from `l` shines back to the eye.
+fn shine(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, power: f32) -> f32 {
+    let h = normalize(l + v);
+    return pow(max(dot(n, h), 0.0), power) * (power + 8.0) / 25.0 * max(dot(n, l), 0.0);
+}
+@fragment fn fs(i: Out) -> @location(0) vec4<f32> {
+    let flags = u32(i.surface.z + 0.5);
+    let lamps_done = (flags & 1u) != 0u;
+    let no_sun = (flags & 2u) != 0u;
+    let two_sided = (flags & 4u) != 0u;
+    let v = normalize(scene.eye.xyz - i.world);
+    var n = normalize(i.normal);
+    if two_sided && dot(n, v) < 0.0 { n = -n; }
+    // Diffuse, as the corners work it out: the lamps here, at each pixel.
+    var sum = i.lit;
+    let lamps = u32(scene.counts.y);
+    if !lamps_done {
+        for (var k = 0u; k < lamps; k++) {
+            let to = scene.lamps[k * 2u].xyz - i.world;
+            let fade = max(1.0 - length(to) / scene.lamps[k * 2u].w, 0.0);
+            let l = normalize(to);
+            let by = select(max(dot(n, l), 0.0), abs(dot(normalize(i.normal), l)), two_sided);
+            sum += fade * fade * by * scene.lamps[k * 2u + 1u].xyz;
+        }
+    }
+    let ambient = scene.sky.w;
+    let light = vec3<f32>(ambient) + (1.0 - ambient) * min(sum, vec3<f32>(1.0));
+    let tex = textureSample(pic, pick, i.uv);
+    let base = tex.rgb * i.color.rgb;
+    let rough = clamp(i.surface.x, 0.0, 1.0);
+    let metal = clamp(i.surface.y, 0.0, 1.0);
+    // Metal has no diffuse colour of its own: its colour is in its shine.
+    var out = base * lin(light) * (1.0 - metal * 0.9);
+    let gloss = 1.0 - rough;
+    if gloss > 0.001 {
+        let power = exp2(gloss * 10.0 + 1.0);
+        let tint = mix(vec3<f32>(0.04), base, metal);
+        var spec = vec3<f32>(0.0);
+        if !no_sun { spec += shine(n, v, scene.sun.xyz, power) * scene.sunColor.xyz; }
+        let lights = u32(scene.counts.x);
+        for (var k = 0u; k < lights; k++) {
+            spec += shine(n, v, scene.lights[k * 2u].xyz, power) * scene.lights[k * 2u + 1u].xyz;
+        }
+        for (var k = 0u; k < lamps; k++) {
+            let to = scene.lamps[k * 2u].xyz - i.world;
+            let fade = max(1.0 - length(to) / scene.lamps[k * 2u].w, 0.0);
+            spec += shine(n, v, normalize(to), power) * fade * fade * scene.lamps[k * 2u + 1u].xyz;
+        }
+        // The sky in it (from the clear colour, darker below the horizon),
+        // more at a glancing angle (Fresnel), and blurred away as it roughens.
+        let r = reflect(-v, n);
+        // A rough metal still reflects, blurred; rough paint hardly does.
+        let clear = lin(scene.sky.rgb);
+        let sky = mix(vec3<f32>(dot(clear, vec3<f32>(0.3, 0.59, 0.11))), clear, 0.45) * 1.15;
+        let env = mix(sky * vec3<f32>(0.35, 0.32, 0.3), sky, smoothstep(-0.25, 0.35, r.y));
+        let fresnel = tint + (vec3<f32>(1.0) - tint) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        let reflects = mix(gloss * gloss, 1.0 - 0.5 * rough, metal);
+        out += tint * spec * gloss + env * fresnel * reflects;
+    }
+    return vec4<f32>(out, tex.a * i.color.a);
+}
 "#;
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -55,12 +137,18 @@ struct Painter {
     depth: Option<((u32, u32), wgpu::TextureView)>,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    /// For 3D: pictures repeat (a material's `repeat`).
+    sampler3: wgpu::Sampler,
     white: wgpu::BindGroup,
     /// Each image's bind group, texture and the version on the GPU (a
-    /// video's picture changes: it is sent again when its version does).
-    images: Vec<(wgpu::BindGroup, wgpu::Texture, u32)>,
+    /// video's picture changes: it is sent again when its version does),
+    /// then its bind group for 3D.
+    images: Vec<(wgpu::BindGroup, wgpu::Texture, u32, wgpu::BindGroup)>,
     /// Upload images as sRGB, so the GPU samples them linear.
     srgb: bool,
+    /// The scene's lights (`game3d::uniform`), written each frame.
+    scene: wgpu::Buffer,
+    scene_group: wgpu::BindGroup,
 }
 
 /// Put `rgba` into all of `texture`.
@@ -98,12 +186,39 @@ impl Painter {
         });
         // Nearest: pixel art stays crisp when scaled, on every target.
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout), depth: None, white: dummy(device, &layout, &sampler), layout, sampler, images: Vec::new(), srgb };
+        let sampler3 = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("elysium 3d"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            // Nearest, as in 2D and on the other targets: small pictures stay crisp.
+            ..Default::default()
+        });
+        let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("elysium scene"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            }],
+        });
+        let scene = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("elysium scene"),
+            size: (crate::game3d::UNIFORM * 4) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let scene_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("elysium scene"),
+            layout: &scene_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: scene.as_entire_binding() }],
+        });
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout), depth: None, white: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p
     }
 
-    fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue, w: u32, h: u32, rgba: &[u8]) -> (wgpu::BindGroup, wgpu::Texture) {
+    fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue, w: u32, h: u32, rgba: &[u8]) -> (wgpu::BindGroup, wgpu::Texture, wgpu::BindGroup) {
         let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
         // A browser video's picture is copied in by the GPU (`fill`).
         let external = rgba.is_empty();
@@ -126,11 +241,12 @@ impl Painter {
             write(queue, &texture, w, h, rgba);
         }
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        (group(device, &self.layout, &view, &self.sampler), texture)
+        (group(device, &self.layout, &view, &self.sampler), texture, group(device, &self.layout, &view, &self.sampler3))
     }
 
-    /// Put the images loaded since last time on the GPU.
+    /// Put the images loaded since last time on the GPU, and this frame's lights.
     fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        queue.write_buffer(&self.scene, 0, as_bytes(&crate::game3d::uniform(self.srgb)));
         STATE.with(|s| {
             let s = s.borrow();
             for (id, (on_gpu, image)) in self.images.iter_mut().zip(s.images.iter()).enumerate() {
@@ -141,11 +257,11 @@ impl Painter {
             }
             for id in self.images.len()..s.images.len() {
                 let image = &s.images[id];
-                let (g, t) = self.upload(device, queue, image.width, image.height, &image.rgba);
+                let (g, t, g3) = self.upload(device, queue, image.width, image.height, &image.rgba);
                 if image.rgba.is_empty() {
                     fill(queue, &t, id, image);
                 }
-                self.images.push((g, t, image.version));
+                self.images.push((g, t, image.version, g3));
             }
         });
     }
@@ -191,9 +307,10 @@ impl Painter {
             // The 3D corners follow the 2D ones, with their own size.
             pass.set_vertex_buffer(0, buffer.slice((count * STRIDE * 4) as u64..));
             pass.set_pipeline(&self.pipeline3);
+            pass.set_bind_group(1, &self.scene_group, &[]);
             for (i, &(start, id, vp)) in runs3.iter().enumerate() {
                 let end = runs3.get(i + 1).map_or(count3, |r| r.0);
-                let g = if id < 0 { &self.white } else { &self.images[id as usize].0 };
+                let g = if id < 0 { &self.white } else { &self.images[id as usize].3 };
                 // Cut to its viewport (the picture's pixels per game pixel across).
                 let (x, y, w, h) = if vp[2] > 0.0 && game.0 > 0.0 && game.1 > 0.0 {
                     let (kx, ky) = (size.0 as f64 / game.0, size.1 as f64 / game.1);
@@ -892,9 +1009,9 @@ fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat, group: &wgpu::Bi
         })
 }
 
-fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat, images: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat, images: &wgpu::BindGroupLayout, scene: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium 3d"), source: wgpu::ShaderSource::Wgsl(SHADER3.into()) });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d"), bind_group_layouts: &[Some(images)], immediate_size: 0 });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d"), bind_group_layouts: &[Some(images), Some(scene)], immediate_size: 0 });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("elysium 3d"),
         layout: Some(&layout),
@@ -905,7 +1022,7 @@ fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat, images: &wgpu::
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: (STRIDE3 * 4) as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4],
+                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3, 4 => Float32x3, 5 => Float32x3, 6 => Float32x3],
             })],
         },
         primitive: wgpu::PrimitiveState::default(),
@@ -940,6 +1057,7 @@ fn vertex_data(verts: &[f32], verts3: &[f32], size: (f64, f64), srgb: bool) -> V
     }
     for v in verts3.chunks_exact(STRIDE3) {
         data.extend_from_slice(&[v[0], v[1], v[2], v[3], v[4], v[5], fix(v[6]), fix(v[7]), fix(v[8]), v[9]]);
+        data.extend_from_slice(&v[10..STRIDE3]);
     }
     data
 }

@@ -91,17 +91,101 @@ struct Scene {
     /// Every triangle, to block the other lights and lamps (when there are
     /// any): each shape's, with a ball around them.
     blockers: Vec<Blocker>,
+    /// Materials by name (`game.material`): kept from frame to frame.
+    materials: HashMap<String, Material>,
 }
 
-/// A plane as drawn: its middle, half its width and depth, its paint and
-/// how many pieces it's cut into each way.
+/// What a surface is made of (`game.material(name, {...})`), used by name
+/// where a colour goes.
+#[derive(Clone, Debug)]
+pub struct Material {
+    /// Its colour (multiplied with its picture), with how see-through it is.
+    pub color: [f32; 4],
+    /// A picture from the assets over it.
+    pub picture: Option<String>,
+    /// The picture repeats every `repeat` metres (0: stretched once over the shape).
+    pub repeat: f32,
+    /// 0 is a mirror-smooth surface with a sharp shine, 1 is matte.
+    pub roughness: f32,
+    /// 0 is paint, wood or stone; 1 is metal (its shine takes its colour).
+    pub metalness: f32,
+}
+
+/// What a shape is painted with: its colour, its picture (-1: none), how
+/// often the picture repeats (0: once), and its surface.
+#[derive(Clone, Copy, Debug)]
+pub struct Paint {
+    pub c: [f32; 4],
+    pub image: i32,
+    pub repeat: f32,
+    pub roughness: f32,
+    pub metalness: f32,
+    /// Lamps lit at the corners (a plane shadows fall on), not per pixel.
+    pub lamps_done: bool,
+}
+
+impl Paint {
+    fn plain(c: [f32; 4], image: i32) -> Paint {
+        Paint { c, image, repeat: 0.0, roughness: 1.0, metalness: 0.0, lamps_done: false }
+    }
+}
+
+/// A corner's flags: lamps are already in its light (worked out at the
+/// corners, where shadows from them fall); the sun doesn't reach it (in its
+/// shadow); a flat face, lit from either side.
+pub const LAMPS_DONE: f32 = 1.0;
+pub const NO_SUN: f32 = 2.0;
+pub const TWO_SIDED: f32 = 4.0;
+
+/// The scene's lights for the GPU, which works out lamps and shine at each
+/// pixel: the sky (rgb, ambient), the eye, the sun (direction, then
+/// colour), how many lights and lamps, then up to 8 lights (direction,
+/// colour times strength) and 8 lamps (place and reach, colour).
+pub const UNIFORM: usize = 5 * 4 + 16 * 4 + 16 * 4;
+
+pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
+    let mut u = [0.0; UNIFORM];
+    let sky = STATE.with(|st| st.borrow().clear);
+    SCENE.with(|s| {
+        let s = s.borrow();
+        u[0..4].copy_from_slice(&[sky[0], sky[1], sky[2], s.ambient]);
+        u[4..7].copy_from_slice(&s.eye);
+        u[8..11].copy_from_slice(&s.light);
+        u[12..15].copy_from_slice(&s.tint);
+        u[16] = s.lights.len().min(8) as f32;
+        u[17] = s.lamps.len().min(8) as f32;
+        u[18] = if srgb { 1.0 } else { 0.0 };
+        for (k, (d, strength, c)) in s.lights.iter().take(8).enumerate() {
+            let at = 20 + k * 8;
+            u[at..at + 3].copy_from_slice(d);
+            u[at + 4..at + 7].copy_from_slice(&[c[0] * strength, c[1] * strength, c[2] * strength]);
+        }
+        for (k, (p, reach, c)) in s.lamps.iter().take(8).enumerate() {
+            let at = 20 + 64 + k * 8;
+            u[at..at + 3].copy_from_slice(p);
+            u[at + 3] = *reach;
+            u[at + 4..at + 7].copy_from_slice(c);
+        }
+    });
+    u
+}
+
+/// How many times a picture goes across `len` metres, for a paint that
+/// repeats every `repeat` (1: once, when it doesn't repeat).
+fn times(len: f32, repeat: f32) -> f32 {
+    if repeat > 0.0 { len / repeat } else { 1.0 }
+}
+
+/// A plane as drawn: its middle, half its width and depth, how many pieces
+/// it's cut into each way, and its paint.
 #[derive(Clone)]
 struct Plane {
     at: V3,
     half: [f32; 2],
-    c: [f32; 4],
-    image: i32,
     g: usize,
+    /// How many times its picture goes across and along it.
+    rk: [f32; 2],
+    paint: Paint,
 }
 
 /// How far above its plane a shadow is drawn, so the depth test keeps it.
@@ -123,6 +207,7 @@ thread_local! {
         planes: Vec::new(),
         casters: Vec::new(),
         blockers: Vec::new(),
+        materials: HashMap::new(),
     });
 }
 
@@ -204,9 +289,9 @@ fn camera_matrix(eye: V3, look: V3, fov: f32, aspect: f32) -> [[f32; 4]; 4] {
 /// lit flat, a face at a time, through the camera. A closed shape gives its
 /// middle: faces turned away from the eye are left out (targets without a
 /// depth buffer would show them).
-fn emit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>) {
+fn emit(tris: &[Tri], p: Paint, closed: Option<V3>) {
     cast(tris, closed);
-    emit_lit(tris, c, image, closed, None);
+    emit_lit(tris, p, closed, None);
 }
 
 /// With shadows on, keep the triangles of `tris` that face the light (for
@@ -322,7 +407,7 @@ fn shadow_tris(planes: &[Plane], casters: &[[V3; 3]], light: V3) -> Vec<(usize, 
                     if area.abs() < 1e-9 {
                         continue;
                     }
-                    let at = |q: [f32; 2]| -> (V3, UV) { ([q[0], h + LIFT, q[1]], [(q[0] - left) / w, 1.0 - (near - q[1]) / d]) };
+                    let at = |q: [f32; 2]| -> (V3, UV) { ([q[0], h + LIFT, q[1]], [(q[0] - left) / w * pl.rk[0], (1.0 - (near - q[1]) / d) * pl.rk[1]]) };
                     for m in 1..poly.len().saturating_sub(1) {
                         let (a, b, c) = (at(poly[0]), at(poly[m]), at(poly[m + 1]));
                         tris.push(Tri { p: [a.0, b.0, c.0], uv: [a.1, b.1, c.1], n: None });
@@ -386,7 +471,7 @@ pub fn finish_frame() {
         let h = pl.at[1] + LIFT / 2.0;
         let point = |i: usize, j: usize| -> (V3, UV) {
             let (x, z) = (v.left + v.w * i as f32 / g as f32, v.near - v.d * j as f32 / g as f32);
-            ([x, h, z], [(x - v.left) / v.w, 1.0 - (v.near - z) / v.d])
+            ([x, h, z], [(x - v.left) / v.w * pl.rk[0], (1.0 - (v.near - z) / v.d) * pl.rk[1]])
         };
         let dark = |i: usize, j: usize| {
             let at = point(i, j).0;
@@ -404,13 +489,13 @@ pub fn finish_frame() {
             }
         }
         if !tris.is_empty() {
-            emit_lit(&tris, pl.c, pl.image, None, Some(Ground { main: true, vis: Some(v) }));
+            emit_lit(&tris, pl.paint, None, Some(Ground { main: true, vis: Some(v) }));
         }
     }
     // The main light's shadows: lit by the other lights that reach them.
     for (k, tris) in shadow_tris(&planes, &casters, light) {
         let pl = &planes[k];
-        emit_lit(&tris, pl.c, pl.image, None, Some(Ground { main: false, vis: vis[k].as_ref() }));
+        emit_lit(&tris, pl.paint, None, Some(Ground { main: false, vis: vis[k].as_ref() }));
     }
 }
 
@@ -512,7 +597,8 @@ fn hits(at: V3, to: V3, upto: f32, tris: &[[V3; 3]]) -> bool {
 
 /// `emit`, or for `ground` (shadows on a plane): without the main light
 /// where it's in the way, and only the other lights that reach each corner.
-fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, ground: Option<Ground>) {
+fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Ground>) {
+    let (c, image) = (paint.c, paint.image);
     let (m, light, ambient, eye, lights, tint, lamps) = SCENE.with(|s| {
         let s = s.borrow();
         let (size, vp) = STATE.with(|st| {
@@ -526,6 +612,9 @@ fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, ground: O
     // squarely it falls, up to full. A flat face is lit from either side.
     // A lamp's light at `at`: from the lamp's direction, fading with the
     // square of the way to the edge of its reach.
+    // Lamps are worked out at each pixel by the GPU, except where their
+    // shadows fall (the ground's pieces), which are worked out here.
+    let lamps_here = ground.is_some() || paint.lamps_done;
     let shine = |d: V3, flat: bool, at: V3| -> [f32; 3] {
         let by = |l: V3| if flat { dot(d, l).abs() } else { dot(d, l).max(0.0) };
         // On the ground: how much of other light (or lamp) k reaches `at`.
@@ -534,6 +623,7 @@ fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, ground: O
         let near: Vec<(f32, [f32; 3])> = lamps
             .iter()
             .enumerate()
+            .filter(|_| lamps_here)
             .map(|(k, (p, reach, c))| {
                 let to = sub(*p, at);
                 let fade = (1.0 - dot(to, to).sqrt() / reach).max(0.0);
@@ -546,10 +636,12 @@ fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, ground: O
             let sum = main * tint[ch]
                 + lights.iter().zip(&through).map(|((_, s, c), b)| s * c[ch] * b).sum::<f32>()
                 + near.iter().map(|(k, c)| k * c[ch]).sum::<f32>();
-            *o = ambient + (1.0 - ambient) * sum.min(1.0);
+            *o = sum;
         }
         out
     };
+    let flags = if lamps_here { LAMPS_DONE } else { 0.0 } + if ground.is_some_and(|g| !g.main) { NO_SUN } else { 0.0 };
+    let _ = (ambient, tint);
     STATE.with(|st| {
         let mut st = st.borrow_mut();
         st.using3(image);
@@ -568,18 +660,22 @@ fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, ground: O
             // doesn't matter; a rounded one by its corners' directions.
             // Each corner is lit where it is (it matters for lamps), a flat
             // face by its own direction and a rounded one by its corner's.
-            let lit = |k: usize| match &tri.n {
-                Some(ns) if ground.is_none() => shine(ns[k], false, t[k]),
-                _ => shine(n, true, t[k]),
+            let facing = |k: usize| match &tri.n {
+                Some(ns) if ground.is_none() => (ns[k], false),
+                _ => (n, true),
             };
             for (k, (p, uv)) in t.iter().zip(&tri.uv).enumerate() {
-                let l = lit(k);
-                let col = [c[0] * l[0], c[1] * l[1], c[2] * l[2], c[3]];
+                let (d, flat) = facing(k);
+                let l = shine(d, flat, *p);
                 for row in &m {
                     out.push(row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]);
                 }
                 out.extend_from_slice(uv);
-                out.extend_from_slice(&col);
+                out.extend_from_slice(&c);
+                out.extend_from_slice(&l);
+                out.extend_from_slice(p);
+                out.extend_from_slice(&d);
+                out.extend_from_slice(&[paint.roughness, paint.metalness, flags + if flat { TWO_SIDED } else { 0.0 }]);
             }
         }
         debug_assert!(out.len() % STRIDE3 == 0);
@@ -588,7 +684,10 @@ fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, ground: O
 
 /// A four-cornered face (a, b along the bottom, then c, d along the top),
 /// cut into `g` by `g` pieces; the picture's top is along d to c.
-fn quad(a: V3, b: V3, c: V3, d: V3, g: usize, out: &mut Vec<Tri>) {
+/// A picture that repeats every `repeat` metres goes across it that many times.
+fn quad(a: V3, b: V3, c: V3, d: V3, g: usize, repeat: f32, out: &mut Vec<Tri>) {
+    let len = |p: V3, q: V3| dot(sub(q, p), sub(q, p)).sqrt();
+    let (su, sv) = (times(len(a, b), repeat), times(len(a, d), repeat));
     let at = |u: f32, v: f32| -> V3 {
         let mut p = [0.0; 3];
         for k in 0..3 {
@@ -601,7 +700,7 @@ fn quad(a: V3, b: V3, c: V3, d: V3, g: usize, out: &mut Vec<Tri>) {
         for j in 0..g {
             let (u0, u1, v0, v1) = (i as f32 / g as f32, (i + 1) as f32 / g as f32, j as f32 / g as f32, (j + 1) as f32 / g as f32);
             let (p00, p10, p11, p01) = (at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1));
-            let (t00, t10, t11, t01) = ([u0, 1.0 - v0], [u1, 1.0 - v0], [u1, 1.0 - v1], [u0, 1.0 - v1]);
+            let (t00, t10, t11, t01) = ([u0 * su, (1.0 - v0) * sv], [u1 * su, (1.0 - v0) * sv], [u1 * su, (1.0 - v1) * sv], [u0 * su, (1.0 - v1) * sv]);
             out.push(Tri { p: [p00, p10, p11], uv: [t00, t10, t11], n: None });
             out.push(Tri { p: [p00, p11, p01], uv: [t00, t11, t01], n: None });
         }
@@ -610,7 +709,7 @@ fn quad(a: V3, b: V3, c: V3, d: V3, g: usize, out: &mut Vec<Tri>) {
 
 /// A box's triangles: w by h by d around (x, y, z), turned `spin` around
 /// y, each face cut `g` by `g`.
-fn box_tris(at: V3, size: V3, spin: f32, g: usize) -> Vec<Tri> {
+fn box_tris(at: V3, size: V3, spin: f32, g: usize, repeat: f32) -> Vec<Tri> {
     let (hx, hy, hz) = (size[0] / 2.0, size[1] / 2.0, size[2] / 2.0);
     let (sn, cs) = spin.sin_cos();
     let p = |x: f32, y: f32, z: f32| -> V3 { [at[0] + x * cs + z * sn, at[1] + y, at[2] - x * sn + z * cs] };
@@ -621,7 +720,7 @@ fn box_tris(at: V3, size: V3, spin: f32, g: usize) -> Vec<Tri> {
     let faces = [[4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6], [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]];
     let mut out = Vec::with_capacity(12 * g * g);
     for f in faces {
-        quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], g, &mut out);
+        quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], g, repeat, &mut out);
     }
     out
 }
@@ -724,16 +823,52 @@ pub fn is_image(name: &str) -> bool {
     [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"].iter().any(|e| l.ends_with(e))
 }
 
-/// The colour and the image (-1: none) argument `i` asks for.
-fn paint(a: &[V], i: usize) -> Result<([f32; 4], i32), Ctl> {
+/// What argument `i` paints with: a colour, a picture, or a material's name.
+fn paint(a: &[V], i: usize) -> Result<Paint, Ctl> {
     Ok(match a.get(i) {
-        None | Some(V::Nil) => ([0.8, 0.8, 0.8, 1.0], -1),
+        None | Some(V::Nil) => Paint::plain([0.8, 0.8, 0.8, 1.0], -1),
         Some(V::Str(name)) if is_image(name) => match crate::game::load(name)? {
-            Some(id) => ([1.0, 1.0, 1.0, 1.0], id as i32),
-            None => ([0.8, 0.8, 0.8, 1.0], -1),
+            Some(id) => Paint::plain([1.0, 1.0, 1.0, 1.0], id as i32),
+            None => Paint::plain([0.8, 0.8, 0.8, 1.0], -1),
         },
-        Some(v) => (color(v), -1),
+        Some(V::Str(name)) if SCENE.with(|s| s.borrow().materials.contains_key(name.as_ref() as &str)) => {
+            let m = SCENE.with(|s| s.borrow().materials[name.as_ref() as &str].clone());
+            let image = match &m.picture {
+                Some(p) => crate::game::load(p)?.map_or(-1, |id| id as i32),
+                None => -1,
+            };
+            Paint { c: m.color, image, repeat: m.repeat, roughness: m.roughness, metalness: m.metalness, lamps_done: false }
+        }
+        Some(v) => Paint::plain(color(v), -1),
     })
+}
+
+/// `game.material(name, {...})`: a material made (or changed) from a record:
+/// "color", "picture", "repeat" (metres), "roughness", "metalness", "opacity".
+fn material(a: &[V]) -> R {
+    let name = a.first().map(show).unwrap_or_default();
+    let field = |k: &str| match a.get(1) {
+        Some(V::Rec(r)) => r.borrow().iter().find(|(n, _)| n.as_ref() as &str == k).map(|(_, v)| v.clone()),
+        _ => None,
+    };
+    let num = |k: &str, d: f32| match field(k) {
+        Some(V::Int(i)) => i as f32,
+        Some(V::Float(f)) => f as f32,
+        _ => d,
+    };
+    let picture = match field("picture") {
+        Some(V::Str(p)) if !p.is_empty() => Some(p.to_string()),
+        _ => None,
+    };
+    let mut c = match field("color") {
+        Some(v @ V::Str(_)) => color(&v),
+        _ if picture.is_some() => [1.0, 1.0, 1.0, 1.0],
+        _ => [0.8, 0.8, 0.8, 1.0],
+    };
+    c[3] *= num("opacity", 1.0).clamp(0.0, 1.0);
+    let m = Material { color: c, picture, repeat: num("repeat", 0.0).max(0.0), roughness: num("roughness", 0.5).clamp(0.0, 1.0), metalness: num("metalness", 0.0).clamp(0.0, 1.0) };
+    SCENE.with(|s| s.borrow_mut().materials.insert(name, m));
+    Ok(V::Nil)
 }
 
 #[derive(Clone)]
@@ -839,28 +974,42 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             }
             Ok(V::Nil)
         }
+        "material" => material(a),
         "cube" => {
             let s = n(a, 3, 1.0);
             let at = [n(a, 0, 0.0), n(a, 1, 0.0), n(a, 2, 0.0)];
-            let (c, image) = match paint(a, 4) { Ok(p) => p, Err(e) => return Some(Err(e)) };
-            emit(&box_tris(at, [s, s, s], n(a, 5, 0.0), if image >= 0 { GRID } else { 1 }), c, image, Some(at));
+            let p = match paint(a, 4) { Ok(p) => p, Err(e) => return Some(Err(e)) };
+            emit(&box_tris(at, [s, s, s], n(a, 5, 0.0), if p.image >= 0 { GRID } else { 1 }, p.repeat), p, Some(at));
             Ok(V::Nil)
         }
         "box" => {
             let at = [n(a, 0, 0.0), n(a, 1, 0.0), n(a, 2, 0.0)];
-            let (c, image) = match paint(a, 6) { Ok(p) => p, Err(e) => return Some(Err(e)) };
-            emit(&box_tris(at, [n(a, 3, 1.0), n(a, 4, 1.0), n(a, 5, 1.0)], n(a, 7, 0.0), if image >= 0 { GRID } else { 1 }), c, image, Some(at));
+            let p = match paint(a, 6) { Ok(p) => p, Err(e) => return Some(Err(e)) };
+            emit(&box_tris(at, [n(a, 3, 1.0), n(a, 4, 1.0), n(a, 5, 1.0)], n(a, 7, 0.0), if p.image >= 0 { GRID } else { 1 }, p.repeat), p, Some(at));
             Ok(V::Nil)
         }
         "sphere" => {
             let at = [n(a, 0, 0.0), n(a, 1, 0.0), n(a, 2, 0.0)];
-            let (c, image) = match paint(a, 4) { Ok(p) => p, Err(e) => return Some(Err(e)) };
-            emit(&sphere_tris(at, n(a, 3, 1.0)), c, image, Some(at));
+            let p = match paint(a, 4) { Ok(p) => p, Err(e) => return Some(Err(e)) };
+            let r = n(a, 3, 1.0);
+            // A repeating picture goes round it by its circumference, and over it by half that.
+            let (su, sv) = (times(std::f32::consts::TAU * r, p.repeat), times(std::f32::consts::PI * r, p.repeat));
+            let tris: Vec<Tri> = sphere_tris(at, r).into_iter().map(|mut t| {
+                for q in &mut t.uv {
+                    q[0] *= su;
+                    q[1] *= sv;
+                }
+                t
+            }).collect();
+            emit(&tris, p, Some(at));
             Ok(V::Nil)
         }
         "plane" => {
             let (x, y, z, hw, hd) = (n(a, 0, 0.0), n(a, 1, 0.0), n(a, 2, 0.0), n(a, 3, 10.0) / 2.0, n(a, 4, 10.0) / 2.0);
-            let (c, image) = match paint(a, 5) { Ok(p) => p, Err(e) => return Some(Err(e)) };
+            let mut p = match paint(a, 5) { Ok(p) => p, Err(e) => return Some(Err(e)) };
+            let image = p.image;
+            // Shadows from lamps fall on it: its lamps are lit at the corners, as its shadows are.
+            p.lamps_done = SCENE.with(|s| s.borrow().shadows);
             // The picture's top is the far side (towards -z).
             let mut tris = Vec::new();
             // A lamp's pool of light needs the plane in small pieces to show.
@@ -870,13 +1019,14 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
                 let s = s.borrow();
                 (!s.lamps.is_empty(), s.shadows && !s.lights.is_empty())
             });
-            let g = if lamps { LAMP_GRID } else if soft { SOFT_GRID } else if image >= 0 { GRID } else { 1 };
-            quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g, &mut tris);
-            emit_lit(&tris, c, image, None, None);
+            // Lamps are lit at each pixel, unless their shadows fall here.
+            let g = if lamps && p.lamps_done { LAMP_GRID } else if soft { SOFT_GRID } else if image >= 0 { GRID } else { 1 };
+            quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g, p.repeat, &mut tris);
+            emit_lit(&tris, p, None, None);
             SCENE.with(|s| {
                 let mut s = s.borrow_mut();
                 if s.shadows && hw > 0.0 && hd > 0.0 {
-                    s.planes.push(Plane { at: [x, y, z], half: [hw, hd], c, image, g });
+                    s.planes.push(Plane { at: [x, y, z], half: [hw, hd], g, rk: [times(hw * 2.0, p.repeat), times(hd * 2.0, p.repeat)], paint: p });
                 }
             });
             Ok(V::Nil)
@@ -924,7 +1074,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
                         .iter()
                         .map(|t| Tri { p: [place(t.p[0]), place(t.p[1]), place(t.p[2])], uv: t.uv, n: t.n.map(|n| [turn(n[0]), turn(n[1]), turn(n[2])]) })
                         .collect();
-                    let (c, image) = match given {
+                    let p = match given {
                         Some(g) => g,
                         None => {
                             let id = match &part.picture {
@@ -932,10 +1082,10 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
                                 Some(crate::gltf::Picture::Bytes { key, bytes }) => crate::game::load_bytes(key, bytes),
                                 None => None,
                             };
-                            (part.color, id.map_or(-1, |i| i as i32))
+                            Paint::plain(part.color, id.map_or(-1, |i| i as i32))
                         }
                     };
-                    emit(&moved, c, image, None);
+                    emit(&moved, p, None);
                 }
             }
             Ok(V::Nil)
@@ -976,7 +1126,7 @@ mod tests {
     fn a_cube_in_the_sun_shades_the_ground_under_it() {
         // A unit cube on the ground, light straight down: the shadow is its
         // footprint, a unit square at the ground (and a hair above it).
-        let cube = box_tris([0.0, 0.5, 0.0], [1.0; 3], 0.0, 1);
+        let cube = box_tris([0.0, 0.5, 0.0], [1.0; 3], 0.0, 1, 0.0);
         let up: Vec<[V3; 3]> = cube.iter().map(|t| t.p).filter(|t| t.iter().all(|p| p[1] > 0.99)).collect();
         assert_eq!(up.len(), 2, "the top faces the light");
         let plane = Plane { at: [0.0; 3], half: [5.0, 5.0], c: [1.0; 4], image: -1, g: 1 };
@@ -1007,8 +1157,8 @@ mod tests {
         assert_eq!(t[0].p[2], [1.0, 1.0, 0.0]);
         // vt 1 1 is the picture's top right.
         assert_eq!(t[2].uv, [[0.0, 1.0], [1.0, 0.0], [0.0, 0.0]]);
-        assert_eq!(box_tris([0.0; 3], [1.0; 3], 0.0, 1).len(), 12);
-        assert_eq!(box_tris([0.0; 3], [1.0; 3], 0.0, 4).len(), 192);
+        assert_eq!(box_tris([0.0; 3], [1.0; 3], 0.0, 1, 0.0).len(), 12);
+        assert_eq!(box_tris([0.0; 3], [1.0; 3], 0.0, 4, 0.0).len(), 192);
         assert!(is_image("Crate.PNG") && !is_image("#fff") && !is_image("red"));
     }
 }

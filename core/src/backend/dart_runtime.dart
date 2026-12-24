@@ -1704,7 +1704,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'shadows', 'pose', 'animations', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'shadows', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -1999,8 +1999,23 @@ class _Plane3 {
   final List<double> half, c;
   final String? image;
   final int g;
-  _Plane3(this.at, this.half, this.c, this.image, this.g);
+  // How many times its picture goes across and along it, and its surface.
+  final List<double> rk;
+  final (double, double) surface;
+  _Plane3(this.at, this.half, this.c, this.image, this.g, this.rk, this.surface);
 }
+
+/// A material (game.material): a colour (0–1) or a picture, how often the
+/// picture repeats in metres (0: once), roughness and metalness.
+class Mat3 {
+  final List<double> rgba;
+  final String? picture;
+  final double repeat, roughness, metalness;
+  Mat3(this.rgba, this.picture, this.repeat, this.roughness, this.metalness);
+}
+
+/// How many times a picture goes across `len` metres (game3d.rs's times).
+double _times(double len, double repeat) => repeat > 0 ? len / repeat : 1.0;
 
 /// One shape's triangles, and a ball around them (game3d.rs's Blocker).
 class _Blocker {
@@ -2052,6 +2067,11 @@ class Scene3D {
   P3 tint = [1, 1, 1];
   // Lamps (game.lamp): a point, how far it reaches, a colour; soft shadows.
   List<(P3, double, P3)> lamps = [];
+  // Materials by name, and the sky (the clear colour) smooth surfaces reflect.
+  final Map<String, Mat3> materials = {};
+  P3 sky = [0.6, 0.75, 0.9];
+  // The surface of what emit draws: roughness and metalness.
+  (double, double) _surface = (1, 0);
   List<Tri3> pending = [];
   // Shadows (game.shadows), the same sums as game3d.rs: this frame's planes
   // and the triangles that face the light, cast at the end of the frame.
@@ -2162,7 +2182,12 @@ class Scene3D {
       // A triangle partly behind the eye is cut at the near plane (so the
       // floor and walls beside you stay); one wholly behind it is left out.
       if (clip.every((q) => q[3] < _near)) continue;
-      final rgba = face.n == null && lamps.isEmpty && ground == null ? [c[0] * flat[0], c[1] * flat[1], c[2] * flat[2], c[3]] : [for (var k = 0; k < 3; k++) ...[c[0] * lit(k)[0], c[1] * lit(k)[1], c[2] * lit(k)[2], c[3]]];
+      final glossy = _surface.$1 < 1 || _surface.$2 > 0;
+      // A smooth or metal surface: the shine of each light and the sky in it,
+      // for the whole triangle (natively the shader works it per pixel).
+      final add = glossy ? _gloss(face, n, t, c, ground) : null;
+      List<double> paint(List<double> l) => add == null ? [c[0] * l[0], c[1] * l[1], c[2] * l[2], c[3]] : [for (var k = 0; k < 3; k++) c[k] * l[k] * (1 - _surface.$2 * 0.9) + add[k], c[3]];
+      final rgba = face.n == null && lamps.isEmpty && ground == null ? paint(flat) : [for (var k = 0; k < 3; k++) ...paint(lit(k))];
       final each = rgba.length >= 12;
       final corners = [for (var k = 0; k < 3; k++) (clip[k], k < face.uv.length ? face.uv[k] : const <double>[], each ? rgba.sublist(k * 4, k * 4 + 4) : rgba)];
       final pieces = clip.every((q) => q[3] >= _near) ? [corners] : _nearCut(corners);
@@ -2173,6 +2198,47 @@ class Scene3D {
         pending.add(Tri3(pts, depth, each ? [for (final c in piece) ...c.$3] : rgba, image, [for (final c in piece) ...c.$2]));
       }
     }
+  }
+
+  /// The shine a smooth or metal triangle adds (red, green, blue, 0–1):
+  /// each light's highlight and the sky's reflection (game_window.rs's shader).
+  List<double> _gloss(Face3 face, P3 n, List<P3> t, List<double> c, Ground3? ground) {
+    final (rough, metal) = _surface;
+    final centre = [for (var k = 0; k < 3; k++) (t[0][k] + t[1][k] + t[2][k]) / 3];
+    final v = _norm(_sub(eye, centre));
+    var d = face.n != null && ground == null ? _norm([for (var k = 0; k < 3; k++) face.n![0][k] + face.n![1][k] + face.n![2][k]]) : n;
+    if (_dot(d, v) < 0) d = [-d[0], -d[1], -d[2]];
+    final gloss = 1 - rough, power = math_.pow(2, gloss * 10 + 1).toDouble();
+    final tintc = [for (var k = 0; k < 3; k++) 0.04 + (c[k] - 0.04) * metal];
+    double spot(P3 l) {
+      final h = _norm([l[0] + v[0], l[1] + v[1], l[2] + v[2]]);
+      return math_.pow(math_.max(0.0, _dot(d, h)), power) * (power + 8) / 25 * math_.max(0.0, _dot(d, l));
+    }
+
+    final spec = [0.0, 0.0, 0.0];
+    void add(double k, P3 col) {
+      for (var ch = 0; ch < 3; ch++) {
+        spec[ch] += k * col[ch];
+      }
+    }
+
+    if (!(ground != null && !ground.main)) add(spot(light), tint);
+    for (final (l, s, col) in lights) {
+      add(spot(l) * s, col);
+    }
+    for (final (p, reach, col) in lamps) {
+      final to = _sub(p, centre), fade = math_.max(0.0, 1 - math_.sqrt(_dot(to, to)) / reach);
+      if (fade > 0) add(spot(_norm(to)) * fade * fade, col);
+    }
+    final rv = [for (var k = 0; k < 3; k++) 2 * _dot(d, v) * d[k] - v[k]];
+    final grey = sky[0] * 0.3 + sky[1] * 0.59 + sky[2] * 0.11;
+    final up = ((rv[1] + 0.25) / 0.6).clamp(0.0, 1.0);
+    final fres = math_.pow(1 - math_.max(0.0, _dot(d, v)), 5).toDouble();
+    final reflects = gloss * gloss + (1 - 0.5 * rough - gloss * gloss) * metal;
+    return [
+      for (var ch = 0; ch < 3; ch++)
+        tintc[ch] * spec[ch] * gloss + (grey + (sky[ch] - grey) * 0.45) * 1.15 * (0.33 + 0.67 * up) * (tintc[ch] + (1 - tintc[ch]) * fres) * reflects
+    ];
   }
 
   /// Where triangles are cut, in front of the eye (clip space's w).
@@ -2312,7 +2378,7 @@ class Scene3D {
       final fg = math_.max(1, pl.g);
       (P3, List<double>) point(int i, int j) {
         final x = left + w * i / fg, z = near - d * j / fg;
-        return ([x, h, z], [(x - left) / w, 1 - (near - z) / d]);
+        return ([x, h, z], [(x - left) / w * pl.rk[0], (1 - (near - z) / d) * pl.rk[1]]);
       }
 
       bool dark(int i, int j) {
@@ -2329,7 +2395,9 @@ class Scene3D {
           final (p00, p10, p11, p01) = (point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1));
           final tris = [Face3([p00.$1, p10.$1, p11.$1], [p00.$2, p10.$2, p11.$2]), Face3([p00.$1, p11.$1, p01.$1], [p00.$2, p11.$2, p01.$2])];
           final key = pieceKey(left + w * i / fg, left + w * (i + 1) / fg, near - d * (j + 1) / fg, near - d * j / fg, pl.at[1]) - 1e-7;
+          _surface = pl.surface;
           emit(tris, pl.c, pl.image, _w, _h, null, Ground3(true, v), key);
+          _surface = (1, 0);
         }
       }
     }
@@ -2360,14 +2428,16 @@ class Scene3D {
             }
             if (area.abs() < 1e-9) continue;
             P3 at(List<double> q) => [q[0], h + 0.01, q[1]];
-            List<double> uv(List<double> q) => [(q[0] - left) / w, 1 - (near - q[1]) / d];
+            List<double> uv(List<double> q) => [(q[0] - left) / w * pl.rk[0], (1 - (near - q[1]) / d) * pl.rk[1]];
             for (var k = 1; k + 1 < poly.length; k++) {
               tris.add(Face3([at(poly[0]), at(poly[k]), at(poly[k + 1])], [uv(poly[0]), uv(poly[k]), uv(poly[k + 1])]));
             }
           }
           if (tris.isEmpty) continue;
           // Just after the piece of the plane it lies on (and its soft shadow).
+          _surface = pl.surface;
           emit(tris, pl.c, pl.image, _w, _h, null, Ground3(false, vis[pk]), cellKey(pl, x0, x1, z0, z1) - 2e-7);
+          _surface = (1, 0);
         }
       }
     }
@@ -2383,15 +2453,18 @@ class Scene3D {
 
   /// A four-cornered face (a, b along the bottom, then c, d along the top),
   /// cut into g by g pieces; the picture's top is along d to c.
-  static void quad(P3 a, P3 b, P3 c, P3 d, int g, List<Face3> out) {
+  /// A picture that repeats every `repeat` metres goes across it that many times.
+  static void quad(P3 a, P3 b, P3 c, P3 d, int g, List<Face3> out, [double repeat = 0]) {
     P3 at(double u, double v) => [
           for (var k = 0; k < 3; k++) a[k] * (1 - u) * (1 - v) + b[k] * u * (1 - v) + c[k] * u * v + d[k] * (1 - u) * v
         ];
+    double len(P3 p, P3 q) => math_.sqrt(_dot(_sub(q, p), _sub(q, p)));
+    final su = _times(len(a, b), repeat), sv = _times(len(a, d), repeat);
     for (var i = 0; i < g; i++) {
       for (var j = 0; j < g; j++) {
         final u0 = i / g, u1 = (i + 1) / g, v0 = j / g, v1 = (j + 1) / g;
         final p00 = at(u0, v0), p10 = at(u1, v0), p11 = at(u1, v1), p01 = at(u0, v1);
-        final t00 = [u0, 1 - v0], t10 = [u1, 1 - v0], t11 = [u1, 1 - v1], t01 = [u0, 1 - v1];
+        final t00 = [u0 * su, (1 - v0) * sv], t10 = [u1 * su, (1 - v0) * sv], t11 = [u1 * su, (1 - v1) * sv], t01 = [u0 * su, (1 - v1) * sv];
         out
           ..add(Face3([p00, p10, p11], [t00, t10, t11]))
           ..add(Face3([p00, p11, p01], [t00, t11, t01]));
@@ -2399,13 +2472,13 @@ class Scene3D {
     }
   }
 
-  static List<Face3> boxTris(P3 at, P3 size, double spin, [int g = 1]) {
+  static List<Face3> boxTris(P3 at, P3 size, double spin, [int g = 1, double repeat = 0]) {
     final hx = size[0] / 2, hy = size[1] / 2, hz = size[2] / 2, sn = math_.sin(spin), cs = math_.cos(spin);
     P3 p(double x, double y, double z) => [at[0] + x * cs + z * sn, at[1] + y, at[2] - x * sn + z * cs];
     final c = [p(-hx, -hy, -hz), p(hx, -hy, -hz), p(hx, hy, -hz), p(-hx, hy, -hz), p(-hx, -hy, hz), p(hx, -hy, hz), p(hx, hy, hz), p(-hx, hy, hz)];
     final out = <Face3>[];
     for (final f in const [[4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6], [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]]) {
-      quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], g, out);
+      quad(c[f[0]], c[f[1]], c[f[2]], c[f[3]], g, out, repeat);
     }
     return out;
   }
@@ -2645,8 +2718,12 @@ class Scene3D {
     // textured face cut into a 4 by 4 grid (as natively).
     // A light's colour: white unless one is given.
     P3 lightColor(int i) => i < a.length && a[i] is String ? rgba(a[i]).sublist(0, 3) : [1.0, 1.0, 1.0];
-    List<double> col(int i) => i < a.length && a[i] != null && !isPicture(a[i]) ? rgba(a[i]) : (i < a.length && isPicture(a[i]) ? const [1.0, 1.0, 1.0, 1.0] : const [0.8, 0.8, 0.8, 1.0]);
-    String? pic(int i) => i < a.length && isPicture(a[i]) ? '${a[i]}' : null;
+    // A material's name paints with its colour or picture, repeat and surface.
+    Mat3? mat(int i) => i < a.length && a[i] is String ? materials[a[i]] : null;
+    List<double> col(int i) => mat(i)?.rgba ?? (i < a.length && a[i] != null && !isPicture(a[i]) ? rgba(a[i]) : (i < a.length && isPicture(a[i]) ? const [1.0, 1.0, 1.0, 1.0] : const [0.8, 0.8, 0.8, 1.0]));
+    String? pic(int i) => mat(i) != null ? mat(i)!.picture : i < a.length && isPicture(a[i]) ? '${a[i]}' : null;
+    double rep(int i) => mat(i)?.repeat ?? 0;
+    (double, double) surf(int i) => mat(i) == null ? (1.0, 0.0) : (mat(i)!.roughness, mat(i)!.metalness);
     // A lamp's pool of light needs a plane in small pieces to show.
     // (And soft shadows from other lights: 8 pieces a side.)
     int g(int i) => lamps.isNotEmpty ? 16 : shadows && lights.isNotEmpty ? 8 : pic(i) != null ? 4 : 1;
@@ -2674,29 +2751,46 @@ class Scene3D {
           _casters = [];
           _blockers = [];
         }
+      case 'material':
+        final f = a.length > 1 && a[1] is Map ? a[1] as Map : const {};
+        final picture = f['picture'] is String && (f['picture'] as String).isNotEmpty ? f['picture'] as String : null;
+        double num_(String k, double d) => f[k] is num ? (f[k] as num).toDouble() : d;
+        final c = f['color'] is String ? [...rgba(f['color'])] : picture != null ? [1.0, 1.0, 1.0, 1.0] : [0.8, 0.8, 0.8, 1.0];
+        c[3] *= num_('opacity', 1).clamp(0.0, 1.0);
+        materials['${a[0]}'] = Mat3(c, picture, math_.max(0.0, num_('repeat', 0)), num_('roughness', 0.5).clamp(0.0, 1.0), num_('metalness', 0).clamp(0.0, 1.0));
       case 'cube':
         final s = n(3, 1);
         final mid = [n(0, 0), n(1, 0), n(2, 0)];
-        final t = boxTris(mid, [s, s, s], n(5, 0), g(4));
+        final t = boxTris(mid, [s, s, s], n(5, 0), g(4), rep(4));
         cast(t, mid);
+        _surface = surf(4);
         emit(t, col(4), pic(4), w, h, mid);
       case 'box':
         final mid = [n(0, 0), n(1, 0), n(2, 0)];
-        final t = boxTris(mid, [n(3, 1), n(4, 1), n(5, 1)], n(7, 0), g(6));
+        final t = boxTris(mid, [n(3, 1), n(4, 1), n(5, 1)], n(7, 0), g(6), rep(6));
         cast(t, mid);
+        _surface = surf(6);
         emit(t, col(6), pic(6), w, h, mid);
       case 'sphere':
         final mid = [n(0, 0), n(1, 0), n(2, 0)];
-        final t = sphereTris(mid, n(3, 1));
+        final r = n(3, 1);
+        var t = sphereTris(mid, r);
+        // A repeating picture goes round it by its circumference, and over it by half that.
+        if (rep(4) > 0) {
+          final su = _times(2 * math_.pi * r, rep(4)), sv = _times(math_.pi * r, rep(4));
+          t = [for (final f in t) Face3(f.p, [for (final q in f.uv) [q[0] * su, q[1] * sv]], f.n)];
+        }
         cast(t, mid);
+        _surface = surf(4);
         emit(t, col(4), pic(4), w, h, mid);
       case 'plane':
         final x = n(0, 0), y = n(1, 0), z = n(2, 0), hw = n(3, 10) / 2, hd = n(4, 10) / 2;
         // The picture's top is the far side (towards -z).
         final out = <Face3>[];
-        quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g(5), out);
+        quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g(5), out, rep(5));
+        _surface = surf(5);
         emit(out, col(5), pic(5), w, h);
-        if (shadows && hw > 0 && hd > 0) _planes.add(_Plane3([x, y, z], [hw, hd], col(5), pic(5), g(5)));
+        if (shadows && hw > 0 && hd > 0) _planes.add(_Plane3([x, y, z], [hw, hd], col(5), pic(5), g(5), [_times(2 * hw, rep(5)), _times(2 * hd, rep(5))], surf(5)));
       case 'pose':
         final file = '${a[0]}';
         if (a.length < 2 || a[1] == null) {
@@ -2721,12 +2815,15 @@ class Scene3D {
           final moved = [for (final t in part.tris) Face3([for (final p in t.p) place(p)], t.uv, t.n == null ? null : [for (final v in t.n!) turn(v)])];
           cast(moved);
           if (given) {
+            _surface = surf(6);
             emit(moved, col(6), pic(6), w, h);
           } else {
+            _surface = (1, 0);
             emit(moved, part.rgba, part.file ?? part.key, w, h);
           }
         }
     }
+    _surface = (1, 0);
     return null;
   }
 

@@ -378,6 +378,19 @@ fn three_d_goes_in_its_viewport() {
     assert_eq!(px(340, 30), (38, 70, 83), "the 2D panel");
 }
 
+#[test]
+fn materials_repeat_pictures_and_shine() {
+    let Some(px) = capture("game3d/materials", 1, 640, 400) else { return };
+    // The tiles (one metre each, a 6 m floor) go light, dark, light across.
+    let (a, b, c) = (px(100, 330), px(130, 330), px(160, 330));
+    assert!(b.0 > a.0 + 30 && b.0 > c.0 + 30, "the tiles repeat across the floor: {:?} {:?} {:?}", a, b, c);
+    assert!(px(230, 175).0 > 240 && px(230, 175).2 > 240, "the sun shines on the chrome: {:?}", px(230, 175));
+    let gold = px(320, 175);
+    assert!(gold.0 > gold.2 + 100 && gold.1 > gold.2 + 60, "gold: {:?}", gold);
+    let red = px(415, 175);
+    assert!(red.0 > red.1 + 90, "red plastic: {:?}", red);
+}
+
 /// Build `examples/<name>.ely`, run `frames` frames offscreen, and
 /// give the frame's pixels as (red, green, blue). None without a GPU.
 fn capture(name: &str, frames: u32, w: usize, h: usize) -> Option<impl Fn(usize, usize) -> (u8, u8, u8)> {
