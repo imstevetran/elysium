@@ -438,6 +438,8 @@ impl App {
             return;
         }
         crate::modules::run_due();
+        #[cfg(target_arch = "wasm32")]
+        self.fit_canvas();
         let now = seconds();
         let dt = (now - self.last).min(0.1);
         self.last = now;
@@ -498,6 +500,57 @@ impl App {
             Some(Ok(gpu)) => self.gpu = Some(gpu),
             Some(Err(e)) => self.fail(event_loop, Ctl::Panic(format!("can't draw with the GPU: {}", e))),
             None => {}
+        }
+    }
+}
+
+/// In a browser: the canvas's size on the page (CSS pixels) and the
+/// screen's pixels per CSS pixel (3 on many phones).
+#[cfg(target_arch = "wasm32")]
+fn canvas_css(window: &Window) -> Option<(f64, f64, f64)> {
+    use winit::platform::web::WindowExtWebSys;
+    let c = window.canvas()?;
+    let dpr = web_sys::window()?.device_pixel_ratio();
+    Some((c.client_width() as f64, c.client_height() as f64, dpr.max(1.0)))
+}
+
+impl App {
+    /// A pointer's place on the window, in game pixels.
+    fn game_point(&self, gpu: &Gpu, x: f64, y: f64) -> (f64, f64) {
+        let (gw, gh) = self.size;
+        // The browser gives places in the screen's pixels; the canvas is
+        // measured in CSS pixels.
+        #[cfg(target_arch = "wasm32")]
+        if let Some((w, h, _)) = canvas_css(&gpu.window) {
+            let sf = gpu.window.scale_factor();
+            if w > 0.0 && h > 0.0 {
+                return (x / sf / w * gw, y / sf / h * gh);
+            }
+        }
+        let inner = gpu.window.inner_size();
+        (x / inner.width.max(1) as f64 * gw, y / inner.height.max(1) as f64 * gh)
+    }
+
+    /// In a browser the canvas holds as many pixels as the screen shows it
+    /// with (its CSS size times the screen's density), so it's sharp on a
+    /// phone, and follows the page as it's resized or turned.
+    #[cfg(target_arch = "wasm32")]
+    fn fit_canvas(&mut self) {
+        use winit::platform::web::WindowExtWebSys;
+        let Some(gpu) = self.gpu.as_mut() else { return };
+        let Some((w, h, dpr)) = canvas_css(&gpu.window) else { return };
+        let (pw, ph) = ((w * dpr).round() as u32, (h * dpr).round() as u32);
+        if pw == 0 || ph == 0 {
+            return;
+        }
+        if let Some(c) = gpu.window.canvas() {
+            if c.width() != pw || c.height() != ph {
+                c.set_width(pw);
+                c.set_height(ph);
+            }
+        }
+        if gpu.config.width != pw || gpu.config.height != ph {
+            gpu.resize(pw, ph);
         }
     }
 }
@@ -568,6 +621,9 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
+                #[cfg(target_arch = "wasm32")]
+                let _ = size;
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(gpu) = self.gpu.as_mut() {
                     gpu.resize(size.width, size.height);
                 }
@@ -603,21 +659,13 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(gpu) = self.gpu.as_ref() {
-                    let inner = gpu.window.inner_size();
-                    let (gw, gh) = self.size;
-                    STATE.with(|s| {
-                        s.borrow_mut().mouse = (
-                            position.x / inner.width.max(1) as f64 * gw,
-                            position.y / inner.height.max(1) as f64 * gh,
-                        )
-                    });
+                    let p = self.game_point(gpu, position.x, position.y);
+                    STATE.with(|s| s.borrow_mut().mouse = p);
                 }
             }
             WindowEvent::Touch(t) => {
                 if let Some(gpu) = self.gpu.as_ref() {
-                    let inner = gpu.window.inner_size();
-                    let (gw, gh) = self.size;
-                    let p = (t.location.x / inner.width.max(1) as f64 * gw, t.location.y / inner.height.max(1) as f64 * gh);
+                    let p = self.game_point(gpu, t.location.x, t.location.y);
                     STATE.with(|s| {
                         let mut s = s.borrow_mut();
                         let first = s.touches.first().map_or(true, |f| f.0 == t.id);
