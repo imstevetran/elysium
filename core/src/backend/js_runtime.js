@@ -2181,7 +2181,11 @@ const __ely = (() => {
             for (const [k, c] of near) sum += k * c[ch];
             // Light of its own (a material's "emissive").
             if (mat) sum += mat.emissive[ch];
-            return scene.ambient + (1 - scene.ambient) * Math.min(1, sum);
+            // The light from all around: even, or the sky's from above and
+            // the ground's from below (game.skyLight).
+            const sl = scene.skyLight, a = sl ? sl[2] : scene.ambient;
+            const around = sl ? a * (sl[1][ch] + (sl[0][ch] - sl[1][ch]) * (d[1] * 0.5 + 0.5)) : a;
+            return around + (1 - a) * Math.min(1, sum);
           });
         };
         let lit = tri.n && !ground
@@ -3155,6 +3159,10 @@ const __ely = (() => {
       shadowArea: (_x, _y, _z, _r) => null,
       // Soft corners need the GPU's depth: natively and on WebGPU.
       occlusion: (_strength, _reach) => null,
+      skyLight: (sky, ground, strength) => {
+        scene.skyLight = typeof sky === "string" && sky !== "none" && typeof ground === "string" ? [tint(sky), tint(ground), Math.min(1, Math.max(0, num(strength, 0.35)))] : null;
+        return null;
+      },
       fog: (color, start, end) => {
         const s = Math.max(0, num(start, 0)), e = num(end, 0);
         scene.fog = color != null && String(color) !== "none" && e > s ? [rgb(String(color)).slice(0, 3), s, e] : null;

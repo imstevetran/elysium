@@ -1,0 +1,15 @@
+// Light from all around: blue from the sky above, warm from the sunny
+// ground below. A white ball's top turns blue and its underside warm,
+// where an even ambient would leave both grey.
+
+func main() {
+    game.skyLight("#9cc4ff", "#e0b070", 0.55)
+    game.run("Sky light", 640, 400, (dt) -> {
+        game.clear("#b9d2ea")
+        game.camera(0.0, 1.3, 4.0, 0.0, 1.0, 0.0)
+        game.light(-1.0, 0.6, -0.4)
+        game.plane(0.0, 0.0, 0.0, 10.0, 10.0, "#c8a46a")
+        game.sphere(-0.9, 1.1, 0.0, 0.7, "#f4f4f4")
+        game.box(1.0, 0.8, 0.0, 1.0, 1.0, 1.0, "#f4f4f4")
+    })
+}

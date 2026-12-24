@@ -99,6 +99,10 @@ struct Scene {
     /// Soft corners (`game.occlusion`): how strongly creases darken, and
     /// how far (in metres) a surface hides the light from another.
     occlusion: (f32, f32),
+    /// The light from the sky above and off the ground below
+    /// (`game.skyLight`), in place of the even ambient: their colours and
+    /// how strong it is.
+    sky_light: Option<([f32; 3], [f32; 3], f32)>,
     /// After the 3D is drawn: how strongly bright light spills into a glow
     /// (`game.bloom`, 0 none), how light is fitted to the screen
     /// (`game.tonemap`: 0 none, 1 ACES, 2 AgX, 3 Reinhard) and the exposure
@@ -175,11 +179,14 @@ pub const GROUND: f32 = 16.0;
 /// colour times strength) and 8 lamps (place and reach, colour).
 /// The sun's shadow map: its view (16 floats) and whether there is one.
 /// Then the fog: its colour (and whether there is any), where it starts and ends.
-pub const UNIFORM: usize = 5 * 4 + 16 * 4 + 16 * 4 + 16 + 4 + 8;
+/// Then the sky's light and the ground's.
+pub const UNIFORM: usize = 5 * 4 + 16 * 4 + 16 * 4 + 16 + 4 + 8 + 8;
 /// Where the sun's view and its shadow settings are in `uniform`.
 pub const SUN_AT: usize = 5 * 4 + 16 * 4 + 16 * 4;
 /// Where the fog is in `uniform`.
 const FOG_AT: usize = SUN_AT + 20;
+/// Where the sky's and the ground's light are in `uniform`.
+const SKY_AT: usize = FOG_AT + 8;
 /// The shadow map's size, in pixels each way.
 pub const SHADOW_MAP: u32 = 2048;
 
@@ -217,6 +224,12 @@ pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
             u[SUN_AT + 16] = 1.0;
             u[SUN_AT + 17] = 1.0 / SHADOW_MAP as f32;
             u[SUN_AT + 18] = bias;
+        }
+        if let Some((sky, ground, strength)) = s.sky_light {
+            u[3] = strength;
+            u[SKY_AT..SKY_AT + 3].copy_from_slice(&sky);
+            u[SKY_AT + 3] = 1.0;
+            u[SKY_AT + 4..SKY_AT + 7].copy_from_slice(&ground);
         }
         if let Some((c, start, end)) = s.fog {
             u[FOG_AT..FOG_AT + 3].copy_from_slice(&c);
@@ -407,6 +420,7 @@ thread_local! {
         shadow_area: None,
         fog: None,
         occlusion: (0.0, 0.5),
+        sky_light: None,
         bloom: 0.0,
         tonemap: 0,
         exposure: 0.0,
@@ -1150,6 +1164,24 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "exposure" => {
             let e = n(a, 0, 0.0).clamp(-16.0, 16.0);
             SCENE.with(|s| s.borrow_mut().exposure = e);
+            Ok(V::Nil)
+        }
+        "skyLight" => {
+            // The light from all around: `sky`'s colour on what faces up,
+            // `ground`'s (the light the ground sends back) on what faces
+            // down, between them on the sides; "none" for the even ambient.
+            let rgb = |i: usize| match a.get(i) {
+                Some(V::Str(c)) => {
+                    let k = color(&V::Str(c.clone()));
+                    Some([k[0], k[1], k[2]])
+                }
+                _ => None,
+            };
+            let light = match (rgb(0), rgb(1)) {
+                (Some(sky), Some(ground)) if !matches!(a.first(), Some(V::Str(c)) if &c[..] == "none") => Some((sky, ground, n(a, 2, 0.35).clamp(0.0, 1.0))),
+                _ => None,
+            };
+            SCENE.with(|s| s.borrow_mut().sky_light = light);
             Ok(V::Nil)
         }
         "occlusion" => {

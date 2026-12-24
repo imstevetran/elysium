@@ -1716,7 +1716,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'shadows', 'shadowArea', 'fog', 'occlusion', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'shadows', 'shadowArea', 'fog', 'occlusion', 'skyLight', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -2094,6 +2094,8 @@ class Scene3D {
   bool shadows = false;
   // Fog (game.fog): its colour (0-1), and where it starts and ends.
   (List<double>, double, double)? fog;
+  // The sky's and the ground's light (game.skyLight), and its strength.
+  (List<double>, List<double>, double)? skyLight;
   List<_Plane3> _planes = [];
   List<List<P3>> _casters = [];
   // Every triangle, to block the other lights and lamps (when there are any).
@@ -2187,8 +2189,13 @@ class Scene3D {
           return sum;
         }
 
+        // The light from all around: even, or the sky's from above and the
+        // ground's from below (game.skyLight).
+        final sl = skyLight;
+        final a = sl?.$3 ?? ambient;
+        double around(int ch) => sl == null ? a : a * (sl.$2[ch] + (sl.$1[ch] - sl.$2[ch]) * (d[1] * 0.5 + 0.5));
         return [
-          for (var ch = 0; ch < 3; ch++) ambient + (1 - ambient) * math_.min(1.0, main * tint[ch] + others(ch) + near.fold(0.0, (sum, x) => sum + x.$1 * x.$2[ch]) + _glow[ch])
+          for (var ch = 0; ch < 3; ch++) around(ch) + (1 - a) * math_.min(1.0, main * tint[ch] + others(ch) + near.fold(0.0, (sum, x) => sum + x.$1 * x.$2[ch]) + _glow[ch])
         ];
       }
       // Each corner is lit where it is (it matters for lamps and shadows), a
@@ -2786,6 +2793,9 @@ class Scene3D {
       case 'fog':
         final s = math_.max(0.0, a.length > 1 && a[1] is num ? (a[1] as num).toDouble() : 0.0), e = a.length > 2 && a[2] is num ? (a[2] as num).toDouble() : 0.0;
         fog = a.isNotEmpty && a[0] is String && a[0] != 'none' && e > s ? (rgba(a[0]).sublist(0, 3), s, e) : null;
+        return null;
+      case 'skyLight':
+        skyLight = a.isNotEmpty && a[0] is String && a[0] != 'none' && a.length > 1 && a[1] is String ? (rgba(a[0]).sublist(0, 3), rgba(a[1]).sublist(0, 3), (a.length > 2 && a[2] is num ? (a[2] as num).toDouble() : 0.35).clamp(0.0, 1.0)) : null;
         return null;
       case 'occlusion':
       case 'shadowArea':

@@ -558,3 +558,13 @@ fn creases_darken_with_occlusion() {
     assert!(open.0 > 165, "the open floor {:?}", open);
     assert!((crease.0 as i32) < 135 && (ball_foot.0 as i32) < open.0 as i32 - 30, "the crease {:?} and the ball's foot {:?}", crease, ball_foot);
 }
+
+/// game.skyLight: in the shade, the ball's top takes the sky's blue and
+/// its underside the ground's warmth.
+#[test]
+fn sky_light_comes_from_above_and_below() {
+    let Some(px) = capture("game3d/skylight", 1, 640, 400) else { return };
+    let (top, under) = (px(240, 150), px(240, 240));
+    assert!(top.2 as i32 > top.0 as i32 + 15, "the top {:?}", top);
+    assert!(under.0 as i32 > under.2 as i32 + 15, "the underside {:?}", under);
+}

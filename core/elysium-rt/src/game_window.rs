@@ -36,7 +36,7 @@ struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @loc
 const SHADER3: &str = r#"
 @group(0) @binding(0) var pic: texture_2d<f32>;
 @group(0) @binding(1) var pick: sampler;
-struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f32>, counts: vec4<f32>, lights: array<vec4<f32>, 16>, lamps: array<vec4<f32>, 16>, sunView: mat4x4<f32>, shadow: vec4<f32>, fog: vec4<f32>, fogRange: vec4<f32> };
+struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f32>, counts: vec4<f32>, lights: array<vec4<f32>, 16>, lamps: array<vec4<f32>, 16>, sunView: mat4x4<f32>, shadow: vec4<f32>, fog: vec4<f32>, fogRange: vec4<f32>, skyLight: vec4<f32>, groundLight: vec4<f32> };
 @group(1) @binding(0) var<uniform> scene: Scene;
 @group(1) @binding(1) var sunMap: texture_depth_2d;
 @group(1) @binding(2) var sunPick: sampler_comparison;
@@ -185,7 +185,10 @@ fn env_brdf(f0: vec3<f32>, rough: f32, nv: f32) -> vec3<f32> {
     let hdr = scene.counts.w > 0.5;
     let other = select(min(sum, vec3<f32>(1.0)), max(sum, vec3<f32>(0.0)), hdr);
     let all = select(min(sum + sun_part, vec3<f32>(1.0)), max(sum + sun_part, vec3<f32>(0.0)), hdr);
-    let light = (vec3<f32>(ambient) + (1.0 - ambient) * other) * open + (1.0 - ambient) * (all - other);
+    // The light from all around: even, or the sky's from above and the
+    // ground's from below (game.skyLight).
+    let around = select(vec3<f32>(ambient), mix(scene.groundLight.rgb, scene.skyLight.rgb, n.y * 0.5 + 0.5) * ambient, scene.skyLight.w > 0.5);
+    let light = (around + (1.0 - ambient) * other) * open + (1.0 - ambient) * (all - other);
     let base = tex.rgb * i.color.rgb;
     let rough = clamp(i.surface.x, 0.0, 1.0);
     let metal = clamp(i.surface.y, 0.0, 1.0);
