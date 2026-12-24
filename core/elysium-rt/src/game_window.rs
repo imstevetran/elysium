@@ -137,6 +137,9 @@ fn env_brdf(f0: vec3<f32>, rough: f32, nv: f32) -> vec3<f32> {
     let ab = max(vec2<f32>(-1.04, 1.04) * a004 + r.zw, vec2<f32>(0.00005));
     return f0 * ab.x + ab.y;
 }
+fn bounce_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
+    return textureLoad(bounceMap, clamp(p, vec2<i32>(0), size - 1), 0).rgb;
+}
 @fragment fn fs(i: Out) -> @location(0) vec4<f32> {
     let flags = u32(i.surface.z + 0.5);
     let lamps_done = (flags & 1u) != 0u;
@@ -230,8 +233,13 @@ fn env_brdf(f0: vec3<f32>, rough: f32, nv: f32) -> vec3<f32> {
     let env = mix(sharp, sky * 0.7, rough * rough);
     out += spec + env * env_brdf(f0, rough, max(dot(n, v), 1e-4)) * open;
     // Bounced light, on what isn't metal (as the rest of its diffuse light).
-    let half = min(vec2<i32>(i.pos.xy) / 2, vec2<i32>(textureDimensions(bounceMap)) - 1);
-    out += base * (1.0 - metal) * textureLoad(bounceMap, half, 0).rgb;
+    // Blended from its four nearest half-size pixels, so it doesn't step.
+    let bsize = vec2<i32>(textureDimensions(bounceMap));
+    let bp = i.pos.xy * 0.5 - 0.5;
+    let b0 = vec2<i32>(floor(bp));
+    let bf = bp - floor(bp);
+    let bounced = mix(mix(bounce_at(b0, bsize), bounce_at(b0 + vec2<i32>(1, 0), bsize), bf.x), mix(bounce_at(b0 + vec2<i32>(0, 1), bsize), bounce_at(b0 + vec2<i32>(1, 1), bsize), bf.x), bf.y);
+    out += base * (1.0 - metal) * bounced;
     // Fog: from clear at its start to all fog at its end, by the distance from the eye.
     if scene.fog.w > 0.5 {
         let far = clamp((length(scene.eye.xyz - i.world) - scene.fogRange.x) / max(scene.fogRange.y - scene.fogRange.x, 1e-3), 0.0, 1.0);
@@ -364,6 +372,9 @@ fn across(p: vec2<i32>, n: vec3<f32>) -> mat2x3<f32> {
     let tb = across(vec2<i32>(i.pos.xy), n);
     let reach = ao.k.y;
     let start = at + n * reach * 0.02;
+    // Interleaved gradient noise (Jimenez): different at each pixel, even overall.
+    let fp = vec2<f32>(i.pos.xy);
+    let jitter = fract(52.9829189 * fract(dot(fp, vec2<f32>(0.06711056, 0.00583715))));
     var sum = vec3<f32>(0.0);
     let count = 16u;
     for (var k = 0u; k < count; k++) {
@@ -372,8 +383,10 @@ fn across(p: vec2<i32>, n: vec3<f32>) -> mat2x3<f32> {
         let round = sqrt(1.0 - f);
         let a = f32(k) * 2.3999632;
         let dir = tb[0] * cos(a) * round + tb[1] * sin(a) * round + n * up;
-        // Near and far by turns, so each direction looks both close and away.
-        let far_k = fract(f32(k) * 0.618034 + 0.31);
+        // Near and far by turns, so each direction looks both close and
+        // away, offset by the pixel's own noise so neighbours don't find the
+        // same few spots (which the blur would leave as streaks).
+        let far_k = fract(f32(k) * 0.618034 + jitter);
         let s = start + dir * reach * mix(0.08, 1.0, far_k * far_k);
         let c = ao.m * vec4<f32>(s, 1.0);
         if c.w <= 0.0 { continue; }
@@ -393,21 +406,27 @@ fn across(p: vec2<i32>, n: vec3<f32>) -> mat2x3<f32> {
         if cos_here <= 0.02 || cos_there <= 0.0 { continue; }
         // Fading out at the edge of the reach.
         let fade = 1.0 - smoothstep(reach * 0.7, reach * 1.5, len);
-        sum += textureLoad(raw, q, 0).rgb * min(cos_there * 1.5, 1.0) * fade;
+        // A very bright sample (a lamp's bulb) is held down, so a few of
+        // them don't become blotches.
+        var shown = textureLoad(raw, q, 0).rgb;
+        shown = shown / (1.0 + max(max(shown.r, shown.g), shown.b) * 0.5);
+        sum += shown * min(cos_there * 1.5, 1.0) * fade;
     }
     // The samples lean to the normal as light does, so their mean is the light.
     return vec4<f32>(sum / f32(count) * ao.k.x, 1.0);
 }
-// The bounced light evened out over 4 by 4 (half-size) pixels, not across edges.
-@fragment fn spread(i: V) -> @location(0) vec4<f32> {
-    let p = vec2<i32>(i.pos.xy);
+// The bounced light evened out over 4 by 4 (half-size) pixels, not across
+// edges; then again with every other pixel, over 8 by 8.
+@fragment fn spread(i: V) -> @location(0) vec4<f32> { return spread_by(vec2<i32>(i.pos.xy), 1); }
+@fragment fn spread_wide(i: V) -> @location(0) vec4<f32> { return spread_by(vec2<i32>(i.pos.xy), 2); }
+fn spread_by(p: vec2<i32>, stride: i32) -> vec4<f32> {
     let half = vec2<i32>(textureDimensions(raw));
     let here = far(depth_at(p * 2));
     var sum = vec3<f32>(0.0);
     var weight = 0.0;
     for (var y = -2; y < 2; y++) {
         for (var x = -2; x < 2; x++) {
-            let q = clamp(p + vec2<i32>(x, y), vec2<i32>(0), half - 1);
+            let q = clamp(p + vec2<i32>(x, y) * stride, vec2<i32>(0), half - 1);
             let w = max(1.0 - abs(far(depth_at(q * 2)) - here) / (here * 0.05 + 0.02), 0.0);
             sum += textureLoad(raw, q, 0).rgb * w;
             weight += w;
@@ -602,6 +621,7 @@ struct Painter {
     bounce_settings: wgpu::Buffer,
     gather: wgpu::RenderPipeline,
     spread: wgpu::RenderPipeline,
+    spread_wide: wgpu::RenderPipeline,
     scene_bounce: Option<wgpu::BindGroup>,
 }
 
@@ -813,6 +833,7 @@ impl Painter {
         let soften = post_pipeline(device, &ao_module, &ao_layout, "soften", AO, None, false);
         let gather = post_pipeline(device, &ao_module, &ao_layout, "gather", HDR, None, false);
         let spread = post_pipeline(device, &ao_module, &ao_layout, "spread", HDR, None, false);
+        let spread_wide = post_pipeline(device, &ao_module, &ao_layout, "spread_wide", HDR, None, false);
         let bounce_settings = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium bounce"), size: 44 * 4, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let ao_settings = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium occlusion"), size: 44 * 4, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let cameras_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -825,7 +846,7 @@ impl Painter {
             }],
         });
         let prepass3 = depth_pipeline3(device, &cameras_layout);
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, scene_bounce: None };
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
@@ -1028,7 +1049,7 @@ impl Painter {
         if self.scene_reads != Some(reads) {
             let open = if on { &self.ao.as_ref().unwrap().soft } else { &self.no_ao };
             self.scene_group = scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, open, &self.no_glow);
-            self.scene_bounce = if bounce_on { Some(scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, open, &self.bounce.as_ref().unwrap().soft)) } else { None };
+            self.scene_bounce = if bounce_on { Some(scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, open, &self.bounce.as_ref().unwrap().raw)) } else { None };
             self.scene_reads = Some(reads);
         }
         if !on {
@@ -1116,7 +1137,9 @@ impl Painter {
         if let (Some(scene), Some(bounce)) = (self.scene_bounce.as_ref(), self.bounce.as_ref()) {
             // Bounced light: gathered from the lit picture, evened out, then
             // the 3D drawn again with it.
-            for (pipeline, from, to) in [(&self.gather, &hdr.view, &bounce.raw), (&self.spread, &bounce.raw, &bounce.soft)] {
+            // Gathered into raw, evened out into soft, then wider back into
+            // raw, which the scene reads.
+            for (pipeline, from, to) in [(&self.gather, &hdr.view, &bounce.raw), (&self.spread, &bounce.raw, &bounce.soft), (&self.spread_wide, &bounce.soft, &bounce.raw)] {
                 let g = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("elysium bounce"),
                     layout: &self.ao_layout,
