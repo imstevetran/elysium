@@ -185,6 +185,9 @@ pub struct TypeChecker {
     runtime_checks: Vec<String>,
     /// Parameter names of functions with contracts, for messages.
     param_names: HashMap<String, Vec<String>>,
+    /// How many arguments each of the file's own functions takes (one with a
+    /// `...rest` parameter takes any number, so it isn't here).
+    arity: HashMap<String, usize>,
     /// The type of each checked expression, by address (see `type_of`).
     expr_types: HashMap<usize, Type>,
     /// Top-level `let`/`var` of each file: name → (type, kind).
@@ -293,6 +296,7 @@ impl TypeChecker {
             facts: Vec::new(),
             runtime_checks: Vec::new(),
             param_names: HashMap::new(),
+            arity: HashMap::new(),
             expr_types: HashMap::new(),
             globals: HashMap::new(),
             top_names: std::collections::HashSet::new(),
@@ -1156,6 +1160,11 @@ impl TypeChecker {
                     self.param_names.insert(f.name.clone(), f.params.iter().map(|p| p.name.clone()).collect());
                 }
             };
+            if let Item::Function(f) = &item.value {
+                if !f.params.iter().any(|p| p.is_rest) {
+                    self.arity.insert(f.name.clone(), f.params.len());
+                }
+            }
             match &item.value {
                 Item::Function(f) => add(f),
                 Item::Class(c) => c.methods.iter().for_each(|m| add(m)),
@@ -3844,6 +3853,31 @@ impl TypeChecker {
                 }
                 let l = self.shallow(&l);
                 let r = self.shallow(&r);
+                // `-`, `*`, `/` and `%` take numbers: "a" - 1 stopped the program
+                // natively but gave NaN on the web.
+                if matches!(op, BinaryOpKind::Sub | BinaryOpKind::Mul | BinaryOpKind::Div | BinaryOpKind::Mod) {
+                    let not_number = |t: &Type| matches!(t, Type::String | Type::Bool | Type::Array(_) | Type::Record(_) | Type::Nil | Type::Option(_));
+                    if not_number(&l) || not_number(&r) {
+                        let (verb, joiner) = match op {
+                            BinaryOpKind::Sub => ("subtract", "from"),
+                            BinaryOpKind::Mul => ("multiply", "by"),
+                            BinaryOpKind::Div => ("divide", "by"),
+                            _ => ("take the remainder of", "by"),
+                        };
+                        let (first, second) = if *op == BinaryOpKind::Sub { (&r, &l) } else { (&l, &r) };
+                        let optional = matches!(l, Type::Option(_)) || matches!(r, Type::Option(_));
+                        self.errors.push(CompileError::new(format!(
+                            "can't {} {} {} {}: `{}` works on numbers{}",
+                            verb,
+                            self.type_display(first),
+                            joiner,
+                            self.type_display(second),
+                            match op { BinaryOpKind::Sub => "-", BinaryOpKind::Mul => "*", BinaryOpKind::Div => "/", _ => "%" },
+                            if optional { " (this may be nil: give a default with `??`)" } else { "" }
+                        )));
+                        return Type::Unknown;
+                    }
+                }
                 match (&l, &r) {
                     (Type::Int, Type::Int) => Type::Int,
                     (Type::Float, _) | (_, Type::Float) if Self::is_numeric(&l) && Self::is_numeric(&r) => Type::Float,
@@ -3917,6 +3951,17 @@ impl TypeChecker {
                             "'{}' can throw, so '{}' must handle it: call it inside try/catch, or mark '{}' with `throws`",
                             fname, this.current_fn, this.current_fn
                         ));
+                    }
+                    if let Some(&n) = self.arity.get(&fname) {
+                        if args.len() != n {
+                            self.errors.push(CompileError::new(format!(
+                                "`{}` takes {} argument{}, but this call gives {}",
+                                fname,
+                                n,
+                                if n == 1 { "" } else { "s" },
+                                args.len()
+                            )));
+                        }
                     }
                     let contracts = self.refinements.get(&fname).cloned();
                     for (i, arg) in args.iter().enumerate() {
@@ -4865,6 +4910,21 @@ mod tests {
         // A getter and a setter share a name on purpose (and so do `expect`/
         // `actual` bodies: examples/platform*.ely go through the whole build).
         assert_ok("class A {\n var v: Int\n get size() -> Int { v }\n set size(n: Int) { v = n }\n}");
+    }
+
+    #[test]
+    fn a_call_gives_each_argument() {
+        assert_err("func f(a: Int) -> Int { a }\nfunc g() -> Int { f(1, 2) }", "`f` takes 1 argument, but this call gives 2");
+        assert_err("func f(a: Int, b: Int) -> Int { a }\nfunc g() -> Int { f(1) }", "`f` takes 2 arguments, but this call gives 1");
+    }
+
+    #[test]
+    fn arithmetic_takes_numbers() {
+        assert_err("func f() { let s = \"a\" - 1 }", "can't subtract Int from String");
+        assert_err("func f() { let s = \"ab\" * 3 }", "can't multiply String by Int");
+        assert_err("func f(n: Int?) -> Int { n * 2 }", "this may be nil");
+        assert_ok("func f(a: Int, b: Float) -> Float { a * b - b / 2.0 }");
+        assert_ok("func f(n: Int) -> String { \"n = \" + n }");
     }
 
     #[test]
