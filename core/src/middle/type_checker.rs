@@ -188,6 +188,9 @@ pub struct TypeChecker {
     /// How many arguments each of the file's own functions takes (one with a
     /// `...rest` parameter takes any number, so it isn't here).
     arity: HashMap<String, usize>,
+    /// Where a function's `...rest` parameter is: the arguments from there on
+    /// are each one of its items.
+    rest_at: HashMap<String, usize>,
     /// The type of each checked expression, by address (see `type_of`).
     expr_types: HashMap<usize, Type>,
     /// Top-level `let`/`var` of each file: name → (type, kind).
@@ -297,6 +300,7 @@ impl TypeChecker {
             runtime_checks: Vec::new(),
             param_names: HashMap::new(),
             arity: HashMap::new(),
+            rest_at: HashMap::new(),
             expr_types: HashMap::new(),
             globals: HashMap::new(),
             top_names: std::collections::HashSet::new(),
@@ -1161,8 +1165,13 @@ impl TypeChecker {
                 }
             };
             if let Item::Function(f) = &item.value {
-                if !f.params.iter().any(|p| p.is_rest) {
-                    self.arity.insert(f.name.clone(), f.params.len());
+                match f.params.iter().position(|p| p.is_rest) {
+                    Some(i) => {
+                        self.rest_at.insert(f.name.clone(), i);
+                    }
+                    None => {
+                        self.arity.insert(f.name.clone(), f.params.len());
+                    }
                 }
             }
             match &item.value {
@@ -3971,7 +3980,11 @@ impl TypeChecker {
                                 self.lends.push((fname.clone(), i, a.clone(), self.current_fn.clone()));
                             }
                         }
-                        if let Some(param_ty) = params.get(i) {
+                        let rest_item = self.rest_at.get(&fname).filter(|&&r| i >= r).and_then(|&r| match params.get(r).map(|t| self.shallow(t)) {
+                            Some(Type::Array(item)) => Some(*item),
+                            _ => None,
+                        });
+                        if let Some(param_ty) = rest_item.as_ref().or(if self.rest_at.get(&fname).is_some_and(|&r| i >= r) { None } else { params.get(i) }) {
                             self.check_throwing_arg(&arg_ty, param_ty, &format!("argument {} of '{}'", i, fname));
                             if let Err(msg) = self.check_type_equality(&arg_ty, param_ty) {
                                 self.errors.push(CompileError::new(format!(
@@ -4916,6 +4929,9 @@ mod tests {
     fn a_call_gives_each_argument() {
         assert_err("func f(a: Int) -> Int { a }\nfunc g() -> Int { f(1, 2) }", "`f` takes 1 argument, but this call gives 2");
         assert_err("func f(a: Int, b: Int) -> Int { a }\nfunc g() -> Int { f(1) }", "`f` takes 2 arguments, but this call gives 1");
+        // `...rest` takes any number, each one of its items.
+        assert_ok("func f(s: String, ...xs: [Int]) -> Int { 0 }\nfunc g() -> Int { f(\"a\") + f(\"a\", 1, 2, 3) }");
+        assert_err("func f(...xs: [Int]) -> Int { 0 }\nfunc g() -> Int { f(1, \"b\") }", "argument 1 of call to 'f'");
     }
 
     #[test]
