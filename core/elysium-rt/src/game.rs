@@ -267,6 +267,53 @@ pub(crate) fn fill(x: f32, y: f32, w: f32, h: f32, c: [f32; 4]) {
     let _ = draw(|v| quad(v, x, y, w, h, c));
 }
 
+/// The edge of a rectangle with corners rounded by `r`, going round.
+fn rounded_edge(x: f32, y: f32, w: f32, h: f32, r: f32, steps: usize) -> Vec<(f32, f32)> {
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    let mut out = Vec::new();
+    for (cx, cy, from) in [(x + w - r, y + r, -90.0f32), (x + w - r, y + h - r, 0.0), (x + r, y + h - r, 90.0), (x + r, y + r, 180.0)] {
+        for i in 0..=steps {
+            let t = (from + 90.0 * i as f32 / steps as f32).to_radians();
+            out.push((cx + r * t.cos(), cy + r * t.sin()));
+        }
+    }
+    out
+}
+
+/// How many pieces a corner of radius `r` is drawn in.
+fn corner_steps(r: f32) -> usize {
+    ((r * 0.5) as usize).clamp(2, 16)
+}
+
+/// A rectangle with rounded corners, filled.
+pub(crate) fn fill_rounded(x: f32, y: f32, w: f32, h: f32, r: f32, c: [f32; 4]) {
+    if r <= 0.0 {
+        return fill(x, y, w, h, c);
+    }
+    let edge = rounded_edge(x, y, w, h, r, corner_steps(r));
+    let mid = (x + w / 2.0, y + h / 2.0);
+    let _ = draw(|v| {
+        for i in 0..edge.len() {
+            tri(v, [mid, edge[i], edge[(i + 1) % edge.len()]], c);
+        }
+    });
+}
+
+/// The line around a rectangle with rounded corners, `width` wide, inside it.
+pub(crate) fn stroke_rounded(x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, c: [f32; 4]) {
+    let steps = corner_steps(r);
+    let outer = rounded_edge(x, y, w, h, r, steps);
+    let inner = rounded_edge(x + width, y + width, w - 2.0 * width, h - 2.0 * width, (r - width).max(0.0), steps);
+    let n = outer.len();
+    let _ = draw(|v| {
+        for i in 0..n {
+            let j = (i + 1) % n;
+            tri(v, [outer[i], outer[j], inner[i]], c);
+            tri(v, [outer[j], inner[j], inner[i]], c);
+        }
+    });
+}
+
 /// Text in the game font, `size` tall.
 pub(crate) fn write(t: &str, x: f32, y: f32, size: f32, c: [f32; 4]) {
     let _ = write_text(t, x, y, size, c);

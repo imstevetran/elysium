@@ -3119,7 +3119,18 @@ final Map<String, dynamic Function(List<dynamic>)> gameUi = {
           (v.name == 'Card' ? '#24273a' : v.name == 'Button' ? (v.a['enabled'] == false ? '#4b5563' : '#3b82f6') : null);
       // Anything that answers a click lightens under the pointer and darkens while pressed, whatever its colour.
       if (bg != null && answers && over) bg = _uiShade(bg, g['mouseDown']!([]) == true ? -0.12 : 0.18);
-      if (bg != null) g['rect']!([bx, by, bw, bh, bg]);
+      // Rounded corners, a shadow under it, a line around it.
+      final radius = math_.min(math_.max(0.0, (v.a['radius'] as num?)?.toDouble() ?? 0.0), math_.min(bw, bh) / 2);
+      final lift = ((v.a['shadow'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 4.0).toDouble();
+      final line = v.a['border'] is String ? (v.a['border'] as String).trim().split(RegExp(r'\s+')) : const <String>[];
+      final lw = line.isEmpty || line[0].isEmpty ? null : (double.tryParse(line[0]) ?? 1.0);
+      final lc = lw == null ? null : (double.tryParse(line[0]) == null ? line[0] : (line.length > 1 ? line[1] : '#000000'));
+      if (radius > 0 || lift > 0 || lw != null) {
+        if (lift > 0) g['_rrect']?.call([bx, by + lift, bw, bh, radius, '#000000${((0.08 + lift * 0.03) * 255).round().toRadixString(16).padLeft(2, '0')}', null, null]);
+        g['_rrect']?.call([bx, by, bw, bh, radius, bg, lw, lc]);
+      } else if (bg != null) {
+        g['rect']!([bx, by, bw, bh, bg]);
+      }
       final p = _uiPad(v);
       if (v.name == 'Text') {
         final ls = _uiLines(v);

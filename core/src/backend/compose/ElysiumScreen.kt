@@ -32,6 +32,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -189,6 +192,14 @@ fun color(v: String?): Color? {
 /** Inside a view that scrolls already: a ScrollView doesn't scroll again. */
 private val Scrolling = compositionLocalOf { false }
 
+/** border="1 #e4e4e7": its width, then its colour (a colour alone: 1 wide). */
+private fun borderOf(b: String?): Pair<Double, Color>? {
+    val parts = b?.trim()?.split(Regex("\\s+"))?.filter { it.isNotEmpty() } ?: return null
+    if (parts.isEmpty()) return null
+    val w = parts[0].toDoubleOrNull()
+    return if (w != null) Pair(w, color(parts.getOrNull(1) ?: "#000000") ?: Color.Black) else Pair(1.0, color(parts[0]) ?: Color.Black)
+}
+
 /** A cursor attribute as Compose's pointer: its four kinds, else none (the arrow). */
 private fun pointerIcon(c: String?): PointerIcon? = when (c?.trim()?.split(Regex("\\s+"))?.first()) {
     null, "" -> null
@@ -230,12 +241,17 @@ private fun NodeBody(node: Node, screen: Screen) {
     node.number("width")?.let { m = m.width(it.dp) }
     node.number("height")?.let { m = m.height(it.dp) }
     val bg = color(node.text("background"))
+    // Rounded corners, a shadow under it, a line around it.
+    val shape = RoundedCornerShape((node.number("radius") ?: 0.0).dp)
+    val lift = (node.number("shadow") ?: 0.0).coerceIn(0.0, 4.0)
+    if (lift > 0) m = m.shadow(lift.dp, shape, clip = false)
     if (glide) {
         val shown by animateColorAsState(bg ?: Color.Transparent, tween(250))
-        m = m.background(shown)
+        m = m.background(shown, shape)
     } else {
-        bg?.let { m = m.background(it) }
+        bg?.let { m = m.background(it, shape) }
     }
+    borderOf(node.text("border"))?.let { (w, c) -> m = m.border(w.dp, c, shape) }
     node.number("padding")?.let { m = m.padding(it.dp) }
     // The mouse pointer over it (a mouse on a tablet or a Chromebook).
     pointerIcon(node.text("cursor"))?.let { m = m.pointerHoverIcon(it) }

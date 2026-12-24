@@ -298,16 +298,48 @@ struct NodeView: View {
         v.padding(node.number("padding") ?? 0)
             .frame(width: node.number("width"), height: node.number("height"))
             .modifier(Tint(color: color(node.text("color"))))
-            .background(color(node.text("background")) ?? .clear)
+            .modifier(Decor(
+                fill: color(node.text("background")),
+                radius: node.number("radius") ?? 0,
+                line: line(node.text("border")),
+                lift: min(4, max(0, node.number("shadow") ?? 0))
+            ))
             .modifier(Pointer(name: node.text("cursor")))
             // animate={true}: its size, padding and colours glide when they change.
             .animation(node.bool("animate") == true ? .easeOut(duration: 0.25) : nil, value: looks)
             .modifier(Appear(how: node.text("transition") ?? ""))
     }
 
+    /// border="1 #e4e4e7": its width, then its colour (a colour alone: 1 wide).
+    private func line(_ b: String?) -> (CGFloat, Color)? {
+        guard let parts = b?.split(separator: " ").map(String.init), let first = parts.first else { return nil }
+        if let w = Double(first) {
+            return (CGFloat(w), color(parts.count > 1 ? parts[1] : "#000000") ?? .black)
+        }
+        return (1, color(first) ?? .black)
+    }
+
     /// What animate={true} watches: the attributes that glide.
     private var looks: String {
         ["width", "height", "padding", "background", "color"].map { node.args[$0].map { "\($0)" } ?? "" }.joined(separator: "|")
+    }
+}
+
+/// A view's background with rounded corners, a line around it and a shadow under it.
+struct Decor: ViewModifier {
+    let fill: Color?
+    let radius: CGFloat
+    let line: (CGFloat, Color)?
+    let lift: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: radius)
+                    .fill(fill ?? .clear)
+                    .shadow(color: .black.opacity(lift > 0 ? 0.08 + lift * 0.03 : 0), radius: lift * 1.5, y: lift)
+            )
+            .overlay(RoundedRectangle(cornerRadius: radius).stroke(line?.1 ?? .clear, lineWidth: line?.0 ?? 0))
     }
 }
 

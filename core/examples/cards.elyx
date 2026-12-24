@@ -1,0 +1,21 @@
+// Rounded corners, borders and shadows: radius={8}, border="1 #e4e4e7"
+// (its width, then its colour) and shadow={2} (how high it floats, 0 to 4)
+// work on every view.
+
+component Cards {
+    state status = "Draft"
+
+    render {
+        <Column spacing={16} padding={24} background="#fafafa">
+            <Column spacing={6} padding={16} radius={12} border="1 #e4e4e7" shadow={1} background="#ffffff">
+                <Text size={18} bold={true} color="#09090b">"Create project"</Text>
+                <Text color="#71717a">"Deploy your new project in one click."</Text>
+            </Column>
+            <Row spacing={8}>
+                <Button label="Deploy" radius={6} background="#18181b" color="#fafafa" onClick={status = "Active"} />
+                <Button label="Cancel" radius={6} border="1 #e4e4e7" background="#ffffff" color="#18181b" onClick={status = "Draft"} />
+            </Row>
+            <Text radius={999} padding={6} background={if status == "Active" { "#dcfce7" } else { "#f4f4f5" }} color={if status == "Active" { "#166534" } else { "#52525b" }}>{status}</Text>
+        </Column>
+    }
+}

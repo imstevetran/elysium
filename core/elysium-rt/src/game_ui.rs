@@ -152,6 +152,20 @@ fn text_size(v: &View) -> f32 {
     num(&key(&v.args, "size")).unwrap_or(16.0)
 }
 
+/// border="1 #e4e4e7": its width, then its colour (a colour alone: 1 wide).
+fn border(b: &V) -> Option<(f32, [f32; 4])> {
+    let t = match b {
+        V::Str(_) => text(b),
+        _ => return None,
+    };
+    let parts: Vec<&str> = t.split_whitespace().collect();
+    let first = parts.first()?;
+    Some(match first.parse::<f32>() {
+        Ok(w) => (w, game::color(&s(parts.get(1).copied().unwrap_or("#000000")))),
+        Err(_) => (1.0, game::color(&s(first))),
+    })
+}
+
 fn padding(v: &View) -> f32 {
     num(&key(&v.args, "padding")).unwrap_or(if v.name == "Card" { 12.0 } else { 0.0 })
 }
@@ -492,8 +506,17 @@ fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool, held: bo
     // Anything that answers a click lightens under the pointer and darkens
     // while pressed, whatever its colour (the default blue lightens to #60a5fa).
     let bg = bg.map(|c| if !hover { c } else if held { game::shade(c, -0.12) } else { game::shade(c, 0.18) });
+    // Rounded corners, a shadow under it, a line around it.
+    let radius = num(&key(&v.args, "radius")).unwrap_or(0.0);
+    let lift = num(&key(&v.args, "shadow")).unwrap_or(0.0).clamp(0.0, 4.0);
+    if lift > 0.0 {
+        game::fill_rounded(x, y + lift, w, h, radius, [0.0, 0.0, 0.0, 0.08 + lift * 0.03]);
+    }
     if let Some(c) = bg {
-        game::fill(x, y, w, h, c);
+        game::fill_rounded(x, y, w, h, radius, c);
+    }
+    if let Some((width, c)) = border(&key(&v.args, "border")) {
+        game::stroke_rounded(x, y, w, h, radius, width, c);
     }
     let pad = padding(v);
     match v.name.as_str() {

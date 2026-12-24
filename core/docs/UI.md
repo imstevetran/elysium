@@ -148,7 +148,7 @@ component SubmitButton {
 
 #### 7. Styling
 
-Views take attributes for their look: `color`, `background`, `padding`, `width`, `height`, `spacing`, and for text `size` and `bold`.
+Views take attributes for their look: `color`, `background`, `padding`, `width`, `height`, `spacing`, and for text `size` and `bold`. `radius={8}` rounds the corners, `border="1 #e4e4e7"` draws a line around the view (its width, then its colour; a colour alone is 1 wide), and `shadow={2}` floats it over what's under it (0 for none, up to 4). These three work on every view and every target, game menus included. See `examples/cards.elyx`.
 
 ```elysium
 component Warning {
@@ -644,7 +644,7 @@ func main() {
 The views are laid out by the same rules on every target. Natively and in the WebGPU build **Taffy** (the flexbox engine of Servo and Dioxus) does it; the JavaScript and Dart runtimes follow the same rules in a few lines, and `game.uiLayout` gives the same numbers on all of them (`examples/game_ui.elyx` checks it).
 
 - `Column` (and `Card`, `ListView`) stacks its children from the top and stretches them to its width; `Row` lines them up from the left and centres them up and down. `spacing` is the gap between them.
-- `padding`, `width` and `height` (the outer size, padding included), `background`, `color` and `cursor` work on every view. A `Card` has 12 of padding and a dark background unless it says otherwise.
+- `padding`, `width` and `height` (the outer size, padding included), `background`, `color`, `radius`, `border`, `shadow` and `cursor` work on every view. A `Card` has 12 of padding and a dark background unless it says otherwise.
 - `Text` is `size` tall (16 unless given) and 0.6 of that wide per letter, the game font. Given a `width`, it wraps at spaces to fit inside it (a word longer than a line is cut), with lines `size` and a quarter apart. A `Button` is its label at 16 with 16 on each side and 10 above and below; it lightens under the pointer and is grey when `enabled` is false. An `Image` is its picture's size unless given one.
 - A `Spacer` with a `size` takes that much along its parent; without one it takes an equal share of the room that's left.
 - Nothing shrinks, and sizes aren't rounded.

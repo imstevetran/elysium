@@ -80,6 +80,19 @@ const __ui = (() => {
     return name.includes(".") ? `url("${name}") ${Number(x) || 0} ${Number(y) || 0}, auto` : name;
   }
 
+  // border="1 #e4e4e7": its width, then its colour (a colour alone: 1 wide).
+  function borderCss(b) {
+    if (typeof b !== "string" || b.trim() === "") return "";
+    const parts = b.trim().split(/\s+/);
+    const w = Number(parts[0]);
+    return Number.isFinite(w) ? `${w}px solid ${color(parts[1] || "#000")}` : `1px solid ${color(parts[0])}`;
+  }
+  // shadow={n}: how high it floats, 0 to 4.
+  function shadowCss(n) {
+    const k = Math.min(4, Math.max(0, Number(n) || 0));
+    return k > 0 ? `0 ${k}px ${k * 3}px rgba(0, 0, 0, ${0.08 + k * 0.03})` : "";
+  }
+
   function fire(rec, event, value) {
     const on = rec.v.on;
     if (on["$bind"]) on["$bind"](value);
@@ -119,6 +132,9 @@ const __ui = (() => {
     s.width = px(a.width) || "";
     s.height = px(a.height) || "";
     s.cursor = cursorCss(a.cursor);
+    s.borderRadius = px(a.radius) || "";
+    s.border = borderCss(a.border);
+    s.boxShadow = shadowCss(a.shadow);
     // animate={true}: its size, padding and colours glide when they change.
     s.transition = a.animate === true ? "all .25s cubic-bezier(.33, 1, .68, 1)" : "";
     const gap = px(a.spacing) || "";

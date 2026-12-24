@@ -60,6 +60,12 @@ pub const COMMON: &[(&str, ArgType, bool)] = &[
     // "crosshair", "none"...) or a picture ("hand.png", its hot spot at the
     // corner, or "hand.png 4 2").
     ("cursor", ArgType::String, false),
+    // Rounded corners, in points.
+    ("radius", ArgType::Num, false),
+    // A line around it: "1 #e4e4e7" (its width, then its colour), or a colour alone (1 wide).
+    ("border", ArgType::String, false),
+    // How high it floats over what's under it: 0 none, 1 a little, up to 4.
+    ("shadow", ArgType::Num, false),
     // How the view comes in when it appears: "fade", "slide" (up from a
     // little below) or "scale" (grows from smaller).
     ("transition", ArgType::String, false),

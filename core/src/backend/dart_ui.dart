@@ -379,6 +379,23 @@ class _Game {
       _draw('rect ${_t(x)} ${_t(y)} ${_t(w)} ${_t(h)} ${a[4]}', (cv) => cv.drawRect(Rect.fromLTWH(x, y, w, h), Paint()..color = c));
       return null;
     },
+    // A menu's view with rounded corners: x, y, w, h, radius, fill (or null),
+    // then its line's width and colour (or nulls).
+    '_rrect': (a) {
+      final (x, y, w, h, r) = (_n(a[0]), _n(a[1]), _n(a[2]), _n(a[3]), _n(a[4]));
+      final shape = RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h), Radius.circular(r));
+      _draw('rrect ${_t(x)} ${_t(y)} ${_t(w)} ${_t(h)} ${_t(r)} ${a[5]} ${a[6]} ${a[7]}', (cv) {
+        if (a[5] != null) cv.drawRRect(shape, Paint()..color = _c(a[5]));
+        if (a[6] != null) {
+          final lw = _n(a[6]);
+          cv.drawRRect(shape.deflate(lw / 2), Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = lw
+            ..color = _c(a[7]));
+        }
+      });
+      return null;
+    },
     'circle': (a) {
       final (x, y, r, c) = (_n(a[0]), _n(a[1]), _n(a[2]), _c(a[3]));
       _draw('circle ${_t(x)} ${_t(y)} ${_t(r)} ${a[3]}', (cv) => cv.drawCircle(Offset(x, y), r, Paint()..color = c));
@@ -1138,10 +1155,23 @@ Widget _common(Widget w, Map<String, dynamic> a) {
   // animate={true}: its size, padding and colours glide when they change.
   final glide = a['animate'] == true;
   const time = Duration(milliseconds: 250);
-  if (pad != null || bg != null || glide) {
+  // Rounded corners, a line around it, a shadow under it.
+  final radius = _num(a['radius']);
+  final line = _border(a['border']);
+  final lift = (_num(a['shadow']) ?? 0).clamp(0, 4).toDouble();
+  final decorated = radius != null || line != null || lift > 0;
+  final deco = decorated
+      ? BoxDecoration(
+          color: bg,
+          borderRadius: radius == null ? null : BorderRadius.circular(radius),
+          border: line,
+          boxShadow: lift > 0 ? [BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.08 + lift * 0.03), offset: Offset(0, lift), blurRadius: lift * 3)] : null,
+        )
+      : null;
+  if (pad != null || bg != null || glide || decorated) {
     w = glide
-        ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, padding: EdgeInsets.all(pad ?? 0), color: bg ?? const Color(0x00000000), child: w)
-        : Container(padding: pad == null ? null : EdgeInsets.all(pad), color: bg, child: w);
+        ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, padding: EdgeInsets.all(pad ?? 0), decoration: deco ?? BoxDecoration(color: bg ?? const Color(0x00000000)), child: w)
+        : Container(padding: pad == null ? null : EdgeInsets.all(pad), color: decorated ? null : bg, decoration: deco, child: w);
   }
   final width = _num(a['width']), height = _num(a['height']);
   if (width != null || height != null) {
@@ -1150,6 +1180,15 @@ Widget _common(Widget w, Map<String, dynamic> a) {
   final how = a['transition'];
   if (how == 'fade' || how == 'slide' || how == 'scale') w = _Appear(how as String, w);
   return w;
+}
+
+/// border="1 #e4e4e7": its width, then its colour (a colour alone: 1 wide).
+Border? _border(dynamic b) {
+  if (b is! String || b.trim().isEmpty) return null;
+  final parts = b.trim().split(RegExp(r'\s+'));
+  final w = double.tryParse(parts[0]);
+  final c = _color(w == null ? parts[0] : (parts.length > 1 ? parts[1] : '#000000')) ?? const Color(0xFF000000);
+  return Border.all(color: c, width: w ?? 1);
 }
 
 /// transition="fade" | "slide" | "scale": how a view comes in when it appears.
@@ -1213,13 +1252,26 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       final click = on['onClick'];
       // Its background is the button's own colour, so Flutter lightens it
       // under the pointer and darkens it while pressed.
+      // So are its corners, its line and its shadow.
       final fill = _color(a['background']);
+      final radius = _num(a['radius']);
+      final line = _border(a['border'])?.top;
+      final lift = _num(a['shadow']);
+      final styled = fill != null || color != null || radius != null || line != null || lift != null;
       w = FilledButton(
         onPressed: a['enabled'] == false || click == null ? null : () => click(),
-        style: fill == null && color == null ? null : FilledButton.styleFrom(backgroundColor: fill, foregroundColor: color),
+        style: styled
+            ? FilledButton.styleFrom(
+                backgroundColor: fill,
+                foregroundColor: color,
+                shape: radius == null ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
+                side: line,
+                elevation: lift?.clamp(0, 4).toDouble(),
+              )
+            : null,
         child: Text(ely.show(a['label'] ?? first() ?? '')),
       );
-      w = _common(w, {...a}..remove('background'));
+      w = _common(w, {...a}..remove('background')..remove('radius')..remove('border')..remove('shadow'));
       return w;
     case 'TextField':
       w = _TextFieldView(

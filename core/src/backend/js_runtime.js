@@ -3474,7 +3474,18 @@ const __ely = (() => {
           (v.name === "Card" ? "#24273a" : v.name === "Button" ? (v.a.enabled === false ? "#4b5563" : "#3b82f6") : null);
         // Anything that answers a click lightens under the pointer and darkens while pressed, whatever its colour.
         if (bg && answers && over) bg = d.shade(bg, held ? -0.12 : 0.18);
-        if (bg) game.rect(bx, by, bw, bh, bg);
+        // Rounded corners, a shadow under it, a line around it.
+        const c2 = d.ctx, radius = Math.max(0, Math.min(Number(v.a.radius) || 0, bw / 2, bh / 2));
+        const lift = Math.min(4, Math.max(0, Number(v.a.shadow) || 0));
+        const shape = (x, y, w, h, r) => { c2.beginPath(); if (c2.roundRect) c2.roundRect(x, y, w, h, r); else c2.rect(x, y, w, h); };
+        if (c2 && lift > 0) { shape(bx, by + lift, bw, bh, radius); c2.fillStyle = `rgba(0,0,0,${0.08 + lift * 0.03})`; c2.fill(); }
+        if (bg && c2) { shape(bx, by, bw, bh, radius); c2.fillStyle = colour(bg) ?? bg; c2.fill(); }
+        const line = typeof v.a.border === "string" ? v.a.border.trim().split(/\s+/) : null;
+        if (c2 && line && line[0]) {
+          const lw = Number(line[0]), lc = Number.isFinite(lw) ? (line[1] || "#000") : line[0], w2 = Number.isFinite(lw) ? lw : 1;
+          shape(bx + w2 / 2, by + w2 / 2, bw - w2, bh - w2, Math.max(0, radius - w2 / 2));
+          c2.strokeStyle = colour(lc) ?? lc; c2.lineWidth = w2; c2.stroke();
+        }
         const p = pad(v);
         if (v.name === "Text") lines(v).forEach((l, k) => game.text(l, bx + p, by + p + k * lineGap(textSize(v)), textSize(v), colour(v.a.color) ?? "#e8e6f0"));
         if (v.name === "Button") {
