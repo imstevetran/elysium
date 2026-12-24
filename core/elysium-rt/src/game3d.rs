@@ -586,6 +586,50 @@ fn invert(m: [[f32; 4]; 4]) -> Option<[[f32; 4]; 4]> {
 
 /// The corners (x, y, z in the world) of the triangles that cast the sun's
 /// shadows this frame, for the GPU's shadow map: empty without shadows.
+/// How many lamps cast shadows (the first ones), each into six faces of a
+/// cube around it.
+pub const LAMP_SHADOWS: usize = 4;
+/// Each face's size in pixels.
+pub const LAMP_MAP: u32 = 512;
+
+/// The shadow-casting lamps' views, six for each (along +x, -x, +y, -y,
+/// +z, -z, each 90 degrees wide, out to the lamp's reach): world to clip
+/// space, column after column. Empty when shadows are off or nothing casts.
+pub fn lamp_views() -> Vec<[f32; 16]> {
+    SCENE.with(|s| {
+        let s = s.borrow();
+        if !s.shadows || s.sun_casters.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for &(at, reach, _, _) in s.lamps.iter().take(LAMP_SHADOWS) {
+            let (near, far) = (0.1f32, reach.max(0.2));
+            for (d, up) in [([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), ([-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]), ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]), ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0])] {
+                let f: V3 = d;
+                let side = norm(cross(f, up));
+                let u = cross(side, f);
+                // The view's rows, then the projection (90 degrees, depth 0 to 1).
+                let view = [
+                    [side[0], side[1], side[2], -dot(side, at)],
+                    [u[0], u[1], u[2], -dot(u, at)],
+                    [-f[0], -f[1], -f[2], dot(f, at)],
+                    [0.0, 0.0, 0.0, 1.0],
+                ];
+                let (a, b) = (far / (near - far), near * far / (near - far));
+                let proj = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, a, b], [0.0, 0.0, -1.0, 0.0]];
+                let mut m = [0.0f32; 16];
+                for col in 0..4 {
+                    for row in 0..4 {
+                        m[col * 4 + row] = (0..4).map(|k| proj[row][k] * view[k][col]).sum();
+                    }
+                }
+                out.push(m);
+            }
+        }
+        out
+    })
+}
+
 pub fn sun_casters() -> Vec<f32> {
     SCENE.with(|s| s.borrow().sun_casters.iter().flatten().flatten().copied().collect())
 }
@@ -736,7 +780,7 @@ fn emit(tris: &[Tri], p: Paint, closed: Option<V3>) {
             parts.push((tris.to_vec(), p, closed));
         }
     });
-    cast(tris, closed);
+    cast(tris);
     emit_lit(tris, p, closed, None);
 }
 
@@ -875,9 +919,9 @@ fn keep_part(tris: Vec<Tri>, paint: Paint, closed: Option<V3>) -> KeptPart {
 /// turned towards the eye (or the long way, when other lights are worked
 /// out at its corners).
 fn draw_kept(part: &KeptPart) {
-    let (shadows, light, eye, others, lamps) = SCENE.with(|s| {
+    let (shadows, eye, others, lamps) = SCENE.with(|s| {
         let s = s.borrow();
-        (s.shadows, s.light, s.eye, !s.lights.is_empty(), !s.lamps.is_empty())
+        (s.shadows, s.eye, !s.lights.is_empty(), !s.lamps.is_empty())
     });
     if shadows {
         SCENE.with(|s| {
@@ -885,10 +929,9 @@ fn draw_kept(part: &KeptPart) {
             if others || lamps {
                 s.blockers.push(part.blocker.clone());
             }
-            for (tri, (out, _)) in part.tris.iter().zip(&part.faces) {
-                if part.closed.is_none() || dot(*out, light) > 0.0 {
-                    s.casters.push(tri.p);
-                }
+            // Every side casts: the lamps' shadows go all round.
+            for tri in part.tris.iter() {
+                s.casters.push(tri.p);
             }
         });
     }
@@ -947,31 +990,22 @@ pub fn keep_frame() {
     });
 }
 
-/// With shadows on, keep the triangles of `tris` that face the light (for
-/// a closed shape; every one of an open model) to cast this frame.
-fn cast(tris: &[Tri], closed: Option<V3>) {
+/// With shadows on, keep the triangles of `tris` to cast this frame (every
+/// side: the lamps' shadows go all round).
+fn cast(tris: &[Tri]) {
     SCENE.with(|s| {
         let mut s = s.borrow_mut();
         if !s.shadows {
             return;
         }
-        let light = s.light;
         // Other lights and lamps shade the ground through any face, so
         // with them every triangle blocks them.
         if (!s.lights.is_empty() || !s.lamps.is_empty()) && !tris.is_empty() {
             s.blockers.push(Blocker::new(tris.iter().map(|t| t.p).collect()));
         }
+        // Every side casts: the lamps' shadows go all round.
         for tri in tris {
-            let t = &tri.p;
-            if let Some(mid) = closed {
-                let n = norm(cross(sub(t[1], t[0]), sub(t[2], t[0])));
-                let centre = [(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0, (t[0][2] + t[1][2] + t[2][2]) / 3.0];
-                let out = if dot(n, sub(centre, mid)) < 0.0 { [-n[0], -n[1], -n[2]] } else { n };
-                if dot(out, light) <= 0.0 {
-                    continue;
-                }
-            }
-            s.casters.push(*t);
+            s.casters.push(tri.p);
         }
     });
 }

@@ -49,6 +49,10 @@ struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f3
 // The sky picture (game.sky), reflected: blank when there's none.
 @group(1) @binding(5) var skyMap: texture_2d<f32>;
 @group(1) @binding(6) var skyPick: sampler;
+// The lamps' shadows: how many cast, each one's six views, their depths.
+struct LampShadows { count: vec4<f32>, views: array<mat4x4<f32>, 24> };
+@group(1) @binding(7) var<uniform> lampShadows: LampShadows;
+@group(1) @binding(8) var lampMap: texture_depth_2d_array;
 @group(2) @binding(0) var bumps: texture_2d<f32>;
 @group(2) @binding(1) var bumpsPick: sampler;
 // The run's camera matrix: world to clip space.
@@ -112,6 +116,25 @@ fn sunlight(world: vec3<f32>, geo: vec3<f32>) -> f32 {
         }
     }
     return seen / 9.0;
+}
+// How much of lamp `k` reaches `world` (0 in its shadow): its depth from
+// the lamp, in the face of the cube around it that it's in, against that
+// face's map (as Bevy's point light shadows). `geo` lifts the point off its
+// surface a little.
+fn lamplight(k: u32, world: vec3<f32>, geo: vec3<f32>) -> f32 {
+    if f32(k) >= lampShadows.count.x { return 1.0; }
+    let lifted = world + geo * 0.02;
+    let d = lifted - scene.lamps[k * 2u].xyz;
+    let a = abs(d);
+    var face = select(5u, 4u, d.z > 0.0);
+    if a.x >= a.y && a.x >= a.z { face = select(1u, 0u, d.x > 0.0); }
+    else if a.y >= a.z { face = select(3u, 2u, d.y > 0.0); }
+    let layer = k * 6u + face;
+    let p = lampShadows.views[layer] * vec4<f32>(lifted, 1.0);
+    let q = p.xyz / p.w;
+    if q.z > 1.0 || q.z < 0.0 { return 1.0; }
+    let uv = vec2<f32>(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+    return textureSampleCompareLevel(lampMap, sunPick, uv, i32(layer), q.z - 0.0002);
 }
 // Physically based shine, after Bevy's bevy_pbr (MIT or Apache-2.0), which
 // follows Filament: GGX highlights, Smith visibility, Schlick's Fresnel.
@@ -201,7 +224,7 @@ fn bounce_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
             let fade = max(1.0 - length(to) / scene.lamps[k * 2u].w, 0.0);
             let l = normalize(to);
             let by = select(max(dot(n, l), 0.0), max(dot(bent, l) * sign(dot(geo, l)), 0.0), two_sided);
-            sum += fade * fade * by * cone(k, l) * scene.lamps[k * 2u + 1u].xyz;
+            sum += fade * fade * by * cone(k, l) * lamplight(k, i.world, geo) * scene.lamps[k * 2u + 1u].xyz;
         }
     }
     let ambient = scene.sky.w;
@@ -241,7 +264,7 @@ fn bounce_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
     for (var k = 0u; k < lamps; k++) {
         let to = scene.lamps[k * 2u].xyz - i.world;
         let fade = max(1.0 - length(to) / scene.lamps[k * 2u].w, 0.0);
-        spec += shine(n, v, normalize(to), a, f0) * fade * fade * cone(k, normalize(to)) * scene.lamps[k * 2u + 1u].xyz;
+        spec += shine(n, v, normalize(to), a, f0) * fade * fade * cone(k, normalize(to)) * select(lamplight(k, i.world, geo), 1.0, lamps_done) * scene.lamps[k * 2u + 1u].xyz;
     }
     // The sky in it: from the clear colour, darker below the horizon, and
     // evened out (blurred) as the surface roughens.
@@ -726,6 +749,15 @@ struct Painter {
     sky_group: Option<wgpu::BindGroup>,
     /// The sky picture the scene groups reflect, by its image.
     sky_view: Option<(usize, wgpu::TextureView)>,
+    /// The lamps' shadows: all their faces (to read), each face (to draw
+    /// into), the shader's settings, each face's view and its group, and
+    /// how many faces this frame draws.
+    lamp_map: wgpu::TextureView,
+    lamp_faces: Vec<wgpu::TextureView>,
+    lamp_settings: wgpu::Buffer,
+    lamp_views: wgpu::Buffer,
+    lamp_groups: Vec<wgpu::BindGroup>,
+    lamp_count: usize,
 }
 
 /// Put `rgba` into all of `texture`, and its smaller copies (mipmaps) into
@@ -861,6 +893,8 @@ impl Painter {
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry { binding: 6, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                wgpu::BindGroupLayoutEntry { binding: 7, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 8, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }, count: None },
             ],
         });
         let map = device.create_texture(&wgpu::TextureDescriptor {
@@ -968,7 +1002,32 @@ impl Painter {
         // Smooth, all the way round, not past straight up or down; its
         // smaller copies blur a rough surface's reflection.
         let sky_pick = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("elysium sky"), address_mode_u: wgpu::AddressMode::Repeat, mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::MipmapFilterMode::Linear, ..Default::default() });
-        let scene_group = scene_bind(device, &scene_layout, &scene, &sun_map, &sun_pick, &no_ao, &no_glow, (&no_glow, &sky_pick));
+        // The lamps' shadow maps: six faces for each, as layers of one picture.
+        let lamp_maps = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("elysium lamp shadows"),
+            size: wgpu::Extent3d { width: crate::game3d::LAMP_MAP, height: crate::game3d::LAMP_MAP, depth_or_array_layers: (crate::game3d::LAMP_SHADOWS * 6) as u32 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let lamp_map = lamp_maps.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let lamp_faces: Vec<wgpu::TextureView> = (0..crate::game3d::LAMP_SHADOWS as u32 * 6)
+            .map(|i| lamp_maps.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: i, array_layer_count: Some(1), ..Default::default() }))
+            .collect();
+        let lamp_settings = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium lamp shadows"), size: 16 + 24 * 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let lamp_views = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium lamp views"), size: 24 * 256, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let lamp_groups: Vec<wgpu::BindGroup> = (0..24u64)
+            .map(|i| device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("elysium lamp view"),
+                layout: &sun_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &lamp_views, offset: i * 256, size: wgpu::BufferSize::new(64) }) }],
+            }))
+            .collect();
+        let scene_group = scene_bind(device, &scene_layout, &scene, &sun_map, &sun_pick, &no_ao, &no_glow, (&no_glow, &sky_pick), (&lamp_settings, &lamp_map));
         let ao_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("elysium occlusion"),
             entries: &[
@@ -1022,7 +1081,7 @@ impl Painter {
             }],
         });
         let prepass3 = depth_pipeline3(device, &cameras_layout);
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, false), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, false), glass3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, true), glass3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, true), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, smooth3: false, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None, sky_view: None };
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, false), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, false), glass3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, true), glass3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, true), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, smooth3: false, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None, sky_view: None, lamp_map, lamp_faces, lamp_settings, lamp_views, lamp_groups, lamp_count: 0 };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
@@ -1080,6 +1139,16 @@ impl Painter {
             }
             queue.write_buffer(self.casters.as_ref().unwrap(), 0, bytes);
         }
+        // The lamps' shadow views (none when shadows are off).
+        let views = crate::game3d::lamp_views();
+        let mut settings = vec![0.0f32; 4 + 24 * 16];
+        settings[0] = (views.len() / 6) as f32;
+        for (i, m) in views.iter().enumerate() {
+            settings[4 + i * 16..4 + i * 16 + 16].copy_from_slice(m);
+            queue.write_buffer(&self.lamp_views, (i * 256) as u64, as_bytes(m));
+        }
+        queue.write_buffer(&self.lamp_settings, 0, as_bytes(&settings));
+        self.lamp_count = views.len();
         if let Some(k) = crate::game3d::occlusion() {
             queue.write_buffer(&self.ao_settings, 0, as_bytes(&k));
         }
@@ -1280,8 +1349,9 @@ impl Painter {
         if self.scene_reads != Some(reads) {
             let open = if on { &self.ao.as_ref().unwrap().soft } else { &self.no_ao };
             let sky = (self.sky_view.as_ref().map_or(&self.no_glow, |s| &s.1), &self.sky_pick);
-            self.scene_group = scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, open, &self.no_glow, sky);
-            self.scene_bounce = if bounce_on { Some(scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, open, &self.bounce.as_ref().unwrap().raw, sky)) } else { None };
+            let lamps = (&self.lamp_settings, &self.lamp_map);
+            self.scene_group = scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, open, &self.no_glow, sky, lamps);
+            self.scene_bounce = if bounce_on { Some(scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, open, &self.bounce.as_ref().unwrap().raw, sky, lamps)) } else { None };
             self.scene_reads = Some(reads);
         }
         if !on {
@@ -1474,6 +1544,27 @@ impl Painter {
                 pass.set_pipeline(&self.sun_pipeline);
                 pass.set_bind_group(0, &self.sun_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..corners, 0..1);
+            }
+        }
+        // Each shadow-casting lamp's six faces.
+        if let (Some(casters), true) = (self.casters.as_ref(), corners > 0) {
+            for face in 0..self.lamp_count {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("elysium lamp shadows"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &self.lamp_faces[face],
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.sun_pipeline);
+                pass.set_bind_group(0, &self.lamp_groups[face], &[]);
+                pass.set_vertex_buffer(0, casters.slice(..));
                 pass.draw(0..corners, 0..1);
             }
         }
@@ -2203,7 +2294,7 @@ fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat, group: &wgpu::Bi
 /// The scene's bind group: its lights, the sun's shadow map and its
 /// sampler, how open each pixel is (soft corners) and the bounced light.
 #[allow(clippy::too_many_arguments)]
-fn scene_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, scene: &wgpu::Buffer, sun_map: &wgpu::TextureView, sun_pick: &wgpu::Sampler, open: &wgpu::TextureView, bounce: &wgpu::TextureView, sky: (&wgpu::TextureView, &wgpu::Sampler)) -> wgpu::BindGroup {
+fn scene_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, scene: &wgpu::Buffer, sun_map: &wgpu::TextureView, sun_pick: &wgpu::Sampler, open: &wgpu::TextureView, bounce: &wgpu::TextureView, sky: (&wgpu::TextureView, &wgpu::Sampler), lamps: (&wgpu::Buffer, &wgpu::TextureView)) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("elysium scene"),
         layout,
@@ -2215,6 +2306,8 @@ fn scene_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, scene: &wgp
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(bounce) },
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(sky.0) },
             wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(sky.1) },
+            wgpu::BindGroupEntry { binding: 7, resource: lamps.0.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(lamps.1) },
         ],
     })
 }

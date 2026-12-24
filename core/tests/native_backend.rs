@@ -734,3 +734,15 @@ fn smooth_filtering_keeps_far_stripes() {
     let spread = row.iter().max().unwrap() - row.iter().min().unwrap();
     assert!(spread > 100, "far stripes: {}", spread);
 }
+
+/// A lamp casts shadows on every surface: the ball's shadow falls on the
+/// wall behind it (round, below the ball too), darker than the wall the
+/// lamp lights beside it.
+#[test]
+fn a_lamp_casts_shadows_on_a_wall() {
+    let Some(px) = capture("game3d/lamp_shadows", 2, 640, 400) else { return };
+    let l = |c: (u8, u8, u8)| c.0 as i32 + c.1 as i32 + c.2 as i32;
+    let shade = l(px(365, 205));
+    let lit = l(px(450, 205));
+    assert!(shade + 60 < lit, "the ball's shadow on the wall: {} against {}", shade, lit);
+}
