@@ -1,0 +1,19 @@
+// storage: a few texts an app keeps between runs, on every target. A record
+// goes in as json.stringify of it.
+
+func main() {
+    storage.clear()
+    print(storage.get("name") ?? "nothing kept yet")
+    storage.set("name", "Ann")
+    storage.set("house", json.stringify({"rooms": 3, "style": "loft"}))
+    print("Welcome back, " + (storage.get("name") ?? "stranger"))
+    print(storage.has("house"))
+    print(storage.keys())
+    let house = json.parse(storage.get("house") ?? "{}")
+    print("" + house.rooms + " rooms, " + house.style)
+    storage.remove("name")
+    print(storage.keys())
+    print(storage.get("name") == nil)
+    storage.clear()
+    print(storage.keys().length)
+}

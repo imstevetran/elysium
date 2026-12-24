@@ -1,0 +1,24 @@
+// A note that's still there next time: storage keeps it between visits (in a
+// page, the browser's localStorage; on a phone, the app's own storage).
+
+component KeptNote {
+    state kept = storage.get("note") ?? ""
+    state draft = ""
+
+    render {
+        <Column spacing={8}>
+            <Text>{if kept == "" { "Nothing kept yet" } else { "Kept: " + kept }}</Text>
+            <TextField value={draft} onChange={(t) -> draft = t} />
+            <Row spacing={8}>
+                <Button label="Keep" onClick={
+                    storage.set("note", draft)
+                    kept = draft
+                } />
+                <Button label="Forget" onClick={
+                    storage.remove("note")
+                    kept = ""
+                } />
+            </Row>
+        </Column>
+    }
+}

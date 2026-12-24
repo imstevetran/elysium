@@ -178,6 +178,8 @@ component Counter {
 
 A layout that fits the screen reads `screen.size()` (`"phone"` under 600 points wide, `"tablet"` under 1024, else `"desktop"`) or `screen.width()` and `screen.height()`. The component draws again by itself, keeping its state, when the window resizes or the phone turns. `screen.orientation()`, `screen.safeArea()` (`{top, bottom, left, right}`), `screen.keyboardHeight()` and `screen.fold()` (`{state, angle, panels, hinges}`, state `"none"`, `"flat"`, `"half"` or `"closed"`) work the same way.
 
+To keep things between visits (a draft, a setting, what the user built), `storage.set(key, text)` and `storage.get(key)` (`String?`) work on every target: localStorage on the web, shared_preferences on Flutter, a file on computers and phones. Keep a record as `json.stringify` of it.
+
 A game:
 
 ```elysium

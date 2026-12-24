@@ -41,7 +41,7 @@ gilrs = { version = "0.11", optional = true }
 # the page's canvas, clock and sound.
 wasm-bindgen = { version = "0.2", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
-web-sys = { version = "0.3", optional = true, features = ["Window", "Document", "Element", "HtmlElement", "Node", "Performance", "console", "CssStyleDeclaration", "Worker", "WorkerOptions", "WorkerType", "MessageEvent", "ErrorEvent", "DedicatedWorkerGlobalScope", "HtmlVideoElement", "HtmlMediaElement", "HtmlCanvasElement", "CanvasRenderingContext2d", "TextMetrics", "ImageData", "Navigator", "Gamepad", "GamepadButton"] }
+web-sys = { version = "0.3", optional = true, features = ["Window", "Document", "Element", "HtmlElement", "Node", "Performance", "console", "CssStyleDeclaration", "Worker", "WorkerOptions", "WorkerType", "MessageEvent", "ErrorEvent", "DedicatedWorkerGlobalScope", "HtmlVideoElement", "HtmlMediaElement", "HtmlCanvasElement", "CanvasRenderingContext2d", "TextMetrics", "ImageData", "Navigator", "Gamepad", "GamepadButton", "Storage"] }
 js-sys = { version = "0.3", optional = true }
 
 [features]

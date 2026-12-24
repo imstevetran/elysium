@@ -36,7 +36,7 @@ pub enum StdType {
 pub const COMPLETE_MODULES: &[&str] = &[
     "console", "fs", "string", "regex", "datetime", "math", "json", "set", "dict", "env", "exception",
     "worker", "game", "js", "parent", "process", "http", "transport", "server", "gpio", "i2c", "spi",
-    "mqtt", "wifi", "bits", "auth", "screen",
+    "mqtt", "wifi", "bits", "auth", "screen", "storage",
 ];
 
 const TABLE: &[(&str, &str, &str)] = &[
@@ -126,6 +126,12 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("datetime", "second", "(Int) -> Int"),
     ("datetime", "weekday", "(Int) -> Int"),
     ("datetime", "nextRun", "(String, Int) -> Int?"),
+    ("storage", "get", "(String) -> String?"),
+    ("storage", "set", "(String, String) -> Nil"),
+    ("storage", "remove", "(String) -> Nil"),
+    ("storage", "has", "(String) -> Bool"),
+    ("storage", "keys", "() -> [String]"),
+    ("storage", "clear", "() -> Nil"),
     ("datetime", "addDays", "(Int, Int) -> Int"),
     ("datetime", "addHours", "(Int, Int) -> Int"),
     ("datetime", "addMinutes", "(Int, Int) -> Int"),

@@ -410,6 +410,8 @@ fun TimeBar(at: Int, of: Int, label: String, screen: Screen) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // storage keeps its file in the app's own folder.
+        android.system.Os.setenv("ELYSIUM_DATA_DIR", filesDir.path, true)
         enableEdgeToEdge()
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {

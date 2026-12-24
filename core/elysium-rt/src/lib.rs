@@ -31,6 +31,7 @@ pub mod modules;
 pub mod screen;
 pub mod server;
 pub mod spawn;
+pub mod storage;
 pub mod jscompat;
 pub mod task;
 #[cfg(feature = "game")]

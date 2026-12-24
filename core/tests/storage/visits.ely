@@ -1,0 +1,7 @@
+// Counts its runs in storage: each run of the program sees the last one's.
+func main() {
+    let before = storage.get("visits") ?? "0"
+    let visits = (string.toInt(before) ?? 0) + 1
+    storage.set("visits", "" + visits)
+    print("visit " + visits)
+}

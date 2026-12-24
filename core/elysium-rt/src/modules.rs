@@ -63,6 +63,7 @@ pub fn try_call(module: &str, name: &str, a: Vec<V>) -> Option<R> {
         "math" => math(name, &a),
         "js" => crate::jscompat::call(name, &a),
         "screen" => crate::screen::module(name, &a),
+        "storage" => crate::storage::call(name, &a),
         "json" => json(name, &a),
         "set" => set(name, &a),
         "dict" => dict(name, &a),

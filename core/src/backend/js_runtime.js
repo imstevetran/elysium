@@ -971,6 +971,65 @@ const __ely = (() => {
     }
     return out;
   }
+  // `storage`: texts an app keeps between runs. In a page: localStorage. On
+  // Node: a JSON file in the app's data folder (ELYSIUM_DATA_DIR names
+  // another), the same file the native target uses.
+  const storage = (() => {
+    const PREFIX = "elysium:";
+    let kept = null, file = null;
+    const local = () => { try { return globalThis.localStorage ?? null; } catch (e) { return null; } };
+    const folder = () => {
+      const path = nodeRequire("path"), os = nodeRequire("os");
+      if (process.env.ELYSIUM_DATA_DIR) return process.env.ELYSIUM_DATA_DIR;
+      // `elysium run` names it after the source file; a built program goes
+      // by its own file's name.
+      const app = process.env.ELYSIUM_APP || path.parse(process.argv[1] ?? "app").name || "app";
+      const home = os.homedir();
+      const base = process.platform === "win32" ? (process.env.APPDATA || home)
+        : process.platform === "darwin" ? path.join(home, "Library", "Application Support")
+        : (process.env.XDG_DATA_HOME && path.isAbsolute(process.env.XDG_DATA_HOME) ? process.env.XDG_DATA_HOME : path.join(home, ".local", "share"));
+      return path.join(base, "Elysium", app);
+    };
+    const load = () => {
+      if (kept) return kept;
+      kept = new Map();
+      const ls = !isNode ? local() : null;
+      if (ls) {
+        for (let i = 0; i < ls.length; i++) {
+          const k = ls.key(i);
+          if (k && k.startsWith(PREFIX)) kept.set(k.slice(PREFIX.length), ls.getItem(k));
+        }
+      } else if (isNode) {
+        file = nodeRequire("path").join(folder(), "storage.json");
+        try {
+          const o = JSON.parse(nodeRequire("fs").readFileSync(file, "utf8"));
+          for (const [k, v] of Object.entries(o)) if (typeof v === "string") kept.set(k, v);
+        } catch (e) { /* nothing kept yet */ }
+      }
+      return kept;
+    };
+    const put = (key, value) => {
+      const ls = !isNode ? local() : null;
+      if (ls) {
+        try { value === null ? ls.removeItem(PREFIX + key) : ls.setItem(PREFIX + key, value); } catch (e) { /* full or blocked */ }
+      } else if (isNode) {
+        const fs = nodeRequire("fs"), path = nodeRequire("path");
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        // A new file put in place, so a crash mid-write keeps the old values.
+        fs.writeFileSync(file + ".new", JSON.stringify(Object.fromEntries([...kept].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))), null, 2));
+        fs.renameSync(file + ".new", file);
+      }
+    };
+    return {
+      get: (key) => load().get(String(key)) ?? null,
+      set: (key, value) => { const k = String(key), v = show(value); load().set(k, v); put(k, v); return null; },
+      remove: (key) => { const k = String(key); if (load().delete(k)) put(k, null); return null; },
+      has: (key) => load().has(String(key)),
+      keys: () => [...load().keys()].sort(),
+      clear: () => { for (const k of [...load().keys()]) { kept.delete(k); put(k, null); } return null; },
+    };
+  })();
+
   // Run another program (Node only): `{code, out, err}`; code -1 when it
   // couldn't start or took longer than timeoutSeconds.
   const processMod = {
@@ -3410,7 +3469,7 @@ const __ely = (() => {
     floor: Math.floor, ceil: Math.ceil, round: Math.round,
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
-    console: console_, process: processMod, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen,
+    console: console_, process: processMod, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen, storage,
     transport, http, server, gpio, wifi, i2c, mqtt, spi, bits, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };

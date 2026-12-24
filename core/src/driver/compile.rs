@@ -871,7 +871,14 @@ pub(crate) fn native_for_dev(file: &PathBuf, env: &str, dest: &Path) -> error::R
     if let Some(assets) = assets_of(file) {
         cmd.env("ELYSIUM_ASSETS", assets);
     }
+    cmd.env("ELYSIUM_APP", app_name(file));
     Ok(cmd)
+}
+
+/// The name a program's data folder (storage) goes by when `elysium run`
+/// runs it: its source file's, whatever the temporary build is called.
+fn app_name(file: &Path) -> String {
+    file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into())
 }
 
 pub fn run_native_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32> {
@@ -881,6 +888,7 @@ pub fn run_native_status(file: &PathBuf, env: &str, test: bool) -> error::Result
     if let Some(assets) = assets_of(file) {
         cmd.env("ELYSIUM_ASSETS", assets);
     }
+    cmd.env("ELYSIUM_APP", app_name(file));
     let status = cmd
         .status()
         .map_err(|e| error::CompileError::new(format!("couldn't run {}: {}", exe.display(), e)))?;
@@ -917,6 +925,7 @@ pub fn run_dart_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i
     let status = Command::new("dart")
         .args(["run", "--offline"])
         .arg(&main)
+        .env("ELYSIUM_APP", app_name(file))
         .status()
         .map_err(|e| error::CompileError::new(format!("couldn't start dart (is the Dart or Flutter SDK installed?): {}", e)))?;
     let _ = fs::remove_dir_all(&dir);
@@ -1058,6 +1067,19 @@ pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error:
         let pubspec = fs::read_to_string(&pubspec_path).map_err(|e| error::CompileError::new(format!("couldn't read {}: {}", pubspec_path.display(), e)))?;
         if !pubspec.contains("\n  video_player:") {
             write_file(&pubspec_path, &pubspec.replacen("\ndependencies:\n", "\ndependencies:\n  video_player: ^2.10.0\n", 1))?;
+        }
+    }
+    // Storage (decision 33) keeps its texts in shared_preferences: the app
+    // gets the plugin, and reads what's kept before it starts.
+    if code.contains("$ely.call(\"storage\"") {
+        code = code
+            .replacen("import 'elysium_ui.dart' as $ui;\n", "import 'elysium_ui.dart' as $ui;\nimport 'elysium_storage.dart';\n", 1)
+            .replacen("void main() {\n", "Future<void> main() async {\n  await useAppStorage();\n", 1);
+        write_file(&dir.join("lib/elysium_storage.dart"), include_str!("../backend/flutter_game/elysium_storage.dart"))?;
+        let pubspec_path = dir.join("pubspec.yaml");
+        let pubspec = fs::read_to_string(&pubspec_path).map_err(|e| error::CompileError::new(format!("couldn't read {}: {}", pubspec_path.display(), e)))?;
+        if !pubspec.contains("\n  shared_preferences:") {
+            write_file(&pubspec_path, &pubspec.replacen("\ndependencies:\n", "\ndependencies:\n  shared_preferences: ^2.5.3\n", 1))?;
         }
     }
     write_file(&dir.join("lib/main.dart"), &code)?;
@@ -1506,6 +1528,7 @@ pub fn run_js_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32
     let status = Command::new("node")
         .arg("--enable-source-maps")
         .arg(&out)
+        .env("ELYSIUM_APP", app_name(file))
         .status()
         .map_err(|e| error::CompileError::new(format!("couldn't start node (is Node.js installed?): {}", e)))?;
     let _ = fs::remove_file(&out);

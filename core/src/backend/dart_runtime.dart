@@ -1547,6 +1547,29 @@ final Map<String, Map<String, Fn>> modules = {
       return null;
     },
   },
+  'storage': {
+    'get': (a) => _store['${a[0]}'],
+    'set': (a) {
+      final k = '${a[0]}', v = show(a[1]);
+      _store[k] = v;
+      storagePut(k, v, _store);
+      return null;
+    },
+    'remove': (a) {
+      final k = '${a[0]}';
+      if (_store.remove(k) != null) storagePut(k, null, _store);
+      return null;
+    },
+    'has': (a) => _store.containsKey('${a[0]}'),
+    'keys': (a) => _store.keys.toList()..sort(),
+    'clear': (a) {
+      for (final k in _store.keys.toList()) {
+        _store.remove(k);
+        storagePut(k, null, _store);
+      }
+      return null;
+    },
+  },
   // Run another program: {code, out, err}; code -1 when it couldn't start
   // or took longer than its time limit (seconds).
   'process': {
@@ -3412,6 +3435,55 @@ final Map<String, Fn> _auth = {
 // ---------- http ----------
 // Synchronous, like the other targets: on desktops it runs `curl`. Phones
 // can't block on the network, so there it is a clear error.
+// `storage`: texts an app keeps between runs. A Flutter app keeps them in
+// shared_preferences (elysium_storage.dart sets these); a program on a
+// computer in a JSON file in the app's data folder (ELYSIUM_DATA_DIR names
+// another), the same file the native target uses.
+Map<String, String>? _kept;
+Map<String, String> Function() storageLoad = _fileLoad;
+void Function(String key, String? value, Map<String, String> all) storagePut = _filePut;
+
+String _storageFolder() {
+  final env = io.Platform.environment;
+  final given = env['ELYSIUM_DATA_DIR'];
+  if (given != null && given.isNotEmpty) return given;
+  final script = io.Platform.script.pathSegments.isEmpty ? 'app' : io.Platform.script.pathSegments.last;
+  final dot = script.lastIndexOf('.');
+  // `elysium run` names it after the source file; a built program goes by
+  // its own file's name.
+  final app = (env['ELYSIUM_APP'] ?? '').isNotEmpty ? env['ELYSIUM_APP']! : (dot > 0 ? script.substring(0, dot) : script);
+  final home = env['HOME'] ?? env['USERPROFILE'] ?? '.';
+  final sep = io.Platform.pathSeparator;
+  final xdg = env['XDG_DATA_HOME'];
+  final base = io.Platform.isWindows
+      ? (env['APPDATA'] ?? home)
+      : io.Platform.isMacOS
+          ? '$home/Library/Application Support'
+          : (xdg != null && xdg.startsWith('/') ? xdg : '$home/.local/share');
+  return '$base${sep}Elysium$sep$app';
+}
+
+String _storageFile() => '${_storageFolder()}${io.Platform.pathSeparator}storage.json';
+
+Map<String, String> _fileLoad() {
+  try {
+    final o = cv.jsonDecode(io.File(_storageFile()).readAsStringSync());
+    if (o is Map) return {for (final e in o.entries) if (e.value is String) '${e.key}': e.value as String};
+  } catch (_) {}
+  return {};
+}
+
+void _filePut(String key, String? value, Map<String, String> all) {
+  final f = io.File(_storageFile());
+  f.parent.createSync(recursive: true);
+  final keys = all.keys.toList()..sort();
+  // A new file put in place, so a crash mid-write keeps the old values.
+  final fresh = io.File('${f.path}.new')..writeAsStringSync(const cv.JsonEncoder.withIndent('  ').convert({for (final k in keys) k: all[k]}));
+  fresh.renameSync(f.path);
+}
+
+Map<String, String> get _store => _kept ??= storageLoad();
+
 /// Runs `cmd args` and waits for it. Dart can't wait on a program with a
 /// time limit, so on macOS and Linux a shell watchdog stops it once the time
 /// is up (and leaves a mark to say so); on Windows it has no limit yet.

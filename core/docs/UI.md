@@ -243,6 +243,54 @@ Where a device can't say, `angle` is nil, so check it (`f.angle ?? 180.0`). `exa
 
 ---
 
+### Keeping things between visits: storage
+
+`storage` keeps a few texts an app needs next time: a draft, a choice, what
+someone was building. They're still there after the page reloads, the app
+restarts or the phone turns off. Values are texts; keep a record as
+`json.stringify` of it and read it back with `json.parse`.
+
+```elysium
+component KeptNote {
+    state kept = storage.get("note") ?? ""
+    state draft = ""
+
+    render {
+        <Column spacing={8}>
+            <Text>{if kept == "" { "Nothing kept yet" } else { "Kept: " + kept }}</Text>
+            <TextField value={draft} onChange={(t) -> draft = t} />
+            <Button label="Keep" onClick={
+                storage.set("note", draft)
+                kept = draft
+            } />
+        </Column>
+    }
+}
+```
+
+| Function | What it does |
+| --- | --- |
+| `storage.set(key, text)` | Keeps `text` under `key`, replacing what was there |
+| `storage.get(key)` | The text kept under `key`, or `nil` |
+| `storage.has(key)` | Whether something is kept under `key` |
+| `storage.remove(key)` | Forgets `key` |
+| `storage.keys()` | Every key, in order |
+| `storage.clear()` | Forgets everything the app kept |
+
+Each app has its own, kept where the platform keeps an app's data:
+
+| Platform | Where |
+| --- | --- |
+| Web and WebGPU pages | The browser's localStorage, keys starting `elysium:` (each site has its own) |
+| Flutter | shared_preferences (added to apps that use storage), read before the app starts |
+| iOS (SwiftUI) | A file in the app's Application Support folder |
+| Android (Compose) | A file in the app's own files folder |
+| Native, Node and Dart programs | `storage.json` in the computer's folder for app data, under `Elysium/<program>`: `~/Library/Application Support` on macOS, `%APPDATA%` on Windows, `~/.local/share` on Linux. `elysium run` names it after the source file, so each run sees the last one's; the three targets share it. `ELYSIUM_DATA_DIR` names another folder |
+
+Writes go to the disk at once (a new file put in place, so a crash keeps the
+old values). It's for small things, settings and drafts, not a database:
+a browser gives a site about 5 MB.
+
 ### How It Fits the Elysium Philosophy
 
 - **Human‑friendly** – UI code reads like English sentences.
