@@ -1,0 +1,23 @@
+// Sharp shadows in a wide world: with game.shadows(true) the sun's shadows
+// near the eye come from sharper maps (cascades: one for the first 6 m along
+// the view, one for the first 20 m), and the rest from the map over
+// everything. Nothing to set: here the near posts' shadows are crisp though
+// the posts go on for 80 m. (game.shadowArea chooses one ball instead.)
+// Natively and on WebGPU.
+
+func main() {
+    game.shadows(true)
+    game.run("Cascades", 640, 400, (dt) -> {
+        game.clear("#9fc4e8")
+        game.camera(0.0, 2.0, 4.0, 0.0, 0.0, -2.0)
+        game.light(0.6, 1.0, 0.3)
+        game.plane(0.0, 0.0, -36.0, 90.0, 90.0, "#d8d2c4")
+        for i in 0..16 {
+            let z = 0.0 - i * 5.0
+            game.box(-1.0, 0.8, z, 0.08, 1.6, 0.08, "#6a5a48")
+            game.box(1.0, 0.8, z, 0.08, 1.6, 0.08, "#6a5a48")
+        }
+        game.box(-40.0, 1.0, -40.0, 2.0, 2.0, 2.0, "#6a5a48")
+        game.box(40.0, 1.0, -75.0, 2.0, 2.0, 2.0, "#6a5a48")
+    })
+}

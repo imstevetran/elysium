@@ -92,6 +92,9 @@ struct Scene {
     /// sun after the frame), and the sun's view that map is drawn in.
     sun_casters: Vec<[V3; 3]>,
     sun_view: Option<([[f32; 4]; 4], f32)>,
+    /// Sharper shadow maps near the eye (cascades): each one's view and
+    /// bias, and the ball (centre, radius) it covers.
+    cascades: Vec<(([[f32; 4]; 4], f32), V3, f32)>,
     /// Where the sun's shadow map is spent (`game.shadowArea`): a ball's
     /// middle and radius, or everything that casts.
     shadow_area: Option<(V3, f32)>,
@@ -201,7 +204,7 @@ pub const GROUND: f32 = 16.0;
 /// The sun's shadow map: its view (16 floats) and whether there is one.
 /// Then the fog: its colour (and whether there is any), where it starts and ends.
 /// Then the sky's light and the ground's, then each lamp's aim (spots).
-pub const UNIFORM: usize = 5 * 4 + 16 * 4 + 16 * 4 + 16 + 4 + 8 + 8 + 32;
+pub const UNIFORM: usize = 5 * 4 + 16 * 4 + 16 * 4 + 16 + 4 + 8 + 8 + 32 + 44;
 /// Where the sun's view and its shadow settings are in `uniform`.
 pub const SUN_AT: usize = 5 * 4 + 16 * 4 + 16 * 4;
 /// Where the fog is in `uniform`.
@@ -210,6 +213,11 @@ const FOG_AT: usize = SUN_AT + 20;
 const SKY_AT: usize = FOG_AT + 8;
 /// Where the lamps' aims are in `uniform`.
 const AIM_AT: usize = SKY_AT + 8;
+/// The sun's near cascades: two views, the balls they cover, their biases
+/// and how many there are.
+const CASCADE_AT: usize = AIM_AT + 32;
+/// How far each near cascade reaches from the eye, in metres.
+const CASCADES: [f32; 2] = [6.0, 20.0];
 /// A point lamp's "aim": light all round.
 const ALL_ROUND: [f32; 4] = [0.0, -1.0, 0.0, -2.0];
 
@@ -263,6 +271,16 @@ pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
             u[SUN_AT + 17] = 1.0 / SHADOW_MAP as f32;
             u[SUN_AT + 18] = bias;
         }
+        for (k, ((m, bias), c, radius)) in s.cascades.iter().take(2).enumerate() {
+            for (col, row) in (0..4).flat_map(|c| (0..4).map(move |r| (c, r))) {
+                u[CASCADE_AT + k * 16 + col * 4 + row] = m[row][col];
+            }
+            u[CASCADE_AT + 32 + k * 4..CASCADE_AT + 32 + k * 4 + 3].copy_from_slice(c);
+            // Switched to a little inside its edge.
+            u[CASCADE_AT + 32 + k * 4 + 3] = radius * 0.9;
+            u[CASCADE_AT + 40 + k] = *bias;
+        }
+        u[CASCADE_AT + 42] = s.cascades.len().min(2) as f32;
         if let Some((sky, ground, strength)) = s.sky_light {
             u[3] = strength;
             u[SKY_AT..SKY_AT + 3].copy_from_slice(&sky);
@@ -630,6 +648,22 @@ pub fn lamp_views() -> Vec<[f32; 16]> {
     })
 }
 
+/// The sun's views for its shadow maps: the whole one, then each near
+/// cascade (world to clip space, column after column).
+pub fn sun_views() -> Vec<[f32; 16]> {
+    SCENE.with(|s| {
+        let s = s.borrow();
+        let cols = |m: &[[f32; 4]; 4]| {
+            let mut o = [0.0f32; 16];
+            for (col, row) in (0..4).flat_map(|c| (0..4).map(move |r| (c, r))) {
+                o[col * 4 + row] = m[row][col];
+            }
+            o
+        };
+        s.sun_view.iter().map(|(m, _)| cols(m)).chain(s.cascades.iter().map(|((m, _), _, _)| cols(m))).collect()
+    })
+}
+
 pub fn sun_casters() -> Vec<f32> {
     SCENE.with(|s| s.borrow().sun_casters.iter().flatten().flatten().copied().collect())
 }
@@ -673,6 +707,7 @@ thread_local! {
         sun_casters: Vec::new(),
         sun_view: None,
         shadow_area: None,
+        cascades: Vec::new(),
         fog: None,
         occlusion: (0.0, 0.5),
         bounce: (0.0, 2.0),
@@ -1048,6 +1083,20 @@ fn finish_planes() {
         let casters = std::mem::take(&mut s.casters);
         // The sun's shadows fall on every surface by the GPU's shadow map.
         s.sun_view = sun_view(&casters, s.light, s.shadow_area);
+        // Near the eye, sharper maps on balls along the view (unless the
+        // program chose where the map is spent).
+        s.cascades = if s.shadow_area.is_none() && s.sun_view.is_some() {
+            let f = norm(sub(s.look, s.eye));
+            CASCADES
+                .iter()
+                .filter_map(|&d| {
+                    let c = [s.eye[0] + f[0] * d * 0.6, s.eye[1] + f[1] * d * 0.6, s.eye[2] + f[2] * d * 0.6];
+                    sun_view(&casters, s.light, Some((c, d))).map(|v| (v, c, d))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         s.sun_casters = casters;
         (std::mem::take(&mut s.planes), std::mem::take(&mut s.blockers), s.lights.clone(), s.lamps.clone())
     });

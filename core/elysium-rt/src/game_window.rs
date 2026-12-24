@@ -36,9 +36,9 @@ struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @loc
 const SHADER3: &str = r#"
 @group(0) @binding(0) var pic: texture_2d<f32>;
 @group(0) @binding(1) var pick: sampler;
-struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f32>, counts: vec4<f32>, lights: array<vec4<f32>, 16>, lamps: array<vec4<f32>, 16>, sunView: mat4x4<f32>, shadow: vec4<f32>, fog: vec4<f32>, fogRange: vec4<f32>, skyLight: vec4<f32>, groundLight: vec4<f32>, aims: array<vec4<f32>, 8> };
+struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f32>, counts: vec4<f32>, lights: array<vec4<f32>, 16>, lamps: array<vec4<f32>, 16>, sunView: mat4x4<f32>, shadow: vec4<f32>, fog: vec4<f32>, fogRange: vec4<f32>, skyLight: vec4<f32>, groundLight: vec4<f32>, aims: array<vec4<f32>, 8>, cascades: array<mat4x4<f32>, 2>, balls: array<vec4<f32>, 2>, cascade: vec4<f32> };
 @group(1) @binding(0) var<uniform> scene: Scene;
-@group(1) @binding(1) var sunMap: texture_depth_2d;
+@group(1) @binding(1) var sunMap: texture_depth_2d_array;
 @group(1) @binding(2) var sunPick: sampler_comparison;
 // Soft corners: how much of the sky's and the lamps' light reaches each
 // pixel (1 everywhere when they're off).
@@ -106,13 +106,27 @@ fn sunlight(world: vec3<f32>, geo: vec3<f32>) -> f32 {
     if scene.shadow.x < 0.5 { return 1.0; }
     let texel = scene.shadow.y;
     let lifted = world + geo * 0.01;
-    let p = scene.sunView * vec4<f32>(lifted, 1.0);
+    // Near the eye, the sharper map whose ball it's in (cascades); else
+    // the one over everything.
+    var view = scene.sunView;
+    var bias = scene.shadow.z;
+    var layer = 0;
+    if scene.cascade.z > 0.5 && length(lifted - scene.balls[0].xyz) < scene.balls[0].w {
+        view = scene.cascades[0];
+        bias = scene.cascade.x;
+        layer = 1;
+    } else if scene.cascade.z > 1.5 && length(lifted - scene.balls[1].xyz) < scene.balls[1].w {
+        view = scene.cascades[1];
+        bias = scene.cascade.y;
+        layer = 2;
+    }
+    let p = view * vec4<f32>(lifted, 1.0);
     let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || p.z > 1.0 { return 1.0; }
     var seen = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
-            seen += textureSampleCompareLevel(sunMap, sunPick, uv + vec2<f32>(f32(x), f32(y)) * texel * 1.5, p.z - scene.shadow.z);
+            seen += textureSampleCompareLevel(sunMap, sunPick, uv + vec2<f32>(f32(x), f32(y)) * texel * 1.5, layer, p.z - bias);
         }
     }
     return seen / 9.0;
@@ -693,7 +707,11 @@ struct Painter {
     sun_map: wgpu::TextureView,
     sun_pipeline: wgpu::RenderPipeline,
     sun_view: wgpu::Buffer,
-    sun_group: wgpu::BindGroup,
+    /// Each layer of the sun's map (to draw into), each one's view's group,
+    /// and how many layers this frame draws.
+    sun_layers: Vec<wgpu::TextureView>,
+    sun_groups: Vec<wgpu::BindGroup>,
+    sun_count: usize,
     casters: Option<wgpu::Buffer>,
     /// Bloom and the tonemap: the 3D drawn in high range, the passes after
     /// it, their layouts, a smooth sampler and their settings (a uniform).
@@ -865,7 +883,7 @@ impl Painter {
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
@@ -899,7 +917,7 @@ impl Painter {
         });
         let map = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("elysium sun shadows"),
-            size: wgpu::Extent3d { width: crate::game3d::SHADOW_MAP, height: crate::game3d::SHADOW_MAP, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width: crate::game3d::SHADOW_MAP, height: crate::game3d::SHADOW_MAP, depth_or_array_layers: 3 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -908,7 +926,11 @@ impl Painter {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        let sun_map = map.create_view(&wgpu::TextureViewDescriptor::default());
+        // Three layers: the map over everything, then the near cascades.
+        let sun_map = map.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let sun_layers: Vec<wgpu::TextureView> = (0..3)
+            .map(|i| map.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: i, array_layer_count: Some(1), ..Default::default() }))
+            .collect();
         // Compared in the shader: a point is lit where it's no deeper than the map.
         let sun_pick = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("elysium sun shadows"),
@@ -926,8 +948,14 @@ impl Painter {
                 count: None,
             }],
         });
-        let sun_view = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium sun"), size: 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let sun_group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("elysium sun"), layout: &sun_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: sun_view.as_entire_binding() }] });
+        let sun_view = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium sun"), size: 3 * 256, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let sun_groups: Vec<wgpu::BindGroup> = (0..3u64)
+            .map(|i| device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("elysium sun"),
+                layout: &sun_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &sun_view, offset: i * 256, size: wgpu::BufferSize::new(64) }) }],
+            }))
+            .collect();
         let sun_pipeline = shadow_pipeline(device, &sun_layout);
         let tex = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
@@ -1081,7 +1109,7 @@ impl Painter {
             }],
         });
         let prepass3 = depth_pipeline3(device, &cameras_layout);
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, false), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, false), glass3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, true), glass3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, true), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, smooth3: false, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None, sky_view: None, lamp_map, lamp_faces, lamp_settings, lamp_views, lamp_groups, lamp_count: 0 };
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, false), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, false), glass3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, true), glass3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, true), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, smooth3: false, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_layers, sun_groups, sun_count: 0, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None, sky_view: None, lamp_map, lamp_faces, lamp_settings, lamp_views, lamp_groups, lamp_count: 0 };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
@@ -1125,9 +1153,12 @@ impl Painter {
         queue.write_buffer(&self.post, 0, as_bytes(&post));
         // The sun's shadow map: its view, and the corners that cast.
         let casters = crate::game3d::sun_casters();
+        let views = crate::game3d::sun_views();
+        self.sun_count = views.len().min(3);
         if !casters.is_empty() {
-            let at = crate::game3d::SUN_AT;
-            queue.write_buffer(&self.sun_view, 0, as_bytes(&u[at..at + 16]));
+            for (i, m) in views.iter().take(3).enumerate() {
+                queue.write_buffer(&self.sun_view, (i * 256) as u64, as_bytes(m));
+            }
             let bytes = as_bytes(&casters);
             if self.casters.as_ref().map_or(true, |b| b.size() < bytes.len() as u64) {
                 self.casters = Some(device.create_buffer(&wgpu::BufferDescriptor {
@@ -1525,14 +1556,14 @@ impl Painter {
             });
             self.depth = Some((size, t.create_view(&wgpu::TextureViewDescriptor::default())));
         }
-        // The sun's shadow map, drawn first (cleared when nothing casts, so
-        // last frame's shadows don't stay).
-        {
+        // The sun's shadow maps, drawn first (cleared when nothing casts, so
+        // last frame's shadows don't stay): over everything, then near the eye.
+        for layer in 0..self.sun_count.max(1) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("elysium sun shadows"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.sun_map,
+                    view: &self.sun_layers[layer],
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
@@ -1542,7 +1573,7 @@ impl Painter {
             });
             if let (Some(buffer), true) = (self.casters.as_ref(), corners > 0) {
                 pass.set_pipeline(&self.sun_pipeline);
-                pass.set_bind_group(0, &self.sun_group, &[]);
+                pass.set_bind_group(0, &self.sun_groups[layer], &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..corners, 0..1);
             }

@@ -746,3 +746,15 @@ fn a_lamp_casts_shadows_on_a_wall() {
     let lit = l(px(450, 205));
     assert!(shade + 60 < lit, "the ball's shadow on the wall: {} against {}", shade, lit);
 }
+
+/// Cascades: in a wide world (posts over 80 m), a near post's shadow is a
+/// crisp dark line (with one map over everything it's a wide pale smear:
+/// no darker than 115, 42 pixels across).
+#[test]
+fn near_shadows_are_sharp_in_a_wide_world() {
+    let Some(px) = capture("game3d/cascades", 2, 640, 400) else { return };
+    let row: Vec<i32> = (160..226).map(|x| { let c = px(x, 238); (c.0 as i32 * 299 + c.1 as i32 * 587 + c.2 as i32 * 114) / 1000 }).collect();
+    let darkest = *row.iter().min().unwrap();
+    let wide = row.iter().filter(|&&v| v < 170).count();
+    assert!(darkest < 95 && wide < 30, "the near shadow: darkest {}, {} pixels across", darkest, wide);
+}
