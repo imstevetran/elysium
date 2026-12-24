@@ -239,7 +239,8 @@ A background service (`elysium new service my-job`): a function runs on a
 schedule while the program waits, here a server with a health page. The
 jobs run on the program's own thread between requests, so they share its
 variables. A schedule is `"every 10 seconds"`, `"every 5 minutes"`,
-`"hourly"`, `"daily"` or cron (`"*/5 * * * *"`).
+`"hourly"`, `"daily"`, a clock time (`"daily at 08:00"`, `"every monday at 9:00"`)
+or cron (`"*/5 * * * *"`).
 
 ```elysium
 var runs = 0

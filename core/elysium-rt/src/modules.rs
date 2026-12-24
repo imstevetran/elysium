@@ -432,6 +432,14 @@ fn datetime(name: &str, a: &[V]) -> Option<R> {
         "minute" => part(|d| d.minute() as i64),
         "second" => part(|d| d.second() as i64),
         "weekday" => part(|d| d.weekday().num_days_from_sunday() as i64),
+        "nextRun" => {
+            let from = match arg(a, 1) {
+                V::Int(n) => n,
+                V::Float(f) => f as i64,
+                _ => 0,
+            };
+            Ok(next_run_any(&text(a, 0), from).map(V::Int).unwrap_or(V::Nil))
+        }
         "format" => (|| {
             let d = local(&arg(a, 0))?;
             let pattern = opt(a, 1).map(|v| show(&v)).unwrap_or_else(|| "%Y-%m-%d %H:%M:%S".into());
@@ -1551,10 +1559,150 @@ pub fn interval_ms(spec: &str) -> u64 {
     86_400_000 // time-of-day and weekday schedules: checked daily
 }
 
+/// A clock schedule as cron ("m h dom mon dow"): a cron line, or "daily at
+/// 08:00", "every monday at 9:00", "weekdays at 6pm"; None for an interval.
+fn cron_of(spec: &str) -> Option<String> {
+    let mut s = spec.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    // "at 17:30", "at 08:00 every day", "at 10:30 on monday": the time first.
+    if let Some(rest) = s.strip_prefix("at ") {
+        let (time, day) = match rest.split_once(" every ").or_else(|| rest.split_once(" on ")) {
+            Some((t, d)) => (t.to_string(), d.to_string()),
+            None => (rest.to_string(), "daily".to_string()),
+        };
+        s = format!("{} at {}", day, time);
+    }
+    // "every monday": at midnight.
+    let bare = s.strip_prefix("every ").unwrap_or(&s);
+    let bare = bare.strip_suffix('s').unwrap_or(bare);
+    if ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "weekday", "weekend"].contains(&bare) {
+        s = format!("{} at 0:00", s);
+    }
+    let fields: Vec<&str> = s.split(' ').collect();
+    if fields.len() == 5 && s.chars().all(|c| c.is_ascii_digit() || "*,/- ".contains(c)) {
+        return Some(s);
+    }
+    let rest = s.strip_prefix("every ").unwrap_or(&s);
+    let (day, time) = rest.split_once(" at ")?;
+    let day = day.strip_suffix('s').unwrap_or(day);
+    let dow = match day {
+        "day" | "daily" => "*".to_string(),
+        "weekday" => "1-5".to_string(),
+        "weekend" => "0,6".to_string(),
+        d => ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"].iter().position(|n| *n == d)?.to_string(),
+    };
+    let time = time.replace(' ', "");
+    let (clock, half) = if let Some(c) = time.strip_suffix("am") { (c.to_string(), Some(false)) } else if let Some(c) = time.strip_suffix("pm") { (c.to_string(), Some(true)) } else { (time.clone(), None) };
+    let (h, m) = match clock.split_once(':') {
+        Some((h, m)) if m.len() == 2 => (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?),
+        None => (clock.parse::<u32>().ok()?, 0),
+        _ => return None,
+    };
+    if h.to_string().len() > 2 {
+        return None;
+    }
+    let h = match half {
+        Some(true) if h < 12 => h + 12,
+        Some(false) if h == 12 => 0,
+        _ => h,
+    };
+    if h > 23 || m > 59 {
+        return None;
+    }
+    Some(format!("{} {} * * {}", m, h, dow))
+}
+
+/// Which values a cron field allows, from lo to hi.
+fn cron_field(f: &str, lo: u32, hi: u32) -> Option<Vec<bool>> {
+    let mut ok = vec![false; hi as usize + 1];
+    for part in f.split(',') {
+        let (range, step) = match part.split_once('/') {
+            Some((r, s)) => (r, Some(s.parse::<u32>().ok()?)),
+            None => (part, None),
+        };
+        let stepn = step.unwrap_or(1);
+        if stepn == 0 {
+            return None;
+        }
+        let (a, b) = if range == "*" {
+            (lo, hi)
+        } else {
+            match range.split_once('-') {
+                Some((x, y)) => (x.parse().ok()?, y.parse().ok()?),
+                None => {
+                    let x: u32 = range.parse().ok()?;
+                    (x, if step.is_some() { hi } else { x })
+                }
+            }
+        };
+        let mut v = a;
+        while v <= b {
+            if v >= lo && v <= hi {
+                ok[v as usize] = true;
+            }
+            v += stepn;
+        }
+    }
+    Some(ok)
+}
+
+/// The first minute after `from` (seconds since 1970) a clock schedule runs,
+/// in local time; None for an interval, or none within a year.
+pub fn next_run(spec: &str, from: i64) -> Option<i64> {
+    use chrono::{Datelike, Timelike};
+    let cron = cron_of(spec)?;
+    let f: Vec<&str> = cron.split(' ').collect();
+    let (mi, ho, dm, mo) = (cron_field(f[0], 0, 59)?, cron_field(f[1], 0, 23)?, cron_field(f[2], 1, 31)?, cron_field(f[3], 1, 12)?);
+    let mut dw = cron_field(f[4], 0, 7)?;
+    if dw[7] {
+        dw[0] = true;
+    }
+    let (any_day, any_week) = (f[2] == "*", f[4] == "*");
+    let mut t = from.div_euclid(60) * 60 + 60;
+    for _ in 0..527_040 {
+        let local = t + crate::host::tz_offset_secs(t) as i64;
+        let d = chrono::DateTime::from_timestamp(local, 0)?.naive_utc();
+        let (day, week) = (dm[d.day() as usize], dw[d.weekday().num_days_from_sunday() as usize]);
+        let day_ok = match (any_day, any_week) {
+            (true, true) => true,
+            (true, false) => week,
+            (false, true) => day,
+            (false, false) => day || week,
+        };
+        if mo[d.month() as usize] && day_ok && ho[d.hour() as usize] && mi[d.minute() as usize] {
+            return Some(t);
+        }
+        t += 60;
+    }
+    None
+}
+
+/// `datetime.nextRun(spec, from)`: when a schedule runs next after `from`
+/// (seconds): an interval from then, a clock schedule at its next local
+/// time; None for a schedule it doesn't understand.
+pub fn next_run_any(spec: &str, from: i64) -> Option<i64> {
+    if cron_of(spec).is_some() {
+        return next_run(spec, from);
+    }
+    interval_known(spec).then(|| from + (interval_ms(spec) / 1000) as i64)
+}
+
+fn interval_known(spec: &str) -> bool {
+    let s = spec.trim().to_lowercase();
+    let units = ["second", "seconds", "minute", "minutes", "hour", "hours", "day", "days", "week", "weeks"];
+    let w: Vec<&str> = s.split_whitespace().collect();
+    match w.as_slice() {
+        ["every", u] => units.contains(u) || *u == "month",
+        ["every", n, u] => n.parse::<u64>().is_ok() && units.contains(u),
+        [one] => ["minutely", "hourly", "daily", "weekly", "monthly"].contains(one),
+        _ => false,
+    }
+}
+
 thread_local! {
     /// The scheduled functions: how often, when next, and the function.
     // (every ms, next run in ms since 1970, the function); host::now_ms works in a browser too.
-    static SCHEDULED: RefCell<Vec<(u64, f64, fn() -> R)>> = RefCell::new(Vec::new());
+    // A clock schedule ("daily at 08:00", cron) keeps its spec, to work out each next time.
+    static SCHEDULED: RefCell<Vec<(u64, f64, fn() -> R, Option<String>)>> = RefCell::new(Vec::new());
 }
 
 /// `schedule "every 5 seconds" func f()`: f runs on the program's own thread
@@ -1562,9 +1710,15 @@ thread_local! {
 /// frames), as JavaScript's timers do, so it shares the program's variables.
 /// Like there, schedules alone don't keep a program running once `main` ends.
 pub fn schedule(spec: &str, f: fn() -> R) {
+    let now = crate::host::now_ms();
+    if cron_of(spec).is_some() {
+        // Never, if it can't happen within a year ("0 0 31 2 *").
+        let next = next_run(spec, (now / 1000.0) as i64).map(|t| t as f64 * 1000.0).unwrap_or(f64::INFINITY);
+        SCHEDULED.with(|s| s.borrow_mut().push((0, next, f, Some(spec.to_string()))));
+        return;
+    }
     let every = interval_ms(spec);
-    let next = crate::host::now_ms() + every as f64;
-    SCHEDULED.with(|s| s.borrow_mut().push((every, next, f)));
+    SCHEDULED.with(|s| s.borrow_mut().push((every, now + every as f64, f, None)));
 }
 
 /// Run the scheduled functions that are due; whether any ran.
@@ -1576,10 +1730,13 @@ pub fn run_due() -> bool {
     let due: Vec<fn() -> R> = SCHEDULED.with(|s| {
         let mut s = s.borrow_mut();
         let mut due = Vec::new();
-        for (every, next, f) in s.iter_mut() {
+        for (every, next, f, clock) in s.iter_mut() {
             if *next <= now {
                 due.push(*f);
-                *next = now + *every as f64;
+                *next = match clock {
+                    Some(spec) => next_run(spec, (now / 1000.0) as i64).map(|t| t as f64 * 1000.0).unwrap_or(f64::INFINITY),
+                    None => now + *every as f64,
+                };
             }
         }
         due

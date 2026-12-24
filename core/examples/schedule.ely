@@ -2,46 +2,31 @@
 //
 // ## Supported schedule formats
 //
-// ### Cron-style (5 fields):
-//   "* * * * *"          every minute
-//   "*/5 * * * *"        every 5 minutes
-//   "0 */2 * * *"        every 2 hours
-//   "30 8 * * *"         daily at 08:30
+// ### Intervals, counted from when the program starts:
+//   "every 5 seconds", "every minute", "every 10 minutes", "every hour",
+//   "every 2 hours", "hourly", "minutely", "daily" / "every day",
+//   "weekly" / "every week", "monthly" / "every month"
 //
-// ### Friendly interval formats:
-//   "every 5 seconds"
-//   "every minute"
-//   "every 10 minutes"
-//   "every hour"
-//   "every 2 hours"
-//   "hourly"
-//   "minutely"
-//   "daily" / "every day"
-//   "weekly" / "every week"
-//   "monthly" / "every month"
+// ### Clock times, in the computer's time zone:
+//   "daily at 08:00", "every day at 08:00", "at 08:00 every day", "at 17:30",
+//   "at 9 pm", "every Monday at 09:00", "at 10:30 on Monday", "every Monday"
+//   (at midnight), "weekdays at 6pm", "weekends at 7:30am"
 //
-// ### Friendly time-of-day (daily at exact time):
-//   "at 08:00 every day"
-//   "daily at 08:00"
-//   "every day at 08:00"
-//   "at 17:30"
+// ### Cron (5 fields, with lists, ranges and steps), on the clock too:
+//   "* * * * *" every minute, "*/5 * * * *" every 5 minutes on the 5s,
+//   "0 */2 * * *" every 2 hours, "30 8 * * *" daily at 08:30,
+//   "30 9 * * 1-5" weekdays at 09:30
 //
-// ### Friendly day-of-week + time:
-//   "every Monday at 09:00"
-//   "at 10:30 on Monday"
-//   "every Monday"
-//
-// Each scheduled function runs as a detached thread that loops forever.
-// For time-of-day schedules, the initial sleep is computed at runtime
-// using time() arithmetic so the first invocation lands on the
-// correct wall-clock time.
+// A scheduled function runs on the program's own thread while it waits (a
+// server between requests), so it shares the program's variables. Schedules
+// alone don't keep a program running once `main` ends.
 
 // Interval: every 10 minutes
 schedule "every 10 minutes" func everyTenMinutes() {
     print("tick every 10 minutes")
 }
 
-// Time-of-day: daily at 08:00 (uses runtime time() for initial offset)
+// Time of day: at 08:00 each day
 schedule "daily at 08:00" func morningRoutine() {
     print("good morning")
 }
@@ -63,8 +48,7 @@ schedule "hourly" func eachHour() {
 
 func main() {
     print("main program started")
-    // Scheduled functions run in background threads.
-    // The main program must keep running (e.g. via event loop or
-    // infinite sleep) since threads are detached.
+    // A server (server.listen) keeps the program running, and its
+    // schedules run between requests.
     print("main program done")
 }

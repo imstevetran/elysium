@@ -125,6 +125,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("datetime", "minute", "(Int) -> Int"),
     ("datetime", "second", "(Int) -> Int"),
     ("datetime", "weekday", "(Int) -> Int"),
+    ("datetime", "nextRun", "(String, Int) -> Int?"),
     ("datetime", "addDays", "(Int, Int) -> Int"),
     ("datetime", "addHours", "(Int, Int) -> Int"),
     ("datetime", "addMinutes", "(Int, Int) -> Int"),

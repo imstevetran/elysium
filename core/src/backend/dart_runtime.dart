@@ -692,14 +692,108 @@ int _intervalMs(String spec) {
   return 86400000; // time-of-day and weekday schedules: check daily
 }
 
+const _days = {'sunday': 0, 'monday': 1, 'tuesday': 2, 'wednesday': 3, 'thursday': 4, 'friday': 5, 'saturday': 6};
+
+/// A clock schedule as cron ("m h dom mon dow"), or null for an interval.
+String? _cronOf(String spec) {
+  var s = spec.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  // "at 17:30", "at 08:00 every day", "at 10:30 on monday": the time first.
+  final at = RegExp(r'^at (\d{1,2}(?::\d{2})? ?(?:am|pm)?)(?: (?:every|on) (.+))?$').firstMatch(s);
+  if (at != null) s = '${at.group(2) ?? 'daily'} at ${at.group(1)}';
+  // "every monday": at midnight.
+  if (RegExp(r'^(?:every )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|weekday|weekend)s?$').hasMatch(s)) s = '$s at 0:00';
+  if (RegExp(r'^\S+ \S+ \S+ \S+ \S+$').hasMatch(s) && RegExp(r'^[\d*,/-]+$').hasMatch(s.replaceAll(' ', ''))) return s;
+  final m = RegExp(r'^(?:every )?(day|daily|weekday|weekdays|weekend|weekends|sunday|monday|tuesday|wednesday|thursday|friday|saturday)s? at (\d{1,2})(?::(\d{2}))? ?(am|pm)?$').firstMatch(s);
+  if (m == null) return null;
+  var h = int.parse(m.group(2)!);
+  final min = m.group(3) != null ? int.parse(m.group(3)!) : 0;
+  if (m.group(4) == 'pm' && h < 12) h += 12;
+  if (m.group(4) == 'am' && h == 12) h = 0;
+  if (h > 23 || min > 59) return null;
+  final d = m.group(1)!;
+  final dow = d == 'day' || d == 'daily' ? '*' : d.startsWith('weekday') ? '1-5' : d.startsWith('weekend') ? '0,6' : '${_days[d]}';
+  return '$min $h * * $dow';
+}
+
+/// Which values a cron field allows, from lo to hi.
+Set<int>? _cronField(String f, int lo, int hi) {
+  final ok = <int>{};
+  for (final part in f.split(',')) {
+    final bits = part.split('/');
+    final step = bits.length > 1 ? int.tryParse(bits[1]) : 1;
+    if (step == null || step <= 0) return null;
+    var a = lo, b = hi;
+    if (bits[0] != '*') {
+      final r = bits[0].split('-');
+      final x = int.tryParse(r[0]);
+      final y = r.length > 1 ? int.tryParse(r[1]) : (bits.length > 1 ? hi : x);
+      if (x == null || y == null) return null;
+      a = x;
+      b = y;
+    }
+    for (var v = a; v <= b; v += step) {
+      if (v >= lo && v <= hi) ok.add(v);
+    }
+  }
+  return ok;
+}
+
+/// The first minute after `from` (seconds since 1970) a clock schedule runs,
+/// in local time; null for an interval, or none within a year.
+int? nextRun(String spec, int from) {
+  final cron = _cronOf(spec);
+  if (cron == null) return null;
+  final f = cron.split(' ');
+  final mi = _cronField(f[0], 0, 59), ho = _cronField(f[1], 0, 23), dm = _cronField(f[2], 1, 31), mo = _cronField(f[3], 1, 12), dw = _cronField(f[4], 0, 7);
+  if (mi == null || ho == null || dm == null || mo == null || dw == null) return null;
+  if (dw.contains(7)) dw.add(0);
+  final anyDay = f[2] == '*', anyWeek = f[4] == '*';
+  var t = (from ~/ 60) * 60 + 60;
+  for (var i = 0; i < 527040; i++, t += 60) {
+    final d = DateTime.fromMillisecondsSinceEpoch(t * 1000);
+    final week = d.weekday % 7;
+    final dayOk = anyDay && anyWeek ? true : anyDay ? dw.contains(week) : anyWeek ? dm.contains(d.day) : dm.contains(d.day) || dw.contains(week);
+    if (mo.contains(d.month) && dayOk && ho.contains(d.hour) && mi.contains(d.minute)) return t;
+  }
+  return null;
+}
+
+bool _intervalKnown(String spec) {
+  final s = spec.trim().toLowerCase();
+  return RegExp(r'^every\s+(\d+)?\s*(second|seconds|minute|minutes|hour|hours|day|days|week|weeks)$').hasMatch(s) ||
+      const ['minutely', 'hourly', 'daily', 'weekly', 'monthly', 'every month'].contains(s);
+}
+
+/// `datetime.nextRun(spec, from)`: an interval from then, a clock schedule
+/// at its next local time; null for a schedule it doesn't understand.
+int? nextRunAny(String spec, int from) =>
+    _cronOf(spec) != null ? nextRun(spec, from) : _intervalKnown(spec) ? from + _intervalMs(spec) ~/ 1000 : null;
+
 dynamic schedule(String spec, Function fn) {
-  Timer.periodic(Duration(milliseconds: _intervalMs(spec)), (_) {
+  void run() {
     try {
       fn();
     } catch (e) {
       report(e);
     }
-  });
+  }
+
+  if (_cronOf(spec) == null) {
+    Timer.periodic(Duration(milliseconds: _intervalMs(spec)), (_) => run());
+    return null;
+  }
+  // A clock schedule ("daily at 08:00", cron): wait for its next time.
+  void wait() {
+    final next = nextRun(spec, DateTime.now().millisecondsSinceEpoch ~/ 1000);
+    if (next == null) return;
+    final ms = next * 1000 - DateTime.now().millisecondsSinceEpoch;
+    Timer(Duration(milliseconds: ms < 0 ? 0 : ms), () {
+      run();
+      wait();
+    });
+  }
+
+  wait();
   return null;
 }
 
@@ -1121,6 +1215,7 @@ final Map<String, Map<String, Fn>> modules = {
     'minute': (a) => _d(a[0]).minute,
     'second': (a) => _d(a[0]).second,
     'weekday': (a) => _d(a[0]).weekday % 7,
+    'nextRun': (a) => nextRunAny('${a[0]}', (a[1] as num).toInt()),
     'format': (a) {
       final d = _d(a[0]);
       String p(int n) => n.toString().padLeft(2, '0');

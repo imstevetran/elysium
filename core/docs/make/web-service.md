@@ -204,8 +204,18 @@ func main() {
 
 The jobs run on the program's own thread between requests, on every
 target, so they see the same variables the handler does. A schedule is
-`"every 30 seconds"`, `"every 5 minutes"`, `"hourly"`, `"daily"` or cron
-(`"*/5 * * * *"`).
+either an interval, counted from when the program starts:
+
+- `"every 30 seconds"`, `"every 5 minutes"`, `"every 2 hours"`, `"hourly"`, `"daily"`, `"weekly"`, `"monthly"`
+
+or a clock time, which runs at that time of day in the computer's time zone:
+
+- `"daily at 08:00"`, `"at 17:30"`, `"at 9 pm"`, `"every monday at 9:00"`, `"at 10:30 on monday"`, `"weekdays at 6pm"`, `"weekends at 7:30am"`, `"every monday"` (at midnight)
+- cron, with lists, ranges and steps: `"*/15 * * * *"` (on the quarter hours), `"30 9 * * 1-5"`, `"0 0 1 * *"`
+
+`datetime.nextRun(schedule, from)` gives when one runs next after a time
+(seconds since 1970), for a health page to show; nil for a schedule it
+doesn't understand.
 
 ## Compared with the usual choices
 

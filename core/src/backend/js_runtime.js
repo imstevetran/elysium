@@ -395,11 +395,84 @@ const __ely = (() => {
     if (m) return Number(m[1]) * 36e5;
     return 864e5; // time-of-day and weekday schedules: check daily
   }
+  const intervalKnown = (spec) => {
+    const s = spec.trim().toLowerCase();
+    return /^every\s+(\d+)?\s*(second|seconds|minute|minutes|hour|hours|day|days|week|weeks)$/.test(s) ||
+      ["minutely", "hourly", "daily", "weekly", "monthly", "every month"].includes(s);
+  };
+  const DAYS = { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6 };
+  // A clock schedule as cron ("m h dom mon dow"), or null for an interval.
+  function cronOf(spec) {
+    let s = spec.trim().toLowerCase().replace(/\s+/g, " ");
+    // "at 17:30", "at 08:00 every day", "at 10:30 on monday": the time first.
+    const at = s.match(/^at (\d{1,2}(?::\d{2})? ?(?:am|pm)?)(?: (?:every|on) (.+))?$/);
+    if (at) s = (at[2] ? at[2] : "daily") + " at " + at[1];
+    // "every monday": at midnight.
+    if (/^(?:every )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|weekday|weekend)s?$/.test(s)) s += " at 0:00";
+    if (/^\S+ \S+ \S+ \S+ \S+$/.test(s) && /^[\d*,\/-]+$/.test(s.replace(/ /g, ""))) return s;
+    const m = s.match(/^(?:every )?(day|daily|weekday|weekdays|weekend|weekends|sunday|monday|tuesday|wednesday|thursday|friday|saturday)s? at (\d{1,2})(?::(\d{2}))? ?(am|pm)?$/);
+    if (!m) return null;
+    let h = Number(m[2]);
+    const min = m[3] ? Number(m[3]) : 0;
+    if (m[4] === "pm" && h < 12) h += 12;
+    if (m[4] === "am" && h === 12) h = 0;
+    if (h > 23 || min > 59) return null;
+    const d = m[1];
+    const dow = d === "day" || d === "daily" ? "*" : d.startsWith("weekday") ? "1-5" : d.startsWith("weekend") ? "0,6" : String(DAYS[d]);
+    return `${min} ${h} * * ${dow}`;
+  }
+  // Which values a cron field allows, from lo to hi.
+  function field(f, lo, hi) {
+    const ok = new Set();
+    for (const part of f.split(",")) {
+      const [range, stepText] = part.split("/");
+      const step = stepText ? Number(stepText) : 1;
+      let a = lo, b = hi;
+      if (range !== "*") {
+        const [x, y] = range.split("-").map(Number);
+        a = x; b = y === undefined ? (stepText ? hi : x) : y;
+      }
+      if (!(step > 0) || Number.isNaN(a) || Number.isNaN(b)) return null;
+      for (let v = a; v <= b; v += step) if (v >= lo && v <= hi) ok.add(v);
+    }
+    return ok;
+  }
+  // The first minute after `from` (seconds) the schedule runs, in local time; null if none within a year.
+  function nextRun(spec, from) {
+    const cron = cronOf(spec);
+    if (cron === null) return null;
+    const [mi, ho, dm, mo, dw] = cron.split(" ");
+    const M = field(mi, 0, 59), H = field(ho, 0, 23), D = field(dm, 1, 31), Mo = field(mo, 1, 12), W = field(dw, 0, 7);
+    if (!M || !H || !D || !Mo || !W) return null;
+    if (W.has(7)) W.add(0);
+    const anyDay = dm === "*", anyWeek = dw === "*";
+    let t = Math.floor(from / 60) * 60 + 60;
+    for (let i = 0; i < 527040; i++, t += 60) {
+      const d = new Date(t * 1000);
+      const dayOk = anyDay && anyWeek ? true : anyDay ? W.has(d.getDay()) : anyWeek ? D.has(d.getDate()) : D.has(d.getDate()) || W.has(d.getDay());
+      if (Mo.has(d.getMonth() + 1) && dayOk && H.has(d.getHours()) && M.has(d.getMinutes())) return t;
+    }
+    return null;
+  }
   // Scheduled functions run in the background; like the native target, they
-  // don't keep the program alive once `main` is done.
+  // don't keep the program alive once `main` is done. A clock schedule
+  // ("daily at 08:00", cron) waits for its next time, then the one after.
   function schedule(spec, fn) {
-    const t = setInterval(() => { try { fn(); } catch (e) { report(e); } }, intervalMs(spec));
-    if (t && t.unref) t.unref();
+    const run = () => { try { fn(); } catch (e) { report(e); } };
+    if (cronOf(spec) === null) {
+      const t = setInterval(run, intervalMs(spec));
+      if (t && t.unref) t.unref();
+      return;
+    }
+    const wait = () => {
+      const next = nextRun(spec, Math.floor(Date.now() / 1000));
+      if (next === null) return;
+      // Timers wait at most about 24.8 days: a later time waits again.
+      const ms = Math.min(next * 1000 - Date.now(), 2 ** 31 - 1);
+      const t = setTimeout(() => { if (Date.now() >= next * 1000 - 50) run(); wait(); }, Math.max(0, ms));
+      if (t && t.unref) t.unref();
+    };
+    wait();
   }
 
   // ---------- conversions ----------
@@ -802,6 +875,9 @@ const __ely = (() => {
     minute: (t) => D(t).getMinutes(),
     second: (t) => D(t).getSeconds(),
     weekday: (t) => D(t).getDay(),
+    // When a schedule runs next after `from`: an interval from then, a clock
+    // schedule at its next local time; nil for one it doesn't understand.
+    nextRun: (spec, from) => (cronOf(spec) !== null ? nextRun(spec, from) : intervalKnown(spec) ? from + Math.round(intervalMs(spec) / 1000) : null),
     addDays: (t, n) => t + n * 86400,
     addHours: (t, n) => t + n * 3600,
     diffSeconds: (a, b) => a - b,

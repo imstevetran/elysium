@@ -1,0 +1,11 @@
+daily at 08:00: at 8:00, on its day true, within a week true
+every monday at 9:00: at 9:00, on its day true, within a week true
+weekdays at 6pm: at 18:00, on its day true, within a week true
+weekends at 7:30am: at 7:30, on its day true, within a week true
+30 9 * * 1-5: at 9:30, on its day true, within a week true
+0 0 31 2 *: never
+daily at 25:00: never
+every 15 minutes: on a quarter true, within 15 minutes true
+every 10 seconds: 10
+hourly: 3600
+nonsense: nil

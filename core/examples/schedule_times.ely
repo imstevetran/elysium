@@ -1,0 +1,33 @@
+/// Summary: When schedules run next, worked out from a fixed moment: clock
+/// times land on that time (in local time), intervals count from then.
+
+/// Summary: A run's local time as "hour:minute", whether it lands on one of
+/// `days` (0 is Sunday), and whether it's within a week.
+func describe(when: String, from: Int, days: [Int]) -> String {
+    let next = datetime.nextRun(when, from)
+    if next == nil {
+        return when + ": never"
+    }
+    let t = next ?? 0
+    let ahead = t - from
+    let minute = datetime.minute(t)
+    let mm = if minute < 10 { "0" + minute } else { "" + minute }
+    let onDay = days.contains(datetime.weekday(t))
+    when + ": at " + datetime.hour(t) + ":" + mm + ", on its day " + onDay + ", within a week " + (ahead > 0 && ahead <= 7 * 86400)
+}
+
+func main() {
+    let from = 1798106400
+    print(describe("daily at 08:00", from, [0, 1, 2, 3, 4, 5, 6]))
+    print(describe("every monday at 9:00", from, [1]))
+    print(describe("weekdays at 6pm", from, [1, 2, 3, 4, 5]))
+    print(describe("weekends at 7:30am", from, [0, 6]))
+    print(describe("30 9 * * 1-5", from, [1, 2, 3, 4, 5]))
+    print(describe("0 0 31 2 *", from, [0, 1, 2, 3, 4, 5, 6]))
+    print(describe("daily at 25:00", from, [0, 1, 2, 3, 4, 5, 6]))
+    let soon = datetime.nextRun("*/15 * * * *", from) ?? 0
+    print("every 15 minutes: on a quarter " + (datetime.minute(soon) % 15 == 0) + ", within 15 minutes " + (soon - from <= 900))
+    print("every 10 seconds: " + ((datetime.nextRun("every 10 seconds", from) ?? 0) - from))
+    print("hourly: " + ((datetime.nextRun("hourly", from) ?? 0) - from))
+    print("nonsense: " + datetime.nextRun("whenever", from))
+}
