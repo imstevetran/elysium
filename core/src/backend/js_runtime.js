@@ -3159,6 +3159,8 @@ const __ely = (() => {
       shadowArea: (_x, _y, _z, _r) => null,
       // Soft corners need the GPU's depth: natively and on WebGPU.
       occlusion: (_strength, _reach) => null,
+      // Bounced light is gathered from the GPU's lit picture: natively and on WebGPU.
+      bounce: (_strength, _reach) => null,
       skyLight: (sky, ground, strength) => {
         scene.skyLight = typeof sky === "string" && sky !== "none" && typeof ground === "string" ? [tint(sky), tint(ground), Math.min(1, Math.max(0, num(strength, 0.35)))] : null;
         return null;

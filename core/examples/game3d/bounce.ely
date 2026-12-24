@@ -1,0 +1,14 @@
+// Bounced light: the sun lights a red wall, and the wall lights the white
+// floor beside it, which turns pink near the wall (and stays white away
+// from it). game.bounce(0.0, 0.0) takes it away.
+
+func main() {
+    game.bounce(1.0, 2.5)
+    game.run("Bounce", 640, 400, (dt) -> {
+        game.clear("#1a1c24")
+        game.camera(1.6, 2.0, 4.2, -0.4, 0.6, 0.0)
+        game.light(1.0, 0.8, 0.5)
+        game.plane(0.0, 0.0, 0.0, 6.0, 6.0, "#f2f2f2")
+        game.box(-1.6, 1.25, 0.0, 0.2, 2.5, 4.0, "#d8241c")
+    })
+}

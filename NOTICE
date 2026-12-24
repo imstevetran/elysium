@@ -17,3 +17,11 @@ Bevy (https://github.com/bevyengine/bevy)
   Ported: screen-space ambient occlusion (soft corners: the depth drawn
   first, samples in the half ball over each pixel, a blur that keeps edges)
   after bevy_pbr's ssao, into core/elysium-rt/src/game_window.rs.
+
+Godot Engine (https://github.com/godotengine/godot)
+  MIT License.
+  Copyright (c) 2014-present Godot Engine contributors.
+  Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.
+  After: screen-space indirect lighting (bounced light gathered from the
+  lit picture around each pixel, hidden by what's nearer the eye), in
+  core/elysium-rt/src/game_window.rs.

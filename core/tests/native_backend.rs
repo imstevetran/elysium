@@ -589,3 +589,14 @@ fn kept_shapes_draw_the_same() {
         }
     }
 }
+
+/// Bounced light: the sunlit red wall turns the white floor beside it
+/// pink; the floor far from it stays white.
+#[test]
+fn light_bounces_off_a_red_wall() {
+    let Some(px) = capture("game3d/bounce", 2, 640, 400) else { return };
+    let (r, g, b) = px(250, 300);
+    assert!(r as i32 > g as i32 + 15 && r as i32 > b as i32 + 15, "pink by the wall: {:?}", (r, g, b));
+    let (r, g, b) = px(560, 360);
+    assert!((r as i32 - g as i32).abs() < 4 && (r as i32 - b as i32).abs() < 4, "white away from it: {:?}", (r, g, b));
+}

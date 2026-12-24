@@ -99,6 +99,8 @@ struct Scene {
     /// Soft corners (`game.occlusion`): how strongly creases darken, and
     /// how far (in metres) a surface hides the light from another.
     occlusion: (f32, f32),
+    /// Bounced light: its strength and how far it reaches (game.bounce).
+    bounce: (f32, f32),
     /// The light from the sky above and off the ground below
     /// (`game.skyLight`), in place of the even ambient: their colours and
     /// how strong it is.
@@ -206,7 +208,7 @@ pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
         u[18] = if srgb { 1.0 } else { 0.0 };
         // Drawn into a picture of high range (bloom, a tonemap): light isn't
         // cut at full, so what's brighter than white can glow.
-        u[19] = if s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 { 1.0 } else { 0.0 };
+        u[19] = if s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 || s.bounce.0 > 0.0 { 1.0 } else { 0.0 };
         for (k, (d, strength, c)) in s.lights.iter().take(8).enumerate() {
             let at = 20 + k * 8;
             u[at..at + 3].copy_from_slice(d);
@@ -304,7 +306,8 @@ fn sun_view(casters: &[[V3; 3]], light: V3, area: Option<(V3, f32)>) -> Option<(
 pub fn post() -> ([f32; 4], bool) {
     SCENE.with(|s| {
         let s = s.borrow();
-        ([s.bloom, s.tonemap as f32, s.exposure, 0.0], s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0)
+        // Bounced light is gathered from the picture of high range too.
+        ([s.bloom, s.tonemap as f32, s.exposure, 0.0], s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 || s.bounce.0 > 0.0)
     })
 }
 
@@ -313,9 +316,28 @@ pub fn post() -> ([f32; 4], bool) {
 /// column as WGSL reads a mat4x4; the eye; then the strength, the reach in
 /// metres and the two numbers that turn depth into distance from the eye.
 pub fn occlusion() -> Option<[f32; 44]> {
+    SCENE.with(|s| s.borrow().occlusion).pipe(screen_settings)
+}
+
+/// Bounced light's settings for the GPU, as soft corners' (its strength
+/// and reach in their place), or nothing when it's off.
+pub fn bounce() -> Option<[f32; 44]> {
+    SCENE.with(|s| s.borrow().bounce).pipe(screen_settings)
+}
+
+trait Pipe: Sized {
+    fn pipe<T>(self, f: impl FnOnce(Self) -> T) -> T {
+        f(self)
+    }
+}
+impl<T> Pipe for T {}
+
+/// A screen pass's settings: the camera's matrix and its inverse, the eye,
+/// then `k` (strength, reach) and the numbers that turn depth into distance.
+fn screen_settings(k: (f32, f32)) -> Option<[f32; 44]> {
     SCENE.with(|s| {
         let s = s.borrow();
-        if s.occlusion.0 <= 0.0 {
+        if k.0 <= 0.0 {
             return None;
         }
         let (size, vp) = STATE.with(|st| {
@@ -331,7 +353,7 @@ pub fn occlusion() -> Option<[f32; 44]> {
         }
         u[32..35].copy_from_slice(&s.eye);
         let (near, far) = (NEAR_CUT, FAR_CUT);
-        u[36..40].copy_from_slice(&[s.occlusion.0, s.occlusion.1, far / (near - far), near * far / (near - far)]);
+        u[36..40].copy_from_slice(&[k.0, k.1, far / (near - far), near * far / (near - far)]);
         Some(u)
     })
 }
@@ -422,6 +444,7 @@ thread_local! {
         shadow_area: None,
         fog: None,
         occlusion: (0.0, 0.5),
+        bounce: (0.0, 2.0),
         sky_light: None,
         bloom: 0.0,
         tonemap: 0,
@@ -1452,6 +1475,14 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
                 _ => None,
             };
             SCENE.with(|s| s.borrow_mut().sky_light = light);
+            Ok(V::Nil)
+        }
+        "bounce" => {
+            // Bounced light: what's lit lights what's near it, by
+            // `strength` (0 off, 1 full), from surfaces within `reach` metres.
+            let strength = n(a, 0, 0.0).clamp(0.0, 4.0);
+            let reach = n(a, 1, 2.0).clamp(0.1, 20.0);
+            SCENE.with(|s| s.borrow_mut().bounce = (strength, reach));
             Ok(V::Nil)
         }
         "occlusion" => {
