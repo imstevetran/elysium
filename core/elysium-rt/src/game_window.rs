@@ -500,7 +500,7 @@ const AO: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 /// Duty) 13-tap downsampling with Karis's average against fireflies and a
 /// tent upsampling; then the tonemap and exposure, onto the screen.
 const POST_SHADER: &str = r#"
-struct Post { k: vec4<f32>, flags: vec4<f32> };
+struct Post { k: vec4<f32>, flags: vec4<f32>, grade: vec4<f32> };
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var pick: sampler;
 @group(0) @binding(2) var glow: texture_2d<f32>;
@@ -590,6 +590,21 @@ fn fxaa(uv: vec2<f32>) -> vec3<f32> {
     let lb = dot(min(b, vec3<f32>(1.0)), w);
     return select(b, a, lb < lo || lb > hi);
 }
+// Colour grading (game.grade), after Bevy's: white balance (warmer is
+// redder and less blue, tint is greener or more magenta, the brightness
+// kept), saturation around each colour's own grey, contrast around middle
+// grey in stops (so it doesn't clip), then gamma.
+fn graded(c: vec3<f32>) -> vec3<f32> {
+    let k = post.grade;
+    var rgb = max(c, vec3<f32>(0.0));
+    let before = luma(rgb);
+    rgb = rgb * vec3<f32>(1.0 + 0.3 * k.z, 1.0 - 0.3 * k.w, 1.0 - 0.3 * k.z);
+    rgb = rgb * (before / max(luma(rgb), 1e-5));
+    let l = luma(rgb);
+    rgb = max(vec3<f32>(l) + (rgb - vec3<f32>(l)) * k.x, vec3<f32>(0.0));
+    rgb = 0.18 * pow(rgb / 0.18 + 1e-6, vec3<f32>(k.y));
+    return pow(rgb, vec3<f32>(1.0 / post.flags.z));
+}
 @fragment fn show(i: V) -> @location(0) vec4<f32> {
     let c = textureSampleLevel(src, pick, i.uv, 0.0);
     let srgb = post.flags.x > 0.5;
@@ -605,6 +620,7 @@ fn fxaa(uv: vec2<f32>) -> vec3<f32> {
     if mode == 1u { rgb = aces(rgb); }
     else if mode == 2u { rgb = agx(rgb); }
     else if mode == 3u { let l = luma(rgb); rgb = rgb / (1.0 + l); }
+    rgb = graded(rgb);
     if !srgb { rgb = pow(max(rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)); }
     return vec4<f32>(rgb, c.a);
 }
@@ -916,7 +932,7 @@ impl Painter {
         let up = post_pipeline(device, &post_module, &bloom_layout, "up", HDR, Some(add), false);
         let show = post_pipeline(device, &post_module, &post_layout, "show", format, None, true);
         let smooth = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("elysium post"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-        let post = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium post"), size: 32, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let post = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium post"), size: 48, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let no_glow = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("elysium no glow"),
@@ -1053,7 +1069,8 @@ impl Painter {
         queue.write_buffer(&self.scene, 0, as_bytes(&u));
         // Bloom and the tonemap's settings, with how many levels the glow has.
         let (k, _) = crate::game3d::post();
-        let post = [k[0], k[1], k[2], bloom_levels(size) as f32, if self.srgb { 1.0 } else { 0.0 }, k[3], 0.0, 0.0];
+        let g = crate::game3d::grade();
+        let post = [k[0], k[1], k[2], bloom_levels(size) as f32, if self.srgb { 1.0 } else { 0.0 }, k[3], g[4], 0.0, g[0], g[1], g[2], g[3]];
         queue.write_buffer(&self.post, 0, as_bytes(&post));
         // The sun's shadow map: its view, and the corners that cast.
         let casters = crate::game3d::sun_casters();

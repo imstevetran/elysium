@@ -1,0 +1,17 @@
+// Colour grading: game.grade sets the picture's mood as it goes on the
+// screen. Here a warm, softer evening: "warmth" (-1 cool to 1 warm),
+// "tint" (-1 green to 1 magenta), "saturation" (0 is black and white),
+// "contrast" and "gamma" (1 leaves each as it is). game.grade(nil) turns
+// it off. Natively and on WebGPU; the canvas and Flutter leave it out.
+
+func main() {
+    game.grade({"warmth": 0.5, "saturation": 0.7, "contrast": 1.15})
+    game.run("Grade", 640, 400, (dt) -> {
+        game.clear("#101218")
+        game.camera(0.0, 1.8, 5.0, 0.0, 0.7, 0.0)
+        game.light(0.4, 1.0, 0.6)
+        game.plane(0.0, 0.0, 0.0, 8.0, 8.0, "#9a9a9a")
+        game.box(-1.0, 0.6, 0.0, 1.2, 1.2, 1.2, "#f0f0f0")
+        game.sphere(1.0, 0.6, 0.0, 0.6, "#3a86ff")
+    })
+}

@@ -3196,6 +3196,8 @@ const __ely = (() => {
       bloom: (_s) => null,
       // The canvas smooths its edges already.
       antialias: (_on) => null,
+      // Colour grading runs as the GPU's picture goes on the screen (natively, WebGPU).
+      grade: (_settings) => null,
       // A panorama sky is drawn by the GPU (natively, WebGPU): the canvas shows the clear colour.
       sky: (_picture) => null,
       tonemap: (_m) => null,

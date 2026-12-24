@@ -682,3 +682,14 @@ fn glass_shows_what_is_behind_it() {
     let ball = px(345, 222);
     assert!(ball.2 > ball.0 + 25, "the glass ball inside the glass box: {:?}", ball);
 }
+
+/// Colour grading: a warm grade turns the white box and the grey floor
+/// warm (red over blue), where ungraded they're neutral grey.
+#[test]
+fn a_warm_grade_warms_the_greys() {
+    let Some(px) = capture("game3d/grade", 2, 640, 400) else { return };
+    for (x, y) in [(200, 230), (320, 350)] {
+        let c = px(x, y);
+        assert!(c.0 as i32 > c.2 as i32 + 10, "warm at ({}, {}): {:?}", x, y, c);
+    }
+}

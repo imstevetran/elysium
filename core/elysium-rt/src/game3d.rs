@@ -114,6 +114,9 @@ struct Scene {
     bloom: f32,
     /// Smooth edges (game.antialias): FXAA as the 3D goes on the screen.
     antialias: bool,
+    /// Colour grading (game.grade): saturation, contrast, warmth, tint,
+    /// gamma; nothing when it's off.
+    grade: Option<[f32; 5]>,
     /// A picture of the sky all round (game.sky), or -1.
     sky: i32,
     tonemap: u8,
@@ -335,8 +338,14 @@ pub fn post() -> ([f32; 4], bool) {
         let s = s.borrow();
         // Bounced light is gathered from the picture of high range too.
         // Smooth edges are made as the picture goes on the screen too.
-        ([s.bloom, s.tonemap as f32, s.exposure, if s.antialias { 1.0 } else { 0.0 }], s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 || s.bounce.0 > 0.0 || s.antialias)
+        ([s.bloom, s.tonemap as f32, s.exposure, if s.antialias { 1.0 } else { 0.0 }], s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 || s.bounce.0 > 0.0 || s.antialias || s.grade.is_some())
     })
+}
+
+/// Colour grading's settings: saturation, contrast, warmth, tint, gamma
+/// (as they leave the picture when it's off).
+pub fn grade() -> [f32; 5] {
+    SCENE.with(|s| s.borrow().grade.unwrap_or([1.0, 1.0, 0.0, 0.0, 1.0]))
 }
 
 /// Soft corners' settings for the GPU, or nothing when they're off: the
@@ -486,6 +495,7 @@ thread_local! {
         sky_light: None,
         bloom: 0.0,
         antialias: false,
+        grade: None,
         sky: -1,
         tonemap: 0,
         exposure: 0.0,
@@ -1512,6 +1522,28 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
                 _ => -1,
             };
             SCENE.with(|s| s.borrow_mut().sky = id);
+            Ok(V::Nil)
+        }
+        "grade" => {
+            // A record of "saturation", "contrast", "gamma" (1 leaves each
+            // as it is), "warmth" and "tint" (0: as it is); nil turns it off.
+            let field = |k: &str| match a.first() {
+                Some(V::Rec(r)) => match r.borrow().iter().find(|(n, _)| n.as_ref() as &str == k).map(|(_, v)| v.clone()) {
+                    Some(V::Int(i)) => Some(i as f32),
+                    Some(V::Float(f)) => Some(f as f32),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let on = matches!(a.first(), Some(V::Rec(_)));
+            let g = [
+                field("saturation").unwrap_or(1.0).max(0.0),
+                field("contrast").unwrap_or(1.0).max(0.0),
+                field("warmth").unwrap_or(0.0).clamp(-1.0, 1.0),
+                field("tint").unwrap_or(0.0).clamp(-1.0, 1.0),
+                field("gamma").unwrap_or(1.0).max(0.01),
+            ];
+            SCENE.with(|s| s.borrow_mut().grade = if on && g != [1.0, 1.0, 0.0, 0.0, 1.0] { Some(g) } else { None });
             Ok(V::Nil)
         }
         "antialias" => {
