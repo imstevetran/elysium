@@ -2849,8 +2849,11 @@ const __ely = (() => {
     };
     // `size`: how big the face (or the box) is across. Planes take soft
     // shadows in 8 pieces a side.
-    // A plane under fog is cut finer, so the fog thickens smoothly across it.
-    const grid = (c, size, plane, at) => Math.max(lampPieces(size, at), plane && scene.shadows && scene.lights.length ? 8 : 1, plane && scene.fog ? 12 : 1, isPicture(c) || (matOf(c) && matOf(c).picture) ? 4 : 1);
+    // A plane under fog is cut into pieces about a third of the fog's band
+    // across (at most 8), so the fog thickens smoothly over it without
+    // drawing many more triangles than it needs.
+    const fogPieces = (size) => (scene.fog ? Math.min(8, Math.max(1, Math.ceil(size / ((scene.fog[2] - scene.fog[1]) / 3)))) : 1);
+    const grid = (c, size, plane, at) => Math.max(lampPieces(size, at), plane && scene.shadows && scene.lights.length ? 8 : 1, plane ? fogPieces(size) : 1, isPicture(c) || (matOf(c) && matOf(c).picture) ? 4 : 1);
     const repeatOf = (c) => (matOf(c) ? matOf(c).repeat : 0);
     function boxTris(at, size, spin, g, repeat) {
       const [hx, hy, hz] = size.map((v) => v / 2), sn = Math.sin(spin), cs = Math.cos(spin);
@@ -3150,6 +3153,8 @@ const __ely = (() => {
       // Bloom, tonemapping and exposure are the GPU's (native, WebGPU): the canvas leaves them out.
       // The shadow map's area is the GPU's; the canvas's shadows fall on planes.
       shadowArea: (_x, _y, _z, _r) => null,
+      // Soft corners need the GPU's depth: natively and on WebGPU.
+      occlusion: (_strength, _reach) => null,
       fog: (color, start, end) => {
         const s = Math.max(0, num(start, 0)), e = num(end, 0);
         scene.fog = color != null && String(color) !== "none" && e > s ? [rgb(String(color)).slice(0, 3), s, e] : null;
@@ -3320,6 +3325,8 @@ const __ely = (() => {
       padPressed: (i, b) => (pads[i]?.buttons[b]?.value ?? 0) > 0.5 && !((padsBefore[i]?.[b] ?? 0) > 0.5),
       mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed, wheel: () => wheel,
       width: () => W, height: () => H,
+      // The canvas draws the 3D a triangle at a time: no per-pixel effects.
+      gpu: () => false,
       minSize: (w, h) => { minW = Math.max(0, Number(w) || 0); minH = Math.max(0, Number(h) || 0); return null; },
       scale: () => scale,
       time: () => (start ? (performance.now() - start) / 1000 : 0),

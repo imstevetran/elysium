@@ -1643,6 +1643,8 @@ final Map<String, Map<String, Fn>> modules = {
   'game': _headlessGame,
   'screen': {
     'width': (a) => screenSize().$1,
+    // Flutter draws the 3D a triangle at a time: no per-pixel effects.
+    'gpu': (a) => false,
     'height': (a) => screenSize().$2,
     'size': (a) {
       final w = screenSize().$1;
@@ -1701,6 +1703,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
   for (final n in ['padButton', 'padAxis']) n: (a) => 0.0,
   for (final n in ['mouseX', 'mouseY', 'wheel', 'touchX', 'touchY', 'width', 'height', 'time', 'videoTime']) n: (a) => 0.0,
   'touches': (a) => 0,
+  'gpu': (a) => false,
   'cursor': (a) => null,
   'minSize': (a) => null,
   'scale': (a) => 1.0,
@@ -1713,7 +1716,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'shadows', 'shadowArea', 'fog', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'shadows', 'shadowArea', 'fog', 'occlusion', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -2784,6 +2787,7 @@ class Scene3D {
         final s = math_.max(0.0, a.length > 1 && a[1] is num ? (a[1] as num).toDouble() : 0.0), e = a.length > 2 && a[2] is num ? (a[2] as num).toDouble() : 0.0;
         fog = a.isNotEmpty && a[0] is String && a[0] != 'none' && e > s ? (rgba(a[0]).sublist(0, 3), s, e) : null;
         return null;
+      case 'occlusion':
       case 'shadowArea':
       case 'bloom':
       case 'tonemap':
@@ -2836,8 +2840,10 @@ class Scene3D {
         final x = n(0, 0), y = n(1, 0), z = n(2, 0), hw = n(3, 10) / 2, hd = n(4, 10) / 2;
         // The picture's top is the far side (towards -z).
         final out = <Face3>[];
-        // A plane under fog is cut finer, so the fog thickens smoothly across it.
-        final gp = math_.max(g(5), fog != null ? 12 : 1);
+        // A plane under fog is cut into pieces about a third of the fog's band
+        // across (at most 8): smooth fog without many more triangles.
+        final f = fog;
+        final gp = math_.max(g(5), f == null ? 1 : (2 * math_.max(hw, hd) / ((f.$3 - f.$2) / 3)).ceil().clamp(1, 8));
         quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], gp, out, rep(5));
         _surface = surf(5);
         emit(out, col(5), pic(5), w, h);

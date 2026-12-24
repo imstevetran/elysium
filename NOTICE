@@ -14,3 +14,6 @@ Bevy (https://github.com/bevyengine/bevy)
   Ported: bloom (13-tap downsampling with Karis's average, tent upsampling,
   energy-conserving mix) from bevy_core_pipeline, and the fitted ACES
   tonemap, into core/elysium-rt/src/game_window.rs.
+  Ported: screen-space ambient occlusion (soft corners: the depth drawn
+  first, samples in the half ball over each pixel, a blur that keeps edges)
+  after bevy_pbr's ssao, into core/elysium-rt/src/game_window.rs.

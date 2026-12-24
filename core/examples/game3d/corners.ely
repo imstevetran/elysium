@@ -1,0 +1,18 @@
+// Soft corners: where two walls meet, under the box and round the ball's
+// foot, the sky's light fades (ambient occlusion). The sun's light is the
+// shadow map's, so the lit floor stays bright.
+
+func main() {
+    game.shadows(true)
+    game.occlusion(1.0, 0.6)
+    game.run("Corners", 640, 400, (dt) -> {
+        game.clear("#b9d2ea")
+        game.camera(2.6, 2.2, 3.2, -0.4, 0.6, -0.6)
+        game.light(0.6, 1.0, 0.9)
+        game.plane(0.0, 0.0, 0.0, 6.0, 6.0, "#d8d2c4")
+        game.box(0.0, 1.25, -1.5, 3.0, 2.5, 0.1, "#ece6da")
+        game.box(-1.5, 1.25, 0.0, 0.1, 2.5, 3.0, "#ece6da")
+        game.box(-0.9, 0.35, -1.0, 0.9, 0.7, 0.8, "#8a6a4a")
+        game.sphere(0.6, 0.35, 0.2, 0.35, "#4f7cac")
+    })
+}

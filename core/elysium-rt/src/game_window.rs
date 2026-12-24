@@ -40,6 +40,9 @@ struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f3
 @group(1) @binding(0) var<uniform> scene: Scene;
 @group(1) @binding(1) var sunMap: texture_depth_2d;
 @group(1) @binding(2) var sunPick: sampler_comparison;
+// Soft corners: how much of the sky's and the lamps' light reaches each
+// pixel (1 everywhere when they're off).
+@group(1) @binding(3) var hiddenMap: texture_2d<f32>;
 @group(2) @binding(0) var bumps: texture_2d<f32>;
 @group(2) @binding(1) var bumpsPick: sampler;
 struct Out {
@@ -157,7 +160,7 @@ fn env_brdf(f0: vec3<f32>, rough: f32, nv: f32) -> vec3<f32> {
     // face is lit from either side, as the corners light it).
     let sun_by = select(max(dot(n, scene.sun.xyz), 0.0), max(dot(bent, scene.sun.xyz) * sign(dot(geo, scene.sun.xyz)), 0.0), two_sided);
     let sun = select(sunlight(i.world, geo * select(1.0, sign(dot(geo, scene.sun.xyz)), two_sided)), 0.0, no_sun);
-    sum += sun_by * sun * scene.sunColor.xyz;
+    let sun_part = sun_by * sun * scene.sunColor.xyz;
     // On a normal map, the other lights are worked out here too.
     if bumpy && !ground {
         for (var k = 0u; k < u32(scene.counts.x); k++) {
@@ -176,7 +179,13 @@ fn env_brdf(f0: vec3<f32>, rough: f32, nv: f32) -> vec3<f32> {
         }
     }
     let ambient = scene.sky.w;
-    let light = vec3<f32>(ambient) + (1.0 - ambient) * select(min(sum, vec3<f32>(1.0)), max(sum, vec3<f32>(0.0)), scene.counts.w > 0.5);
+    // Soft corners darken all the light but the sun's (which the shadow map has).
+    let here = min(vec2<i32>(i.pos.xy), vec2<i32>(textureDimensions(hiddenMap)) - 1);
+    let open = textureLoad(hiddenMap, here, 0).r;
+    let hdr = scene.counts.w > 0.5;
+    let other = select(min(sum, vec3<f32>(1.0)), max(sum, vec3<f32>(0.0)), hdr);
+    let all = select(min(sum + sun_part, vec3<f32>(1.0)), max(sum + sun_part, vec3<f32>(0.0)), hdr);
+    let light = (vec3<f32>(ambient) + (1.0 - ambient) * other) * open + (1.0 - ambient) * (all - other);
     let base = tex.rgb * i.color.rgb;
     let rough = clamp(i.surface.x, 0.0, 1.0);
     let metal = clamp(i.surface.y, 0.0, 1.0);
@@ -204,7 +213,7 @@ fn env_brdf(f0: vec3<f32>, rough: f32, nv: f32) -> vec3<f32> {
     let sky = mix(vec3<f32>(dot(clear, vec3<f32>(0.3, 0.59, 0.11))), clear, 0.45) * 1.15;
     let sharp = mix(sky * vec3<f32>(0.35, 0.32, 0.3), sky, smoothstep(-0.25, 0.35, r.y));
     let env = mix(sharp, sky * 0.7, rough * rough);
-    out += spec + env * env_brdf(f0, rough, max(dot(n, v), 1e-4));
+    out += spec + env * env_brdf(f0, rough, max(dot(n, v), 1e-4)) * open;
     // Fog: from clear at its start to all fog at its end, by the distance from the eye.
     if scene.fog.w > 0.5 {
         let far = clamp((length(scene.eye.xyz - i.world) - scene.fogRange.x) / max(scene.fogRange.y - scene.fogRange.x, 1e-3), 0.0, 1.0);
@@ -221,6 +230,106 @@ const SHADOW_SHADER: &str = r#"
     return sunView * vec4<f32>(world, 1.0);
 }
 "#;
+
+/// Soft corners, after Bevy's screen-space ambient occlusion (MIT or
+/// Apache-2.0): from the depth of the 3D drawn first, each pixel's place in
+/// the world and its surface's normal; samples in the half ball over it
+/// that land behind something nearer hide the light. Then a 4 by 4 blur that
+/// doesn't cross edges evens out the pattern the samples are turned by.
+const AO_SHADER: &str = r#"
+struct Ao { m: mat4x4<f32>, inv: mat4x4<f32>, eye: vec4<f32>, k: vec4<f32> };
+@group(0) @binding(0) var depth: texture_depth_2d;
+@group(0) @binding(1) var<uniform> ao: Ao;
+@group(0) @binding(2) var raw: texture_2d<f32>;
+struct V { @builtin(position) pos: vec4<f32> };
+@vertex fn full(@builtin(vertex_index) i: u32) -> V {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: V;
+    o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    return o;
+}
+fn size() -> vec2<i32> { return vec2<i32>(textureDimensions(depth)); }
+fn depth_at(p: vec2<i32>) -> f32 { return textureLoad(depth, clamp(p, vec2<i32>(0), size() - 1), 0); }
+// The world's point drawn at pixel `p` (its middle) with depth `d`.
+fn world(p: vec2<i32>, d: f32) -> vec3<f32> {
+    let uv = (vec2<f32>(p) + 0.5) / vec2<f32>(size());
+    let w = ao.inv * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+    return w.xyz / w.w;
+}
+// Distance along the view from depth (the camera's near and far cuts).
+fn far(d: f32) -> f32 { return ao.k.w / (d + ao.k.z); }
+@fragment fn occlude(i: V) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(i.pos.xy);
+    let d = depth_at(p);
+    if d >= 1.0 { return vec4<f32>(1.0); }
+    let at = world(p, d);
+    // The surface's slope from the nearer of each pair of neighbours, so an
+    // edge doesn't bend it.
+    let r = world(p + vec2<i32>(1, 0), depth_at(p + vec2<i32>(1, 0))) - at;
+    let l = at - world(p - vec2<i32>(1, 0), depth_at(p - vec2<i32>(1, 0)));
+    let u = world(p + vec2<i32>(0, 1), depth_at(p + vec2<i32>(0, 1))) - at;
+    let b = at - world(p - vec2<i32>(0, 1), depth_at(p - vec2<i32>(0, 1)));
+    let dx = select(l, r, dot(r, r) < dot(l, l));
+    let dy = select(b, u, dot(u, u) < dot(b, b));
+    var n = normalize(cross(dx, dy));
+    if dot(n, ao.eye.xyz - at) < 0.0 { n = -n; }
+    // Each pixel of a 4 by 4 square turns the samples its own way.
+    let turn = (f32((p.x & 3) * 4 + (p.y & 3)) + 0.5) / 16.0 * 6.2831853;
+    let side = normalize(select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(n.x) > 0.9) - n * dot(n, select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(n.x) > 0.9)));
+    let t = side * cos(turn) + cross(n, side) * sin(turn);
+    let bt = cross(n, t);
+    let reach = ao.k.y;
+    let start = at + n * reach * 0.04;
+    var hidden = 0.0;
+    let count = 12u;
+    for (var k = 0u; k < count; k++) {
+        let f = (f32(k) + 0.5) / f32(count);
+        let up = sqrt(f);
+        let round = sqrt(1.0 - f);
+        let a = f32(k) * 2.3999632;
+        let dir = t * cos(a) * round + bt * sin(a) * round + n * up;
+        let s = start + dir * reach * mix(0.15, 1.0, f * f);
+        let c = ao.m * vec4<f32>(s, 1.0);
+        if c.w <= 0.0 { continue; }
+        let uv = (c.xy / c.w) * vec2<f32>(0.5, -0.5) + 0.5;
+        if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) { continue; }
+        let q = vec2<i32>(uv * vec2<f32>(size()));
+        let there = world(q, depth_at(q));
+        // Something nearer the eye than the sample, and close enough to this
+        // surface to hide it.
+        if length(ao.eye.xyz - there) < length(ao.eye.xyz - s) - reach * 0.03 {
+            hidden += smoothstep(0.0, 1.0, reach / max(length(there - at), 1e-4));
+        }
+    }
+    let open = clamp(1.0 - ao.k.x * hidden / f32(count), 0.0, 1.0);
+    return vec4<f32>(open, open, open, 1.0);
+}
+@fragment fn soften(i: V) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(i.pos.xy);
+    let here = far(depth_at(p));
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var y = -2; y < 2; y++) {
+        for (var x = -2; x < 2; x++) {
+            let q = clamp(p + vec2<i32>(x, y), vec2<i32>(0), size() - 1);
+            let w = max(1.0 - abs(far(depth_at(q)) - here) / (here * 0.05 + 0.02), 0.0);
+            sum += textureLoad(raw, q, 0).r * w;
+            weight += w;
+        }
+    }
+    let open = select(1.0, sum / weight, weight > 0.0);
+    return vec4<f32>(open, open, open, 1.0);
+}
+"#;
+
+/// What soft corners draw into: how open each pixel is, then evened out.
+struct Ao {
+    size: (u32, u32),
+    raw: wgpu::TextureView,
+    soft: wgpu::TextureView,
+}
+
+const AO: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 /// After the 3D is drawn into a picture of high range: bloom, after Bevy's
 /// bevy_core_pipeline (MIT or Apache-2.0), which follows Jimenez's (Call of
@@ -373,6 +482,21 @@ struct Painter {
     post: wgpu::Buffer,
     /// A 1 by 1 picture for the glow when bloom is off.
     no_glow: wgpu::TextureView,
+    /// Soft corners: the scene's layout and shadow sampler (its bind group is
+    /// made again when they turn on or off or the size changes), the depth
+    /// drawn first, the two passes, their layout and settings, and a white 1
+    /// by 1 picture for when they're off.
+    scene_layout: wgpu::BindGroupLayout,
+    sun_pick: wgpu::Sampler,
+    prepass3: wgpu::RenderPipeline,
+    ao: Option<Ao>,
+    ao_layout: wgpu::BindGroupLayout,
+    ao_settings: wgpu::Buffer,
+    occlude: wgpu::RenderPipeline,
+    soften: wgpu::RenderPipeline,
+    no_ao: wgpu::TextureView,
+    /// The size of the occlusion the scene's bind group reads (nothing: white).
+    scene_reads: Option<(u32, u32)>,
 }
 
 /// Put `rgba` into all of `texture`.
@@ -436,6 +560,12 @@ impl Painter {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
             ],
@@ -521,16 +651,57 @@ impl Painter {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let scene_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("elysium scene"),
-            layout: &scene_layout,
+        let one = |format: wgpu::TextureFormat| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("elysium no occlusion"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        let white_ao = one(AO);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &white_ao, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &[255],
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(1), rows_per_image: Some(1) },
+            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        );
+        let no_ao = white_ao.create_view(&wgpu::TextureViewDescriptor::default());
+        let scene_group = scene_bind(device, &scene_layout, &scene, &sun_map, &sun_pick, &no_ao);
+        let ao_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("elysium occlusion"),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: scene.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&sun_map) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sun_pick) },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
             ],
         });
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow };
+        let ao_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium occlusion"), source: wgpu::ShaderSource::Wgsl(AO_SHADER.into()) });
+        let occlude = post_pipeline(device, &ao_module, &ao_layout, "occlude", AO, None, false);
+        let soften = post_pipeline(device, &ao_module, &ao_layout, "soften", AO, None, false);
+        let ao_settings = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium occlusion"), size: 44 * 4, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let prepass3 = depth_pipeline3(device);
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
@@ -586,6 +757,9 @@ impl Painter {
             }
             queue.write_buffer(self.casters.as_ref().unwrap(), 0, bytes);
         }
+        if let Some(k) = crate::game3d::occlusion() {
+            queue.write_buffer(&self.ao_settings, 0, as_bytes(&k));
+        }
         let corners = (casters.len() / 3) as u32;
         STATE.with(|s| {
             let s = s.borrow();
@@ -610,11 +784,20 @@ impl Painter {
     /// The 3D runs (each with its picture, normal map and viewport) into `pass`.
     #[allow(clippy::too_many_arguments)]
     fn draw3(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, buffer: &wgpu::Buffer, runs3: &[(usize, i32, [f32; 4], i32)], count: usize, count3: usize, size: (u32, u32), game: (f64, f64)) {
+        self.runs3(pass, pipeline, true, buffer, runs3, count, count3, size, game);
+    }
+
+    /// The 3D runs into `pass`, with their pictures and lights when `lit`
+    /// (or only their depth, for soft corners).
+    #[allow(clippy::too_many_arguments)]
+    fn runs3(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, lit: bool, buffer: &wgpu::Buffer, runs3: &[(usize, i32, [f32; 4], i32)], count: usize, count3: usize, size: (u32, u32), game: (f64, f64)) {
         if count3 > 0 {
             // The 3D corners follow the 2D ones, with their own size.
             pass.set_vertex_buffer(0, buffer.slice((count * STRIDE * 4) as u64..));
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(1, &self.scene_group, &[]);
+            if lit {
+                pass.set_bind_group(1, &self.scene_group, &[]);
+            }
             for (i, &(start, id, vp, normal)) in runs3.iter().enumerate() {
                 let end = runs3.get(i + 1).map_or(count3, |r| r.0);
                 let g = if id < 0 { &self.white } else { &self.images[id as usize].3 };
@@ -633,11 +816,83 @@ impl Painter {
                     continue;
                 }
                 pass.set_scissor_rect(x, y, w, h);
-                pass.set_bind_group(0, g, &[]);
-                pass.set_bind_group(2, if normal < 0 { &self.flat } else { &self.images[normal as usize].3 }, &[]);
+                if lit {
+                    pass.set_bind_group(0, g, &[]);
+                    pass.set_bind_group(2, if normal < 0 { &self.flat } else { &self.images[normal as usize].3 }, &[]);
+                }
                 pass.draw(start as u32..end as u32, 0..1);
             }
             pass.set_scissor_rect(0, 0, size.0.max(1), size.1.max(1));
+        }
+    }
+
+    /// Soft corners: the 3D's depth first, then how open each pixel is from
+    /// it, evened out; the scene's bind group reads the result (or white
+    /// when they're off).
+    #[allow(clippy::too_many_arguments)]
+    fn occlusion_passes(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, size: (u32, u32), buffer: &wgpu::Buffer, runs3: &[(usize, i32, [f32; 4], i32)], count: usize, count3: usize, game: (f64, f64)) {
+        let on = count3 > 0 && crate::game3d::occlusion().is_some();
+        let wanted = if on { Some(size) } else { None };
+        if on && self.ao.as_ref().map(|a| a.size) != Some(size) {
+            let make = || {
+                device
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some("elysium occlusion"),
+                        size: wgpu::Extent3d { width: size.0.max(1), height: size.1.max(1), depth_or_array_layers: 1 },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: AO,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                        texture_binding_view_dimension: None,
+                    })
+                    .create_view(&wgpu::TextureViewDescriptor::default())
+            };
+            self.ao = Some(Ao { size, raw: make(), soft: make() });
+        }
+        if self.scene_reads != wanted {
+            let reads = if on { &self.ao.as_ref().unwrap().soft } else { &self.no_ao };
+            self.scene_group = scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, reads);
+            self.scene_reads = wanted;
+        }
+        if !on {
+            return;
+        }
+        let depth = &self.depth.as_ref().unwrap().1;
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("elysium 3d depth"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }), stencil_ops: None }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.runs3(&mut pass, &self.prepass3, false, buffer, runs3, count, count3, size, game);
+        }
+        let ao = self.ao.as_ref().unwrap();
+        for (pipeline, from, to) in [(&self.occlude, &ao.soft, &ao.raw), (&self.soften, &ao.raw, &ao.soft)] {
+            let g = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("elysium occlusion"),
+                layout: &self.ao_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth) },
+                    wgpu::BindGroupEntry { binding: 1, resource: self.ao_settings.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(from) },
+                ],
+            });
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("elysium occlusion"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::WHITE), store: wgpu::StoreOp::Store } })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &g, &[]);
+            pass.draw(0..3, 0..1);
         }
     }
 
@@ -727,7 +982,8 @@ impl Painter {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: DEPTH,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                // Read by soft corners.
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             });
@@ -755,6 +1011,7 @@ impl Painter {
                 pass.draw(0..corners, 0..1);
             }
         }
+        self.occlusion_passes(device, encoder, size, buffer, runs3, count, count3, game);
         let (settings, post_on) = crate::game3d::post();
         let post_on = post_on && count3 > 0;
         if post_on {
@@ -1474,6 +1731,54 @@ fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat, group: &wgpu::Bi
             multiview_mask: None,
             cache: None,
         })
+}
+
+/// The scene's bind group: its lights, the sun's shadow map and its
+/// sampler, and how open each pixel is (soft corners).
+fn scene_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, scene: &wgpu::Buffer, sun_map: &wgpu::TextureView, sun_pick: &wgpu::Sampler, open: &wgpu::TextureView) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("elysium scene"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: scene.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(sun_map) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sun_pick) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(open) },
+        ],
+    })
+}
+
+/// The 3D's depth alone (for soft corners): the 3D shader's corners, no
+/// colour.
+fn depth_pipeline3(device: &wgpu::Device) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium 3d depth"), source: wgpu::ShaderSource::Wgsl(SHADER3.into()) });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d depth"), bind_group_layouts: &[], immediate_size: 0 });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("elysium 3d depth"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: (STRIDE3 * 4) as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3, 4 => Float32x3, 5 => Float32x3, 6 => Float32x3, 7 => Float32x4],
+            })],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: None,
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// How many levels a picture's glow has: from half its size, halving, down

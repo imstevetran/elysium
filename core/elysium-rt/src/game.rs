@@ -838,10 +838,13 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             if k > 0.0 { k } else { 1.0 }
         }))),
         "width" => Ok(V::Float(STATE.with(|s| s.borrow().size.0))),
+        // The 3D is drawn by the GPU here (natively, and on WebGPU, which is
+        // this runtime too): fog, soft corners, bloom and the rest at each pixel.
+        "gpu" => Ok(V::Bool(true)),
         "height" => Ok(V::Float(STATE.with(|s| s.borrow().size.1))),
         "time" => Ok(V::Float(STATE.with(|s| s.borrow().time))),
         "video" => video(a),
-        "camera" | "light" | "addLight" | "lamp" | "shadows" | "shadowArea" | "fog" | "bloom" | "tonemap" | "exposure" | "pose" | "animations" | "material" | "cube" | "box" | "sphere" | "plane" | "model" => return crate::game3d::call(name, a),
+        "camera" | "light" | "addLight" | "lamp" | "shadows" | "shadowArea" | "fog" | "occlusion" | "bloom" | "tonemap" | "exposure" | "pose" | "animations" | "material" | "cube" | "box" | "sphere" | "plane" | "model" => return crate::game3d::call(name, a),
         "ui" => crate::game_ui::ui(a),
         "uiLayout" => crate::game_ui::ui_layout(a),
         "videoTime" => Ok(V::Float(video_clock(a).0)),

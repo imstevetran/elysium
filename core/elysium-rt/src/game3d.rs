@@ -96,6 +96,9 @@ struct Scene {
     /// Fog (`game.fog`): its colour, and the distances from the eye where it
     /// starts and where it hides everything.
     fog: Option<([f32; 3], f32, f32)>,
+    /// Soft corners (`game.occlusion`): how strongly creases darken, and
+    /// how far (in metres) a surface hides the light from another.
+    occlusion: (f32, f32),
     /// After the 3D is drawn: how strongly bright light spills into a glow
     /// (`game.bloom`, 0 none), how light is fitted to the screen
     /// (`game.tonemap`: 0 none, 1 ACES, 2 AgX, 3 Reinhard) and the exposure
@@ -290,6 +293,73 @@ pub fn post() -> ([f32; 4], bool) {
     })
 }
 
+/// Soft corners' settings for the GPU, or nothing when they're off: the
+/// camera's matrix (world to clip space) and its inverse, each column after
+/// column as WGSL reads a mat4x4; the eye; then the strength, the reach in
+/// metres and the two numbers that turn depth into distance from the eye.
+pub fn occlusion() -> Option<[f32; 44]> {
+    SCENE.with(|s| {
+        let s = s.borrow();
+        if s.occlusion.0 <= 0.0 {
+            return None;
+        }
+        let (size, vp) = STATE.with(|st| {
+            let st = st.borrow();
+            (st.size, st.viewport)
+        });
+        let m = in_viewport(s.eye, s.look, s.fov, (size.0 as f32, size.1 as f32), vp);
+        let inv = invert(m)?;
+        let mut u = [0.0; 44];
+        for (col, row) in (0..4).flat_map(|c| (0..4).map(move |r| (c, r))) {
+            u[col * 4 + row] = m[row][col];
+            u[16 + col * 4 + row] = inv[row][col];
+        }
+        u[32..35].copy_from_slice(&s.eye);
+        let (near, far) = (NEAR_CUT, FAR_CUT);
+        u[36..40].copy_from_slice(&[s.occlusion.0, s.occlusion.1, far / (near - far), near * far / (near - far)]);
+        Some(u)
+    })
+}
+
+/// A 4 by 4 matrix's inverse (rows), by Gauss-Jordan elimination; nothing
+/// when it has none.
+fn invert(m: [[f32; 4]; 4]) -> Option<[[f32; 4]; 4]> {
+    let mut a = [[0.0f64; 8]; 4];
+    for r in 0..4 {
+        for c in 0..4 {
+            a[r][c] = m[r][c] as f64;
+        }
+        a[r][4 + r] = 1.0;
+    }
+    for c in 0..4 {
+        let p = (c..4).max_by(|&x, &y| a[x][c].abs().total_cmp(&a[y][c].abs()))?;
+        if a[p][c].abs() < 1e-12 {
+            return None;
+        }
+        a.swap(c, p);
+        let d = a[c][c];
+        for v in a[c].iter_mut() {
+            *v /= d;
+        }
+        for r in 0..4 {
+            if r != c {
+                let k = a[r][c];
+                let row = a[c];
+                for (v, w) in a[r].iter_mut().zip(row.iter()) {
+                    *v -= k * w;
+                }
+            }
+        }
+    }
+    let mut out = [[0.0f32; 4]; 4];
+    for r in 0..4 {
+        for c in 0..4 {
+            out[r][c] = a[r][4 + c] as f32;
+        }
+    }
+    Some(out)
+}
+
 /// The corners (x, y, z in the world) of the triangles that cast the sun's
 /// shadows this frame, for the GPU's shadow map: empty without shadows.
 pub fn sun_casters() -> Vec<f32> {
@@ -336,6 +406,7 @@ thread_local! {
         sun_view: None,
         shadow_area: None,
         fog: None,
+        occlusion: (0.0, 0.5),
         bloom: 0.0,
         tonemap: 0,
         exposure: 0.0,
@@ -388,6 +459,10 @@ fn in_viewport(eye: V3, look: V3, fov: f32, size: (f32, f32), vp: [f32; 4]) -> [
     m
 }
 
+/// How near and how far from the eye the camera sees, in metres.
+const NEAR_CUT: f32 = 0.1;
+const FAR_CUT: f32 = 1000.0;
+
 /// The camera's matrix, world to clip space (rows), for a view `aspect` wide.
 fn camera_matrix(eye: V3, look: V3, fov: f32, aspect: f32) -> [[f32; 4]; 4] {
     let f = norm(sub(look, eye));
@@ -400,7 +475,7 @@ fn camera_matrix(eye: V3, look: V3, fov: f32, aspect: f32) -> [[f32; 4]; 4] {
         [-f[0], -f[1], -f[2], dot(f, eye)],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    let (near, far) = (0.1f32, 1000.0f32);
+    let (near, far) = (NEAR_CUT, FAR_CUT);
     let t = 1.0 / (fov.to_radians() / 2.0).tan();
     // Depth 0 (near) to 1 (far), as WebGPU, Metal and DirectX keep it.
     let proj = [
@@ -1075,6 +1150,15 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "exposure" => {
             let e = n(a, 0, 0.0).clamp(-16.0, 16.0);
             SCENE.with(|s| s.borrow_mut().exposure = e);
+            Ok(V::Nil)
+        }
+        "occlusion" => {
+            // Soft corners: creases and the ground under things darken, by
+            // `strength` (0 off, 1 full), where surfaces within `reach`
+            // metres hide the sky's and the lamps' light.
+            let strength = n(a, 0, 0.0).clamp(0.0, 2.0);
+            let reach = n(a, 1, 0.5).clamp(0.02, 10.0);
+            SCENE.with(|s| s.borrow_mut().occlusion = (strength, reach));
             Ok(V::Nil)
         }
         "fog" => {

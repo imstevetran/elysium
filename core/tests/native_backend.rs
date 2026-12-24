@@ -548,3 +548,13 @@ fn fog_thickens_with_distance() {
     assert!(near.0 < 110 && near.0 > near.2 + 20, "the near pillar {:?}", near);
     assert!((far.0 as i32 - fog.0 as i32).abs() < 45 && far.2 > 140, "the far pillar {:?} in the fog {:?}", far, fog);
 }
+
+/// game.occlusion: the crease where the wall meets the floor is darker
+/// than the open floor, which keeps its colour.
+#[test]
+fn creases_darken_with_occlusion() {
+    let Some(px) = capture("game3d/corners", 1, 640, 400) else { return };
+    let (crease, ball_foot, open) = (px(150, 265), px(340, 290), px(330, 350));
+    assert!(open.0 > 165, "the open floor {:?}", open);
+    assert!((crease.0 as i32) < 135 && (ball_foot.0 as i32) < open.0 as i32 - 30, "the crease {:?} and the ball's foot {:?}", crease, ball_foot);
+}
