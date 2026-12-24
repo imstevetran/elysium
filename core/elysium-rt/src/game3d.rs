@@ -122,6 +122,9 @@ struct Scene {
     /// A sky painted in code (game.sky("day") or "sunset"): its style and
     /// the light it was painted for (painted again when the light moves).
     sky_painted: Option<(u8, V3)>,
+    /// This frame's decals (game.decal): picture, centre, the surface's
+    /// facing, its picture's across and up (each as long as the decal is wide).
+    decals: Vec<(i32, V3, V3, V3, V3)>,
     tonemap: u8,
     exposure: f32,
     /// Every triangle, to block the other lights and lamps (when there are
@@ -359,6 +362,95 @@ pub fn occlusion() -> Option<[f32; 44]> {
     SCENE.with(|s| s.borrow().occlusion).pipe(screen_settings)
 }
 
+/// Lays each decal on the frame's solid triangles: those facing it within
+/// its box, cut to the box, drawn again with its picture (placed by where
+/// each corner is in the box), just off the surface and see-through, so
+/// they go last and blend over it.
+fn lay_decals(st: &mut crate::game::State, decals: &[(i32, V3, V3, V3, V3)]) {
+    use crate::game::STRIDE3;
+    const W: usize = STRIDE3 + 3;
+    let n = st.verts3.len() / STRIDE3;
+    let mut add: Vec<f32> = Vec::new();
+    let mut runs = Vec::new();
+    let mut mats = Vec::new();
+    let base = n;
+    for &(id, centre, f, u, v) in decals {
+        let (uu, vv) = (dot(u, u), dot(v, v));
+        let depth = uu.sqrt() * 0.5;
+        for (r, run) in st.runs3.iter().enumerate() {
+            let end = st.runs3.get(r + 1).map_or(n, |x| x.0);
+            let start = base + add.len() / STRIDE3;
+            for t in run.0 / 3..end / 3 {
+                let corner = |k: usize| &st.verts3[(t * 3 + k) * STRIDE3..(t * 3 + k + 1) * STRIDE3];
+                if (0..3).any(|k| corner(k)[9] < 0.999) {
+                    continue;
+                }
+                let d = [corner(0)[16], corner(0)[17], corner(0)[18]];
+                if dot(d, f) < 0.2 {
+                    continue;
+                }
+                // Each corner with where it is in the box: across, up, out (-1 to 1).
+                let mut poly: Vec<[f32; W]> = (0..3).map(|k| {
+                    let c = corner(k);
+                    let p = sub([c[13], c[14], c[15]], centre);
+                    let mut o = [0.0; W];
+                    o[..STRIDE3].copy_from_slice(c);
+                    o[STRIDE3] = dot(p, u) / uu * 2.0;
+                    o[STRIDE3 + 1] = dot(p, v) / vv * 2.0;
+                    o[STRIDE3 + 2] = dot(p, f) / depth;
+                    o
+                }).collect();
+                // Cut to each side of the box (Sutherland–Hodgman).
+                for axis in 0..3 {
+                    for side in [1.0f32, -1.0] {
+                        if poly.is_empty() {
+                            break;
+                        }
+                        let inside = |q: &[f32; W]| q[STRIDE3 + axis] * side <= 1.0;
+                        let mut next = Vec::with_capacity(poly.len() + 2);
+                        for i in 0..poly.len() {
+                            let (a, b) = (&poly[i], &poly[(i + 1) % poly.len()]);
+                            if inside(a) {
+                                next.push(*a);
+                            }
+                            if inside(a) != inside(b) {
+                                let (da, db) = (a[STRIDE3 + axis] * side - 1.0, b[STRIDE3 + axis] * side - 1.0);
+                                let k = da / (da - db);
+                                let mut m = [0.0; W];
+                                for j in 0..W {
+                                    m[j] = a[j] + (b[j] - a[j]) * k;
+                                }
+                                next.push(m);
+                            }
+                        }
+                        poly = next;
+                    }
+                }
+                for i in 1..poly.len().saturating_sub(1) {
+                    for q in [&poly[0], &poly[i], &poly[i + 1]] {
+                        let mut c = [0.0f32; STRIDE3];
+                        c.copy_from_slice(&q[..STRIDE3]);
+                        c[4] = q[STRIDE3] * 0.5 + 0.5;
+                        c[5] = 0.5 - q[STRIDE3 + 1] * 0.5;
+                        c[6..10].copy_from_slice(&[1.0, 1.0, 1.0, 0.998]);
+                        for j in 0..3 {
+                            c[13 + j] += f[j] * 0.004;
+                        }
+                        add.extend_from_slice(&c);
+                    }
+                }
+            }
+            if base + add.len() / STRIDE3 > start {
+                runs.push((start, id, run.2, -1));
+                mats.push(st.mats3[r]);
+            }
+        }
+    }
+    st.verts3.extend_from_slice(&add);
+    st.runs3.extend(runs);
+    st.mats3.extend(mats);
+}
+
 /// A painted sky's size: twice as wide as high, all the way round.
 const SKY_W: u32 = 512;
 const SKY_H: u32 = 256;
@@ -539,6 +631,7 @@ thread_local! {
         grade: None,
         sky: -1,
         sky_painted: None,
+        decals: Vec::new(),
         tonemap: 0,
         exposure: 0.0,
         blockers: Vec::new(),
@@ -890,6 +983,10 @@ pub fn forget_frame() {
 /// Draw the frame's shadows (before its triangles go to the GPU).
 pub fn finish_frame() {
     finish_planes();
+    let decals = SCENE.with(|s| std::mem::take(&mut s.borrow_mut().decals));
+    if !decals.is_empty() {
+        crate::game::STATE.with(|s| lay_decals(&mut s.borrow_mut(), &decals));
+    }
     // A painted sky follows the sun.
     let repaint = SCENE.with(|s| {
         let s = s.borrow();
@@ -1589,6 +1686,30 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
                 _ => -1,
             };
             SCENE.with(|s| s.borrow_mut().sky = id);
+            Ok(V::Nil)
+        }
+        "decal" => {
+            // A picture laid on the surfaces at x, y, z (a box `size` wide,
+            // half as deep), facing nx, ny, nz, turned `angle` degrees.
+            let id = match a.first() {
+                Some(V::Str(name)) if is_image(name) => match crate::game::load(name) {
+                    Ok(Some(id)) => id as i32,
+                    Ok(None) => return Some(Ok(V::Nil)),
+                    Err(e) => return Some(Err(e)),
+                },
+                _ => return Some(Ok(V::Nil)),
+            };
+            let at = [n(a, 1, 0.0), n(a, 2, 0.0), n(a, 3, 0.0)];
+            let size = n(a, 4, 1.0).max(1e-3);
+            let f = norm([n(a, 5, 0.0), n(a, 6, 1.0), n(a, 7, 0.0)]);
+            let turn = n(a, 8, 0.0).to_radians();
+            let reference = if f[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [0.0, 0.0, -1.0] };
+            let u0 = norm(cross(reference, f));
+            let v0 = cross(f, u0);
+            let (s, c) = turn.sin_cos();
+            let u = [(u0[0] * c + v0[0] * s) * size, (u0[1] * c + v0[1] * s) * size, (u0[2] * c + v0[2] * s) * size];
+            let v = [(v0[0] * c - u0[0] * s) * size, (v0[1] * c - u0[1] * s) * size, (v0[2] * c - u0[2] * s) * size];
+            SCENE.with(|sc| sc.borrow_mut().decals.push((id, at, f, u, v)));
             Ok(V::Nil)
         }
         "grade" => {

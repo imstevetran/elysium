@@ -3198,6 +3198,8 @@ const __ely = (() => {
       antialias: (_on) => null,
       // Colour grading runs as the GPU's picture goes on the screen (natively, WebGPU).
       grade: (_settings) => null,
+      // Decals are laid on the GPU's triangles (natively, WebGPU).
+      decal: (_picture, _x, _y, _z, _size, _nx, _ny, _nz, _angle) => null,
       // A panorama sky is drawn by the GPU (natively, WebGPU): the canvas shows the clear colour.
       sky: (_picture) => null,
       tonemap: (_m) => null,

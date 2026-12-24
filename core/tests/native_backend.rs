@@ -707,3 +707,19 @@ fn a_painted_sky_follows_the_sun() {
     let horizon = px(80, 205);
     assert!(horizon.0 > horizon.2 + 60, "orange at the horizon: {:?}", horizon);
 }
+
+/// Decals lie on the floor, on a box's face and over a ball: the ring is
+/// red on each, and between the ring and the middle (see-through in the
+/// picture) the surface shows.
+#[test]
+fn decals_lie_on_the_surfaces() {
+    let Some(px) = capture("game3d/decal", 2, 640, 400) else { return };
+    let red = |c: (u8, u8, u8)| c.0 as i32 > c.1 as i32 + 60 && c.0 as i32 > c.2 as i32 + 60;
+    for (x, y) in [(280, 270), (195, 215), (398, 210)] {
+        assert!(red(px(x, y)), "the ring at ({}, {}): {:?}", x, y, px(x, y));
+    }
+    let floor = px(300, 270);
+    assert!(floor.0 > 170 && floor.1 > 170, "the floor through the ring: {:?}", floor);
+    let side = px(208, 215);
+    assert!(side.2 > side.0 + 20, "the box's blue through the ring: {:?}", side);
+}

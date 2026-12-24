@@ -1,0 +1,19 @@
+// Decals: game.decal lays a picture on whatever surfaces are at a point
+// (a box as wide as the decal, half as deep), facing nx, ny, nz: marks on
+// the floor, a sign on a wall, a sticker over a ball. Its see-through parts
+// leave the surface showing. Call it each frame, as the shapes. Natively
+// and on WebGPU.
+
+func main() {
+    game.run("Decals", 640, 400, (dt) -> {
+        game.clear("#101218")
+        game.camera(0.0, 2.6, 5.0, 0.0, 0.6, 0.0)
+        game.light(0.4, 1.0, 0.6)
+        game.plane(0.0, 0.0, 0.0, 8.0, 8.0, "#d8d2c4")
+        game.box(-1.4, 0.6, 0.0, 1.2, 1.2, 1.2, "#8aa0b8")
+        game.sphere(1.4, 0.7, 0.0, 0.7, "#9ab87a")
+        game.decal("target.png", 0.0, 0.0, 1.0, 1.4)
+        game.decal("target.png", -1.4, 0.6, 0.6, 0.9, 0.0, 0.0, 1.0)
+        game.decal("target.png", 1.4, 0.7, 0.7, 0.8, 0.0, 0.0, 1.0)
+    })
+}
