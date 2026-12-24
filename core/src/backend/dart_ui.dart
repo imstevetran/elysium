@@ -79,6 +79,32 @@ void start(dynamic Function() setup, Widget Function()? root) {
     final v = views.first, s = v.physicalSize / v.devicePixelRatio;
     return (s.width, s.height);
   };
+  ely.screenShape = () {
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    if (views.isEmpty) return const {};
+    final v = views.first, r = v.devicePixelRatio, p = v.viewPadding;
+    // Folds and hinges (a cutout is in the safe area already). Flutter
+    // gives where they are and whether the phone is half open, not the angle.
+    final folds = [
+      for (final f in v.displayFeatures)
+        if (f.type == ui.DisplayFeatureType.fold || f.type == ui.DisplayFeatureType.hinge) f
+    ];
+    final half = folds.any((f) => f.state == ui.DisplayFeatureState.postureHalfOpened);
+    return {
+      'safe': {'top': p.top / r, 'bottom': p.bottom / r, 'left': p.left / r, 'right': p.right / r},
+      'keyboard': v.viewInsets.bottom / r,
+      'fold': folds.isEmpty
+          ? {'state': 'none'}
+          : {
+              'state': half ? 'half' : 'flat',
+              'panels': folds.length + 1,
+              'hinges': [
+                for (final f in folds)
+                  {'x': f.bounds.left / r, 'y': f.bounds.top / r, 'w': f.bounds.width / r, 'h': f.bounds.height / r}
+              ],
+            },
+    };
+  };
   ely.runMain(setup);
   // A program with no component may have started a game in `main`.
   if (root == null && _game.frame != null) {

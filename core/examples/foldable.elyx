@@ -1,0 +1,60 @@
+// A notes app that knows the screen's shape: on a foldable opened flat, the
+// list and the note each get a panel; folded halfway like a laptop, the note
+// sits on top with the keyboard half below. It also says which way the
+// phone is turned, what the notch and home bar cover, and the keyboard.
+component Notes {
+    state open = "Groceries"
+    state draft = ""
+
+    render {
+        <Column spacing={8}>
+            <Text>"Turned " + screen.orientation() + ", " + describeFold()</Text>
+            <Text>"Safe area: " + safeText()</Text>
+            if screen.keyboardHeight() > 0.0 {
+                <Text>"Keyboard up: " + screen.keyboardHeight() + " points"</Text>
+            }
+            if screen.fold().state == "flat" && screen.fold().panels > 1 {
+                <Row spacing={24}>
+                    <Column spacing={4}>
+                        <Button label="Groceries" onClick={open = "Groceries"} />
+                        <Button label="Ideas" onClick={open = "Ideas"} />
+                    </Column>
+                    <Text>"Note: " + open</Text>
+                </Row>
+            } else if screen.fold().state == "half" {
+                <Column spacing={4}>
+                    <Text>"Note: " + open</Text>
+                    <TextField value={draft} onChange={(t) -> draft = t} />
+                </Column>
+            } else {
+                <Column spacing={4}>
+                    <Button label="Groceries" onClick={open = "Groceries"} />
+                    <Button label="Ideas" onClick={open = "Ideas"} />
+                    <Text>"Note: " + open</Text>
+                </Column>
+            }
+        </Column>
+    }
+}
+
+/// Summary: The fold in words: "not folding", "open flat in 2 panels", "half open at 90°".
+func describeFold() -> String {
+    let f = screen.fold()
+    if f.state == "none" {
+        return "not folding"
+    }
+    let angle = if f.angle != nil { " at " + (f.angle ?? 0.0) + "°" } else { "" }
+    if f.state == "flat" {
+        return "open flat in " + f.panels + " panels" + angle
+    }
+    if f.state == "half" {
+        return "half open" + angle
+    }
+    "closed"
+}
+
+/// Summary: What the notch, the camera and the home bar cover, top and bottom.
+func safeText() -> String {
+    let s = screen.safeArea()
+    "top " + s.top + ", bottom " + s.bottom
+}

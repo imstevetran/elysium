@@ -3279,10 +3279,47 @@ const __ely = (() => {
   // its kind: "phone" under 600 wide, "tablet" under 1024, else "desktop".
   const screenW = () => (typeof window !== "undefined" && window.innerWidth) || 0;
   const screenH = () => (typeof window !== "undefined" && window.innerHeight) || 0;
+  // What the notch, camera, home bar and corners cover: CSS's
+  // env(safe-area-inset-*), read off a hidden element padded by it.
+  let safeProbe = null;
+  const safeArea = () => {
+    const none = { top: 0, bottom: 0, left: 0, right: 0 };
+    if (typeof document === "undefined" || !document.body) return none;
+    if (!safeProbe) {
+      safeProbe = document.createElement("div");
+      safeProbe.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;top:0;left:0;" +
+        "padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
+      document.body.appendChild(safeProbe);
+    }
+    const s = getComputedStyle(safeProbe), n = (v) => parseFloat(v) || 0;
+    return { top: n(s.paddingTop), bottom: n(s.paddingBottom), left: n(s.paddingLeft), right: n(s.paddingRight) };
+  };
+  // The on-screen keyboard: how much of the window the visual viewport lost.
+  const keyboardHeight = () => {
+    const v = typeof window !== "undefined" && window.visualViewport;
+    return v ? Math.max(0, Math.round(screenH() - v.height - v.offsetTop)) : 0;
+  };
+  // A foldable: the Device Posture API says folded or not, the Viewport
+  // Segments API where the panels are. Browsers don't give the angle.
+  const fold = () => {
+    const posture = typeof navigator !== "undefined" && navigator.devicePosture ? navigator.devicePosture.type : null;
+    const segs = typeof window !== "undefined" && window.viewport && window.viewport.segments ? [...window.viewport.segments] : [];
+    if (segs.length <= 1 && posture !== "folded") return { state: "none", angle: null, panels: 1, hinges: [] };
+    const hinges = [];
+    for (let i = 1; i < segs.length; i++) {
+      const a = segs[i - 1], b = segs[i];
+      hinges.push(b.left >= a.right
+        ? { x: a.right, y: a.top, w: b.left - a.right, h: a.height }
+        : { x: a.left, y: a.bottom, w: a.width, h: b.top - a.bottom });
+    }
+    return { state: posture === "folded" ? "half" : "flat", angle: null, panels: Math.max(1, segs.length), hinges };
+  };
   const screen = {
     width: () => screenW(),
     height: () => screenH(),
     size: () => { const w = screenW(); return w <= 0 ? "none" : w < 600 ? "phone" : w < 1024 ? "tablet" : "desktop"; },
+    orientation: () => { const w = screenW(), h = screenH(); return w <= 0 ? "none" : w > h ? "landscape" : "portrait"; },
+    safeArea, keyboardHeight, fold,
     flat: (xs) => [...iter(xs)].flatMap((x) => (Array.isArray(x) ? x : x === null || x === undefined ? [] : [x])),
     each: (xs, f) => [...iter(xs)].flatMap((x) => { const r = f(x); return Array.isArray(r) ? r : [r]; }),
   };

@@ -1538,6 +1538,30 @@ final Map<String, Map<String, Fn>> modules = {
       final w = screenSize().$1;
       return w <= 0 ? 'none' : w < 600 ? 'phone' : w < 1024 ? 'tablet' : 'desktop';
     },
+    'orientation': (a) {
+      final (w, h) = screenSize();
+      return w <= 0 ? 'none' : w > h ? 'landscape' : 'portrait';
+    },
+    'safeArea': (a) {
+      final s = screenShape()['safe'] as Map? ?? const {};
+      double side(String k) => (s[k] as num?)?.toDouble() ?? 0.0;
+      return {'top': side('top'), 'bottom': side('bottom'), 'left': side('left'), 'right': side('right')};
+    },
+    'keyboardHeight': (a) => (screenShape()['keyboard'] as num?)?.toDouble() ?? 0.0,
+    'fold': (a) {
+      final f = screenShape()['fold'] as Map? ?? const {};
+      final hinges = [
+        for (final h in (f['hinges'] as List? ?? const []))
+          {for (final k in const ['x', 'y', 'w', 'h']) k: ((h as Map)[k] as num?)?.toDouble() ?? 0.0}
+      ];
+      final state = f['state'];
+      return {
+        'state': const ['flat', 'half', 'closed'].contains(state) ? state : 'none',
+        'angle': (f['angle'] as num?)?.toDouble(),
+        'panels': f['panels'] is int && (f['panels'] as int) > 0 ? f['panels'] : hinges.length + 1,
+        'hinges': hinges,
+      };
+    },
     'flat': (a) => [for (final x in _list(a[0])) ...(x is List ? x : x == null ? const [] : [x])],
     'each': (a) => [
           for (final x in _list(a[0]))
@@ -2695,6 +2719,11 @@ bool _uiGrows(_UiView v) => v.name == 'Spacer' && _uiNum(v.a['size']) == null;
 /// The window's size in logical pixels: (0, 0) without one (a program on
 /// the command line). The Flutter app sets it.
 (double, double) Function() screenSize = () => (0.0, 0.0);
+
+/// The rest of the window's shape, as the Flutter app reads it: `safe`
+/// ({top, bottom, left, right}), `keyboard` (its height) and `fold`
+/// ({state, angle, panels, hinges}), all in logical pixels.
+Map<String, dynamic> Function() screenShape = () => const {};
 
 /// A Text's lines: with a `width` it wraps at spaces to fit inside it (a
 /// word longer than a line is cut).

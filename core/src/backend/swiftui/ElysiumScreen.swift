@@ -3,6 +3,9 @@
 // and sends what the user does back. The same file serves every app.
 
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 @_silgen_name("ely_ui_start")
 func ely_ui_start() -> UnsafeMutablePointer<CChar>?
@@ -94,12 +97,49 @@ final class Screen: ObservableObject {
         take(ely_ui_event(0, step, "null"))
     }
 
-    /// The window's size in points, for screen.width() and screen.size().
-    private var size = CGSize.zero
-    func resize(_ s: CGSize) {
-        guard s != size, s.width > 0 else { return }
-        size = s
-        take(ely_ui_event(0, "$size", "{\"w\":\(Double(s.width)),\"h\":\(Double(s.height))}"))
+    /// The window's shape, for screen.width(), safeArea(), keyboardHeight()
+    /// and fold(): its size and insets in points, the keyboard, the hinge.
+    private var area = CGSize.zero
+    private var insets = EdgeInsets()
+    private var keyboard: CGFloat = 0
+    private var hinge: (state: String, angle: Double)? = nil
+    private var hinges: [CGRect] = []
+    private var sent = ""
+
+    /// The safe content's size and the insets around it (the bottom one has
+    /// the keyboard in it while it shows).
+    func resize(_ s: CGSize, _ e: EdgeInsets) {
+        area = s
+        insets = e
+        report()
+    }
+
+    func keyboardFrame(_ top: CGFloat, screenHeight: CGFloat) {
+        keyboard = max(0, screenHeight - top)
+        report()
+    }
+
+    func hinged(_ state: String?, _ angle: Double, _ folds: [CGRect]) {
+        hinge = state.map { ($0, angle) }
+        hinges = folds
+        report()
+    }
+
+    private func report() {
+        guard area.width > 0 else { return }
+        let w = area.width + insets.leading + insets.trailing
+        let h = area.height + insets.top + insets.bottom
+        let bottom = max(0, insets.bottom - keyboard)
+        var fold = "{\"state\":\"none\"}"
+        if let hinge {
+            let rects = hinges.map { "{\"x\":\(Double($0.minX)),\"y\":\(Double($0.minY)),\"w\":\(Double($0.width)),\"h\":\(Double($0.height))}" }
+            let panels = hinge.state == "closed" ? 1 : hinges.count + 1
+            fold = "{\"state\":\"\(hinge.state)\",\"angle\":\(hinge.angle),\"panels\":\(panels),\"hinges\":[\(rects.joined(separator: ","))]}"
+        }
+        let json = "{\"w\":\(Double(w)),\"h\":\(Double(h)),\"keyboard\":\(Double(keyboard)),\"safe\":{\"top\":\(Double(insets.top)),\"bottom\":\(Double(bottom)),\"left\":\(Double(insets.leading)),\"right\":\(Double(insets.trailing))},\"fold\":\(fold)}"
+        guard json != sent else { return }
+        sent = json
+        take(ely_ui_event(0, "$size", json))
     }
 
     private func take(_ reply: UnsafeMutablePointer<CChar>?) {
@@ -285,17 +325,70 @@ struct ScreenRoot: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        // The window resized or the phone turned: the components draw again.
+        // The window resized, the phone turned or folded, the keyboard came
+        // up: the components draw again.
         .background(GeometryReader { g in
             Color.clear
-                .onAppear { screen.resize(g.size) }
-                .onChange(of: g.size) { _, s in screen.resize(s) }
+                .onAppear { screen.resize(g.size, g.safeAreaInsets) }
+                .onChange(of: g.size) { _, s in screen.resize(s, g.safeAreaInsets) }
+                .onChange(of: g.safeAreaInsets) { _, e in screen.resize(g.size, e) }
+                .modifier(Hinge(screen: screen, geometry: g))
         })
+        .modifier(Keyboard(screen: screen))
         .safeAreaInset(edge: .bottom) {
             if let h = screen.history, h.of > 0 {
                 TimeBar(history: h, screen: screen)
             }
         }
+    }
+}
+
+/// A foldable's hinge (iOS 27.1, iPhone Duo): how far it's open, and where
+/// the fold lies on the screen. Nothing on a phone that doesn't fold.
+struct Hinge: ViewModifier {
+    let screen: Screen
+    let geometry: GeometryProxy
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 27.1, *) {
+            content.onHingeChange { _, now in
+                guard let h = now.hinge else {
+                    screen.hinged(nil, 0, [])
+                    return
+                }
+                let state = h.status == .closed ? "closed" : h.status == .partiallyOpen ? "half" : "flat"
+                // In the window's points: the geometry starts inside the safe area.
+                let at = geometry.safeAreaInsets
+                let folds = geometry.reservedRegions(kind: .division).map { $0.frame.offsetBy(dx: at.leading, dy: at.top) }
+                screen.hinged(state, h.angle.degrees, folds)
+            }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+/// The on-screen keyboard's height, as it comes up and goes (iOS).
+struct Keyboard: ViewModifier {
+    let screen: Screen
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+                guard let end = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+                screen.keyboardFrame(end.minY, screenHeight: UIScreen.main.bounds.height)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                screen.keyboardFrame(UIScreen.main.bounds.height, screenHeight: UIScreen.main.bounds.height)
+            }
+        #else
+        content
+        #endif
     }
 }
 

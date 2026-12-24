@@ -856,11 +856,11 @@ impl<'a> JsEmitter<'a> {
             }
             None => String::new(),
         };
-        let unkeyed = ViewNode { args: v.args.iter().filter(|a| a.name.as_deref() != Some("key")).cloned().collect(), ..v.clone() };
-        let v = &unkeyed;
+        // The view's own arguments, not copied: the checker knows each
+        // expression's type by where it is, and a Float shows as `3.0`.
+        let own: Vec<_> = v.args.iter().filter(|a| a.name.as_deref() != Some("key")).collect();
         if let Some(props) = self.components.get(&v.name).cloned() {
-            let args: Vec<String> = v
-                .args
+            let args: Vec<String> = own
                 .iter()
                 .enumerate()
                 .map(|(i, a)| {
@@ -880,7 +880,7 @@ impl<'a> JsEmitter<'a> {
         let mut named = Vec::new();
         let mut values = Vec::new();
         let mut handlers = Vec::new();
-        for a in &v.args {
+        for a in own {
             match &a.name {
                 Some(n) => {
                     let value = if matches!(n.as_str(), "label" | "title") { self.shown(&a.value) } else { self.expr(&a.value) };

@@ -6,6 +6,23 @@
 package dev.elysium.screen
 
 import android.graphics.BitmapFactory
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.WindowLayoutInfo
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -115,12 +132,13 @@ class Screen {
     /** `$back`, `$forward`: step through the recorded changes. */
     fun travel(step: String) = take(Core.event(0, step, "null"))
 
-    /** The window's size in dp, for screen.width() and screen.size(). */
-    private var size = 0 to 0
-    fun resize(w: Int, h: Int) {
-        if (w <= 0 || (w to h) == size) return
-        size = w to h
-        take(Core.event(0, "\$size", "{\"w\":$w,\"h\":$h}"))
+    /** The window's shape in dp, for screen.width(), safeArea(),
+     *  keyboardHeight() and fold(); sent when it changes. */
+    private var sent = ""
+    fun reshape(json: String) {
+        if (json == sent) return
+        sent = json
+        take(Core.event(0, "\$size", json))
     }
 
     /** `value` is JSON: `null`, `true`, `"text"`, `0.5`. */
@@ -291,10 +309,11 @@ fun NodeView(node: Node, screen: Screen) {
 fun ScreenRoot() {
     val screen = remember { Screen() }
     LaunchedEffect(Unit) { screen.start() }
-    // The window resized or the phone turned: the components draw again.
-    val config = LocalConfiguration.current
-    LaunchedEffect(config.screenWidthDp, config.screenHeightDp, screen.tree != null) {
-        if (screen.tree != null) screen.resize(config.screenWidthDp, config.screenHeightDp)
+    // The window resized, the phone turned or folded, the keyboard came up:
+    // the components draw again.
+    val shape = windowShape()
+    LaunchedEffect(shape, screen.tree != null) {
+        if (screen.tree != null && shape.isNotEmpty()) screen.reshape(shape)
     }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f)) {
@@ -306,6 +325,66 @@ fun ScreenRoot() {
         }
         screen.history?.takeIf { it.second > 0 }?.let { (at, of, label) -> TimeBar(at, of, label, screen) }
     }
+}
+
+/** The window's shape as JSON, in dp: its size, the safe area (system bars
+ *  and the camera cutout), the keyboard, and a foldable's fold (from Jetpack
+ *  WindowManager) with the hinge's angle (from its sensor, Android 11+). */
+@Composable
+fun windowShape(): String {
+    LocalConfiguration.current
+    val density = LocalDensity.current
+    val d = density.density
+    // Whole points, as the other platforms give.
+    fun dp(px: Number): Long = Math.round(px.toDouble() / d)
+    val size = LocalWindowInfo.current.containerSize
+    if (size.width <= 0) return ""
+    val dir = LocalLayoutDirection.current
+    val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val keyboard = dp(WindowInsets.ime.getBottom(density))
+    val context = LocalContext.current
+    val activity = context as? ComponentActivity
+    val layout by produceState<WindowLayoutInfo?>(null, activity) {
+        if (activity != null) WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity).collect { value = it }
+    }
+    val angle by produceState<Float?>(null) {
+        val sensors = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val hinge = if (Build.VERSION.SDK_INT >= 30) sensors.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE) else null
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(e: SensorEvent) { value = Math.round(e.values[0]).toFloat() }
+            override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+        }
+        if (hinge != null) sensors.registerListener(listener, hinge, SensorManager.SENSOR_DELAY_UI)
+        awaitDispose { sensors.unregisterListener(listener) }
+    }
+    val folds = layout?.displayFeatures?.filterIsInstance<FoldingFeature>().orEmpty()
+    val fold = if (folds.isEmpty()) {
+        // Closed: the outer screen shows and has no fold, but the hinge says so.
+        val a = angle
+        if (a != null && a < 30f) JSONObject().put("state", "closed").put("angle", a).put("panels", 1) else JSONObject().put("state", "none")
+    } else {
+        val half = folds.any { it.state == FoldingFeature.State.HALF_OPENED }
+        val hinges = JSONArray()
+        folds.forEach { f ->
+            val b = f.bounds
+            hinges.put(JSONObject().put("x", dp(b.left)).put("y", dp(b.top)).put("w", dp(b.width())).put("h", dp(b.height())))
+        }
+        JSONObject().put("state", if (half) "half" else "flat").put("angle", angle ?: JSONObject.NULL).put("panels", folds.size + 1).put("hinges", hinges)
+    }
+    return JSONObject()
+        .put("w", dp(size.width))
+        .put("h", dp(size.height))
+        .put("keyboard", keyboard)
+        .put(
+            "safe",
+            JSONObject()
+                .put("top", dp(safe.getTop(density)))
+                .put("bottom", dp(safe.getBottom(density)))
+                .put("left", dp(safe.getLeft(density, dir)))
+                .put("right", dp(safe.getRight(density, dir))),
+        )
+        .put("fold", fold)
+        .toString()
 }
 
 /** The bar that steps back and forward through the changes: "2/5  App: Button onClick". */

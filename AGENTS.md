@@ -176,7 +176,7 @@ component Counter {
 }
 ```
 
-A layout that fits the screen reads `screen.size()` (`"phone"` under 600 points wide, `"tablet"` under 1024, else `"desktop"`) or `screen.width()` and `screen.height()`. The component draws again by itself, keeping its state, when the window resizes or the phone turns.
+A layout that fits the screen reads `screen.size()` (`"phone"` under 600 points wide, `"tablet"` under 1024, else `"desktop"`) or `screen.width()` and `screen.height()`. The component draws again by itself, keeping its state, when the window resizes or the phone turns. `screen.orientation()`, `screen.safeArea()` (`{top, bottom, left, right}`), `screen.keyboardHeight()` and `screen.fold()` (`{state, angle, panels, hinges}`, state `"none"`, `"flat"`, `"half"` or `"closed"`) work the same way.
 
 A game:
 

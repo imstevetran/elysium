@@ -574,17 +574,24 @@ const __ui = (() => {
     host.appendChild(root.dom);
     // The window resized or the phone turned: draw again, once a frame, so
     // components that read screen.width() or screen.size() follow it.
-    let size = [innerWidth, innerHeight], waiting = false;
-    addEventListener("resize", () => {
+    // Also when the keyboard comes up or a foldable folds.
+    const sc = __ely.screen;
+    const shape = () => JSON.stringify([innerWidth, innerHeight, sc.safeArea(), sc.keyboardHeight(), sc.fold()]);
+    let size = shape(), waiting = false;
+    const changed = () => {
       if (waiting) return;
       waiting = true;
       requestAnimationFrame(() => {
         waiting = false;
-        if (size[0] === innerWidth && size[1] === innerHeight) return;
-        size = [innerWidth, innerHeight];
+        const now = shape();
+        if (now === size) return;
+        size = now;
         render();
       });
-    });
+    };
+    addEventListener("resize", changed);
+    if (globalThis.visualViewport) visualViewport.addEventListener("resize", changed);
+    if (globalThis.navigator && navigator.devicePosture) navigator.devicePosture.addEventListener("change", changed);
     bar.update();
     inspector.start();
     if (lazies.length) {

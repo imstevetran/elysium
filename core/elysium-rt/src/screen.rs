@@ -32,9 +32,66 @@ type Maker = fn(V) -> R;
 thread_local! {
     static MAKERS: RefCell<HashMap<&'static str, Maker>> = RefCell::new(HashMap::new());
     static SCREEN: RefCell<Option<Screen>> = RefCell::new(None);
-    /// The window's size in points, as the host gives it (`$size`); 0 by 0
-    /// without one (a program on the command line).
-    static SIZE: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    /// The window's shape as the host gives it (`$size`): its size in
+    /// points, the safe area, the keyboard and the fold. Nothing without a
+    /// window (a program on the command line).
+    static SHAPE: RefCell<V> = const { RefCell::new(V::Nil) };
+}
+
+/// The host tells the window's shape (a record like the `$size` event's);
+/// games on a window call this each frame.
+pub fn set_shape(shape: V) {
+    SHAPE.with(|s| *s.borrow_mut() = shape);
+}
+
+fn shape(k: &str) -> V {
+    SHAPE.with(|s| key(&s.borrow(), k))
+}
+
+fn float(v: &V) -> f64 {
+    match v {
+        V::Int(n) => *n as f64,
+        V::Float(f) => *f,
+        _ => 0.0,
+    }
+}
+
+/// `screen.safeArea()`: what the notch, the camera, the home bar and the
+/// corners cover, in points from each edge.
+fn safe_area() -> V {
+    let s = shape("safe");
+    let side = |k: &str| V::Float(float(&key(&s, k)));
+    rec(vec![("top", side("top")), ("bottom", side("bottom")), ("left", side("left")), ("right", side("right"))])
+}
+
+/// `screen.fold()`: how a foldable is folded. `state` is "none" (it doesn't
+/// fold), "flat", "half" or "closed"; `angle` the hinge's angle in degrees
+/// (180 flat), nil where the device doesn't say; `panels` how many panels
+/// show (2 on a foldable open, 3 on a three-fold); `hinges` where each fold
+/// lies on the screen.
+fn fold() -> V {
+    let f = shape("fold");
+    let state = match key(&f, "state") {
+        V::Str(s) if ["flat", "half", "closed"].contains(&&*s) => V::Str(s),
+        _ => V::Str("none".into()),
+    };
+    let angle = match key(&f, "angle") {
+        a @ (V::Int(_) | V::Float(_)) => V::Float(float(&a)),
+        _ => V::Nil,
+    };
+    let hinges: Vec<V> = match key(&f, "hinges") {
+        V::List(xs) => xs
+            .borrow()
+            .iter()
+            .map(|h| rec(vec![("x", V::Float(float(&key(h, "x")))), ("y", V::Float(float(&key(h, "y")))), ("w", V::Float(float(&key(h, "w")))), ("h", V::Float(float(&key(h, "h"))))]))
+            .collect(),
+        _ => vec![],
+    };
+    let panels = match key(&f, "panels") {
+        V::Int(n) if n > 0 => n,
+        _ => hinges.len() as i64 + 1,
+    };
+    rec(vec![("state", state), ("angle", angle), ("panels", V::Int(panels)), ("hinges", list(hinges))])
 }
 
 /// "phone" under 600 wide, "tablet" under 1024, else "desktop" ("none"
@@ -141,9 +198,16 @@ pub fn register_component(name: &'static str, make: Maker) {
 /// `for` give spliced in and nothing (`nil`) left out.
 pub fn module(name: &str, a: &[V]) -> Option<R> {
     Some(match name {
-        "width" => Ok(V::Float(SIZE.with(|s| s.get().0))),
-        "height" => Ok(V::Float(SIZE.with(|s| s.get().1))),
-        "size" => Ok(V::Str(size_kind(SIZE.with(|s| s.get().0)).into())),
+        "width" => Ok(V::Float(float(&shape("w")))),
+        "height" => Ok(V::Float(float(&shape("h")))),
+        "size" => Ok(V::Str(size_kind(float(&shape("w"))).into())),
+        "orientation" => {
+            let (w, h) = (float(&shape("w")), float(&shape("h")));
+            Ok(V::Str(if w <= 0.0 { "none" } else if w > h { "landscape" } else { "portrait" }.into()))
+        }
+        "safeArea" => Ok(safe_area()),
+        "keyboardHeight" => Ok(V::Float(float(&shape("keyboard")))),
+        "fold" => Ok(fold()),
         "flat" => {
             let mut out = Vec::new();
             for x in iter(arg(a, 0)).ok()? {
@@ -390,11 +454,11 @@ pub fn start(init: fn() -> R, root: &'static str, time_travel: bool) -> String {
 pub fn event(id: usize, event: &str, value: &str) -> String {
     answer(|| {
         let value = json_parse(value);
-        // The window resized or the phone turned: `{"w": 390, "h": 844}`.
+        // The window's shape changed (it resized, the phone turned or
+        // folded, the keyboard came up): `{"w": 390, "h": 844, "safe":
+        // {"top": 59, ...}, "keyboard": 0, "fold": {"state": "half", ...}}`.
         if event == "$size" {
-            let w = match key(&value, "w") { V::Int(n) => n as f64, V::Float(f) => f, _ => 0.0 };
-            let h = match key(&value, "h") { V::Int(n) => n as f64, V::Float(f) => f, _ => 0.0 };
-            SIZE.with(|s| s.set((w, h)));
+            set_shape(value);
             let screen = SCREEN.with(|s| s.borrow_mut().take());
             let Some(mut screen) = screen else { return panic("the screen hasn't started") };
             let tree = screen.render();

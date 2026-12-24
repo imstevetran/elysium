@@ -219,6 +219,28 @@ component Mail {
 
 The full example is `examples/responsive.elyx`.
 
+### The screen's shape: turning, the safe area, the keyboard and folds
+
+| Function | What it gives |
+| --- | --- |
+| `screen.orientation()` | `"portrait"` or `"landscape"` (`"none"` without a window) |
+| `screen.safeArea()` | `{top, bottom, left, right}`: what the notch, the camera, the home bar and rounded corners cover, in points from each edge |
+| `screen.keyboardHeight()` | How tall the on-screen keyboard is while it shows; 0 when it's down |
+| `screen.fold()` | `{state, angle, panels, hinges}` for a foldable |
+
+`fold().state` is `"none"` (the device doesn't fold), `"flat"`, `"half"` (bent like a laptop or a tent) or `"closed"`. `angle` is the hinge's angle in degrees, 180 when flat. `panels` is how many panels show: 2 on a foldable opened flat, 3 on a three-fold. `hinges` gives where each fold lies on the screen (`{x, y, w, h}`), so a layout can keep text off it. Like the screen's size, a component that reads any of these draws again when it changes.
+
+What each platform can tell:
+
+| | Safe area | Keyboard | Fold state | Hinge angle |
+| --- | --- | --- | --- | --- |
+| Android (Compose) | yes | yes | yes (Jetpack WindowManager) | yes (the hinge sensor) |
+| iOS (SwiftUI) | yes | yes | iPhone Duo, iOS 27.1 | iPhone Duo, iOS 27.1 |
+| Flutter | yes | yes | yes, except closed | nil |
+| The web | yes (`env(safe-area-inset-*)`) | yes (the visual viewport) | where the browser has the Device Posture and Viewport Segments APIs, except closed | nil |
+
+Where a device can't say, `angle` is nil, so check it (`f.angle ?? 180.0`). `examples/foldable.elyx` is a notes app that puts the list and the note side by side when opened flat, and the note above the keyboard when half open.
+
 ---
 
 ### How It Fits the Elysium Philosophy

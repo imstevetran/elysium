@@ -124,6 +124,21 @@ fn a_layout_follows_the_screen() {
 }
 
 #[test]
+fn a_layout_follows_the_fold_the_turn_and_the_keyboard() {
+    let mut s = Screen::start("foldable.elyx");
+    // A phone held upright, with a notch and a home bar.
+    s.send(r#"event 0 $size {"w":390,"h":844,"safe":{"top":47,"bottom":34,"left":0,"right":0},"keyboard":0,"fold":{"state":"none"}}"#);
+    assert_eq!(s.words(), ["Turned portrait, not folding", "Safe area: top 47.0, bottom 34.0", "Note: Groceries"]);
+    s.event("Button", "Ideas", "onClick", "null");
+    // A foldable opened flat: two panels, the hinge down the middle.
+    s.send(r#"event 0 $size {"w":884,"h":1104,"safe":{"top":30},"fold":{"state":"flat","angle":180,"panels":2,"hinges":[{"x":442,"y":0,"w":0,"h":1104}]}}"#);
+    assert_eq!(s.words(), ["Turned portrait, open flat in 2 panels at 180.0°", "Safe area: top 30.0, bottom 0.0", "Note: Ideas"]);
+    // Folded halfway like a laptop, turned, typing: the keyboard is up.
+    s.send(r#"event 0 $size {"w":1104,"h":884,"keyboard":300,"fold":{"state":"half","angle":95,"hinges":[{"x":0,"y":442,"w":1104,"h":0}]}}"#);
+    assert_eq!(s.words(), ["Turned landscape, half open at 95.0°", "Safe area: top 0.0, bottom 0.0", "Keyboard up: 300.0 points", "Note: Ideas"]);
+}
+
+#[test]
 fn counter_counts() {
     let mut s = Screen::start("counter.elyx");
     assert_eq!(s.words(), ["Count: 0"]);
