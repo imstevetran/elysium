@@ -413,8 +413,14 @@ fn a_normal_map_gives_relief() {
 /// Build `examples/<name>.ely`, run `frames` frames offscreen, and
 /// give the frame's pixels as (red, green, blue). None without a GPU.
 fn capture(name: &str, frames: u32, w: usize, h: usize) -> Option<impl Fn(usize, usize) -> (u8, u8, u8)> {
+    capture_with(name, frames, w, h, &[])
+}
+
+/// `capture`, with more variables in the game's environment.
+fn capture_with(name: &str, frames: u32, w: usize, h: usize, vars: &[(&str, &str)]) -> Option<impl Fn(usize, usize) -> (u8, u8, u8)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let work = std::env::temp_dir().join(format!("ely-game-{}-{}", name.replace('/', "-"), std::process::id()));
+    let tag: String = vars.iter().map(|(k, _)| format!("-{}", k)).collect();
+    let work = std::env::temp_dir().join(format!("ely-game-{}{}-{}", name.replace('/', "-"), tag, std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
     // Not in the temp folder itself, so the build copies the assets as a
     // kept build would.
@@ -428,7 +434,7 @@ fn capture(name: &str, frames: u32, w: usize, h: usize) -> Option<impl Fn(usize,
         .unwrap();
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
     let shot = work.join("shot.bmp");
-    let run = Command::new(&exe).env("ELYSIUM_GAME_CAPTURE", &shot).env("ELYSIUM_GAME_FRAMES", frames.to_string()).output().unwrap();
+    let run = Command::new(&exe).env("ELYSIUM_GAME_CAPTURE", &shot).env("ELYSIUM_GAME_FRAMES", frames.to_string()).envs(vars.iter().copied()).output().unwrap();
     let err = String::from_utf8_lossy(&run.stderr).to_string();
     if err.contains("no GPU") || err.contains("no device") {
         eprintln!("no GPU here; skipping the game drawing test");
@@ -567,4 +573,17 @@ fn sky_light_comes_from_above_and_below() {
     let (top, under) = (px(240, 150), px(240, 240));
     assert!(top.2 as i32 > top.0 as i32 + 15, "the top {:?}", top);
     assert!(under.0 as i32 > under.2 as i32 + 15, "the underside {:?}", under);
+}
+
+/// Shapes drawn the same way frame after frame are kept (their corners
+/// made once): what's drawn is the same as drawing them the long way.
+#[test]
+fn kept_shapes_draw_the_same() {
+    let Some(kept) = capture("game3d/corners", 6, 640, 400) else { return };
+    let Some(long) = capture_with("game3d/corners", 6, 640, 400, &[("ELYSIUM_NO_KEEP", "1")]) else { return };
+    for y in (0..400).step_by(3) {
+        for x in (0..640).step_by(3) {
+            assert_eq!(kept(x, y), long(x, y), "at {}, {}", x, y);
+        }
+    }
 }

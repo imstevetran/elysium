@@ -115,6 +115,8 @@ struct Scene {
     blockers: Vec<Blocker>,
     /// Materials by name (`game.material`): kept from frame to frame.
     materials: HashMap<String, Material>,
+    /// Counts changes to the materials (a shape's cached corners name it).
+    materials_version: u64,
 }
 
 /// What a surface is made of (`game.material(name, {...})`), used by name
@@ -426,6 +428,7 @@ thread_local! {
         exposure: 0.0,
         blockers: Vec::new(),
         materials: HashMap::new(),
+        materials_version: 0,
     });
 }
 
@@ -512,8 +515,220 @@ fn camera_matrix(eye: V3, look: V3, fov: f32, aspect: f32) -> [[f32; 4]; 4] {
 /// middle: faces turned away from the eye are left out (targets without a
 /// depth buffer would show them).
 fn emit(tris: &[Tri], p: Paint, closed: Option<V3>) {
+    RECORD.with(|r| {
+        if let Some(parts) = r.borrow_mut().as_mut() {
+            parts.push((tris.to_vec(), p, closed));
+        }
+    });
     cast(tris, closed);
     emit_lit(tris, p, closed, None);
+}
+
+/// A shape drawn the same way two frames running is kept: its triangles,
+/// each one's outward direction and middle (to leave out those turned
+/// away), its corners ready for the GPU, and what blocks other lights.
+struct Kept {
+    parts: Vec<KeptPart>,
+    used: u64,
+}
+
+struct KeptPart {
+    tris: Vec<Tri>,
+    paint: Paint,
+    closed: Option<V3>,
+    faces: Vec<(V3, V3)>,
+    corners: Vec<f32>,
+    blocker: Blocker,
+}
+
+/// The most shapes kept, so a world of many still shapes doesn't grow
+/// without end.
+const KEEP_MOST: usize = 20_000;
+
+thread_local! {
+    /// The parts a shape's call emits, while it's being kept.
+    static RECORD: RefCell<Option<Vec<(Vec<Tri>, Paint, Option<V3>)>>> = const { RefCell::new(None) };
+    /// Kept shapes by their call; the calls made once last frame (kept if
+    /// they come again), those made this frame, and the frame's number.
+    static KEPT: RefCell<(HashMap<u64, Kept>, std::collections::HashSet<u64>, std::collections::HashSet<u64>, u64)> = RefCell::new(Default::default());
+}
+
+/// A shape call's key: its name and arguments, the materials' version and
+/// (for a model) its pose; nothing for an argument that can't be keyed.
+fn shape_key(name: &str, a: &[V]) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut h);
+    for v in a {
+        match v {
+            V::Nil => 0u8.hash(&mut h),
+            V::Bool(b) => (1u8, *b).hash(&mut h),
+            V::Int(i) => (2u8, *i).hash(&mut h),
+            V::Float(f) => (3u8, f.to_bits()).hash(&mut h),
+            V::Str(s) => (4u8, &s[..]).hash(&mut h),
+            _ => return None,
+        }
+    }
+    SCENE.with(|s| {
+        let s = s.borrow();
+        s.materials_version.hash(&mut h);
+        // Other lights and lamps can light a shape at its corners.
+        (s.lights.is_empty(), s.lamps.is_empty()).hash(&mut h);
+        if name == "model" {
+            if let Some((which, secs)) = a.first().and_then(|m| s.poses.get(&show(m))) {
+                (which, secs.to_bits()).hash(&mut h);
+            }
+        }
+    });
+    Some(h.finish())
+}
+
+/// Draw a still shape from what's kept, or keep it if it was drawn the
+/// same way last frame; `draw` draws it the long way.
+fn keep(name: &str, a: &[V], draw: impl FnOnce() -> R) -> R {
+    // ELYSIUM_NO_KEEP=1 draws every shape the long way (to compare).
+    thread_local! {
+        static OFF: bool = std::env::var_os("ELYSIUM_NO_KEEP").is_some();
+    }
+    if OFF.with(|o| *o) {
+        return draw();
+    }
+    let Some(key) = shape_key(name, a) else { return draw() };
+    let hit = KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        let frame = k.3;
+        k.2.insert(key);
+        k.0.get_mut(&key).map(|e| {
+            e.used = frame;
+        }).is_some()
+    });
+    if hit {
+        KEPT.with(|k| {
+            let k = k.borrow();
+            for part in &k.0[&key].parts {
+                draw_kept(part);
+            }
+        });
+        return Ok(V::Nil);
+    }
+    let again = KEPT.with(|k| {
+        let k = k.borrow();
+        k.1.contains(&key) && k.0.len() < KEEP_MOST
+    });
+    if !again {
+        return draw();
+    }
+    RECORD.with(|r| *r.borrow_mut() = Some(Vec::new()));
+    let out = draw();
+    let parts = RECORD.with(|r| r.borrow_mut().take()).unwrap_or_default();
+    if out.is_ok() {
+        let parts = parts.into_iter().map(|(tris, paint, closed)| keep_part(tris, paint, closed)).collect();
+        KEPT.with(|k| {
+            let mut k = k.borrow_mut();
+            let used = k.3;
+            k.0.insert(key, Kept { parts, used });
+        });
+    }
+    out
+}
+
+/// A shape part's corners (all its triangles, lit only by its own glow:
+/// the rest of the light is the GPU's), each triangle's outward direction
+/// and middle, and what blocks other lights.
+fn keep_part(tris: Vec<Tri>, paint: Paint, closed: Option<V3>) -> KeptPart {
+    let faces = tris
+        .iter()
+        .map(|tri| {
+            let t = &tri.p;
+            let n = norm(cross(sub(t[1], t[0]), sub(t[2], t[0])));
+            let centre = [(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0, (t[0][2] + t[1][2] + t[2][2]) / 3.0];
+            let out = match closed {
+                Some(mid) if dot(n, sub(centre, mid)) < 0.0 => [-n[0], -n[1], -n[2]],
+                _ => n,
+            };
+            (out, centre)
+        })
+        .collect();
+    let mut corners = Vec::with_capacity(tris.len() * 3 * STRIDE3);
+    lit_corners(&tris, paint, closed, None, true, &mut corners);
+    let blocker = Blocker::new(tris.iter().map(|t| t.p).collect());
+    KeptPart { tris, paint, closed, faces, corners, blocker }
+}
+
+/// A kept part this frame: its casters and blockers, then its corners
+/// turned towards the eye (or the long way, when other lights are worked
+/// out at its corners).
+fn draw_kept(part: &KeptPart) {
+    let (shadows, light, eye, others, lamps) = SCENE.with(|s| {
+        let s = s.borrow();
+        (s.shadows, s.light, s.eye, !s.lights.is_empty(), !s.lamps.is_empty())
+    });
+    if shadows {
+        SCENE.with(|s| {
+            let mut s = s.borrow_mut();
+            if others || lamps {
+                s.blockers.push(part.blocker.clone());
+            }
+            for (tri, (out, _)) in part.tris.iter().zip(&part.faces) {
+                if part.closed.is_none() || dot(*out, light) > 0.0 {
+                    s.casters.push(tri.p);
+                }
+            }
+        });
+    }
+    // Lamps lit at the corners (where their shadows fall) change with them.
+    let _ = others;
+    if lamps && part.paint.lamps_done {
+        emit_lit(&part.tris, part.paint, part.closed, None);
+        return;
+    }
+    let cols = camera_cols();
+    STATE.with(|st| {
+        let mut st = st.borrow_mut();
+        st.using3(part.paint.image, part.paint.normal, cols);
+        let out = &mut st.verts3;
+        out.reserve(part.corners.len());
+        let each = 3 * STRIDE3;
+        for (k, (o, centre)) in part.faces.iter().enumerate() {
+            if part.closed.is_some() && dot(*o, sub(eye, *centre)) <= 0.0 {
+                continue;
+            }
+            out.extend_from_slice(&part.corners[k * each..(k + 1) * each]);
+        }
+    });
+}
+
+/// The camera's matrix now (with the viewport), column after column.
+fn camera_cols() -> [f32; 16] {
+    let m = SCENE.with(|s| {
+        let s = s.borrow();
+        let (size, vp) = STATE.with(|st| {
+            let st = st.borrow();
+            (st.size, st.viewport)
+        });
+        in_viewport(s.eye, s.look, s.fov, (size.0 as f32, size.1 as f32), vp)
+    });
+    let mut cols = [0.0f32; 16];
+    for (col, row) in (0..4).flat_map(|c| (0..4).map(move |r| (c, r))) {
+        cols[col * 4 + row] = m[row][col];
+    }
+    cols
+}
+
+/// A new frame for kept shapes (once a frame: a clear doesn't start one):
+/// calls made once last frame are the ones
+/// this frame made, and shapes unused for a second are let go.
+pub fn keep_frame() {
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        k.3 += 1;
+        let this = std::mem::take(&mut k.2);
+        k.1 = this;
+        let frame = k.3;
+        if frame % 60 == 0 {
+            k.0.retain(|_, e| frame - e.used < 60);
+        }
+    });
 }
 
 /// With shadows on, keep the triangles of `tris` that face the light (for
@@ -670,6 +885,7 @@ impl Vis {
 
 /// One shape's triangles, and a ball around them: a ray that misses the
 /// ball misses them all.
+#[derive(Clone)]
 struct Blocker {
     tris: Vec<[V3; 3]>,
     centre: V3,
@@ -732,14 +948,28 @@ fn hits(at: V3, to: V3, upto: f32, tris: &[[V3; 3]]) -> bool {
 /// `emit`, or for `ground` (shadows on a plane): without the main light
 /// where it's in the way, and only the other lights that reach each corner.
 fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Ground>) {
-    let (c, image) = (paint.c, paint.image);
-    let (m, light, ambient, eye, lights, tint, lamps) = SCENE.with(|s| {
+    let cols = camera_cols();
+    let mut out = STATE.with(|st| {
+        let mut st = st.borrow_mut();
+        st.using3(paint.image, paint.normal, cols);
+        std::mem::take(&mut st.verts3)
+    });
+    lit_corners(tris, paint, closed, ground, false, &mut out);
+    STATE.with(|st| st.borrow_mut().verts3 = out);
+}
+
+/// The corners of `tris` for the GPU into `out`: those of a closed shape
+/// turned away from the eye left out unless `all`.
+fn lit_corners(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Ground>, all: bool, out: &mut Vec<f32>) {
+    let c = paint.c;
+    let (light, ambient, eye, lights, tint, lamps) = SCENE.with(|s| {
         let s = s.borrow();
         let (size, vp) = STATE.with(|st| {
             let st = st.borrow();
             (st.size, st.viewport)
         });
-        (in_viewport(s.eye, s.look, s.fov, (size.0 as f32, size.1 as f32), vp), s.light, s.ambient, s.eye, s.lights.clone(), s.tint, s.lamps.clone())
+        let _ = (size, vp);
+        (s.light, s.ambient, s.eye, s.lights.clone(), s.tint, s.lamps.clone())
     });
     // The light a face (or a corner) facing `d` gets, in red, green and
     // blue: the ambient (white), and each light in its colour by how
@@ -749,30 +979,41 @@ fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Groun
     // Lamps are worked out at each pixel by the GPU, except where their
     // shadows fall (the ground's pieces), which are worked out here.
     let lamps_here = ground.is_some() || paint.lamps_done;
-    // A normal map's surface (not a shadow over it) has the sun and the
-    // other lights worked out at each pixel: its corners carry the rest.
-    let by_pixel = paint.normal >= 0 && ground.is_none();
+    // A surface (not a shadow over the ground) has the sun and the other
+    // lights worked out at each pixel by the GPU: its corners carry the rest.
+    let by_pixel = ground.is_none();
+    // With no other lights to add here (the usual case: the sun and the
+    // lamps are worked out at each pixel by the GPU), a corner's light is
+    // only its own glow.
+    let nothing_here = (lights.is_empty() || by_pixel) && (lamps.is_empty() || !lamps_here);
     let shine = |d: V3, flat: bool, at: V3| -> [f32; 3] {
+        let mut out = paint.emissive;
+        if nothing_here {
+            return out;
+        }
         let by = |l: V3| if flat { dot(d, l).abs() } else { dot(d, l).max(0.0) };
         // On the ground: how much of other light (or lamp) k reaches `at`.
         let reaches = |k: usize| ground.and_then(|g| g.vis).map_or(1.0, |v| v.at(at, k));
-        let near: Vec<(f32, [f32; 3])> = lamps
-            .iter()
-            .enumerate()
-            .filter(|_| lamps_here)
-            .map(|(k, (p, reach, c))| {
+        // The sun is worked out at each pixel by the GPU (with its shadow map).
+        if !by_pixel {
+            for (k, (l, s, c)) in lights.iter().enumerate() {
+                let b = by(*l) * reaches(k) * s;
+                for ch in 0..3 {
+                    out[ch] += b * c[ch];
+                }
+            }
+        }
+        if lamps_here {
+            for (k, (p, reach, c)) in lamps.iter().enumerate() {
                 let to = sub(*p, at);
                 let fade = (1.0 - dot(to, to).sqrt() / reach).max(0.0);
-                (if fade > 0.0 { fade * fade * by(norm(to)) * reaches(lights.len() + k) } else { 0.0 }, *c)
-            })
-            .collect();
-        let through: Vec<f32> = lights.iter().enumerate().map(|(k, (l, _, _))| by(*l) * reaches(k)).collect();
-        let mut out = [0.0; 3];
-        for (ch, o) in out.iter_mut().enumerate() {
-            // The sun is worked out at each pixel by the GPU (with its shadow map).
-            let lit = lights.iter().zip(&through).map(|((_, s, c), b)| s * c[ch] * b).sum::<f32>();
-            let sum = if by_pixel { 0.0 } else { lit } + near.iter().map(|(k, c)| k * c[ch]).sum::<f32>();
-            *o = sum + paint.emissive[ch];
+                if fade > 0.0 {
+                    let b = fade * fade * by(norm(to)) * reaches(lights.len() + k);
+                    for ch in 0..3 {
+                        out[ch] += b * c[ch];
+                    }
+                }
+            }
         }
         out
     };
@@ -781,14 +1022,12 @@ fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Groun
         + if paint.normal >= 0 { BUMPY } else { 0.0 }
         + if ground.is_some() { GROUND } else { 0.0 };
     let _ = (ambient, tint, light);
-    STATE.with(|st| {
-        let mut st = st.borrow_mut();
-        st.using3(image, paint.normal);
-        let out = &mut st.verts3;
+    {
+        out.reserve(tris.len() * 3 * STRIDE3);
         for tri in tris {
             let t = &tri.p;
             let n = norm(cross(sub(t[1], t[0]), sub(t[2], t[0])));
-            if let Some(mid) = closed {
+            if let (Some(mid), false) = (closed, all) {
                 let centre = [(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0, (t[0][2] + t[1][2] + t[2][2]) / 3.0];
                 let out = if dot(n, sub(centre, mid)) < 0.0 { [-n[0], -n[1], -n[2]] } else { n };
                 if dot(out, sub(eye, centre)) <= 0.0 {
@@ -824,9 +1063,8 @@ fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Groun
             for (k, (p, uv)) in t.iter().zip(&tri.uv).enumerate() {
                 let (d, flat) = facing(k);
                 let l = shine(d, flat, *p);
-                for row in &m {
-                    out.push(row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]);
-                }
+                // The GPU projects the corner (with the run's matrix).
+                out.extend_from_slice(&[0.0; 4]);
                 out.extend_from_slice(uv);
                 out.extend_from_slice(&c);
                 out.extend_from_slice(&l);
@@ -837,7 +1075,7 @@ fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Groun
             }
         }
         debug_assert!(out.len() % STRIDE3 == 0);
-    });
+    }
 }
 
 /// A four-cornered face (a, b along the bottom, then c, d along the top),
@@ -884,6 +1122,23 @@ fn box_tris(at: V3, size: V3, spin: f32, g: usize, repeat: f32) -> Vec<Tri> {
 }
 
 fn sphere_tris(at: V3, r: f32) -> Vec<Tri> {
+    // A ball of radius 1 at the middle, made once; each ball is it moved
+    // and sized (the sines and cosines were most of a ball's cost).
+    thread_local! {
+        static UNIT: Vec<Tri> = unit_sphere();
+    }
+    UNIT.with(|unit| {
+        unit.iter()
+            .map(|t| {
+                let at_ = |q: V3| [at[0] + r * q[0], at[1] + r * q[1], at[2] + r * q[2]];
+                Tri { p: [at_(t.p[0]), at_(t.p[1]), at_(t.p[2])], uv: t.uv, n: t.n }
+            })
+            .collect()
+    })
+}
+
+fn unit_sphere() -> Vec<Tri> {
+    let (at, r) = ([0.0f32; 3], 1.0f32);
     let (rings, segs) = (12, 24);
     let p = |i: usize, j: usize| -> V3 {
         let th = i as f32 / rings as f32 * std::f32::consts::PI;
@@ -1044,7 +1299,11 @@ fn material(a: &[V]) -> R {
         _ => [0.0; 3],
     };
     let m = Material { color: c, picture, repeat: num("repeat", 0.0).max(0.0), roughness: num("roughness", 0.5).clamp(0.0, 1.0), metalness: num("metalness", 0.0).clamp(0.0, 1.0), normal, relief: num("relief", 1.0).clamp(0.0, 4.0), emissive };
-    SCENE.with(|s| s.borrow_mut().materials.insert(name, m));
+    SCENE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.materials.insert(name, m);
+        s.materials_version += 1;
+    });
     Ok(V::Nil)
 }
 
@@ -1099,6 +1358,14 @@ fn posed(name: &str, loaded: &Loaded) -> Result<Vec<crate::gltf::Part>, Ctl> {
 }
 
 pub fn call(name: &str, a: &[V]) -> Option<R> {
+    if matches!(name, "box" | "cube" | "sphere" | "model") && RECORD.with(|r| r.borrow().is_none()) {
+        return Some(keep(name, a, || shape(name, a).unwrap_or(Ok(V::Nil))));
+    }
+    shape(name, a)
+}
+
+/// The 3D calls (shapes drawn the long way).
+fn shape(name: &str, a: &[V]) -> Option<R> {
     Some(match name {
         "camera" => {
             SCENE.with(|s| {

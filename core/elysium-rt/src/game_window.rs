@@ -45,6 +45,8 @@ struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f3
 @group(1) @binding(3) var hiddenMap: texture_2d<f32>;
 @group(2) @binding(0) var bumps: texture_2d<f32>;
 @group(2) @binding(1) var bumpsPick: sampler;
+// The run's camera matrix: world to clip space.
+@group(3) @binding(0) var<uniform> camera: mat4x4<f32>;
 struct Out {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -57,7 +59,7 @@ struct Out {
 };
 @vertex fn vs(@location(0) pos: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>, @location(3) lit: vec3<f32>, @location(4) world: vec3<f32>, @location(5) normal: vec3<f32>, @location(6) surface: vec3<f32>, @location(7) tangent: vec4<f32>) -> Out {
     var o: Out;
-    o.pos = pos;
+    o.pos = camera * vec4<f32>(world, 1.0);
     o.uv = uv;
     o.color = color;
     o.lit = lit;
@@ -70,6 +72,12 @@ struct Out {
 fn lin(c: vec3<f32>) -> vec3<f32> {
     if scene.counts.z > 0.5 { return pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2)); }
     return c;
+}
+// A shape's colour (sRGB) made linear for an sRGB target, by the exact
+// curve (the GPU's sRGB pictures are already linear).
+fn srgb(c: vec3<f32>) -> vec3<f32> {
+    if scene.counts.z < 0.5 { return c; }
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 // How much of the sun reaches `world` (0 in shadow, 1 in the sun): its
 // depth from the sun against the shadow map's, at nine points around it
@@ -161,8 +169,9 @@ fn env_brdf(f0: vec3<f32>, rough: f32, nv: f32) -> vec3<f32> {
     let sun_by = select(max(dot(n, scene.sun.xyz), 0.0), max(dot(bent, scene.sun.xyz) * sign(dot(geo, scene.sun.xyz)), 0.0), two_sided);
     let sun = select(sunlight(i.world, geo * select(1.0, sign(dot(geo, scene.sun.xyz)), two_sided)), 0.0, no_sun);
     let sun_part = sun_by * sun * scene.sunColor.xyz;
-    // On a normal map, the other lights are worked out here too.
-    if bumpy && !ground {
+    // The other lights, at each pixel (the ground's pieces, where their
+    // shadows fall, have them at the corners).
+    if !ground {
         for (var k = 0u; k < u32(scene.counts.x); k++) {
             let l = scene.lights[k * 2u].xyz;
             sum += max(dot(bent, l) * select(1.0, sign(dot(geo, l)), two_sided), 0.0) * scene.lights[k * 2u + 1u].xyz;
@@ -189,7 +198,7 @@ fn env_brdf(f0: vec3<f32>, rough: f32, nv: f32) -> vec3<f32> {
     // ground's from below (game.skyLight).
     let around = select(vec3<f32>(ambient), mix(scene.groundLight.rgb, scene.skyLight.rgb, n.y * 0.5 + 0.5) * ambient, scene.skyLight.w > 0.5);
     let light = (around + (1.0 - ambient) * other) * open + (1.0 - ambient) * (all - other);
-    let base = tex.rgb * i.color.rgb;
+    let base = tex.rgb * srgb(i.color.rgb);
     let rough = clamp(i.surface.x, 0.0, 1.0);
     let metal = clamp(i.surface.y, 0.0, 1.0);
     // Metal has no diffuse colour of its own: its colour is in its shine.
@@ -500,6 +509,9 @@ struct Painter {
     no_ao: wgpu::TextureView,
     /// The size of the occlusion the scene's bind group reads (nothing: white).
     scene_reads: Option<(u32, u32)>,
+    /// Each 3D run's camera matrix, 256 bytes apart (read at its offset).
+    cameras_layout: wgpu::BindGroupLayout,
+    cameras: Option<(wgpu::Buffer, wgpu::BindGroup)>,
 }
 
 /// Put `rgba` into all of `texture`.
@@ -703,8 +715,17 @@ impl Painter {
         let occlude = post_pipeline(device, &ao_module, &ao_layout, "occlude", AO, None, false);
         let soften = post_pipeline(device, &ao_module, &ao_layout, "soften", AO, None, false);
         let ao_settings = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium occlusion"), size: 44 * 4, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let prepass3 = depth_pipeline3(device);
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None };
+        let cameras_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("elysium cameras"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: std::num::NonZeroU64::new(64) },
+                count: None,
+            }],
+        });
+        let prepass3 = depth_pipeline3(device, &cameras_layout);
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
@@ -763,6 +784,25 @@ impl Painter {
         if let Some(k) = crate::game3d::occlusion() {
             queue.write_buffer(&self.ao_settings, 0, as_bytes(&k));
         }
+        // Each 3D run's camera matrix, 256 bytes apart (as dynamic offsets need).
+        let mats: Vec<[f32; 16]> = STATE.with(|s| s.borrow().mats3.clone());
+        if !mats.is_empty() {
+            let mut data = vec![0.0f32; mats.len() * 64];
+            for (k, m) in mats.iter().enumerate() {
+                data[k * 64..k * 64 + 16].copy_from_slice(m);
+            }
+            let need = (data.len() * 4) as u64;
+            if self.cameras.as_ref().map_or(true, |(b, _)| b.size() < need) {
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium cameras"), size: need.next_power_of_two().max(256), usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("elysium cameras"),
+                    layout: &self.cameras_layout,
+                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &buffer, offset: 0, size: std::num::NonZeroU64::new(64) }) }],
+                });
+                self.cameras = Some((buffer, group));
+            }
+            queue.write_buffer(&self.cameras.as_ref().unwrap().0, 0, as_bytes(&data));
+        }
         let corners = (casters.len() / 3) as u32;
         STATE.with(|s| {
             let s = s.borrow();
@@ -819,6 +859,9 @@ impl Painter {
                     continue;
                 }
                 pass.set_scissor_rect(x, y, w, h);
+                if let Some((_, cameras)) = &self.cameras {
+                    pass.set_bind_group(3, cameras, &[(i * 256) as u32]);
+                }
                 if lit {
                     pass.set_bind_group(0, g, &[]);
                     pass.set_bind_group(2, if normal < 0 { &self.flat } else { &self.images[normal as usize].3 }, &[]);
@@ -1317,6 +1360,7 @@ impl App {
             s.ratio = ratio;
             s.reset();
         });
+        crate::game3d::keep_frame();
         crate::pads::read();
         if let Err(e) = call(&self.frame, vec![V::Float(dt)]) {
             self.fail(event_loop, e);
@@ -1753,9 +1797,9 @@ fn scene_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, scene: &wgp
 
 /// The 3D's depth alone (for soft corners): the 3D shader's corners, no
 /// colour.
-fn depth_pipeline3(device: &wgpu::Device) -> wgpu::RenderPipeline {
+fn depth_pipeline3(device: &wgpu::Device, cameras: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium 3d depth"), source: wgpu::ShaderSource::Wgsl(SHADER3.into()) });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d depth"), bind_group_layouts: &[], immediate_size: 0 });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d depth"), bind_group_layouts: &[None, None, None, Some(cameras)], immediate_size: 0 });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("elysium 3d depth"),
         layout: Some(&layout),
@@ -1848,9 +1892,9 @@ fn shadow_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgp
     })
 }
 
-fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat, images: &wgpu::BindGroupLayout, scene: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat, images: &wgpu::BindGroupLayout, scene: &wgpu::BindGroupLayout, cameras: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium 3d"), source: wgpu::ShaderSource::Wgsl(SHADER3.into()) });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d"), bind_group_layouts: &[Some(images), Some(scene), Some(images)], immediate_size: 0 });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d"), bind_group_layouts: &[Some(images), Some(scene), Some(images), Some(cameras)], immediate_size: 0 });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("elysium 3d"),
         layout: Some(&layout),
@@ -1894,10 +1938,9 @@ fn vertex_data(verts: &[f32], verts3: &[f32], size: (f64, f64), srgb: bool) -> V
         data.push(1.0 - v[1] / size.1 as f32 * 2.0);
         data.extend_from_slice(&[v[2], v[3], fix(v[4]), fix(v[5]), fix(v[6]), v[7]]);
     }
-    for v in verts3.chunks_exact(STRIDE3) {
-        data.extend_from_slice(&[v[0], v[1], v[2], v[3], v[4], v[5], fix(v[6]), fix(v[7]), fix(v[8]), v[9]]);
-        data.extend_from_slice(&v[10..STRIDE3]);
-    }
+    // The 3D corners go as they are: the GPU projects them and makes their
+    // colours linear.
+    data.extend_from_slice(verts3);
     data
 }
 
@@ -1918,6 +1961,7 @@ fn capture(path: &str, frames: u32, w: f64, h: f64, frame: &V) -> R {
             s.time = i as f64 / 60.0;
             s.reset();
         });
+        crate::game3d::keep_frame();
         call(frame, vec![V::Float(1.0 / 60.0)])?;
     }
     crate::game3d::finish_frame();

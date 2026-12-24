@@ -33,6 +33,9 @@ pub(crate) struct State {
     /// (x, y, w, h in game pixels; w 0 for the whole game) it's cut to, and
     /// its normal map (-1: none; a material's "normal").
     pub runs3: Vec<(usize, i32, [f32; 4], i32)>,
+    /// Each 3D run's camera matrix (world to clip space), column after
+    /// column: the GPU projects the corners with it.
+    pub mats3: Vec<[f32; 16]>,
     /// Where 3D is drawn (`game.viewport`), in game pixels; w 0 for the whole game.
     pub viewport: [f32; 4],
     /// The images loaded so far, by id; `image_ids` finds them by name.
@@ -179,15 +182,17 @@ impl State {
         self.runs.clear();
         self.verts3.clear();
         self.runs3.clear();
+        self.mats3.clear();
         self.cursor_ui = "";
     }
 
     /// The 3D triangles that follow are drawn with image `id` and normal
     /// map `normal` (-1: none).
-    pub(crate) fn using3(&mut self, id: i32, normal: i32) {
+    pub(crate) fn using3(&mut self, id: i32, normal: i32, m: [f32; 16]) {
         let vp = self.viewport;
-        if self.runs3.last().map(|r| (r.1, r.2, r.3)) != Some((id, vp, normal)) {
+        if self.runs3.last().map(|r| (r.1, r.2, r.3)) != Some((id, vp, normal)) || self.mats3.last() != Some(&m) {
             self.runs3.push((self.verts3.len() / STRIDE3, id, vp, normal));
+            self.mats3.push(m);
         }
     }
 
