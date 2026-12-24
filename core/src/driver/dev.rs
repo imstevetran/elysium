@@ -201,7 +201,7 @@ fn dev_web(file: &PathBuf, env: &str) -> error::Result<()> {
         file.canonicalize().unwrap_or_else(|_| file.clone()).hash(&mut h);
         h.finish()
     };
-    let dir = super::compile::native_cache().with_file_name("web").join(format!("{stem}-{:012x}-dev", place & 0xffff_ffff_ffff));
+    let dir = super::compile::native_root().with_file_name("web").join(format!("{stem}-{:012x}-dev", place & 0xffff_ffff_ffff));
     let root = file.canonicalize().ok().and_then(|f| f.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
     let shared: Shared = Default::default();
 

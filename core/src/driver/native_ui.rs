@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::compile::{cargo_build, flutter_name, native_cache, screen_code, write_crate, CrateKind};
+use super::compile::{cargo_build, flutter_name, native_cache, native_root, native_target, screen_code, write_crate, CrateKind};
 use crate::error::{CompileError, Result};
 
 pub const SWIFT_HOST: &str = include_str!("../backend/swiftui/ElysiumScreen.swift");
@@ -116,7 +116,7 @@ pub fn build_swiftui(file: &PathBuf, dir: &Path, env: &str, apple: Apple, time_t
     let deployment = [("IPHONEOS_DEPLOYMENT_TARGET".to_string(), "17.0".to_string()), ("MACOSX_DEPLOYMENT_TARGET".to_string(), "14.0".to_string())];
     let release = super::options::get().release && !time_travel;
     cargo_build(&krate, apple.rust_triple(), release, &deployment)?;
-    let mut lib = native_cache().join("target");
+    let mut lib = native_target();
     if let Some(t) = apple.rust_triple() {
         lib = lib.join(t);
     }
@@ -245,7 +245,7 @@ fn android_core(file: &PathBuf, env: &str, name: &str, sdk: &Path, time_travel: 
     let triple = "aarch64-linux-android";
     let release = super::options::get().release;
     cargo_build(&krate, Some(triple), release, &envs)?;
-    Ok(native_cache().join("target").join(triple).join(if release { "release" } else { "debug" }).join(format!("lib{}.so", crate_name)))
+    Ok(native_target().join(triple).join(if release { "release" } else { "debug" }).join(format!("lib{}.so", crate_name)))
 }
 
 /// Gradle's wrapper (gradlew and its jar), made once with the `gradle`
@@ -254,7 +254,7 @@ fn gradle_wrapper(into: &Path) -> Result<()> {
     if into.join("gradlew").exists() {
         return Ok(());
     }
-    let cached = native_cache().with_file_name("gradle-wrapper");
+    let cached = native_root().with_file_name("gradle-wrapper");
     if !cached.join("gradlew").exists() {
         fs::create_dir_all(&cached).map_err(fail("create the Gradle wrapper folder"))?;
         fs::write(cached.join("settings.gradle.kts"), "rootProject.name = \"wrapper\"\n").map_err(fail("write settings.gradle.kts"))?;
@@ -431,7 +431,7 @@ pub fn build_xcode(file: &PathBuf, dir: &Path, env: &str) -> Result<PathBuf> {
                 e
             }
         })?;
-        libs.push(native_cache().join("target").join(triple).join("release").join(format!("lib{}.a", crate_name)));
+        libs.push(native_target().join(triple).join("release").join(format!("lib{}.a", crate_name)));
     }
     fs::create_dir_all(dir).map_err(fail("create the project folder"))?;
     let framework = dir.join("Core.xcframework");

@@ -50,7 +50,7 @@ fn flutter_mode(file: &PathBuf) -> Vec<String> {
         return vec!["--debug".into()];
     }
     let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
-    let symbols = super::compile::native_cache().with_file_name("flutter-symbols").join(stem);
+    let symbols = super::compile::native_root().with_file_name("flutter-symbols").join(stem);
     println!("Obfuscated; the symbols for its crash reports are kept in {}", symbols.display());
     vec!["--release".into(), "--obfuscate".into(), format!("--split-debug-info={}", symbols.display())]
 }
@@ -303,14 +303,14 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str, record: Option<&PathBuf>
         "web" => {
             // In the cache (not next to the source); a debug build unless `--release`.
             let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
-            let dir = super::compile::native_cache().with_file_name("web").join(stem);
+            let dir = super::compile::native_root().with_file_name("web").join(stem);
             super::compile::build_web(file, &dir, env, debug_build())?;
             super::compile::serve_dir(&dir)?;
             Ok(true)
         }
         "webgpu" => {
             let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "game".into());
-            let dir = super::compile::native_cache().with_file_name("webgpu").join(stem);
+            let dir = super::compile::native_root().with_file_name("webgpu").join(stem);
             super::compile::build_webgpu(file, &dir, env)?;
             super::compile::serve_dir(&dir)?;
             Ok(true)

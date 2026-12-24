@@ -261,8 +261,33 @@ fn with_exe(path: PathBuf, exe: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// The runtime crate and the programs' crates, in a folder of this
+/// compiler's own (by a hash of its runtime's files): two compilers on one
+/// computer (another version, or one being worked on) never build with each
+/// other's runtime.
 pub(crate) fn native_cache() -> PathBuf {
+    static OWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let own = OWN.get_or_init(|| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for (name, text) in crate::backend::rust::RUNTIME_FILES {
+            name.hash(&mut h);
+            text.hash(&mut h);
+        }
+        format!("rt-{:016x}", h.finish())
+    });
+    native_root().join(own)
+}
+
+/// Where native builds live, for every compiler.
+pub(crate) fn native_root() -> PathBuf {
     elysium_cache().join("native")
+}
+
+/// The Cargo target folder all of them share, so the libraries the runtime
+/// uses are compiled once (Cargo locks it while it builds).
+pub(crate) fn native_target() -> PathBuf {
+    native_root().join("target")
 }
 
 /// Where Elysium keeps what it builds and downloads to go faster next time.
@@ -346,7 +371,7 @@ fn build_native_with(file: &PathBuf, output: Option<PathBuf>, env: &str, test: b
     // `--release`: optimized, without symbols or debug info.
     let release = super::options::get().release && !test;
     cargo_build(&app, triple, release, &envs)?;
-    let mut built = native_cache().join("target");
+    let mut built = native_target();
     if let Some(t) = triple {
         built = built.join(t);
     }
@@ -407,8 +432,7 @@ pub fn build_webgpu(file: &PathBuf, dir: &Path, env: &str) -> error::Result<Path
     write_if_changed(&app.join("src/lib.rs"), &code)?;
     let release = super::options::get().release;
     cargo_build(&app, Some("wasm32-unknown-unknown"), release, &[])?;
-    let wasm = native_cache()
-        .join("target")
+    let wasm = native_target()
         .join("wasm32-unknown-unknown")
         .join(if release { "release" } else { "debug" })
         .join(format!("{name}.wasm"));
@@ -660,7 +684,7 @@ fn cargo_build_once(dir: &std::path::Path, triple: Option<&str>, release: bool, 
     }
     let out = cmd
         .current_dir(dir)
-        .env("CARGO_TARGET_DIR", native_cache().join("target"))
+        .env("CARGO_TARGET_DIR", native_target())
         .envs(envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .output()
         .map_err(|e| error::CompileError::new(format!("couldn't start cargo (is Rust installed?): {}", e)))?;
@@ -734,7 +758,7 @@ fn main() {{
     write_crate(&app, &name, &code, CrateKind::Bin)?;
     cargo_build(&app, None, false, &[])?;
     let exe = if cfg!(windows) { ".exe" } else { "" };
-    let built = native_cache().join("target").join("debug").join(format!("{}{}", name, exe));
+    let built = native_target().join("debug").join(format!("{}{}", name, exe));
     let dest = with_exe(output.unwrap_or_else(|| file.with_extension("screen")), exe);
     fs::copy(&built, &dest).map_err(|e| error::CompileError::new(format!("couldn't write {}: {}", dest.display(), e)))?;
     Ok(dest)
@@ -831,7 +855,7 @@ pub fn build_lib(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::R
     cargo_build(&dir, None, true, &[])?;
     let ext = if cfg!(target_os = "macos") { "dylib" } else if cfg!(windows) { "dll" } else { "so" };
     let prefix = if cfg!(windows) { "" } else { "lib" };
-    let built = native_cache().join("target/release").join(format!("{}{}.{}", prefix, name, ext));
+    let built = native_target().join("release").join(format!("{}{}.{}", prefix, name, ext));
     let out_dir = output.unwrap_or_else(|| file.with_file_name(format!("{}_lib", m)));
     fs::create_dir_all(&out_dir).map_err(|e| error::CompileError::new(format!("couldn't create {}: {}", out_dir.display(), e)))?;
     let lib = out_dir.join(format!("{}{}.{}", prefix, name, ext));
@@ -852,7 +876,7 @@ pub fn build_wasm(file: &PathBuf, output: Option<PathBuf>, env: &str) -> error::
     let dir = native_cache().join("apps").join(&name);
     write_crate(&dir, &name, &code, CrateKind::Lib)?;
     cargo_build(&dir, Some("wasm32-unknown-unknown"), true, &[])?;
-    let built = native_cache().join("target/wasm32-unknown-unknown/release").join(format!("{}.wasm", name));
+    let built = native_target().join("wasm32-unknown-unknown/release").join(format!("{}.wasm", name));
     let out_dir = output.unwrap_or_else(|| file.with_file_name(format!("{}_wasm", m)));
     fs::create_dir_all(&out_dir).map_err(|e| error::CompileError::new(format!("couldn't create {}: {}", out_dir.display(), e)))?;
     let wasm = out_dir.join(format!("{}.wasm", m));
@@ -1376,7 +1400,7 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
         let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
         let mut h = std::collections::hash_map::DefaultHasher::new();
         fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()).hash(&mut h);
-        native_cache().with_file_name("sourcemaps").join(format!("{}-{:08x}", stem, h.finish() as u32))
+        native_root().with_file_name("sourcemaps").join(format!("{}-{:08x}", stem, h.finish() as u32))
     });
     if let Some(keep) = &private_maps {
         let _ = fs::remove_dir_all(keep);
