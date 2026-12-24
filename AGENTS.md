@@ -176,6 +176,8 @@ component Counter {
 }
 ```
 
+A layout that fits the screen reads `screen.size()` (`"phone"` under 600 points wide, `"tablet"` under 1024, else `"desktop"`) or `screen.width()` and `screen.height()`. The component draws again by itself, keeping its state, when the window resizes or the phone turns.
+
 A game:
 
 ```elysium

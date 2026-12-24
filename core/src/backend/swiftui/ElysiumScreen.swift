@@ -94,6 +94,14 @@ final class Screen: ObservableObject {
         take(ely_ui_event(0, step, "null"))
     }
 
+    /// The window's size in points, for screen.width() and screen.size().
+    private var size = CGSize.zero
+    func resize(_ s: CGSize) {
+        guard s != size, s.width > 0 else { return }
+        size = s
+        take(ely_ui_event(0, "$size", "{\"w\":\(Double(s.width)),\"h\":\(Double(s.height))}"))
+    }
+
     private func take(_ reply: UnsafeMutablePointer<CChar>?) {
         guard let reply else { return }
         let json = String(cString: reply)
@@ -276,7 +284,13 @@ struct ScreenRoot: View {
                 Text(e).foregroundStyle(.red).padding()
             }
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // The window resized or the phone turned: the components draw again.
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { screen.resize(g.size) }
+                .onChange(of: g.size) { _, s in screen.resize(s) }
+        })
         .safeAreaInset(edge: .bottom) {
             if let h = screen.history, h.of > 0 {
                 TimeBar(history: h, screen: screen)

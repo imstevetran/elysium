@@ -572,6 +572,19 @@ const __ui = (() => {
     host.classList.add("ely-app");
     root = create(comp(cls, {}));
     host.appendChild(root.dom);
+    // The window resized or the phone turned: draw again, once a frame, so
+    // components that read screen.width() or screen.size() follow it.
+    let size = [innerWidth, innerHeight], waiting = false;
+    addEventListener("resize", () => {
+      if (waiting) return;
+      waiting = true;
+      requestAnimationFrame(() => {
+        waiting = false;
+        if (size[0] === innerWidth && size[1] === innerHeight) return;
+        size = [innerWidth, innerHeight];
+        render();
+      });
+    });
     bar.update();
     inspector.start();
     if (lazies.length) {

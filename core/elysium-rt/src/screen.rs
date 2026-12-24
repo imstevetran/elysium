@@ -32,6 +32,23 @@ type Maker = fn(V) -> R;
 thread_local! {
     static MAKERS: RefCell<HashMap<&'static str, Maker>> = RefCell::new(HashMap::new());
     static SCREEN: RefCell<Option<Screen>> = RefCell::new(None);
+    /// The window's size in points, as the host gives it (`$size`); 0 by 0
+    /// without one (a program on the command line).
+    static SIZE: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) };
+}
+
+/// "phone" under 600 wide, "tablet" under 1024, else "desktop" ("none"
+/// without a screen), the same on every target.
+fn size_kind(w: f64) -> &'static str {
+    if w <= 0.0 {
+        "none"
+    } else if w < 600.0 {
+        "phone"
+    } else if w < 1024.0 {
+        "tablet"
+    } else {
+        "desktop"
+    }
 }
 
 struct Screen {
@@ -124,6 +141,9 @@ pub fn register_component(name: &'static str, make: Maker) {
 /// `for` give spliced in and nothing (`nil`) left out.
 pub fn module(name: &str, a: &[V]) -> Option<R> {
     Some(match name {
+        "width" => Ok(V::Float(SIZE.with(|s| s.get().0))),
+        "height" => Ok(V::Float(SIZE.with(|s| s.get().1))),
+        "size" => Ok(V::Str(size_kind(SIZE.with(|s| s.get().0)).into())),
         "flat" => {
             let mut out = Vec::new();
             for x in iter(arg(a, 0)).ok()? {
@@ -370,6 +390,17 @@ pub fn start(init: fn() -> R, root: &'static str, time_travel: bool) -> String {
 pub fn event(id: usize, event: &str, value: &str) -> String {
     answer(|| {
         let value = json_parse(value);
+        // The window resized or the phone turned: `{"w": 390, "h": 844}`.
+        if event == "$size" {
+            let w = match key(&value, "w") { V::Int(n) => n as f64, V::Float(f) => f, _ => 0.0 };
+            let h = match key(&value, "h") { V::Int(n) => n as f64, V::Float(f) => f, _ => 0.0 };
+            SIZE.with(|s| s.set((w, h)));
+            let screen = SCREEN.with(|s| s.borrow_mut().take());
+            let Some(mut screen) = screen else { return panic("the screen hasn't started") };
+            let tree = screen.render();
+            SCREEN.with(|s| *s.borrow_mut() = Some(screen));
+            return tree;
+        }
         if event.starts_with('$') {
             let screen = SCREEN.with(|s| s.borrow_mut().take());
             let Some(mut screen) = screen else { return panic("the screen hasn't started") };

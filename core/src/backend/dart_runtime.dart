@@ -1532,6 +1532,12 @@ final Map<String, Map<String, Fn>> modules = {
   'webworker': _worker,
   'game': _headlessGame,
   'screen': {
+    'width': (a) => screenSize().$1,
+    'height': (a) => screenSize().$2,
+    'size': (a) {
+      final w = screenSize().$1;
+      return w <= 0 ? 'none' : w < 600 ? 'phone' : w < 1024 ? 'tablet' : 'desktop';
+    },
     'flat': (a) => [for (final x in _list(a[0])) ...(x is List ? x : x == null ? const [] : [x])],
     'each': (a) => [
           for (final x in _list(a[0]))
@@ -2685,6 +2691,10 @@ bool _uiGrows(_UiView v) => v.name == 'Spacer' && _uiNum(v.a['size']) == null;
 
 /// The size of a picture in the game's assets, where it's loaded (a Flutter app sets this).
 (double, double)? Function(String name)? gameImageSize;
+
+/// The window's size in logical pixels: (0, 0) without one (a program on
+/// the command line). The Flutter app sets it.
+(double, double) Function() screenSize = () => (0.0, 0.0);
 
 /// A Text's lines: with a `width` it wraps at spaces to fit inside it (a
 /// word longer than a line is cut).

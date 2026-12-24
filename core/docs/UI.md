@@ -185,6 +185,40 @@ for p in people {
 
 Without a key, a view is matched by its position, so removing the first row would hand its state to the next one. Keys work the same on every target: Flutter gets a `ValueKey`, the web runtime and the native hosts match children by key.
 
+### Layouts that fit the screen
+
+`screen.width()` and `screen.height()` give the window's size in points (CSS pixels on the web, logical pixels in Flutter, points on iOS, dp on Android). `screen.size()` names it the same way everywhere: `"phone"` under 600 wide, `"tablet"` under 1024, else `"desktop"`. A program with no window (on the command line) gets 0, 0 and `"none"`.
+
+A component that reads them draws again by itself when the window resizes or the phone turns, and keeps its state:
+
+```elysium
+component Mail {
+    state picked = "Inbox"
+
+    render {
+        <Column spacing={12}>
+            if screen.size() == "phone" {
+                <Column spacing={8}>
+                    <Button label="Inbox" onClick={picked = "Inbox"} />
+                    <Button label="Sent" onClick={picked = "Sent"} />
+                    <Text>"Open: " + picked</Text>
+                </Column>
+            } else {
+                <Row spacing={16}>
+                    <Column spacing={8}>
+                        <Button label="Inbox" onClick={picked = "Inbox"} />
+                        <Button label="Sent" onClick={picked = "Sent"} />
+                    </Column>
+                    <Text>"Open: " + picked</Text>
+                </Row>
+            }
+        </Column>
+    }
+}
+```
+
+The full example is `examples/responsive.elyx`.
+
 ---
 
 ### How It Fits the Elysium Philosophy

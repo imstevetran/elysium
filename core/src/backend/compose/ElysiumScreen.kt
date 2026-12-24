@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -113,6 +114,14 @@ class Screen {
 
     /** `$back`, `$forward`: step through the recorded changes. */
     fun travel(step: String) = take(Core.event(0, step, "null"))
+
+    /** The window's size in dp, for screen.width() and screen.size(). */
+    private var size = 0 to 0
+    fun resize(w: Int, h: Int) {
+        if (w <= 0 || (w to h) == size) return
+        size = w to h
+        take(Core.event(0, "\$size", "{\"w\":$w,\"h\":$h}"))
+    }
 
     /** `value` is JSON: `null`, `true`, `"text"`, `0.5`. */
     fun send(node: Node, event: String, value: String = "null") {
@@ -282,6 +291,11 @@ fun NodeView(node: Node, screen: Screen) {
 fun ScreenRoot() {
     val screen = remember { Screen() }
     LaunchedEffect(Unit) { screen.start() }
+    // The window resized or the phone turned: the components draw again.
+    val config = LocalConfiguration.current
+    LaunchedEffect(config.screenWidthDp, config.screenHeightDp, screen.tree != null) {
+        if (screen.tree != null) screen.resize(config.screenWidthDp, config.screenHeightDp)
+    }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f)) {
             screen.tree?.let { tree ->

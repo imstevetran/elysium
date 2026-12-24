@@ -3275,7 +3275,14 @@ const __ely = (() => {
   })();
 
   // Views as data, for components a game draws (`game.ui`).
+  // The window's size in CSS pixels (0 without one: a program on Node), and
+  // its kind: "phone" under 600 wide, "tablet" under 1024, else "desktop".
+  const screenW = () => (typeof window !== "undefined" && window.innerWidth) || 0;
+  const screenH = () => (typeof window !== "undefined" && window.innerHeight) || 0;
   const screen = {
+    width: () => screenW(),
+    height: () => screenH(),
+    size: () => { const w = screenW(); return w <= 0 ? "none" : w < 600 ? "phone" : w < 1024 ? "tablet" : "desktop"; },
     flat: (xs) => [...iter(xs)].flatMap((x) => (Array.isArray(x) ? x : x === null || x === undefined ? [] : [x])),
     each: (xs, f) => [...iter(xs)].flatMap((x) => { const r = f(x); return Array.isArray(r) ? r : [r]; }),
   };

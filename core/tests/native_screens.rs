@@ -109,6 +109,21 @@ impl Drop for Screen {
 }
 
 #[test]
+fn a_layout_follows_the_screen() {
+    let mut s = Screen::start("responsive.elyx");
+    // No size yet: the host sends it once it knows the window.
+    assert_eq!(s.words(), ["Showing the none layout", "Open: Inbox"]);
+    s.send("event 0 $size {\"w\":390,\"h\":844}");
+    assert_eq!(s.words(), ["Showing the phone layout", "Open: Inbox"]);
+    s.event("Button", "Sent", "onClick", "null");
+    // The phone turns: wider than 600, the tablet layout, and the choice stays.
+    s.send("event 0 $size {\"w\":844,\"h\":390}");
+    assert_eq!(s.words(), ["Showing the tablet layout", "Open: Sent"]);
+    s.send("event 0 $size {\"w\":1280,\"h\":800}");
+    assert_eq!(s.words(), ["Showing the desktop layout", "Open: Sent"]);
+}
+
+#[test]
 fn counter_counts() {
     let mut s = Screen::start("counter.elyx");
     assert_eq!(s.words(), ["Count: 0"]);

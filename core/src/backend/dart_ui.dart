@@ -72,6 +72,13 @@ void start(dynamic Function() setup, Widget Function()? root) {
     final img = _game.images[name];
     return img == null ? null : (img.width.toDouble(), img.height.toDouble());
   };
+  // The window's size in logical pixels (as CSS pixels on the web).
+  ely.screenSize = () {
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    if (views.isEmpty) return (0.0, 0.0);
+    final v = views.first, s = v.physicalSize / v.devicePixelRatio;
+    return (s.width, s.height);
+  };
   ely.runMain(setup);
   // A program with no component may have started a game in `main`.
   if (root == null && _game.frame != null) {
@@ -938,12 +945,40 @@ class _TimeBar extends StatelessWidget {
   }
 }
 
-class ElysiumApp extends StatelessWidget {
+class ElysiumApp extends StatefulWidget {
   final Widget home;
   const ElysiumApp({super.key, required this.home});
 
   @override
+  State<ElysiumApp> createState() => _ElysiumAppState();
+}
+
+/// The window resized or the phone turned: every component builds again, so
+/// those that read screen.width() or screen.size() follow it.
+class _ElysiumAppState extends State<ElysiumApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeMetrics() {
+    for (final s in _mounted.toList()) {
+      if (s.mounted) s.$apply(() {});
+    }
+    setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final home = widget.home;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       builder: (context, child) => !history.enabled
