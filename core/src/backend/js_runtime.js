@@ -1857,6 +1857,18 @@ const __ely = (() => {
   // reads as idle and drawing does nothing, so game logic can be tested.
   const game = (() => {
     let ctx = null, W = 0, H = 0, start = 0, audio = null;
+    // A game that fills the page (`game.run(title, 0, 0, frame)`), its
+    // smallest size (`game.minSize`), and CSS pixels per game pixel.
+    let fill = false, minW = 0, minH = 0, scale = 1;
+    // A filling game's size for a page w × h: a game pixel a CSS pixel, or
+    // smaller to be at least the smallest size (as elysium-rt's fill_size).
+    const fillSize = (w, h) => {
+      let k = 1;
+      if (minW > 0 && w > 0) k = Math.min(k, w / minW);
+      if (minH > 0 && h > 0) k = Math.min(k, h / minH);
+      k = Math.max(k, 0.05);
+      return [Math.round(w / k), Math.round(h / k), k];
+    };
     // Pictures from the game's assets folder, by name. One that is still
     // loading isn't drawn yet.
     const images = new Map();
@@ -1902,20 +1914,41 @@ const __ely = (() => {
     function run(title, width, height, frame) {
       if (typeof document === "undefined") panic("a game needs a window or a browser: run it with `elysium run` or `--target web`");
       restoreKept();
-      W = width; H = height;
+      fill = !(width > 0) && !(height > 0);
+      [W, H] = fill ? fillSize(innerWidth, innerHeight) : [width, height];
       document.title = String(title);
       const canvas = document.createElement("canvas");
-      const ratio = globalThis.devicePixelRatio || 1;
-      canvas.width = W * ratio; canvas.height = H * ratio;
-      canvas.style.cssText = `width:${W}px;height:${H}px;max-width:100vw;max-height:100vh;object-fit:contain;display:block;margin:auto;touch-action:none`;
+      canvas.style.cssText = fill
+        ? "width:100vw;height:100dvh;display:block;touch-action:none;outline:none"
+        : `width:${W}px;height:${H}px;max-width:100vw;max-height:100vh;object-fit:contain;display:block;margin:auto;touch-action:none`;
       canvas.tabIndex = 0;
-      document.body.style.cssText = "margin:0;background:#000;display:grid;place-items:center;min-height:100vh";
+      document.body.style.cssText = "margin:0;background:#000;display:grid;place-items:center;min-height:100vh;overflow:hidden";
       (document.getElementById("app") || document.body).appendChild(canvas);
       canvas.focus();
       ctx = canvas.getContext("2d");
-      ctx.scale(ratio, ratio);
-      // Pixel art stays crisp when scaled, as on every target.
-      ctx.imageSmoothingEnabled = false;
+      // The canvas holds the screen's pixels (sharp on a phone); drawing is
+      // in game pixels. A filling game follows the page as it turns or is
+      // resized.
+      const fit = () => {
+        const ratio = globalThis.devicePixelRatio || 1;
+        let k;
+        if (fill) {
+          const r = canvas.getBoundingClientRect();
+          [W, H, k] = fillSize(r.width || innerWidth, r.height || innerHeight);
+        } else {
+          const r = canvas.getBoundingClientRect();
+          k = Math.min(r.width / W, r.height / H) || 1;
+        }
+        scale = k;
+        const pw = Math.max(1, Math.round(W * (fill ? k : 1) * ratio)), ph = Math.max(1, Math.round(H * (fill ? k : 1) * ratio));
+        if (canvas.width !== pw || canvas.height !== ph) {
+          canvas.width = pw; canvas.height = ph;
+          ctx.setTransform(pw / W, 0, 0, ph / H, 0, 0);
+          // Pixel art stays crisp when scaled, as on every target.
+          ctx.imageSmoothingEnabled = false;
+        }
+      };
+      fit();
       const key = (e) => e.code || e.key;
       // Browsers keep sound off until the player first presses a key or
       // touches the page; sounds before that are skipped, not saved up.
@@ -1985,6 +2018,7 @@ const __ely = (() => {
       const tick = (now) => {
         const dt = Math.min((now - last) / 1000, 0.1);
         last = now;
+        fit();
         readPads();
         try {
           frame(dt);
@@ -3146,6 +3180,8 @@ const __ely = (() => {
       padPressed: (i, b) => (pads[i]?.buttons[b]?.value ?? 0) > 0.5 && !((padsBefore[i]?.[b] ?? 0) > 0.5),
       mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed, wheel: () => wheel,
       width: () => W, height: () => H,
+      minSize: (w, h) => { minW = Math.max(0, Number(w) || 0); minH = Math.max(0, Number(h) || 0); return null; },
+      scale: () => scale,
       time: () => (start ? (performance.now() - start) / 1000 : 0),
       ui: (name, x, y, w, h, props) => gameUi.ui(name, x, y, w, h, props),
       uiLayout: (name, w, h, props) => gameUi.layoutOf(name, w, h, props),

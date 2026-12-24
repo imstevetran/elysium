@@ -1,6 +1,6 @@
 // node drive.mjs CHROME URL PROFILE_DIR
 // Opens URL in headless Chrome and waits (real time, up to 30 s) until the
-// page's title is no longer "running"; prints the title. Uses the DevTools
+// page's title is PASS or FAIL; prints the title. Uses the DevTools
 // protocol over a WebSocket, so a page that compiles wasm in the background
 // is waited for (a --virtual-time-budget can run out first).
 import { spawn } from "node:child_process";
@@ -39,7 +39,8 @@ try {
   while (Date.now() < deadline) {
     const r = await send("Runtime.evaluate", { expression: "document.readyState === 'complete' ? document.title : 'running'" });
     const title = r && r.result && r.result.value;
-    if (title && title !== "running") { result = title; break; }
+    // An app may set its own title (a game does): wait for the verdict.
+    if (title && (title === "PASS" || title.startsWith("FAIL"))) { result = title; break; }
     await sleep(100);
   }
   ws.close();

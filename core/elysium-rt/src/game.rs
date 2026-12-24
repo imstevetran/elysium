@@ -55,7 +55,29 @@ pub(crate) struct State {
     /// Fingers on a touch screen: id and where, in the order they touched.
     pub touches: Vec<(u64, (f64, f64))>,
     pub size: (f64, f64),
+    /// A game that fills its window: `game.run(title, 0, 0, frame)`.
+    pub fill: bool,
+    /// The smallest size a filling game is (`game.minSize`): it's drawn
+    /// smaller than one game pixel per point to be at least this.
+    pub min: (f64, f64),
+    /// Points (CSS pixels) per game pixel, as shown (0 before the first frame: 1).
+    pub scale: f64,
     pub time: f64,
+}
+
+/// A filling game's size in game pixels, and points per game pixel, for a
+/// window `w` × `h` points: one game pixel a point, or smaller to be at
+/// least the smallest size, never larger.
+pub(crate) fn fill_size(w: f64, h: f64, min: (f64, f64)) -> ((f64, f64), f64) {
+    let mut scale: f64 = 1.0;
+    if min.0 > 0.0 && w > 0.0 {
+        scale = scale.min(w / min.0);
+    }
+    if min.1 > 0.0 && h > 0.0 {
+        scale = scale.min(h / min.1);
+    }
+    let scale = scale.max(0.05);
+    (((w / scale).round(), (h / scale).round()), scale)
 }
 
 /// A picture from the game's assets, as RGBA bytes.
@@ -671,6 +693,15 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             let p = STATE.with(|s| s.borrow().touches.get(i).map(|t| t.1));
             Ok(V::Float(p.map_or(0.0, |(x, y)| if name == "touchX" { x } else { y })))
         }
+        "minSize" => {
+            let (w, h) = (num_at(a, 0) as f64, num_at(a, 1) as f64);
+            STATE.with(|s| s.borrow_mut().min = (w.max(0.0), h.max(0.0)));
+            Ok(V::Nil)
+        }
+        "scale" => Ok(V::Float(STATE.with(|s| {
+            let k = s.borrow().scale;
+            if k > 0.0 { k } else { 1.0 }
+        }))),
         "width" => Ok(V::Float(STATE.with(|s| s.borrow().size.0))),
         "height" => Ok(V::Float(STATE.with(|s| s.borrow().size.1))),
         "time" => Ok(V::Float(STATE.with(|s| s.borrow().time))),
@@ -803,7 +834,19 @@ fn run(a: &[V]) -> R {
     let title = show(a.first().unwrap_or(&V::Nil));
     let (w, h) = (num_at(a, 1) as f64, num_at(a, 2) as f64);
     let frame = a.get(3).cloned().unwrap_or(V::Nil);
-    STATE.with(|s| s.borrow_mut().size = (w, h));
+    // No size: the game fills its window, starting at 960 × 640 points.
+    let fill = w <= 0.0 && h <= 0.0;
+    let (w, h) = if fill {
+        let min = STATE.with(|s| s.borrow().min);
+        fill_size(960.0, 640.0, min).0
+    } else {
+        (w, h)
+    };
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.size = (w, h);
+        s.fill = fill;
+    });
     crate::game_window::run(title, w, h, frame)
 }
 

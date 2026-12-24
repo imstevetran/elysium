@@ -1,0 +1,19 @@
+// A game that fills the window, the page or the phone's screen, and keeps
+// filling it as the window is resized or the phone turns. game.run with no
+// size (0, 0) fills; game.minSize says the least the game needs, and on a
+// smaller screen it's drawn smaller to fit (never larger than a game pixel
+// a point, so it stays sharp).
+
+func main() {
+    game.minSize(480, 320)
+    game.run("Fills the screen", 0, 0, (dt) -> {
+        let w = game.width()
+        let h = game.height()
+        game.clear("#14161f")
+        // Half the smallest width, along the top.
+        game.rect(0.0, 0.0, 240.0, 40.0, "#43a047")
+        // Always in the bottom right corner, however big the screen.
+        game.rect(w - 20.0, h - 20.0, 20.0, 20.0, "#e53935")
+        game.text(w + " x " + h + " at " + game.scale(), 12.0, 56.0, 20.0, "white")
+    })
+}

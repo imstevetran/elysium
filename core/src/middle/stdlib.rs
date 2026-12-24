@@ -322,6 +322,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "touches", "() -> Int"),
     ("game", "touchX", "(Int) -> Float"),
     ("game", "touchY", "(Int) -> Float"),
+    ("game", "minSize", "(Num, Num) -> Nil"),
+    ("game", "scale", "() -> Float"),
     ("game", "width", "() -> Float"),
     ("game", "height", "() -> Float"),
     ("game", "time", "() -> Float"),

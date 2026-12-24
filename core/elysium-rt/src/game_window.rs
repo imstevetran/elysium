@@ -440,6 +440,7 @@ impl App {
         crate::modules::run_due();
         #[cfg(target_arch = "wasm32")]
         self.fit_canvas();
+        self.follow_window();
         let now = seconds();
         let dt = (now - self.last).min(0.1);
         self.last = now;
@@ -515,6 +516,44 @@ fn canvas_css(window: &Window) -> Option<(f64, f64, f64)> {
 }
 
 impl App {
+    /// The window's size in points (CSS pixels in a page).
+    fn points(&self) -> Option<(f64, f64)> {
+        let gpu = self.gpu.as_ref()?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            return canvas_css(&gpu.window).map(|(w, h, _)| (w, h)).filter(|(w, h)| *w > 0.0 && *h > 0.0);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let inner = gpu.window.inner_size();
+            let sf = gpu.window.scale_factor().max(0.1);
+            let (w, h) = (inner.width as f64 / sf, inner.height as f64 / sf);
+            (w > 0.0 && h > 0.0).then_some((w, h))
+        }
+    }
+
+    /// A game that fills its window takes the window's size each frame (it
+    /// turned, or was resized); every game knows its points per game pixel.
+    fn follow_window(&mut self) {
+        let Some((w, h)) = self.points() else { return };
+        let (fill, min) = STATE.with(|s| {
+            let s = s.borrow();
+            (s.fill, s.min)
+        });
+        if fill {
+            let (size, scale) = crate::game::fill_size(w, h, min);
+            self.size = size;
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.size = size;
+                s.scale = scale;
+            });
+        } else {
+            let scale = (w / self.size.0.max(1.0)).min(h / self.size.1.max(1.0));
+            STATE.with(|s| s.borrow_mut().scale = scale);
+        }
+    }
+
     /// A pointer's place on the window, in game pixels.
     fn game_point(&self, gpu: &Gpu, x: f64, y: f64) -> (f64, f64) {
         let (gw, gh) = self.size;
@@ -590,13 +629,18 @@ impl ApplicationHandler for App {
         {
             use winit::platform::web::WindowExtWebSys;
             let (w, h) = self.size;
+            let fill = STATE.with(|s| s.borrow().fill);
             if let Some(canvas) = window.canvas() {
-                let _ = canvas.style().set_css_text(&format!(
-                    "width:min({w}px, 100vw, calc(100vh * {w} / {h}));height:auto;aspect-ratio:{w} / {h};display:block;margin:auto;touch-action:none;outline:none"
-                ));
+                // A filling game takes the whole page, as it turns too.
+                let css = if fill {
+                    "width:100vw;height:100dvh;display:block;touch-action:none;outline:none".to_string()
+                } else {
+                    format!("width:min({w}px, 100vw, calc(100vh * {w} / {h}));height:auto;aspect-ratio:{w} / {h};display:block;margin:auto;touch-action:none;outline:none")
+                };
+                let _ = canvas.style().set_css_text(&css);
             }
             if let Some(body) = web_sys::window().and_then(|win| win.document()).and_then(|d| d.body()) {
-                let _ = body.style().set_css_text("margin:0;background:#000;display:grid;place-items:center;min-height:100vh");
+                let _ = body.style().set_css_text("margin:0;background:#000;display:grid;place-items:center;min-height:100vh;overflow:hidden");
             }
         }
         #[cfg(target_arch = "wasm32")]

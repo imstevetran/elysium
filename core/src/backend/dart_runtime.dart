@@ -1692,6 +1692,8 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
   for (final n in ['padButton', 'padAxis']) n: (a) => 0.0,
   for (final n in ['mouseX', 'mouseY', 'wheel', 'touchX', 'touchY', 'width', 'height', 'time', 'videoTime']) n: (a) => 0.0,
   'touches': (a) => 0,
+  'minSize': (a) => null,
+  'scale': (a) => 1.0,
   for (final n in scene3dNames) n: (a) => null,
   ...gameUi,
 };

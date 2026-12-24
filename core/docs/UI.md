@@ -429,7 +429,9 @@ func main() {
 
 | Function | What it does |
 | -------- | ------------ |
-| `game.run(title, width, height, frame)` | Opens the window (or page, or screen) and calls `frame(dt)` about 60 times a second |
+| `game.run(title, width, height, frame)` | Opens the window (or page, or screen) and calls `frame(dt)` about 60 times a second. A size of `0, 0` fills it (below) |
+| `game.minSize(w, h)` | Before `run`: the least a filling game needs. On a smaller screen it's drawn smaller to fit |
+| `game.scale()` | Points (CSS pixels) per game pixel, as the game is shown |
 | `game.clear(color)` | Fills the screen |
 | `game.rect(x, y, w, h, color)`, `game.circle(x, y, r, color)`, `game.line(x1, y1, x2, y2, color, width?)` | Shapes, in game pixels from the top left |
 | `game.text(value, x, y, size, color)` | Text, `size` pixels tall, monospace |
@@ -451,7 +453,19 @@ func main() {
 | `game.ui(name, x, y, w?, h?, props?)` | Draws the component `name` (a menu, a score, a dialog) at `x`, `y`, `w` by `h` if given (0 is its own size), and runs the `onClick` of the button the player clicked or tapped this frame. See below |
 | `game.uiLayout(name, w?, h?, props?)` | Where each view of the component goes, as `{view, x, y, w, h}` from the root down, without drawing: for specs, or to know where something is |
 
-Colours are names (`"orange"`) or hex (`"#f5b041"`). The game keeps its size and is scaled to fit the window or screen.
+Colours are names (`"orange"`) or hex (`"#f5b041"`). A game with a size keeps it and is scaled to fit the window or screen, with bars where the shapes differ.
+
+**Filling the screen.** `game.run(title, 0, 0, frame)` fills the window, the page or the phone's screen, and keeps filling it as the window is resized or the phone turns: `game.width()` and `game.height()` change, so draw from them. A game pixel is a point (a CSS pixel), and the picture holds the screen's own pixels, so it's sharp on a phone. `game.minSize(480, 320)` says the least the game needs: on a screen narrower or shorter than that, the game is drawn smaller (`game.scale()` under 1) and stays at least that many game pixels. It's never drawn larger than a game pixel a point. The mouse and fingers are in game pixels either way. The same on WebGPU, a web page, a window and Flutter; see `examples/game/fill.ely`.
+
+```elysium
+func main() {
+    game.minSize(480, 320)
+    game.run("Fills the screen", 0, 0, (dt) -> {
+        game.clear("#14161f")
+        game.rect(game.width() - 20.0, game.height() - 20.0, 20.0, 20.0, "#e53935")
+    })
+}
+```
 
 ##### Controls: `input`
 

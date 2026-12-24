@@ -127,6 +127,22 @@ class _Game {
   dynamic frame;
   String title = '';
   double width = 0, height = 0, time = 0;
+  /// A game that fills the screen (`game.run(title, 0, 0, frame)`), its
+  /// smallest size (`game.minSize`), and points per game pixel.
+  bool fill = false;
+  double minW = 0, minH = 0, scale = 1;
+
+  /// Take a screen of w × h points: a game pixel a point, or smaller to be
+  /// at least the smallest size (as elysium-rt's fill_size).
+  void fitTo(double w, double h) {
+    var k = 1.0;
+    if (minW > 0 && w > 0) k = k < w / minW ? k : w / minW;
+    if (minH > 0 && h > 0) k = k < h / minH ? k : h / minH;
+    if (k < 0.05) k = 0.05;
+    width = (w / k).roundToDouble();
+    height = (h / k).roundToDouble();
+    scale = k;
+  }
   final Set<String> down = {}, pressed = {};
 
   /// The fingers on the screen, by pointer id, in the order they touched,
@@ -336,6 +352,8 @@ class _Game {
       title = '${a[0]}';
       width = _n(a[1]);
       height = _n(a[2]);
+      fill = !(width > 0) && !(height > 0);
+      if (fill) fitTo(960, 640);
       frame = a[3];
       return null;
     },
@@ -458,6 +476,12 @@ class _Game {
       typed = '';
       return t;
     },
+    'minSize': (a) {
+      minW = _n(a[0]) > 0 ? _n(a[0]) : 0;
+      minH = _n(a[1]) > 0 ? _n(a[1]) : 0;
+      return null;
+    },
+    'scale': (a) => scale,
     'width': (a) => width,
     'height': (a) => height,
     'time': (a) => time,
@@ -664,6 +688,13 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
         color: const Color(0xFF000000),
         child: LayoutBuilder(builder: (context, box) {
           _screen = box.biggest;
+          // A filling game takes the screen, as it turns too; any game
+          // knows its points per game pixel.
+          if (_game.fill) {
+            _game.fitTo(_screen.width, _screen.height);
+          } else {
+            _game.scale = _scale(_screen);
+          }
           return Listener(
             onPointerDown: (e) => _pointer(e, down: true),
             onPointerMove: (e) => _pointer(e),
