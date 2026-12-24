@@ -3196,6 +3196,8 @@ const __ely = (() => {
       bloom: (_s) => null,
       // The canvas smooths its edges already.
       antialias: (_on) => null,
+      // A panorama sky is drawn by the GPU (natively, WebGPU): the canvas shows the clear colour.
+      sky: (_picture) => null,
       tonemap: (_m) => null,
       exposure: (_e) => null,
       shadows: (on) => { scene.shadows = on !== false && on != null; if (!scene.shadows) { scene.planes = []; scene.casters = []; scene.blockers = []; } return null; },

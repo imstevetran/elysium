@@ -1,0 +1,15 @@
+// A picture for the sky: a panorama (twice as wide as it is high, all the
+// way round, from straight up at its top to straight down at its bottom),
+// drawn behind the 3D wherever the camera looks. Natively and on WebGPU;
+// the canvas and Flutter show the clear colour. game.sky("none") takes it away.
+
+func main() {
+    game.sky("sky.png")
+    game.run("Sky", 640, 400, (dt) -> {
+        game.clear("#cfe3f5")
+        game.camera(0.0, 1.6, 4.0, 0.0, 1.9, 0.0)
+        game.light(0.4, 1.0, 0.6)
+        game.plane(0.0, 0.0, 0.0, 6.0, 6.0, "#7aa05a")
+        game.box(1.5, 0.5, 0.0, 1.0, 1.0, 1.0, "#d8d2c4")
+    })
+}

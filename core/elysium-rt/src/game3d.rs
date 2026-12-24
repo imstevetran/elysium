@@ -114,6 +114,8 @@ struct Scene {
     bloom: f32,
     /// Smooth edges (game.antialias): FXAA as the 3D goes on the screen.
     antialias: bool,
+    /// A picture of the sky all round (game.sky), or -1.
+    sky: i32,
     tonemap: u8,
     exposure: f32,
     /// Every triangle, to block the other lights and lamps (when there are
@@ -341,6 +343,16 @@ pub fn occlusion() -> Option<[f32; 44]> {
     SCENE.with(|s| s.borrow().occlusion).pipe(screen_settings)
 }
 
+/// The sky's picture and the camera's settings (as soft corners'), or
+/// nothing when there's no sky picture.
+pub fn sky() -> Option<(usize, [f32; 44])> {
+    let id = SCENE.with(|s| s.borrow().sky);
+    if id < 0 {
+        return None;
+    }
+    screen_settings((1.0, 0.0)).map(|u| (id as usize, u))
+}
+
 /// Bounced light's settings for the GPU, as soft corners' (its strength
 /// and reach in their place), or nothing when it's off.
 pub fn bounce() -> Option<[f32; 44]> {
@@ -470,6 +482,7 @@ thread_local! {
         sky_light: None,
         bloom: 0.0,
         antialias: false,
+        sky: -1,
         tonemap: 0,
         exposure: 0.0,
         blockers: Vec::new(),
@@ -1476,6 +1489,19 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
                     s.lights.push((d, strength, tint(a.get(4))));
                 }
             });
+            Ok(V::Nil)
+        }
+        "sky" => {
+            // A panorama picture (as wide as twice its height, all the way
+            // round) for the sky behind the 3D; "none" takes it away.
+            let id = match a.first() {
+                Some(V::Str(name)) if is_image(name) => match crate::game::load(name) {
+                    Ok(id) => id.map_or(-1, |id| id as i32),
+                    Err(e) => return Some(Err(e)),
+                },
+                _ => -1,
+            };
+            SCENE.with(|s| s.borrow_mut().sky = id);
             Ok(V::Nil)
         }
         "antialias" => {

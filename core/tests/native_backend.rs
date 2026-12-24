@@ -646,3 +646,17 @@ fn antialias_softens_the_edges() {
     }
     assert!(soft > 350, "soft edge pixels: {}", soft);
 }
+
+/// A panorama sky behind the 3D, the right way round: the red band that's
+/// at the middle of the picture straight ahead (towards -z), blue sky to the
+/// sides, brown ground below the horizon.
+#[test]
+fn a_panorama_sky_is_drawn_behind() {
+    let Some(px) = capture("game3d/sky", 2, 640, 400) else { return };
+    let ahead = px(320, 150);
+    assert!(ahead.0 > 180 && ahead.1 < 80, "the red band ahead: {:?}", ahead);
+    let side = px(100, 150);
+    assert!(side.2 > side.0 + 30, "blue sky to the side: {:?}", side);
+    let ground = px(60, 260);
+    assert!(ground.0 > ground.2 + 25 && ground.0 < 140, "brown ground below the horizon: {:?}", ground);
+}

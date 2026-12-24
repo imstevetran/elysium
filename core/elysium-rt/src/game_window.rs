@@ -444,6 +444,30 @@ fn spread_by(p: vec2<i32>, stride: i32) -> vec4<f32> {
 }
 "#;
 
+/// A panorama sky (game.sky): each pixel's direction from the eye, through
+/// the camera's inverse, picks its place in the picture (across: all the
+/// way round; down: from straight up to straight down).
+const SKY_SHADER: &str = r#"
+struct View { m: mat4x4<f32>, inv: mat4x4<f32>, eye: vec4<f32>, k: vec4<f32> };
+@group(0) @binding(0) var pic: texture_2d<f32>;
+@group(0) @binding(1) var pick: sampler;
+@group(0) @binding(2) var<uniform> view: View;
+struct V { @builtin(position) pos: vec4<f32>, @location(0) ndc: vec2<f32> };
+@vertex fn full(@builtin(vertex_index) i: u32) -> V {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: V;
+    o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    o.ndc = p * 2.0 - 1.0;
+    return o;
+}
+@fragment fn sky(i: V) -> @location(0) vec4<f32> {
+    let w = view.inv * vec4<f32>(i.ndc, 0.5, 1.0);
+    let dir = normalize(w.xyz / w.w - view.eye.xyz);
+    let uv = vec2<f32>(atan2(dir.x, -dir.z) / 6.2831853 + 0.5, acos(clamp(dir.y, -1.0, 1.0)) / 3.14159265);
+    return vec4<f32>(textureSampleLevel(pic, pick, uv, 0.0).rgb, 1.0);
+}
+"#;
+
 /// What soft corners draw into: how open each pixel is, then evened out.
 struct Ao {
     size: (u32, u32),
@@ -653,6 +677,14 @@ struct Painter {
     spread: wgpu::RenderPipeline,
     spread_wide: wgpu::RenderPipeline,
     scene_bounce: Option<wgpu::BindGroup>,
+    /// The panorama sky: its layout, its passes (to the screen, to the
+    /// picture of high range), its settings, sampler, and this frame's group.
+    sky_layout: wgpu::BindGroupLayout,
+    sky_pipeline: wgpu::RenderPipeline,
+    sky_pipeline_hdr: wgpu::RenderPipeline,
+    sky_settings: wgpu::Buffer,
+    sky_pick: wgpu::Sampler,
+    sky_group: Option<wgpu::BindGroup>,
 }
 
 /// Put `rgba` into all of `texture`, and its smaller copies (mipmaps) into
@@ -925,6 +957,20 @@ impl Painter {
         let gather = post_pipeline(device, &ao_module, &ao_layout, "gather", HDR, None, false);
         let spread = post_pipeline(device, &ao_module, &ao_layout, "spread", HDR, None, false);
         let spread_wide = post_pipeline(device, &ao_module, &ao_layout, "spread_wide", HDR, None, false);
+        let sky_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("elysium sky"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
+            ],
+        });
+        let sky_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium sky"), source: wgpu::ShaderSource::Wgsl(SKY_SHADER.into()) });
+        let sky_pipeline = post_pipeline(device, &sky_module, &sky_layout, "sky", format, None, true);
+        let sky_pipeline_hdr = post_pipeline(device, &sky_module, &sky_layout, "sky", HDR, None, true);
+        let sky_settings = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium sky"), size: 44 * 4, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        // Smooth, all the way round, not past straight up or down.
+        let sky_pick = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("elysium sky"), address_mode_u: wgpu::AddressMode::Repeat, mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
         let bounce_settings = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium bounce"), size: 44 * 4, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let ao_settings = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium occlusion"), size: 44 * 4, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let cameras_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -937,7 +983,7 @@ impl Painter {
             }],
         });
         let prepass3 = depth_pipeline3(device, &cameras_layout);
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None };
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
@@ -1037,6 +1083,20 @@ impl Painter {
                 self.images.push((g, t, image.version, g3));
             }
         });
+        self.sky_group = crate::game3d::sky().and_then(|(id, k)| {
+            let (_, texture, _, _) = self.images.get(id)?;
+            queue.write_buffer(&self.sky_settings, 0, as_bytes(&k));
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("elysium sky"),
+                layout: &self.sky_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sky_pick) },
+                    wgpu::BindGroupEntry { binding: 2, resource: self.sky_settings.as_entire_binding() },
+                ],
+            }))
+        });
         corners
     }
 
@@ -1075,6 +1135,14 @@ impl Painter {
                     continue;
                 }
                 pass.set_scissor_rect(x, y, w, h);
+                // The sky first, behind everything (in the first run's viewport).
+                if let (0, Some(scene), Some(sky)) = (i, lit, self.sky_group.as_ref()) {
+                    pass.set_pipeline(if std::ptr::eq(pipeline, &self.pipeline3_hdr) { &self.sky_pipeline_hdr } else { &self.sky_pipeline });
+                    pass.set_bind_group(0, sky, &[]);
+                    pass.draw(0..3, 0..1);
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(1, scene, &[]);
+                }
                 if let Some((_, cameras)) = &self.cameras {
                     pass.set_bind_group(3, cameras, &[(i * 256) as u32]);
                 }
