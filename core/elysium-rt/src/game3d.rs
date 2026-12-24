@@ -119,6 +119,9 @@ struct Scene {
     grade: Option<[f32; 5]>,
     /// A picture of the sky all round (game.sky), or -1.
     sky: i32,
+    /// A sky painted in code (game.sky("day") or "sunset"): its style and
+    /// the light it was painted for (painted again when the light moves).
+    sky_painted: Option<(u8, V3)>,
     tonemap: u8,
     exposure: f32,
     /// Every triangle, to block the other lights and lamps (when there are
@@ -356,6 +359,44 @@ pub fn occlusion() -> Option<[f32; 44]> {
     SCENE.with(|s| s.borrow().occlusion).pipe(screen_settings)
 }
 
+/// A painted sky's size: twice as wide as high, all the way round.
+const SKY_W: u32 = 512;
+const SKY_H: u32 = 256;
+
+/// Paints a sky all round (as a panorama: across is all the way round,
+/// down from straight up to straight down) for the sun towards `light`:
+/// "day" (0) deep blue overhead fading to a pale hazy horizon, or "sunset"
+/// (1) dusky blue over orange; the sun's disc and its glow; the ground
+/// below, hazier near the horizon.
+fn paint_sky(style: u8, light: V3) -> Vec<u8> {
+    let (zenith, horizon, ground, haze, glow) = if style == 1 {
+        ([0.17, 0.24, 0.45], [0.95, 0.65, 0.35], [0.23, 0.19, 0.16], [0.55, 0.42, 0.33], [1.0, 0.6, 0.3])
+    } else {
+        ([0.23, 0.44, 0.82], [0.81, 0.89, 0.96], [0.42, 0.35, 0.25], [0.66, 0.65, 0.62], [1.0, 0.95, 0.85])
+    };
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    let mut out = Vec::with_capacity((SKY_W * SKY_H * 4) as usize);
+    for py in 0..SKY_H {
+        let theta = (py as f32 + 0.5) / SKY_H as f32 * std::f32::consts::PI;
+        for px in 0..SKY_W {
+            let phi = ((px as f32 + 0.5) / SKY_W as f32 - 0.5) * std::f32::consts::TAU;
+            let d = [theta.sin() * phi.sin(), theta.cos(), -theta.sin() * phi.cos()];
+            let mut c = if d[1] >= 0.0 {
+                mix(zenith, horizon, (1.0 - d[1]).powi(4))
+            } else {
+                mix(haze, ground, (-d[1]).sqrt().min(1.0))
+            };
+            if d[1] > -0.02 {
+                let k = (d[0] * light[0] + d[1] * light[1] + d[2] * light[2]).max(0.0);
+                let shine = if k > 0.9993 { 1.0 } else { k.powi(256) * 0.6 + k.powi(12) * 0.25 };
+                c = mix(c, glow, shine.min(1.0));
+            }
+            out.extend_from_slice(&[(c[0].clamp(0.0, 1.0) * 255.0) as u8, (c[1].clamp(0.0, 1.0) * 255.0) as u8, (c[2].clamp(0.0, 1.0) * 255.0) as u8, 255]);
+        }
+    }
+    out
+}
+
 /// The sky's picture and the camera's settings (as soft corners'), or
 /// nothing when there's no sky picture.
 pub fn sky() -> Option<(usize, [f32; 44])> {
@@ -497,6 +538,7 @@ thread_local! {
         antialias: false,
         grade: None,
         sky: -1,
+        sky_painted: None,
         tonemap: 0,
         exposure: 0.0,
         blockers: Vec::new(),
@@ -848,6 +890,15 @@ pub fn forget_frame() {
 /// Draw the frame's shadows (before its triangles go to the GPU).
 pub fn finish_frame() {
     finish_planes();
+    // A painted sky follows the sun.
+    let repaint = SCENE.with(|s| {
+        let s = s.borrow();
+        s.sky_painted.filter(|&(_, at)| at != s.light).map(|(style, _)| (style, s.light))
+    });
+    if let Some((style, light)) = repaint {
+        crate::game::put_pixels("sky:painted", SKY_W, SKY_H, paint_sky(style, light));
+        SCENE.with(|s| s.borrow_mut().sky_painted = Some((style, light)));
+    }
     crate::game::STATE.with(|s| s.borrow_mut().see_through_last());
 }
 
@@ -1514,6 +1565,22 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
         "sky" => {
             // A panorama picture (as wide as twice its height, all the way
             // round) for the sky behind the 3D; "none" takes it away.
+            let style = match a.first() {
+                Some(V::Str(name)) if name.as_ref() as &str == "day" => Some(0u8),
+                Some(V::Str(name)) if name.as_ref() as &str == "sunset" => Some(1u8),
+                _ => None,
+            };
+            if let Some(style) = style {
+                let light = SCENE.with(|s| s.borrow().light);
+                let id = crate::game::put_pixels("sky:painted", SKY_W, SKY_H, paint_sky(style, light));
+                SCENE.with(|s| {
+                    let mut s = s.borrow_mut();
+                    s.sky = id as i32;
+                    s.sky_painted = Some((style, light));
+                });
+                return Some(Ok(V::Nil));
+            }
+            SCENE.with(|s| s.borrow_mut().sky_painted = None);
             let id = match a.first() {
                 Some(V::Str(name)) if is_image(name) => match crate::game::load(name) {
                     Ok(id) => id.map_or(-1, |id| id as i32),

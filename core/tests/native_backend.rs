@@ -693,3 +693,17 @@ fn a_warm_grade_warms_the_greys() {
         assert!(c.0 as i32 > c.2 as i32 + 10, "warm at ({}, {}): {:?}", x, y, c);
     }
 }
+
+/// A sky painted by the engine for the light: the sun's disc where the
+/// light points (low, straight ahead), dusky blue overhead, orange at the
+/// horizon.
+#[test]
+fn a_painted_sky_follows_the_sun() {
+    let Some(px) = capture("game3d/sunset", 2, 640, 400) else { return };
+    let sun = px(320, 130);
+    assert!(sun.0 > 230 && sun.1 > 120, "the sun's disc: {:?}", sun);
+    let top = px(320, 5);
+    assert!(top.2 > top.0 + 20, "dusky blue overhead: {:?}", top);
+    let horizon = px(80, 205);
+    assert!(horizon.0 > horizon.2 + 60, "orange at the horizon: {:?}", horizon);
+}

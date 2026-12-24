@@ -669,6 +669,26 @@ pub(crate) fn asset_bytes(name: &str) -> Option<Vec<u8>> {
 
 /// The id of a picture given as bytes (one inside a model), kept as `name`.
 /// None without a window, or when the bytes aren't a picture.
+/// An image made in code (rgba, 4 bytes a pixel), under `name`: a new one,
+/// or new pixels for the one already there (the GPU takes them again).
+pub(crate) fn put_pixels(name: &str, width: u32, height: u32, rgba: Vec<u8>) -> usize {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if let Some(&id) = s.image_ids.get(name) {
+            let image = &mut s.images[id];
+            image.width = width;
+            image.height = height;
+            image.rgba = rgba;
+            image.version += 1;
+            return id;
+        }
+        s.images.push(Image { width, height, rgba, version: 0 });
+        let id = s.images.len() - 1;
+        s.image_ids.insert(name.to_string(), id);
+        id
+    })
+}
+
 pub(crate) fn load_bytes(name: &str, bytes: &[u8]) -> Option<usize> {
     #[cfg(feature = "gpu")]
     {
