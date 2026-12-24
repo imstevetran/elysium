@@ -1464,7 +1464,26 @@ impl TypeChecker {
             self.collect_globals(&f.body);
         }
 
-        if let Some(ret_type_expr) = &f.return_type {
+        // A function that says it gives back a value can't reach its end
+        // without one: every target would give back nil instead.
+        let gives_value = f.return_type.as_ref().is_some_and(|t| {
+            let t = self.resolve_type_expr(t);
+            !matches!(self.shallow(&t), Type::Nil | Type::Option(_) | Type::Unknown | Type::Never | Type::Error)
+        });
+        let falls_off = gives_value && !f.is_async && f.stub_envs.is_none() && f.platform != Platform::Expect && !f.body.statements.is_empty() && !block_ends(&f.body);
+        if falls_off {
+            let annotated_t = self.resolve_type_expr(f.return_type.as_ref().unwrap());
+            let at = f.body.statements.last().map(|s| s.span.clone());
+            let message = format!(
+                "'{}' gives back {}, but it can reach its end without giving one (nil instead): end every way through with a value, or `return`",
+                f.name,
+                self.type_display(&annotated_t)
+            );
+            self.errors.push(match at {
+                Some(span) => CompileError::with_span(message, span),
+                None => CompileError::new(message),
+            });
+        } else if let Some(ret_type_expr) = f.return_type.as_ref().filter(|_| !ends_in_endless_loop(&f.body)) {
             // Validate the annotation against the block's final value.
             if let Err(msg) = self.unify(&inferred_ret, ret_type_expr) {
                 let annotated_t = self.resolve_type_expr(ret_type_expr);
@@ -4270,6 +4289,44 @@ impl TypeChecker {
 }
 
 /// `e`, said to be in `span` unless it already says where it is.
+/// Whether running a block always ends in a value, a `return` or a `throw`
+/// (its last statement does, every way through it), rather than reaching
+/// its end with nothing.
+fn block_ends(b: &Block) -> bool {
+    let Some(last) = b.statements.last() else { return false };
+    match &last.value {
+        Stmt::Return(_) | Stmt::Throw(_) | Stmt::Expr(_) | Stmt::Match(_) => true,
+        Stmt::If(i) => match &i.value.else_block {
+            Some(e) => block_ends(&i.value.then_block) && block_ends(e),
+            None => false,
+        },
+        Stmt::TryCatch(t) => block_ends(&t.value.try_block) && block_ends(&t.value.catch_block),
+        Stmt::While(_) => ends_in_endless_loop(b),
+        Stmt::Let(_) | Stmt::Assign(_) | Stmt::For(_) | Stmt::Break(_) | Stmt::Continue(_) => false,
+        // Anything else (a test, a bench, platform code): not judged here.
+        _ => true,
+    }
+}
+
+/// `while true { ... }` with no `break` out of it as the block's last
+/// statement: the block never reaches its end.
+fn ends_in_endless_loop(b: &Block) -> bool {
+    fn breaks(b: &Block) -> bool {
+        b.statements.iter().any(|s| match &s.value {
+            Stmt::Break(_) => true,
+            Stmt::If(i) => breaks(&i.value.then_block) || i.value.else_block.as_ref().is_some_and(breaks),
+            Stmt::TryCatch(t) => breaks(&t.value.try_block) || breaks(&t.value.catch_block),
+            Stmt::Match(m) => m.value.arms.iter().any(|a| breaks(&a.body)),
+            // A `break` inside an inner loop leaves that loop only.
+            _ => false,
+        })
+    }
+    match b.statements.last().map(|s| &s.value) {
+        Some(Stmt::While(w)) => matches!(&w.value.condition.value, Expr::Literal(l) if matches!(l.value, Literal::Bool(true))) && !breaks(&w.value.body),
+        _ => false,
+    }
+}
+
 /// The type names a written type uses: `[Map<K, V>]` gives Map, K and V.
 fn type_names(t: &TypeExpr, out: &mut Vec<String>) {
     match t {
@@ -4941,6 +4998,20 @@ mod tests {
         assert_err("func f(n: Int?) -> Int { n * 2 }", "this may be nil");
         assert_ok("func f(a: Int, b: Float) -> Float { a * b - b / 2.0 }");
         assert_ok("func f(n: Int) -> String { \"n = \" + n }");
+    }
+
+    #[test]
+    fn a_value_is_given_back_every_way() {
+        let msg = "can reach its end without giving one";
+        assert_err("func f(c: Bool) -> Int {\n if c { return 1 }\n}", msg);
+        assert_err("func f() -> Int {\n let x = 1\n}", msg);
+        assert_err("func f(xs: [Int]) -> Int {\n for x in xs { return x }\n}", msg);
+        assert_ok("func f(c: Bool) -> Int {\n if c { return 1 }\n 2\n}");
+        assert_ok("func f(c: Bool) -> Int {\n if c { 1 } else { 2 }\n}");
+        assert_ok("func f() -> Int {\n while true { return 1 }\n}");
+        // Nil is a fine end for these.
+        assert_ok("func f(c: Bool) -> Int? {\n if c { return 1 }\n}");
+        assert_ok("func f(c: Bool) {\n if c { return }\n}");
     }
 
     #[test]
