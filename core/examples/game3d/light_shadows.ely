@@ -1,0 +1,17 @@
+// Added lights cast shadows: with game.shadows(true), the first two lights
+// made with game.addLight cast shadows on every surface, as the sun does.
+// Here the sun is overhead and a warm light comes from the front, so the
+// ball's shadow from it falls on the wall. Natively and on WebGPU.
+
+func main() {
+    game.shadows(true)
+    game.run("Light shadows", 640, 400, (dt) -> {
+        game.clear("#101218")
+        game.camera(1.5, 1.8, 5.0, 0.0, 1.0, 0.0)
+        game.light(0.0, 1.0, 0.1, 0.15)
+        game.addLight(-0.4, 0.2, 1.0, 0.8, "#ffd8a0")
+        game.plane(0.0, 0.0, 0.0, 8.0, 8.0, "#bdb6a8")
+        game.box(0.0, 1.5, -1.5, 5.0, 3.0, 0.3, "#d8d2c4")
+        game.sphere(0.0, 1.2, -0.2, 0.45, "#c05040")
+    })
+}

@@ -608,6 +608,33 @@ fn invert(m: [[f32; 4]; 4]) -> Option<[[f32; 4]; 4]> {
 
 /// The corners (x, y, z in the world) of the triangles that cast the sun's
 /// shadows this frame, for the GPU's shadow map: empty without shadows.
+/// How many added lights (game.addLight) cast shadows on every surface.
+pub const LIGHT_SHADOWS: usize = 2;
+
+/// The shadow-casting added lights' views (fitted to what casts, as the
+/// sun's): world to clip space, column after column, and each one's bias.
+/// Empty when shadows are off or nothing casts.
+pub fn light_views() -> Vec<([f32; 16], f32)> {
+    SCENE.with(|s| {
+        let s = s.borrow();
+        if !s.shadows || s.sun_casters.is_empty() {
+            return Vec::new();
+        }
+        s.lights
+            .iter()
+            .take(LIGHT_SHADOWS)
+            .filter_map(|(d, _, _)| sun_view(&s.sun_casters, *d, None))
+            .map(|(m, bias)| {
+                let mut o = [0.0f32; 16];
+                for (col, row) in (0..4).flat_map(|c| (0..4).map(move |r| (c, r))) {
+                    o[col * 4 + row] = m[row][col];
+                }
+                (o, bias)
+            })
+            .collect()
+    })
+}
+
 /// How many lamps cast shadows (the first ones), each into six faces of a
 /// cube around it.
 pub const LAMP_SHADOWS: usize = 4;

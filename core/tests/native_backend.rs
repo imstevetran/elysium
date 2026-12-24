@@ -768,3 +768,15 @@ fn volumetric_fog_lights_the_air() {
     let l = (c.0 as i32 + c.1 as i32 + c.2 as i32) / 3;
     assert!(l > 80, "the far wall through the lit haze: {:?}", c);
 }
+
+/// An added light casts shadows on every surface: the ball's shadow from
+/// the warm light in front falls on the wall, darker than the warm-lit
+/// wall beside it.
+#[test]
+fn an_added_light_casts_shadows_on_a_wall() {
+    let Some(px) = capture("game3d/light_shadows", 2, 640, 400) else { return };
+    let l = |c: (u8, u8, u8)| c.0 as i32 + c.1 as i32 + c.2 as i32;
+    let shade = l(px(370, 195));
+    let lit = l(px(450, 195));
+    assert!(shade + 150 < lit, "the ball's shadow on the wall: {} against {}", shade, lit);
+}
