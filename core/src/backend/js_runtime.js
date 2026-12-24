@@ -2260,6 +2260,161 @@ const __ely = (() => {
     // Screen pixels per game pixel the 3D is drawn at: the screen's own,
     // or game pixels while frames take too long (then scaled up smoothly).
     let fine = true;
+    // On the GPU when the browser has WebGL2: the same three passes as the
+    // pixel-by-pixel drawing below (solid faces with a depth buffer, shadows
+    // just over them, see-through faces far to near), drawn into a canvas of
+    // its own that goes over the 2D canvas as one picture. Depth is 1/w, as
+    // in the depth buffer below, so the same faces win.
+    let gl3 = null;
+    function glRaster() {
+      if (gl3 === false) return null;
+      if (gl3) return gl3.lost ? null : gl3;
+      try {
+        if (typeof document === "undefined") { gl3 = false; return null; }
+        const canvas = document.createElement("canvas");
+        const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, antialias: false, alpha: true, depth: true, stencil: false, preserveDrawingBuffer: false });
+        if (!gl) { gl3 = false; return null; }
+        const shader = (type, src) => {
+          const sh = gl.createShader(type);
+          gl.shaderSource(sh, src);
+          gl.compileShader(sh);
+          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+          return sh;
+        };
+        const prog = gl.createProgram();
+        gl.attachShader(prog, shader(gl.VERTEX_SHADER, `#version 300 es
+          in vec4 at; in vec4 colour; in vec3 uvt;
+          out vec4 c; out vec3 t;
+          void main() { gl_Position = at; c = colour; t = uvt; }`));
+        gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `#version 300 es
+          precision highp float;
+          in vec4 c; in vec3 t;
+          uniform sampler2D pic;
+          out vec4 o;
+          void main() {
+            vec4 p = c;
+            if (t.z > 0.5) {
+              vec4 x = texture(pic, t.xy);
+              if (x.a < 8.0 / 255.0) discard;
+              p = vec4(x.rgb * c.rgb, x.a);
+            }
+            o = vec4(p.rgb * p.a, p.a);
+          }`));
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+        const buf = gl.createBuffer();
+        const loc = { at: gl.getAttribLocation(prog, "at"), colour: gl.getAttribLocation(prog, "colour"), uvt: gl.getAttribLocation(prog, "uvt"), pic: gl.getUniformLocation(prog, "pic") };
+        // A picture not loaded yet (or from another site) is grey, as below.
+        const grey = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, grey);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([204, 204, 204, 255]));
+        gl3 = { canvas, gl, prog, buf, loc, grey, textures: new WeakMap(), lost: false };
+        canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); gl3.lost = true; });
+        return gl3;
+      } catch (e) {
+        gl3 = false;
+        return null;
+      }
+    }
+    function glTexture(g, img) {
+      const gl = g.gl;
+      if (!img.complete || !img.naturalWidth) return g.grey;
+      let t = g.textures.get(img);
+      if (t) return t;
+      t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      try {
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      } catch {
+        g.textures.set(img, g.grey);
+        return g.grey;
+      }
+      // Each screen pixel takes the picture's nearest pixel, as below.
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      g.textures.set(img, t);
+      return t;
+    }
+    function rasterGL(list, solid, over, clear) {
+      const g = glRaster();
+      if (!g) return false;
+      const gl = g.gl, canvas = ctx.canvas;
+      if (g.canvas.width !== canvas.width || g.canvas.height !== canvas.height) {
+        g.canvas.width = canvas.width;
+        g.canvas.height = canvas.height;
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clearDepth(1);
+      // Clearing leaves the depth buffer alone while writing to it is off
+      // (as the last pass leaves it).
+      gl.depthMask(true);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(g.prog);
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.buf);
+      const STRIDE = 11 * 4;
+      gl.enableVertexAttribArray(g.loc.at);
+      gl.vertexAttribPointer(g.loc.at, 4, gl.FLOAT, false, STRIDE, 0);
+      gl.enableVertexAttribArray(g.loc.colour);
+      gl.vertexAttribPointer(g.loc.colour, 4, gl.FLOAT, false, STRIDE, 16);
+      gl.enableVertexAttribArray(g.loc.uvt);
+      gl.vertexAttribPointer(g.loc.uvt, 3, gl.FLOAT, false, STRIDE, 32);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(g.loc.pic, 0);
+      // Each pass: its triangles in order, in runs that share a picture.
+      const pass = (tris, lift, writeDepth, depthFunc) => {
+        if (!tris.length) return;
+        gl.depthMask(writeDepth);
+        gl.depthFunc(depthFunc);
+        const data = new Float32Array(tris.length * 33);
+        let n = 0, start = 0, runPic = undefined;
+        const runs = [];
+        tris.forEach((t, i) => {
+          const pic = t.img || null;
+          if (pic !== runPic) { if (i > start) runs.push([start, i, runPic]); start = i; runPic = pic; }
+          let cr, cg, cb, ca;
+          if (t.img) { const m = t.tint ? t.tint : [1 - t.shade, 1 - t.shade, 1 - t.shade]; cr = m[0]; cg = m[1]; cb = m[2]; ca = 1; }
+          else { cr = t.rgba[0] / 255; cg = t.rgba[1] / 255; cb = t.rgba[2] / 255; ca = t.rgba[3] / 255; }
+          for (let k = 0; k < 3; k++) {
+            // Back from the screen to clip space: x and y times w, and a
+            // depth that falls evenly with 1/w (1/w of 10 is the near cut).
+            // Shadows lie a centimetre over their plane: they pass there
+            // (each corner nearer by 0.02 of its 1/w squared, as below).
+            const w = 1 / t.iw[k], p = t.pts[k], z = lift ? t.iw[k] + 0.02 * t.iw[k] * t.iw[k] : t.iw[k];
+            data[n++] = ((p[0] / W) * 2 - 1) * w;
+            data[n++] = (1 - (p[1] / H) * 2) * w;
+            data[n++] = (1 - 0.2 * z) * w;
+            data[n++] = w;
+            data[n++] = cr; data[n++] = cg; data[n++] = cb; data[n++] = ca;
+            const uv = t.uv && t.uv[k];
+            data[n++] = uv ? uv[0] : 0; data[n++] = uv ? uv[1] : 0; data[n++] = t.img ? 1 : 0;
+          }
+        });
+        runs.push([start, tris.length, runPic]);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+        for (const [a, b, pic] of runs) {
+          gl.bindTexture(gl.TEXTURE_2D, pic ? glTexture(g, pic) : g.grey);
+          gl.drawArrays(gl.TRIANGLES, a * 3, (b - a) * 3);
+        }
+      };
+      // Solid faces in any order (grouped by picture); the rest far to near.
+      const byPic = solid.slice().sort((p, q) => (p.img ? 1 : 0) - (q.img ? 1 : 0));
+      pass(byPic, 0, true, gl.LESS);
+      pass(over, 1, false, gl.LEQUAL);
+      pass(clear, 0, false, gl.LESS);
+      if (gl.isContextLost()) return false;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(g.canvas, 0, 0, canvas.width, canvas.height);
+      ctx.restore();
+      return true;
+    }
     function raster(list) {
       const started = performance.now();
       const canvas = ctx.canvas, ratio = W > 0 ? canvas.width / W : 1, k = fine ? ratio : Math.min(ratio, 1);
@@ -2280,6 +2435,7 @@ const __ely = (() => {
       }
       over.sort((p, q) => q.depth - p.depth);
       clear.sort((p, q) => q.depth - p.depth);
+      if (rasterGL(list, solid, over, clear)) return;
       // The pixels touched last time are cleared (not the whole buffer).
       if (raster.box) {
         const [bx0, by0, bx1, by1] = raster.box;
