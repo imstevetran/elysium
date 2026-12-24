@@ -29,7 +29,11 @@ pub(crate) struct State {
     /// each corner, drawn with a depth buffer before the 2D ones.
     pub verts3: Vec<f32>,
     /// Where each image's 3D triangles start in `verts3` (corners), as `runs`.
-    pub runs3: Vec<(usize, i32)>,
+    /// Each run of 3D corners: where it starts, its image, and the viewport
+    /// (x, y, w, h in game pixels; w 0 for the whole game) it's cut to.
+    pub runs3: Vec<(usize, i32, [f32; 4])>,
+    /// Where 3D is drawn (`game.viewport`), in game pixels; w 0 for the whole game.
+    pub viewport: [f32; 4],
     /// The images loaded so far, by id; `image_ids` finds them by name.
     pub images: Vec<Image>,
     pub image_ids: std::collections::HashMap<String, usize>,
@@ -173,8 +177,9 @@ impl State {
 
     /// The 3D triangles that follow are drawn with image `id` (-1: none).
     pub(crate) fn using3(&mut self, id: i32) {
-        if self.runs3.last().map(|r| r.1) != Some(id) {
-            self.runs3.push((self.verts3.len() / STRIDE3, id));
+        let vp = self.viewport;
+        if self.runs3.last().map(|r| (r.1, r.2)) != Some((id, vp)) {
+            self.runs3.push((self.verts3.len() / STRIDE3, id, vp));
         }
     }
 
@@ -761,6 +766,13 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             Ok(V::Float(p.map_or(0.0, |(x, y)| if name == "touchX" { x } else { y })))
         }
         "cursor" => set_cursor(a),
+        // `game.viewport(x, y, w, h)`: 3D goes in that rectangle, with its
+        // shape; no size (or `game.viewport()`) is the whole game again.
+        "viewport" => {
+            let r = [num_at(a, 0), num_at(a, 1), num_at(a, 2), num_at(a, 3)];
+            STATE.with(|s| s.borrow_mut().viewport = if r[2] > 0.0 && r[3] > 0.0 { r } else { [0.0; 4] });
+            Ok(V::Nil)
+        }
         "minSize" => {
             let (w, h) = (num_at(a, 0) as f64, num_at(a, 1) as f64);
             STATE.with(|s| s.borrow_mut().min = (w.max(0.0), h.max(0.0)));

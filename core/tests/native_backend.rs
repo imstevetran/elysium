@@ -362,6 +362,22 @@ fn animated_models_follow_their_bones() {
     assert_eq!(wave(300, 130), start(300, 130), "it hasn't moved yet");
 }
 
+/// examples/game3d/viewport.ely: game.viewport puts the 3D in the left
+/// 320 x 320: the ground, far bigger than the view, stops at its edge, the
+/// cube is in its middle (not the game's), and the 2D panel is beside it.
+#[test]
+fn three_d_goes_in_its_viewport() {
+    let Some(px) = capture("game3d/viewport", 1, 480, 320) else { return };
+    let back = (20, 22, 31);
+    let ground = px(100, 280);
+    assert!(ground.1 > ground.0 + 20 && ground.1 > ground.2 + 20, "the ground in the viewport: {:?}", ground);
+    assert_eq!(px(330, 280), back, "nothing of the 3D right of the viewport");
+    assert_eq!(px(470, 200), back, "nor further right");
+    let cube = px(160, 145);
+    assert!(cube.0 > cube.1 + 60, "the cube in the viewport's middle: {:?}", cube);
+    assert_eq!(px(340, 30), (38, 70, 83), "the 2D panel");
+}
+
 /// Build `examples/<name>.ely`, run `frames` frames offscreen, and
 /// give the frame's pixels as (red, green, blue). None without a GPU.
 fn capture(name: &str, frames: u32, w: usize, h: usize) -> Option<impl Fn(usize, usize) -> (u8, u8, u8)> {

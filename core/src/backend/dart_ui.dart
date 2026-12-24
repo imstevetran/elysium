@@ -307,7 +307,10 @@ class _Game {
         [...t.pts, for (var ch = 0; ch < 3; ch++) t.rgba.length >= 12 ? (t.rgba[ch] + t.rgba[4 + ch] + t.rgba[8 + ch]) / 3 : t.rgba[ch]]
     ];
     // Far to near, a run at a time: plain triangles with their colours,
-    // and those with a picture through it, darkened by their light.
+    // and those with a picture through it, darkened by their light; cut to
+    // the viewport if there is one.
+    final vp = three.viewport;
+    if (vp != null) drawing.add((cv) => cv..save()..clipRect(Rect.fromLTWH(vp[0], vp[1], vp[2], vp[3])));
     var start = 0;
     while (start < tris.length) {
       final image = tris[start].image;
@@ -348,6 +351,7 @@ class _Game {
         cv.drawVertices(vertices, BlendMode.modulate, paint);
       });
     }
+    if (vp != null) drawing.add((cv) => cv.restore());
     drawn.add('3d ${tris.length} triangles');
   }
 
@@ -506,7 +510,7 @@ class _Game {
     for (final n in ely.scene3dNames)
       n: (a) {
         final r = three.call(n, a, width, height, _rgba, _model);
-        if (!const ['camera', 'light', 'shadows', 'pose', 'animations'].contains(n)) drawn.add('$n ${a.map((x) => x is num ? _t(x.toDouble()) : '$x').join(' ')}');
+        if (!const ['viewport', 'camera', 'light', 'shadows', 'pose', 'animations'].contains(n)) drawn.add('$n ${a.map((x) => x is num ? _t(x.toDouble()) : '$x').join(' ')}');
         return r;
       },
     ...ely.gameUi,

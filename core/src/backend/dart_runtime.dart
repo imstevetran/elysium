@@ -1704,7 +1704,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['camera', 'light', 'addLight', 'lamp', 'shadows', 'pose', 'animations', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'shadows', 'pose', 'animations', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -2061,6 +2061,8 @@ class Scene3D {
   // Every triangle, to block the other lights and lamps (when there are any).
   List<_Blocker> _blockers = [];
   double _w = 0, _h = 0;
+  /// Where 3D goes (`game.viewport`): x, y, w, h in game pixels, or null for all of the game.
+  List<double>? viewport;
 
   static P3 _norm(P3 a) {
     final l = math_.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
@@ -2082,16 +2084,26 @@ class Scene3D {
       [0.0, 0.0, 0.0, 1.0],
     ];
     const near = 0.1, far = 1000.0;
-    final t = 1 / math_.tan(fov * math_.pi / 180 / 2), aspect = h > 0 ? w / h : 1.0;
+    final vp = viewport;
+    final t = 1 / math_.tan(fov * math_.pi / 180 / 2), aspect = vp != null ? vp[2] / vp[3] : h > 0 ? w / h : 1.0;
     final proj = [
       [t / aspect, 0.0, 0.0, 0.0],
       [0.0, t, 0.0, 0.0],
       [0.0, 0.0, far / (near - far), near * far / (near - far)],
       [0.0, 0.0, -1.0, 0.0],
     ];
-    return [
+    final m = [
       for (var r = 0; r < 4; r++) [for (var c = 0; c < 4; c++) proj[r][0] * view[0][c] + proj[r][1] * view[1][c] + proj[r][2] * view[2][c] + proj[r][3] * view[3][c]]
     ];
+    // In a viewport: clip space moved and scaled onto that part of the screen (as game3d.rs).
+    if (vp != null && w > 0 && h > 0) {
+      final sx = vp[2] / w, tx = (2 * vp[0] + vp[2]) / w - 1, sy = vp[3] / h, ty = 1 - (2 * vp[1] + vp[3]) / h;
+      final r0 = [for (var k = 0; k < 4; k++) sx * m[0][k] + tx * m[3][k]];
+      final r1 = [for (var k = 0; k < 4; k++) sy * m[1][k] + ty * m[3][k]];
+      m[0] = r0;
+      m[1] = r1;
+    }
+    return m;
   }
 
   /// A closed shape gives its middle: faces turned away from the eye are left out.
@@ -2147,13 +2159,40 @@ class Scene3D {
       final flat = shine(n, true, middle);
       List<double> lit(int k) => face.n == null || ground != null ? shine(n, true, t[k]) : shine(face.n![k], false, t[k]);
       final clip = [for (final p in t) [for (final row in m) row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]]];
-      // Corners behind the eye: leave the triangle out.
-      if (clip.any((q) => q[3] < 0.1)) continue;
-      final pts = <double>[for (final q in clip) ...[(q[0] / q[3] + 1) / 2 * w, (1 - q[1] / q[3]) / 2 * h]];
-      final depth = key ?? clip.map((q) => q[2] / q[3]).reduce(math_.max);
+      // A triangle partly behind the eye is cut at the near plane (so the
+      // floor and walls beside you stay); one wholly behind it is left out.
+      if (clip.every((q) => q[3] < _near)) continue;
       final rgba = face.n == null && lamps.isEmpty && ground == null ? [c[0] * flat[0], c[1] * flat[1], c[2] * flat[2], c[3]] : [for (var k = 0; k < 3; k++) ...[c[0] * lit(k)[0], c[1] * lit(k)[1], c[2] * lit(k)[2], c[3]]];
-      pending.add(Tri3(pts, depth, rgba, image, [for (final q in face.uv) ...q]));
+      final each = rgba.length >= 12;
+      final corners = [for (var k = 0; k < 3; k++) (clip[k], k < face.uv.length ? face.uv[k] : const <double>[], each ? rgba.sublist(k * 4, k * 4 + 4) : rgba)];
+      final pieces = clip.every((q) => q[3] >= _near) ? [corners] : _nearCut(corners);
+      // The pieces of a cut triangle keep its place in the far-to-near order.
+      final depth = key ?? pieces.expand((p) => p).map((c) => c.$1[2] / c.$1[3]).reduce(math_.max);
+      for (final piece in pieces) {
+        final pts = <double>[for (final c in piece) ...[(c.$1[0] / c.$1[3] + 1) / 2 * w, (1 - c.$1[1] / c.$1[3]) / 2 * h]];
+        pending.add(Tri3(pts, depth, each ? [for (final c in piece) ...c.$3] : rgba, image, [for (final c in piece) ...c.$2]));
+      }
     }
+  }
+
+  /// Where triangles are cut, in front of the eye (clip space's w).
+  static const _near = 0.1;
+
+  /// The part of a triangle (corners in clip space, with their picture
+  /// places and colours) in front of the near plane, as one or two triangles.
+  static List<List<(List<double>, List<double>, List<double>)>> _nearCut(List<(List<double>, List<double>, List<double>)> q) {
+    List<double> mix(List<double> a, List<double> b, double t) => [for (var k = 0; k < a.length; k++) a[k] + (b[k] - a[k]) * t];
+    final poly = <(List<double>, List<double>, List<double>)>[];
+    for (var i = 0; i < 3; i++) {
+      final a = q[i], b = q[(i + 1) % 3];
+      final ia = a.$1[3] >= _near, ib = b.$1[3] >= _near;
+      if (ia) poly.add(a);
+      if (ia != ib) {
+        final t = (_near - a.$1[3]) / (b.$1[3] - a.$1[3]);
+        poly.add((mix(a.$1, b.$1, t), mix(a.$2, b.$2, t), a.$3.length == b.$3.length ? mix(a.$3, b.$3, t) : a.$3));
+      }
+    }
+    return [for (var k = 1; k + 1 < poly.length; k++) [poly[0], poly[k], poly[k + 1]]];
   }
 
   /// With shadows on, keep the triangles that face the light (for a closed
@@ -2612,6 +2651,8 @@ class Scene3D {
     // (And soft shadows from other lights: 8 pieces a side.)
     int g(int i) => lamps.isNotEmpty ? 16 : shadows && lights.isNotEmpty ? 8 : pic(i) != null ? 4 : 1;
     switch (name) {
+      case 'viewport':
+        viewport = n(2, 0) > 0 && n(3, 0) > 0 ? [n(0, 0), n(1, 0), n(2, 0), n(3, 0)] : null;
       case 'camera':
         eye = [n(0, 0), n(1, 2), n(2, 6)];
         look = [n(3, 0), n(4, 0), n(5, 0)];

@@ -323,6 +323,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "touchX", "(Int) -> Float"),
     ("game", "touchY", "(Int) -> Float"),
     ("game", "cursor", "(Any, Num=, Num=, Num=) -> Nil"),
+    ("game", "viewport", "(Num=, Num=, Num=, Num=) -> Nil"),
     ("game", "minSize", "(Num, Num) -> Nil"),
     ("game", "scale", "() -> Float"),
     ("game", "width", "() -> Float"),

@@ -1,0 +1,20 @@
+// 3D in part of the screen: game.viewport(x, y, w, h) puts the frame's 3D
+// in that rectangle, with its shape (a tall one on a phone held upright
+// isn't stretched), and nothing of it goes outside. The rest of the screen
+// is the game's 2D: here a panel on the right.
+
+func main() {
+    game.run("Viewport", 480, 320, (dt) -> {
+        game.clear("#14161f")
+        // The left two thirds: a square, so the cube stays square.
+        game.viewport(0, 0, 320, 320)
+        game.camera(0.0, 3.0, 6.0, 0.0, 0.0, 0.0)
+        game.light(0.5, 1.0, 0.3)
+        // A ground far bigger than the view: it's cut at the viewport's edge.
+        game.plane(0.0, 0.0, 0.0, 100.0, 100.0, "#3a5a40")
+        game.cube(0.0, 0.5, 0.0, 1.0, "#e63946", game.time() * 20.0)
+        // The panel: 2D, beside the 3D.
+        game.rect(332.0, 12.0, 136.0, 40.0, "#264653")
+        game.text("ROOM", 344.0, 22.0, 20.0, "white")
+    })
+}

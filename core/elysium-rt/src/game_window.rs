@@ -154,7 +154,7 @@ impl Painter {
     /// triangles (`count3` corners after the 2D ones, in `runs3` by image),
     /// then each 2D run.
     #[allow(clippy::too_many_arguments)]
-    fn encode(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, size: (u32, u32), buffer: &wgpu::Buffer, runs: &[(usize, i32)], runs3: &[(usize, i32)], count: usize, count3: usize, clear: wgpu::Color) {
+    fn encode(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, size: (u32, u32), buffer: &wgpu::Buffer, runs: &[(usize, i32)], runs3: &[(usize, i32, [f32; 4])], count: usize, count3: usize, clear: wgpu::Color, game: (f64, f64)) {
         if self.depth.as_ref().map(|d| d.0) != Some(size) {
             let t = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("elysium depth"),
@@ -191,12 +191,28 @@ impl Painter {
             // The 3D corners follow the 2D ones, with their own size.
             pass.set_vertex_buffer(0, buffer.slice((count * STRIDE * 4) as u64..));
             pass.set_pipeline(&self.pipeline3);
-            for (i, &(start, id)) in runs3.iter().enumerate() {
+            for (i, &(start, id, vp)) in runs3.iter().enumerate() {
                 let end = runs3.get(i + 1).map_or(count3, |r| r.0);
                 let g = if id < 0 { &self.white } else { &self.images[id as usize].0 };
+                // Cut to its viewport (the picture's pixels per game pixel across).
+                let (x, y, w, h) = if vp[2] > 0.0 && game.0 > 0.0 && game.1 > 0.0 {
+                    let (kx, ky) = (size.0 as f64 / game.0, size.1 as f64 / game.1);
+                    let x0 = ((vp[0] as f64 * kx).round().max(0.0) as u32).min(size.0);
+                    let y0 = ((vp[1] as f64 * ky).round().max(0.0) as u32).min(size.1);
+                    let x1 = (((vp[0] + vp[2]) as f64 * kx).round().max(0.0) as u32).min(size.0);
+                    let y1 = (((vp[1] + vp[3]) as f64 * ky).round().max(0.0) as u32).min(size.1);
+                    (x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+                } else {
+                    (0, 0, size.0, size.1)
+                };
+                if w == 0 || h == 0 {
+                    continue;
+                }
+                pass.set_scissor_rect(x, y, w, h);
                 pass.set_bind_group(0, g, &[]);
                 pass.draw(start as u32..end as u32, 0..1);
             }
+            pass.set_scissor_rect(0, 0, size.0.max(1), size.1.max(1));
         }
         pass.set_vertex_buffer(0, buffer.slice(..));
         pass.set_pipeline(&self.pipeline);
@@ -399,7 +415,7 @@ impl Gpu {
     }
 
     /// Draw the triangles (in game pixels, `size` across) over `clear`.
-    fn draw(&mut self, verts: &[f32], verts3: &[f32], runs: &[(usize, i32)], runs3: &[(usize, i32)], clear: [f32; 4], size: (f64, f64)) {
+    fn draw(&mut self, verts: &[f32], verts3: &[f32], runs: &[(usize, i32)], runs3: &[(usize, i32, [f32; 4])], clear: [f32; 4], size: (f64, f64)) {
         let texture = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -429,7 +445,7 @@ impl Gpu {
         let fix = |c: f32| if self.srgb { linear(c) } else { c };
         let clear = wgpu::Color { r: fix(clear[0]) as f64, g: fix(clear[1]) as f64, b: fix(clear[2]) as f64, a: clear[3] as f64 };
         let picture = (self.config.width, self.config.height);
-        self.painter.encode(&self.device, &mut encoder, &view, picture, buffer, runs, runs3, verts.len() / STRIDE, verts3.len() / STRIDE3, clear);
+        self.painter.encode(&self.device, &mut encoder, &view, picture, buffer, runs, runs3, verts.len() / STRIDE, verts3.len() / STRIDE3, clear, size);
         self.queue.submit([encoder.finish()]);
         self.window.pre_present_notify();
         self.queue.present(texture);
@@ -990,7 +1006,7 @@ fn capture(path: &str, frames: u32, w: f64, h: f64, frame: &V) -> R {
     let clear = wgpu::Color { r: clear[0] as f64, g: clear[1] as f64, b: clear[2] as f64, a: clear[3] as f64 };
     let mut painter = Painter::new(&device, &queue, format, false);
     painter.sync(&device, &queue);
-    painter.encode(&device, &mut encoder, &view, (pw, ph), &buffer, &runs, &runs3, verts.len() / STRIDE, verts3.len() / STRIDE3, clear);
+    painter.encode(&device, &mut encoder, &view, (pw, ph), &buffer, &runs, &runs3, verts.len() / STRIDE, verts3.len() / STRIDE3, clear, (w, h));
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
         wgpu::TexelCopyBufferInfo { buffer: &read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(ph) } },

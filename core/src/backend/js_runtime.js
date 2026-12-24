@@ -2077,10 +2077,28 @@ const __ely = (() => {
       const up = Math.abs(f[0]) < 1e-4 && Math.abs(f[2]) < 1e-4 ? [0, 0, -1] : [0, 1, 0];
       const s = norm3(cross3(f, up)), u = cross3(s, f);
       const view = [[s[0], s[1], s[2], -dot3(s, eye)], [u[0], u[1], u[2], -dot3(u, eye)], [-f[0], -f[1], -f[2], dot3(f, eye)], [0, 0, 0, 1]];
-      const near = 0.1, far = 1000, t = 1 / Math.tan((fov * Math.PI / 180) / 2), aspect = H > 0 ? W / H : 1;
+      const vp = viewport3;
+      const near = 0.1, far = 1000, t = 1 / Math.tan((fov * Math.PI / 180) / 2), aspect = vp ? vp[2] / vp[3] : H > 0 ? W / H : 1;
       const proj = [[t / aspect, 0, 0, 0], [0, t, 0, 0], [0, 0, far / (near - far), (near * far) / (near - far)], [0, 0, -1, 0]];
-      return proj.map((row) => [0, 1, 2, 3].map((c) => row.reduce((sum, x, k) => sum + x * view[k][c], 0)));
+      const m = proj.map((row) => [0, 1, 2, 3].map((c) => row.reduce((sum, x, k) => sum + x * view[k][c], 0)));
+      // In a viewport: clip space moved and scaled onto that part of the screen (as game3d.rs).
+      if (vp && W > 0 && H > 0) {
+        const sx = vp[2] / W, tx = (2 * vp[0] + vp[2]) / W - 1, sy = vp[3] / H, ty = 1 - (2 * vp[1] + vp[3]) / H;
+        m[0] = m[0].map((v, k) => sx * v + tx * m[3][k]);
+        m[1] = m[1].map((v, k) => sy * v + ty * m[3][k]);
+      }
+      return m;
     }
+    // Where 3D goes (game.viewport): x, y, w, h in game pixels, or null for all of the game.
+    let viewport3 = null;
+    // The 3D picture goes on the canvas cut to the viewport.
+    const clip3 = (canvas) => {
+      if (!viewport3 || !(W > 0)) return;
+      const k = canvas.width / W, q = canvas.height / H;
+      ctx.beginPath();
+      ctx.rect(viewport3[0] * k, viewport3[1] * q, viewport3[2] * k, viewport3[3] * q);
+      ctx.clip();
+    };
     const rgb = (c) => {
       let h = col(c ?? "#cccccc").slice(1);
       if (h.length === 3) h = [...h].map((x) => x + x).join("");
@@ -2602,6 +2620,7 @@ const __ely = (() => {
       if (gl.isContextLost()) return false;
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
+      clip3(canvas);
       ctx.drawImage(g.canvas, 0, 0, canvas.width, canvas.height);
       ctx.restore();
       return true;
@@ -2722,6 +2741,7 @@ const __ely = (() => {
         lc.putImageData(frame3, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
+        clip3(canvas);
         ctx.imageSmoothingEnabled = DW !== canvas.width;
         ctx.drawImage(layer3, 0, 0, canvas.width, canvas.height);
         ctx.restore();
@@ -3041,6 +3061,7 @@ const __ely = (() => {
     }
     const num = (x, d) => (x == null ? d : Number(x));
     const three = {
+      viewport: (x, y, w, h) => { viewport3 = Number(w) > 0 && Number(h) > 0 ? [Number(x) || 0, Number(y) || 0, Number(w), Number(h)] : null; return null; },
       camera: (x, y, z, lx, ly, lz, fov) => { scene.eye = [x, y, z]; scene.look = [lx, ly, lz]; scene.fov = Math.min(170, Math.max(1, num(fov, 60))); return null; },
       light: (x, y, z, ambient, color) => { scene.light = norm3([x, y, z]); scene.ambient = Math.min(1, Math.max(0, num(ambient, 0.35))); scene.tint = tint(color); scene.lights = []; scene.lamps = []; return null; },
       lamp: (x, y, z, reach, color) => {

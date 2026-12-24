@@ -151,6 +151,25 @@ fn norm(a: V3) -> V3 {
     if l == 0.0 { [0.0, 1.0, 0.0] } else { [a[0] / l, a[1] / l, a[2] / l] }
 }
 
+/// The camera's matrix for a game `size` across with 3D in `vp` (x, y, w, h
+/// in game pixels; w 0 for all of it): the view has the viewport's shape,
+/// and its clip space is moved and scaled onto that part of the screen.
+fn in_viewport(eye: V3, look: V3, fov: f32, size: (f32, f32), vp: [f32; 4]) -> [[f32; 4]; 4] {
+    if vp[2] <= 0.0 || size.0 <= 0.0 || size.1 <= 0.0 {
+        let aspect = if size.1 > 0.0 { size.0 / size.1 } else { 1.0 };
+        return camera_matrix(eye, look, fov, aspect);
+    }
+    let mut m = camera_matrix(eye, look, fov, vp[2] / vp[3]);
+    // x across [-1, 1] lands on [x, x + w]; y (up) on the rows from y down.
+    let (sx, tx) = (vp[2] / size.0, (2.0 * vp[0] + vp[2]) / size.0 - 1.0);
+    let (sy, ty) = (vp[3] / size.1, 1.0 - (2.0 * vp[1] + vp[3]) / size.1);
+    for k in 0..4 {
+        m[0][k] = sx * m[0][k] + tx * m[3][k];
+        m[1][k] = sy * m[1][k] + ty * m[3][k];
+    }
+    m
+}
+
 /// The camera's matrix, world to clip space (rows), for a view `aspect` wide.
 fn camera_matrix(eye: V3, look: V3, fov: f32, aspect: f32) -> [[f32; 4]; 4] {
     let f = norm(sub(look, eye));
@@ -496,9 +515,11 @@ fn hits(at: V3, to: V3, upto: f32, tris: &[[V3; 3]]) -> bool {
 fn emit_lit(tris: &[Tri], c: [f32; 4], image: i32, closed: Option<V3>, ground: Option<Ground>) {
     let (m, light, ambient, eye, lights, tint, lamps) = SCENE.with(|s| {
         let s = s.borrow();
-        let size = STATE.with(|st| st.borrow().size);
-        let aspect = if size.1 > 0.0 { (size.0 / size.1) as f32 } else { 1.0 };
-        (camera_matrix(s.eye, s.look, s.fov, aspect), s.light, s.ambient, s.eye, s.lights.clone(), s.tint, s.lamps.clone())
+        let (size, vp) = STATE.with(|st| {
+            let st = st.borrow();
+            (st.size, st.viewport)
+        });
+        (in_viewport(s.eye, s.look, s.fov, (size.0 as f32, size.1 as f32), vp), s.light, s.ambient, s.eye, s.lights.clone(), s.tint, s.lamps.clone())
     });
     // The light a face (or a corner) facing `d` gets, in red, green and
     // blue: the ambient (white), and each light in its colour by how
