@@ -639,7 +639,7 @@ func main() {
 }
 ```
 
-**Still shapes are cheap.** Natively and on WebGPU, a box, cube, ball or model drawn with the same arguments as in the last frame is kept: its corners are made once and copied each frame after, and the GPU places them for the camera. A house of walls and furniture costs little however the camera moves; what moves is rebuilt each frame (`ELYSIUM_NO_KEEP=1` turns keeping off, to compare).
+**Still shapes are cheap.** Natively and on WebGPU, a box, cube, ball or model (and a plane, while `game.shadows` is off) drawn with the same arguments as in the last frame is kept: its corners are made once and copied each frame after, and the GPU places them for the camera. A house of walls and furniture costs little however the camera moves; what moves is rebuilt each frame (`ELYSIUM_NO_KEEP=1` turns keeping off, to compare).
 
 **Fog.** `game.fog("#c9d3de", 4.0, 22.0)` fades the 3D into a colour with distance from the eye: clear up to 4 m, all fog at 22 m and beyond. Clear the frame with the same colour (`game.clear("#c9d3de")`) so far things melt into the sky. `game.fog("none", 0.0, 0.0)` takes it away. Natively and on WebGPU it's worked out at each pixel; the canvas and Flutter fog each plain-coloured triangle (a plane under fog is cut into a few pieces, so it thickens smoothly), and leave pictures clear.
 

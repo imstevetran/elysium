@@ -573,7 +573,7 @@ fn shape_key(name: &str, a: &[V]) -> Option<u64> {
         let s = s.borrow();
         s.materials_version.hash(&mut h);
         // Other lights and lamps can light a shape at its corners.
-        (s.lights.is_empty(), s.lamps.is_empty()).hash(&mut h);
+        (s.lights.is_empty(), s.lamps.is_empty(), s.shadows).hash(&mut h);
         if name == "model" {
             if let Some((which, secs)) = a.first().and_then(|m| s.poses.get(&show(m))) {
                 (which, secs.to_bits()).hash(&mut h);
@@ -1358,7 +1358,10 @@ fn posed(name: &str, loaded: &Loaded) -> Result<Vec<crate::gltf::Part>, Ctl> {
 }
 
 pub fn call(name: &str, a: &[V]) -> Option<R> {
-    if matches!(name, "box" | "cube" | "sphere" | "model") && RECORD.with(|r| r.borrow().is_none()) {
+    // A plane is kept too while there are no shadows (with them, it takes
+    // the shadows of whatever moves above it).
+    let still = matches!(name, "box" | "cube" | "sphere" | "model") || (name == "plane" && !SCENE.with(|s| s.borrow().shadows));
+    if still && RECORD.with(|r| r.borrow().is_none()) {
         return Some(keep(name, a, || shape(name, a).unwrap_or(Ok(V::Nil))));
     }
     shape(name, a)
@@ -1538,6 +1541,11 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
             // Lamps are lit at each pixel, unless their shadows fall here.
             let g = if lamps && p.lamps_done { LAMP_GRID } else if soft { SOFT_GRID } else if image >= 0 { GRID } else { 1 };
             quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g, p.repeat, &mut tris);
+            RECORD.with(|r| {
+                if let Some(parts) = r.borrow_mut().as_mut() {
+                    parts.push((tris.clone(), p, None));
+                }
+            });
             emit_lit(&tris, p, None, None);
             SCENE.with(|s| {
                 let mut s = s.borrow_mut();
