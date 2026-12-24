@@ -136,7 +136,395 @@ func chunk(kind: String, body: [Int], table: [Int]) -> [Int] {
     out
 }
 
-/// Summary: The image as the bytes of a PNG file (RGBA, 8 bits a channel, stored without compression so it is quick to make).
+/// Summary: The bits of code (n of them) in the opposite order: Huffman codes go into a deflate stream first bit first.
+func reverseBits(code: Int, n: Int) -> Int {
+    var out = 0
+    var c = code
+    for i in 0..n {
+        out = out * 2 + c % 2
+        c = c / 2
+    }
+    out
+}
+
+/// Summary: The bytes of bits given as codes and their lengths, packed lowest bit first, as deflate stores them.
+func pack(codes: [Int], lens: [Int]) -> [Int] {
+    var out: [Int] = []
+    var acc = 0
+    var have = 0
+    var weight = 1
+    for i in 0..codes.length {
+        acc = acc + codes[i] * weight
+        have = have + lens[i]
+        weight = weight * bits.shiftLeft(1, lens[i])
+        while have >= 8 {
+            out.push(acc % 256)
+            acc = acc / 256
+            weight = weight / 256
+            have = have - 8
+        }
+    }
+    if have > 0 { out.push(acc % 256) }
+    out
+}
+
+/// Summary: Huffman code lengths for symbols used freq times each, none longer than most bits (0 for a symbol never used), as deflate's dynamic blocks need.
+func codeLengths(freq: [Int], most: Int) -> [Int] {
+    let n = freq.length
+    var lengths: [Int] = []
+    for i in 0..n { lengths.push(0) }
+    // The symbols used, from least to most often.
+    var used: [Int] = []
+    for i in 0..n {
+        if freq[i] > 0 { used.push(i) }
+    }
+    if used.length == 0 { return lengths }
+    if used.length == 1 {
+        lengths[used[0]] = 1
+        return lengths
+    }
+    var order = used
+    for i in 1..order.length {
+        let s = order[i]
+        var j = i - 1
+        while j >= 0 && freq[order[j]] > freq[s] {
+            order[j + 1] = order[j]
+            j = j - 1
+        }
+        order[j + 1] = s
+    }
+    // Huffman's tree: join the two lightest until one is left; a leaf's
+    // depth is its code's length.
+    var weight: [Int] = []
+    var parent: [Int] = []
+    var alive: [Bool] = []
+    for s in order {
+        weight.push(freq[s])
+        parent.push(-1)
+        alive.push(true)
+    }
+    var left = order.length
+    while left > 1 {
+        var a = -1
+        var b = -1
+        for k in 0..weight.length {
+            if alive[k] {
+                if a < 0 || weight[k] < weight[a] {
+                    b = a
+                    a = k
+                } else if b < 0 || weight[k] < weight[b] {
+                    b = k
+                }
+            }
+        }
+        alive[a] = false
+        alive[b] = false
+        weight.push(weight[a] + weight[b])
+        parent.push(-1)
+        alive.push(true)
+        parent[a] = weight.length - 1
+        parent[b] = weight.length - 1
+        left = left - 1
+    }
+    // How many codes of each length, cut to most bits (as miniz does: a
+    // code too long moves up, and a shorter one splits to make room).
+    var count: [Int] = []
+    for l in 0..64 { count.push(0) }
+    for k in 0..order.length {
+        var d = 0
+        var p = k
+        while parent[p] >= 0 {
+            d = d + 1
+            p = parent[p]
+        }
+        count[d] = count[d] + 1
+    }
+    for l in (most + 1)..64 {
+        count[most] = count[most] + count[l]
+        count[l] = 0
+    }
+    var total = 0
+    for l in 1..(most + 1) { total = total + count[l] * bits.shiftLeft(1, most - l) }
+    while total > bits.shiftLeft(1, most) {
+        count[most] = count[most] - 1
+        var l = most - 1
+        while count[l] == 0 { l = l - 1 }
+        count[l] = count[l] - 1
+        count[l + 1] = count[l + 1] + 2
+        total = total - 1
+    }
+    // The least used symbols get the longest codes.
+    var k = 0
+    var l = most
+    while l >= 1 {
+        for c in 0..count[l] {
+            lengths[order[k]] = l
+            k = k + 1
+        }
+        l = l - 1
+    }
+    lengths
+}
+
+/// Summary: The canonical Huffman codes for code lengths (deflate's), each already reversed to go into the stream first bit first.
+func canonical(lengths: [Int]) -> [Int] {
+    var count: [Int] = []
+    for l in 0..16 { count.push(0) }
+    for l in lengths {
+        if l > 0 { count[l] = count[l] + 1 }
+    }
+    // first[l]: the first code of length l.
+    var first: [Int] = []
+    for l in 0..17 { first.push(0) }
+    var code = 0
+    count[0] = 0
+    for l in 1..16 {
+        code = (code + count[l - 1]) * 2
+        first[l] = code
+    }
+    var codes: [Int] = []
+    for l in lengths {
+        if l > 0 {
+            codes.push(reverseBits(first[l], l))
+            first[l] = first[l] + 1
+        } else {
+            codes.push(0)
+        }
+    }
+    codes
+}
+
+/// Summary: The bytes compressed with deflate (LZ77 matches, then Huffman codes made for them), as zlib and PNG use it.
+func deflate(raw: [Int]) -> [Int] {
+    let lenBase = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+    let lenExtra = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+    let distBase = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+    let distExtra = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+    // The length and distance of any match to its code, looked up.
+    var lenSym: [Int] = []
+    for l in 0..259 {
+        var k = 0
+        while k + 1 < 29 && lenBase[k + 1] <= l { k = k + 1 }
+        lenSym.push(k)
+    }
+    // The stream as symbols: a literal or a length (0 to 285) with its extra
+    // bits, and for a length the distance's symbol (else -1) with its own.
+    var sym: [Int] = []
+    var ex: [Int] = []
+    var exn: [Int] = []
+    var dsym: [Int] = []
+    var dex: [Int] = []
+    var dexn: [Int] = []
+    // Where each three bytes were last seen, and before that.
+    var head: [Int] = []
+    for i in 0..32768 { head.push(-1) }
+    var prev: [Int] = []
+    for i in 0..raw.length { prev.push(-1) }
+    let n = raw.length
+    var at = 0
+    while at < n {
+        var best = 0
+        var bestDist = 0
+        if at + 2 < n {
+            let h = (raw[at] * 1024 + raw[at + 1] * 32 + raw[at + 2]) % 32768
+            var j = head[h]
+            var tries = 0
+            let most = math.min(258, n - at)
+            while j >= 0 && at - j <= 32768 && tries < 32 && best < most {
+                if raw[j + best] == raw[at + best] {
+                    var l = 0
+                    while l < most && raw[j + l] == raw[at + l] { l = l + 1 }
+                    if l > best {
+                        best = l
+                        bestDist = at - j
+                    }
+                }
+                j = prev[j]
+                tries = tries + 1
+            }
+        }
+        let step = if best >= 3 { best } else { 1 }
+        if best >= 3 {
+            let k = lenSym[best]
+            var d = 0
+            while d + 1 < 30 && distBase[d + 1] <= bestDist { d = d + 1 }
+            sym.push(257 + k)
+            ex.push(best - lenBase[k])
+            exn.push(lenExtra[k])
+            dsym.push(d)
+            dex.push(bestDist - distBase[d])
+            dexn.push(distExtra[d])
+        } else {
+            sym.push(raw[at])
+            ex.push(0)
+            exn.push(0)
+            dsym.push(-1)
+            dex.push(0)
+            dexn.push(0)
+        }
+        // Remember where these bytes are, for later matches.
+        for p in at..(at + step) {
+            if p + 2 < n {
+                let h = (raw[p] * 1024 + raw[p + 1] * 32 + raw[p + 2]) % 32768
+                prev[p] = head[h]
+                head[h] = p
+            }
+        }
+        at = at + step
+    }
+    sym.push(256)
+    ex.push(0)
+    exn.push(0)
+    dsym.push(-1)
+    dex.push(0)
+    dexn.push(0)
+    // A dynamic block: Huffman codes made for these symbols.
+    var litFreq: [Int] = []
+    for i in 0..286 { litFreq.push(0) }
+    var distFreq: [Int] = []
+    for i in 0..30 { distFreq.push(0) }
+    for i in 0..sym.length {
+        litFreq[sym[i]] = litFreq[sym[i]] + 1
+        if dsym[i] >= 0 { distFreq[dsym[i]] = distFreq[dsym[i]] + 1 }
+    }
+    var litLens = codeLengths(litFreq, 15)
+    var distLens = codeLengths(distFreq, 15)
+    if distFreq.filter((f) -> f > 0).length == 0 { distLens[0] = 1 }
+    let litCodes = canonical(litLens)
+    let distCodes = canonical(distLens)
+    var hlit = 286
+    while hlit > 257 && litLens[hlit - 1] == 0 { hlit = hlit - 1 }
+    var hdist = 30
+    while hdist > 1 && distLens[hdist - 1] == 0 { hdist = hdist - 1 }
+    var all: [Int] = []
+    for i in 0..hlit { all.push(litLens[i]) }
+    for i in 0..hdist { all.push(distLens[i]) }
+    // The code lengths, shortened: 16 repeats the last 3 to 6 times, 17 and
+    // 18 are runs of zeros (3 to 10, 11 to 138).
+    var cl: [Int] = []
+    var clx: [Int] = []
+    var clxn: [Int] = []
+    var i = 0
+    while i < all.length {
+        let v = all[i]
+        var run = 1
+        while i + run < all.length && all[i + run] == v { run = run + 1 }
+        i = i + run
+        if v == 0 {
+            while run >= 11 {
+                let t = math.min(run, 138)
+                cl.push(18)
+                clx.push(t - 11)
+                clxn.push(7)
+                run = run - t
+            }
+            if run >= 3 {
+                cl.push(17)
+                clx.push(run - 3)
+                clxn.push(3)
+                run = 0
+            }
+        } else {
+            cl.push(v)
+            clx.push(0)
+            clxn.push(0)
+            run = run - 1
+            while run >= 3 {
+                let t = math.min(run, 6)
+                cl.push(16)
+                clx.push(t - 3)
+                clxn.push(2)
+                run = run - t
+            }
+        }
+        for r in 0..run {
+            cl.push(v)
+            clx.push(0)
+            clxn.push(0)
+        }
+    }
+    var clFreq: [Int] = []
+    for k in 0..19 { clFreq.push(0) }
+    for c in cl { clFreq[c] = clFreq[c] + 1 }
+    let clLens = codeLengths(clFreq, 7)
+    let clCodes = canonical(clLens)
+    let clOrder = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+    var hclen = 19
+    while hclen > 4 && clLens[clOrder[hclen - 1]] == 0 { hclen = hclen - 1 }
+    // The last block (1), dynamic (2), then the sizes of its tables.
+    var codes: [Int] = [1, 2, hlit - 257, hdist - 1, hclen - 4]
+    var lens: [Int] = [1, 2, 5, 5, 4]
+    for k in 0..hclen {
+        codes.push(clLens[clOrder[k]])
+        lens.push(3)
+    }
+    for k in 0..cl.length {
+        codes.push(clCodes[cl[k]])
+        lens.push(clLens[cl[k]])
+        if clxn[k] > 0 {
+            codes.push(clx[k])
+            lens.push(clxn[k])
+        }
+    }
+    for k in 0..sym.length {
+        codes.push(litCodes[sym[k]])
+        lens.push(litLens[sym[k]])
+        if exn[k] > 0 {
+            codes.push(ex[k])
+            lens.push(exn[k])
+        }
+        if dsym[k] >= 0 {
+            codes.push(distCodes[dsym[k]])
+            lens.push(distLens[dsym[k]])
+            if dexn[k] > 0 {
+                codes.push(dex[k])
+                lens.push(dexn[k])
+            }
+        }
+    }
+    pack(codes, lens)
+}
+
+/// Summary: Paeth's guess for a byte from the bytes to its left, above, and above-left (PNG's filter 4).
+func paeth(a: Int, b: Int, c: Int) -> Int {
+    let p = a + b - c
+    let pa = math.abs(p - a)
+    let pb = math.abs(p - b)
+    let pc = math.abs(p - c)
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+/// Summary: The image's rows as PNG stores them before compressing: each row starts with the filter that makes it smallest (none, the byte to its left, the one above, their average, or Paeth's guess), then its bytes less that guess.
+func filtered(img: Image) -> [Int] {
+    var raw: [Int] = []
+    let row = img.width * 4
+    for y in 0..img.height {
+        var best: [Int] = []
+        var bestCost = -1
+        for f in 0..5 {
+            var line: [Int] = [f]
+            var cost = 0
+            for i in 0..row {
+                let x = img.data[y * row + i]
+                let a = if i >= 4 { img.data[y * row + i - 4] } else { 0 }
+                let b = if y > 0 { img.data[(y - 1) * row + i] } else { 0 }
+                let c = if i >= 4 && y > 0 { img.data[(y - 1) * row + i - 4] } else { 0 }
+                let guess = if f == 1 { a } else if f == 2 { b } else if f == 3 { (a + b) / 2 } else if f == 4 { paeth(a, b, c) } else { 0 }
+                let v = (x - guess + 256) % 256
+                line.push(v)
+                cost = cost + (if v < 128 { v } else { 256 - v })
+            }
+            if bestCost < 0 || cost < bestCost {
+                best = line
+                bestCost = cost
+            }
+        }
+        for v in best { raw.push(v) }
+    }
+    raw
+}
+
+/// Summary: The image as the bytes of a PNG file: RGBA, 8 bits a channel, each row filtered and the whole compressed with deflate.
 func png(img: Image) -> [Int] {
     let table = crcTable()
     var out: [Int] = [137, 80, 78, 71, 13, 10, 26, 10]
@@ -145,32 +533,15 @@ func png(img: Image) -> [Int] {
     for b in be32(img.height) { header.push(b) }
     for b in [8, 6, 0, 0, 0] { header.push(b) }
     for v in chunk("IHDR", header, table) { out.push(v) }
-    // Each row starts with filter 0 (none).
-    var raw: [Int] = []
-    let row = img.width * 4
-    for y in 0..img.height {
-        raw.push(0)
-        for i in 0..row {
-            raw.push(img.data[y * row + i])
-        }
-    }
-    // zlib: a header, stored deflate blocks of up to 65535 bytes, then the Adler-32 of the raw bytes.
+    let raw = filtered(img)
+    // zlib: a header, the deflate stream, then the Adler-32 of the raw bytes.
     var z: [Int] = [120, 1]
-    var at = 0
+    for v in deflate(raw) { z.push(v) }
     var a = 1
     var b = 0
-    while at < raw.length || at == 0 {
-        let n = math.min(65535, raw.length - at)
-        let last = if at + n >= raw.length { 1 } else { 0 }
-        for v in [last, bits.and(n, 255), bits.shiftRight(n, 8), bits.and(bits.xor(n, 65535), 255), bits.shiftRight(bits.xor(n, 65535), 8)] { z.push(v) }
-        for i in at..(at + n) {
-            let v = raw[i]
-            z.push(v)
-            a = (a + v) % 65521
-            b = (b + a) % 65521
-        }
-        at = at + n
-        if n == 0 { at = 1 }
+    for v in raw {
+        a = (a + v) % 65521
+        b = (b + a) % 65521
     }
     for v in be32(b * 65536 + a) { z.push(v) }
     for v in chunk("IDAT", z, table) { out.push(v) }
@@ -210,6 +581,12 @@ spec "image" {
         let bytes = png(new(2, 2))
         expect bytes[0] == 137
         expect bytes[1] == 80
-        expect bytes.length == 8 + 25 + 12 + 2 + 5 + 18 + 4 + 12
+        expect bytes[12] == 73
+    }
+    it "compresses" {
+        let img = new(64, 64)
+        fill(img, "#3a86ff")
+        // 16 KB of pixels in a few hundred bytes.
+        expect png(img).length < 400
     }
 }
