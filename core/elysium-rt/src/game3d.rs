@@ -1639,31 +1639,27 @@ mod tests {
     }
 
     #[test]
-    fn a_cube_in_the_sun_shades_the_ground_under_it() {
-        // A unit cube on the ground, light straight down: the shadow is its
-        // footprint, a unit square at the ground (and a hair above it).
+    fn the_suns_view_holds_its_casters() {
+        // A unit cube's faces turned to a slanting sun: each corner lands in
+        // the shadow map (x, y in -1..1, depth in 0..1), and the bias is a
+        // couple of centimetres of that depth.
+        let light = norm([0.4, 1.0, 0.3]);
         let cube = box_tris([0.0, 0.5, 0.0], [1.0; 3], 0.0, 1, 0.0);
-        let up: Vec<[V3; 3]> = cube.iter().map(|t| t.p).filter(|t| t.iter().all(|p| p[1] > 0.99)).collect();
-        assert_eq!(up.len(), 2, "the top faces the light");
-        let plane = Plane { at: [0.0; 3], half: [5.0, 5.0], c: [1.0; 4], image: -1, g: 1 };
-        let out = shadow_tris(&[plane.clone()], &up, [0.0, 1.0, 0.0]);
-        let area: f32 = out.iter().flat_map(|(_, ts)| ts).map(|t| cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0]))[1].abs() / 2.0).sum();
-        assert!((area - 1.0).abs() < 1e-4, "{}", area);
-        assert!(out[0].1.iter().all(|t| t.p.iter().all(|p| (p[1] - LIFT).abs() < 1e-6)));
-        // Slanting light moves it; a plane cut 4 by 4 gets it in pieces that
-        // still add up, and none falls off the plane's edge.
-        let l = norm([1.0, 1.0, 0.0]);
-        let cut = Plane { g: 4, half: [1.0, 1.0], ..plane };
-        let pieces = shadow_tris(&[cut], &up, l);
-        assert!(pieces.len() > 1);
-        for (_, ts) in &pieces {
-            for t in ts {
-                assert!(t.p.iter().all(|p| p[0] >= -1.0 - 1e-4 && p[0] <= 1.0 + 1e-4 && p[2].abs() <= 1.0 + 1e-4));
-                assert!(t.uv.iter().all(|q| (-1e-4..=1.0 + 1e-4).contains(&q[0]) && (-1e-4..=1.0 + 1e-4).contains(&q[1])));
-            }
+        let casters: Vec<[V3; 3]> = cube.iter().map(|t| t.p).collect();
+        let (m, bias) = sun_view(&casters, light, None).expect("a view");
+        for p in casters.iter().flatten() {
+            let q: Vec<f32> = m.iter().map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]).collect();
+            assert!(q[0].abs() <= 1.0 && q[1].abs() <= 1.0 && (0.0..=1.0).contains(&q[2]), "{:?}", q);
         }
-        // The light from below casts none.
-        assert!(shadow_tris(&[Plane { at: [0.0; 3], half: [5.0, 5.0], c: [1.0; 4], image: -1, g: 1 }], &up, [0.0, -1.0, 0.0]).is_empty());
+        let depth = (m[2][0] * m[2][0] + m[2][1] * m[2][1] + m[2][2] * m[2][2]).sqrt();
+        assert!((bias / depth - SHADOW_BIAS).abs() < 1e-5, "{} {}", bias, depth);
+        // game.shadowArea narrows it to a ball: far casters fall outside.
+        let far: Vec<[V3; 3]> = box_tris([40.0, 0.5, 0.0], [1.0; 3], 0.0, 1, 0.0).iter().map(|t| t.p).chain(casters.iter().copied()).collect();
+        let (wide, _) = sun_view(&far, light, None).unwrap();
+        let (near, _) = sun_view(&far, light, Some(([0.0, 0.5, 0.0], 2.0))).unwrap();
+        assert!(near[0][0].abs() > wide[0][0].abs() * 5.0, "the area's map is sharper");
+        // Nothing to cast: no view.
+        assert!(sun_view(&[], light, None).is_none());
     }
 
     #[test]

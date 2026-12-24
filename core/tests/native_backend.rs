@@ -419,8 +419,10 @@ fn capture(name: &str, frames: u32, w: usize, h: usize) -> Option<impl Fn(usize,
 /// `capture`, with more variables in the game's environment.
 fn capture_with(name: &str, frames: u32, w: usize, h: usize, vars: &[(&str, &str)]) -> Option<impl Fn(usize, usize) -> (u8, u8, u8)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tag: String = vars.iter().map(|(k, _)| format!("-{}", k)).collect();
-    let work = std::env::temp_dir().join(format!("ely-game-{}{}-{}", name.replace('/', "-"), tag, std::process::id()));
+    // A folder of its own: two tests can capture the same example at once.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let work = std::env::temp_dir().join(format!("ely-game-{}-{}-{}", name.replace('/', "-"), std::process::id(), n));
     std::fs::create_dir_all(&work).unwrap();
     // Not in the temp folder itself, so the build copies the assets as a
     // kept build would.
