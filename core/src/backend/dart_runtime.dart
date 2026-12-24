@@ -1716,7 +1716,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'spot', 'shadows', 'shadowArea', 'fog', 'occlusion', 'bounce', 'skyLight', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'spot', 'shadows', 'shadowArea', 'fog', 'occlusion', 'bounce', 'skyLight', 'antialias', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -2816,6 +2816,7 @@ class Scene3D {
       case 'occlusion':
       case 'bounce':
       case 'shadowArea':
+      case 'antialias':
       case 'bloom':
       case 'tonemap':
       case 'exposure':

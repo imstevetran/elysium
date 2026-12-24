@@ -342,6 +342,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "shadows", "(Bool) -> Nil"),
     ("game", "shadowArea", "(Float, Float, Float, Float) -> Nil"),
     ("game", "bloom", "(Float) -> Nil"),
+    ("game", "antialias", "(Bool) -> Nil"),
     ("game", "fog", "(String, Float, Float) -> Nil"),
     ("game", "occlusion", "(Float, Float) -> Nil"),
     ("game", "bounce", "(Float, Float) -> Nil"),

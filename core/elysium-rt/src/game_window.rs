@@ -527,10 +527,32 @@ fn agx(c: vec3<f32>) -> vec3<f32> {
     v = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;
     return pow(max(o * v, vec3<f32>(0.0)), vec3<f32>(2.2));
 }
+// Smooth edges: FXAA (Timothy Lottes's, the short form). Where the light
+// changes sharply, blend along the edge it finds, not across it.
+fn fxaa(uv: vec2<f32>) -> vec3<f32> {
+    let w = vec3<f32>(0.299, 0.587, 0.114);
+    let m = tap(uv, vec2<f32>(0.0, 0.0));
+    let nw = dot(min(tap(uv, vec2<f32>(-1.0, -1.0)), vec3<f32>(1.0)), w);
+    let ne = dot(min(tap(uv, vec2<f32>(1.0, -1.0)), vec3<f32>(1.0)), w);
+    let sw = dot(min(tap(uv, vec2<f32>(-1.0, 1.0)), vec3<f32>(1.0)), w);
+    let se = dot(min(tap(uv, vec2<f32>(1.0, 1.0)), vec3<f32>(1.0)), w);
+    let lm = dot(min(m, vec3<f32>(1.0)), w);
+    let lo = min(lm, min(min(nw, ne), min(sw, se)));
+    let hi = max(lm, max(max(nw, ne), max(sw, se)));
+    var dir = vec2<f32>(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
+    let reduce = max((nw + ne + sw + se) * 0.25 * 0.125, 1.0 / 128.0);
+    let k = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+    dir = clamp(dir * k, vec2<f32>(-8.0), vec2<f32>(8.0));
+    let a = 0.5 * (tap(uv, dir * (1.0 / 3.0 - 0.5)) + tap(uv, dir * (2.0 / 3.0 - 0.5)));
+    let b = a * 0.5 + 0.25 * (tap(uv, dir * -0.5) + tap(uv, dir * 0.5));
+    let lb = dot(min(b, vec3<f32>(1.0)), w);
+    return select(b, a, lb < lo || lb > hi);
+}
 @fragment fn show(i: V) -> @location(0) vec4<f32> {
     let c = textureSampleLevel(src, pick, i.uv, 0.0);
     let srgb = post.flags.x > 0.5;
     var rgb = c.rgb;
+    if post.flags.y > 0.5 { rgb = fxaa(i.uv); }
     if !srgb { rgb = pow(max(rgb, vec3<f32>(0.0)), vec3<f32>(2.2)); }
     // The glow: the blurred levels added up, mixed in (Bevy's energy-conserving bloom).
     var g = textureSampleLevel(glow, pick, i.uv, 0.0).rgb / max(post.k.w, 1.0);
@@ -954,7 +976,7 @@ impl Painter {
         queue.write_buffer(&self.scene, 0, as_bytes(&u));
         // Bloom and the tonemap's settings, with how many levels the glow has.
         let (k, _) = crate::game3d::post();
-        let post = [k[0], k[1], k[2], bloom_levels(size) as f32, if self.srgb { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0];
+        let post = [k[0], k[1], k[2], bloom_levels(size) as f32, if self.srgb { 1.0 } else { 0.0 }, k[3], 0.0, 0.0];
         queue.write_buffer(&self.post, 0, as_bytes(&post));
         // The sun's shadow map: its view, and the corners that cast.
         let casters = crate::game3d::sun_casters();

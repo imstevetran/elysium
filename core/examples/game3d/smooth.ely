@@ -1,0 +1,14 @@
+// Smooth edges: game.antialias(true) softens the stair steps along the
+// edges of 3D shapes (natively and on WebGPU; the canvas and Flutter
+// smooth them already). The 2D drawn on top stays sharp.
+
+func main() {
+    game.antialias(true)
+    game.run("Smooth", 640, 400, (dt) -> {
+        game.clear("#101218")
+        game.camera(0.0, 3.2, 4.0, 0.0, 0.8, 0.0)
+        game.light(0.4, 1.0, 0.6)
+        game.box(0.0, 0.9, 0.0, 1.6, 1.6, 1.6, "#f0f0f0", 0.6)
+        game.text("SMOOTH", 12.0, 12.0, 20.0, "white")
+    })
+}

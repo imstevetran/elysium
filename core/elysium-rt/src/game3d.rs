@@ -112,6 +112,8 @@ struct Scene {
     /// (`game.tonemap`: 0 none, 1 ACES, 2 AgX, 3 Reinhard) and the exposure
     /// in stops (`game.exposure`).
     bloom: f32,
+    /// Smooth edges (game.antialias): FXAA as the 3D goes on the screen.
+    antialias: bool,
     tonemap: u8,
     exposure: f32,
     /// Every triangle, to block the other lights and lamps (when there are
@@ -326,7 +328,8 @@ pub fn post() -> ([f32; 4], bool) {
     SCENE.with(|s| {
         let s = s.borrow();
         // Bounced light is gathered from the picture of high range too.
-        ([s.bloom, s.tonemap as f32, s.exposure, 0.0], s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 || s.bounce.0 > 0.0)
+        // Smooth edges are made as the picture goes on the screen too.
+        ([s.bloom, s.tonemap as f32, s.exposure, if s.antialias { 1.0 } else { 0.0 }], s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 || s.bounce.0 > 0.0 || s.antialias)
     })
 }
 
@@ -466,6 +469,7 @@ thread_local! {
         bounce: (0.0, 2.0),
         sky_light: None,
         bloom: 0.0,
+        antialias: false,
         tonemap: 0,
         exposure: 0.0,
         blockers: Vec::new(),
@@ -1472,6 +1476,11 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
                     s.lights.push((d, strength, tint(a.get(4))));
                 }
             });
+            Ok(V::Nil)
+        }
+        "antialias" => {
+            let on = !matches!(a.first(), Some(V::Bool(false)) | Some(V::Nil) | None);
+            SCENE.with(|s| s.borrow_mut().antialias = on);
             Ok(V::Nil)
         }
         "bloom" => {

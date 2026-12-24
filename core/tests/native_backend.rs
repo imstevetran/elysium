@@ -622,3 +622,27 @@ fn a_far_floor_is_even_not_noise() {
     let spread = (row.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / row.len() as f64).sqrt();
     assert!(spread < 4.0 && mean > 90.0 && mean < 200.0, "an even grey far off: mean {} spread {}", mean, spread);
 }
+
+/// Smooth edges: along a box's slanted edges the pixels step from the
+/// clear colour to the face through in-between shades (about 170 such
+/// pixels without game.antialias, about 500 with it).
+#[test]
+fn antialias_softens_the_edges() {
+    let Some(px) = capture("game3d/smooth", 2, 640, 400) else { return };
+    let l = |x: usize, y: usize| {
+        let (r, g, b) = px(x, y);
+        (r as i32 * 299 + g as i32 * 587 + b as i32 * 114) / 1000
+    };
+    let bg = l(600, 380);
+    let mut soft = 0;
+    for y in 41..399 {
+        for x in 101..559 {
+            let v = l(x, y);
+            let by_clear = [l(x - 1, y), l(x + 1, y), l(x, y - 1), l(x, y + 1)].iter().any(|&n| n <= bg + 3);
+            if v > bg + 12 && v < 120 && by_clear {
+                soft += 1;
+            }
+        }
+    }
+    assert!(soft > 350, "soft edge pixels: {}", soft);
+}
