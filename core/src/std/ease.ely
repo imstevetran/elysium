@@ -1,0 +1,229 @@
+/// Summary: Easing: curves that turn time going steadily from 0 to 1 into motion that speeds up, slows down, overshoots or bounces, and tweens that move a number from one value to another over some seconds with one of them.
+
+let pi = 3.141592653589793
+
+/// Summary: t kept between 0 and 1.
+func unit(t: Float) -> Float {
+    if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+}
+
+/// Summary: Steady: t itself.
+func linear(t: Float) -> Float {
+    unit(t)
+}
+
+/// Summary: Starts slowly, then speeds up (t squared).
+func quadIn(t: Float) -> Float {
+    let x = unit(t)
+    x * x
+}
+
+/// Summary: Starts fast, then slows down to a stop.
+func quadOut(t: Float) -> Float {
+    let x = unit(t)
+    1.0 - (1.0 - x) * (1.0 - x)
+}
+
+/// Summary: Slow at both ends, fastest in the middle.
+func quadInOut(t: Float) -> Float {
+    let x = unit(t)
+    if x < 0.5 { 2.0 * x * x } else { 1.0 - math.pow(-2.0 * x + 2.0, 2.0) / 2.0 }
+}
+
+/// Summary: Starts more slowly than quadIn, then speeds up more.
+func cubicIn(t: Float) -> Float {
+    let x = unit(t)
+    x * x * x
+}
+
+/// Summary: Starts fast and settles more gently than quadOut: a good default for things coming in.
+func cubicOut(t: Float) -> Float {
+    let x = 1.0 - unit(t)
+    1.0 - x * x * x
+}
+
+/// Summary: Slow at both ends, more marked than quadInOut.
+func cubicInOut(t: Float) -> Float {
+    let x = unit(t)
+    if x < 0.5 { 4.0 * x * x * x } else { 1.0 - math.pow(-2.0 * x + 2.0, 3.0) / 2.0 }
+}
+
+/// Summary: A gentle start, along a quarter of a sine wave.
+func sineIn(t: Float) -> Float {
+    1.0 - math.cos(unit(t) * pi / 2.0)
+}
+
+/// Summary: A gentle stop, along a quarter of a sine wave.
+func sineOut(t: Float) -> Float {
+    math.sin(unit(t) * pi / 2.0)
+}
+
+/// Summary: Gentle at both ends, along half a sine wave.
+func sineInOut(t: Float) -> Float {
+    -(math.cos(pi * unit(t)) - 1.0) / 2.0
+}
+
+/// Summary: Pulls back a little first, then goes.
+func backIn(t: Float) -> Float {
+    let x = unit(t)
+    2.70158 * x * x * x - 1.70158 * x * x
+}
+
+/// Summary: Goes a little past the end, then comes back to it.
+func backOut(t: Float) -> Float {
+    let x = unit(t) - 1.0
+    1.0 + 2.70158 * x * x * x + 1.70158 * x * x
+}
+
+/// Summary: Pulls back at the start and goes past at the end.
+func backInOut(t: Float) -> Float {
+    let x = unit(t)
+    let c = 1.70158 * 1.525
+    if x < 0.5 {
+        math.pow(2.0 * x, 2.0) * ((c + 1.0) * 2.0 * x - c) / 2.0
+    } else {
+        (math.pow(2.0 * x - 2.0, 2.0) * ((c + 1.0) * (x * 2.0 - 2.0) + c) + 2.0) / 2.0
+    }
+}
+
+/// Summary: Springs past the end and wobbles back to rest on it.
+func elasticOut(t: Float) -> Float {
+    let x = unit(t)
+    if x == 0.0 || x == 1.0 {
+        return x
+    }
+    math.pow(2.0, -10.0 * x) * math.sin((x * 10.0 - 0.75) * (2.0 * pi / 3.0)) + 1.0
+}
+
+/// Summary: Wobbles more and more, then springs to the end.
+func elasticIn(t: Float) -> Float {
+    1.0 - elasticOut(1.0 - unit(t))
+}
+
+/// Summary: Falls to the end and bounces there, each bounce smaller, like a dropped ball.
+func bounceOut(t: Float) -> Float {
+    let x = unit(t)
+    let n = 7.5625
+    let d = 2.75
+    if x < 1.0 / d {
+        n * x * x
+    } else if x < 2.0 / d {
+        let y = x - 1.5 / d
+        n * y * y + 0.75
+    } else if x < 2.5 / d {
+        let y = x - 2.25 / d
+        n * y * y + 0.9375
+    } else {
+        let y = x - 2.625 / d
+        n * y * y + 0.984375
+    }
+}
+
+/// Summary: Bounces at the start, each bounce bigger, then goes.
+func bounceIn(t: Float) -> Float {
+    1.0 - bounceOut(1.0 - unit(t))
+}
+
+/// Summary: Smoothstep: slow at both ends, the classic curve for fading and blending.
+func smooth(t: Float) -> Float {
+    let x = unit(t)
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Summary: A curve by its name ("linear", "quadIn", "cubicOut", "sineInOut", "backOut", "elasticOut", "bounceOut", "smooth"...): what tweens and a setting in a file can name. An unknown name is linear.
+func by(name: String, t: Float) -> Float {
+    match name {
+        case "quadIn" => quadIn(t)
+        case "quadOut" => quadOut(t)
+        case "quadInOut" => quadInOut(t)
+        case "cubicIn" => cubicIn(t)
+        case "cubicOut" => cubicOut(t)
+        case "cubicInOut" => cubicInOut(t)
+        case "sineIn" => sineIn(t)
+        case "sineOut" => sineOut(t)
+        case "sineInOut" => sineInOut(t)
+        case "backIn" => backIn(t)
+        case "backOut" => backOut(t)
+        case "backInOut" => backInOut(t)
+        case "elasticIn" => elasticIn(t)
+        case "elasticOut" => elasticOut(t)
+        case "bounceIn" => bounceIn(t)
+        case "bounceOut" => bounceOut(t)
+        case "smooth" => smooth(t)
+        case _ => linear(t)
+    }
+}
+
+/// Summary: The number a share t of the way from a to b (t 0 gives a, 1 gives b; past them it goes on).
+func lerp(a: Float, b: Float, t: Float) -> Float {
+    a + (b - a) * t
+}
+
+/// Summary: A number moving from one value to another over some seconds along a curve. Move it on each frame with step(dt), and read value.
+class Tween {
+    /// Summary: Where it starts.
+    let from: Float
+    /// Summary: Where it ends.
+    let to: Float
+    /// Summary: How many seconds it takes.
+    let seconds: Float
+    /// Summary: The curve's name, as ease.by takes it.
+    let curve: String
+    /// Summary: How many seconds have gone by.
+    var time: Float
+
+    /// Summary: Moves it on by dt seconds (a frame's), and gives its value then.
+    func step(dt: Float) -> Float {
+        time = math.min(seconds, time + dt)
+        value()
+    }
+
+    /// Summary: Where it is now.
+    func value() -> Float {
+        let t = if seconds > 0.0 { time / seconds } else { 1.0 }
+        lerp(from, to, by(curve, t))
+    }
+
+    /// Summary: Whether it has got to the end.
+    func done() -> Bool {
+        time >= seconds
+    }
+
+    /// Summary: Back to the start, to play it again.
+    func restart() {
+        time = 0.0
+    }
+}
+
+/// Summary: A new tween from one value to another over some seconds, along the named curve ("cubicOut" is a good default).
+func tween(from: Float, to: Float, seconds: Float, curve: String) -> Tween {
+    Tween(from, to, seconds, curve, 0.0)
+}
+
+spec "ease" {
+    it "starts at 0 and ends at 1" {
+        for name in ["linear", "quadIn", "quadOut", "quadInOut", "cubicIn", "cubicOut", "cubicInOut", "sineIn", "sineOut", "sineInOut", "backIn", "backOut", "backInOut", "elasticIn", "elasticOut", "bounceIn", "bounceOut", "smooth"] {
+            expect math.abs(by(name, 0.0)) < 0.000001
+            expect math.abs(by(name, 1.0) - 1.0) < 0.000001
+        }
+    }
+    it "keeps t between 0 and 1" {
+        expect quadIn(2.0) == 1.0
+        expect quadOut(-1.0) == 0.0
+    }
+    it "has the middles it should" {
+        expect quadIn(0.5) == 0.25
+        expect quadInOut(0.5) == 0.5
+        expect smooth(0.5) == 0.5
+        expect backOut(0.8) > 1.0
+    }
+    it "tweens" {
+        let t = tween(10.0, 20.0, 2.0, "linear")
+        expect t.step(1.0) == 15.0
+        expect t.done() == false
+        expect t.step(5.0) == 20.0
+        expect t.done()
+        t.restart()
+        expect t.value() == 10.0
+    }
+}

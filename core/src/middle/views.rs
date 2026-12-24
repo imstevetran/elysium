@@ -60,6 +60,11 @@ pub const COMMON: &[(&str, ArgType, bool)] = &[
     // "crosshair", "none"...) or a picture ("hand.png", its hot spot at the
     // corner, or "hand.png 4 2").
     ("cursor", ArgType::String, false),
+    // How the view comes in when it appears: "fade", "slide" (up from a
+    // little below) or "scale" (grows from smaller).
+    ("transition", ArgType::String, false),
+    // Changes to its size, padding and colours glide instead of jumping.
+    ("animate", ArgType::Bool, false),
 ];
 
 pub const VIEWS: &[ViewSpec] = &[

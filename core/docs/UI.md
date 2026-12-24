@@ -172,6 +172,30 @@ component Warning {
 
 See `examples/pointer.elyx`.
 
+**Motion.** `transition="fade"`, `"slide"` (up from a little below) or `"scale"` (grows from smaller, with a small overshoot) says how a view comes in when it appears: a new row in a list, a line shown by an `if`. `animate={true}` makes changes to a view's `width`, `height`, `padding`, `background` and `color` glide over a quarter of a second instead of jumping. It works on the web (CSS), Flutter (`AnimatedContainer`), SwiftUI and Compose. A phone set to reduce motion shows views without the entrance. Views leave at once (no exit animation yet).
+
+```elysium
+component Notes {
+    state notes: [String] = []
+    state big = false
+
+    render {
+        <Column spacing={8}>
+            <Button label="Add" onClick={notes = notes + ["Note"]} />
+            <Button label="Grow" onClick={big = !big} />
+            <Column animate={true} width={if big { 240 } else { 120 }} background={if big { "#2a9d8f" } else { "#e9c46a" }}>
+                <Text>"Box"</Text>
+            </Column>
+            for note in notes {
+                <Card transition="slide"><Text>note</Text></Card>
+            }
+        </Column>
+    }
+}
+```
+
+**Easing.** The `ease` module (no import, written in Elysium, the same on every target) has the usual curves: `ease.quadIn(t)`, `quadOut`, `quadInOut`, the same for `cubic` and `sine`, `backIn`/`backOut`/`backInOut` (overshoots), `elasticIn`/`elasticOut`, `bounceIn`/`bounceOut` and `smooth`. Each takes time from 0 to 1 and gives how far along to be. `ease.by(name, t)` picks one by name. `ease.lerp(a, b, t)` gives the number that share of the way from `a` to `b`. A tween moves one number for you: `let slide = ease.tween(40.0, 440.0, 0.5, "cubicOut")` makes one, `slide.step(dt)` moves it a frame on and gives its value, `slide.done()` says whether it has arrived, and `slide.restart()` plays it again. See `examples/easing.ely`.
+
 ---
 
 ### Built‑in Views

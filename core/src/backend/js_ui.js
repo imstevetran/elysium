@@ -66,6 +66,9 @@ const __ui = (() => {
       dom.append(h, main);
     }
     update(rec, v);
+    // How it comes in (transition="fade" | "slide" | "scale").
+    const how = v.a.transition;
+    if (how === "fade" || how === "slide" || how === "scale") dom.classList.add("ely-in-" + how);
     return rec;
   }
 
@@ -116,6 +119,8 @@ const __ui = (() => {
     s.width = px(a.width) || "";
     s.height = px(a.height) || "";
     s.cursor = cursorCss(a.cursor);
+    // animate={true}: its size, padding and colours glide when they change.
+    s.transition = a.animate === true ? "all .25s cubic-bezier(.33, 1, .68, 1)" : "";
     const gap = px(a.spacing) || "";
     switch (v.name) {
       case "Text":
@@ -553,6 +558,13 @@ const __ui = (() => {
     .ely-button:not(:disabled):hover, .ely-card.ely-clickable:hover { filter: brightness(1.1); }
     .ely-button:not(:disabled):active, .ely-card.ely-clickable:active { filter: brightness(.9); }
     .ely-card.ely-clickable { cursor: pointer; }
+    .ely-in-fade { animation: ely-fade .25s ease-out; }
+    .ely-in-slide { animation: ely-slide .3s cubic-bezier(.33, 1, .68, 1); }
+    .ely-in-scale { animation: ely-scale .25s cubic-bezier(.34, 1.56, .64, 1); }
+    @keyframes ely-fade { from { opacity: 0; } }
+    @keyframes ely-slide { from { opacity: 0; transform: translateY(16px); } }
+    @keyframes ely-scale { from { opacity: 0; transform: scale(.85); } }
+    @media (prefers-reduced-motion: reduce) { .ely-in-fade, .ely-in-slide, .ely-in-scale { animation: none; } }
     .ely-textfield { font: inherit; padding: 14px 16px; border: 1px solid #77767a; border-radius: 4px; min-width: 0; }
     .ely-checkbox, .ely-switch { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
     .ely-card { border-radius: 12px; padding: 12px; background: #f3f0f7; box-shadow: 0 1px 2px rgba(0,0,0,.2); }

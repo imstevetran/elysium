@@ -1,0 +1,30 @@
+// Motion in an app: transition="fade" | "slide" | "scale" says how a view
+// comes in when it appears; animate={true} makes changes to its size,
+// padding and colours glide instead of jumping.
+
+component Motion {
+    state notes: [String] = []
+    state big = false
+
+    render {
+        <Column spacing={12} padding={16}>
+            <Row spacing={8}>
+                <Button label="Add" onClick={notes = notes + ["Note " + (notes.length + 1)]} />
+                <Button label="Grow" onClick={big = !big} />
+            </Row>
+            <Column animate={true} width={if big { 240 } else { 120 }} padding={if big { 24 } else { 8 }} background={if big { "#2a9d8f" } else { "#e9c46a" }}>
+                <Text>"Box"</Text>
+            </Column>
+            <Column spacing={8}>
+                for note in notes {
+                    <Card transition="slide">
+                        <Text>note</Text>
+                    </Card>
+                }
+            </Column>
+            if notes.length > 2 {
+                <Text transition="scale" bold={true}>"That's a few notes"</Text>
+            }
+        </Column>
+    }
+}

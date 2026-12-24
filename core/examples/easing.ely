@@ -1,0 +1,28 @@
+/// Summary: Easing curves and tweens: the ease module, with no import.
+
+/// Summary: A number with two decimals, the same on every target.
+func two(x: Float) -> String {
+    let r = math.round(x * 100.0)
+    let whole = r / 100
+    let cents = math.abs(r - whole * 100)
+    let sign = if r < 0 && whole == 0 { "-" } else { "" }
+    sign + whole + "." + (if cents < 10 { "0" } else { "" }) + cents
+}
+
+func main() {
+    for name in ["linear", "quadIn", "cubicOut", "sineInOut", "backOut", "elasticOut", "bounceOut", "smooth"] {
+        var row = name + ":"
+        for step in [0, 1, 2, 3, 4] {
+            row = row + " " + two(ease.by(name, step * 0.25))
+        }
+        print(row)
+    }
+    // A box sliding from x 40 to 440 over half a second, in frames of 0.125 s.
+    let slide = ease.tween(40.0, 440.0, 0.5, "cubicOut")
+    var xs: [String] = []
+    while !slide.done() {
+        xs.push(two(slide.step(0.125)))
+    }
+    print("slide: " + xs.join(" "))
+    print("lerp: " + two(ease.lerp(10.0, 20.0, 0.3)))
+}

@@ -32,6 +32,15 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.foundation.layout.Arrangement
@@ -194,13 +203,39 @@ private fun Kids(node: Node, screen: Screen) {
     node.children.forEach { child -> key(child.key) { NodeView(child, screen) } }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** A view, coming in as transition="fade" | "slide" | "scale" says when it appears. */
 @Composable
 fun NodeView(node: Node, screen: Screen) {
+    val how = node.text("transition")
+    if (how != "fade" && how != "slide" && how != "scale") {
+        NodeBody(node, screen)
+        return
+    }
+    val shown = remember { MutableTransitionState(false).apply { targetState = true } }
+    val enter = when (how) {
+        "slide" -> fadeIn(tween(300)) + slideInVertically(tween(300)) { it / 3 }
+        "scale" -> fadeIn(tween(250)) + scaleIn(spring(dampingRatio = 0.7f), initialScale = 0.85f)
+        else -> fadeIn(tween(250))
+    }
+    AnimatedVisibility(visibleState = shown, enter = enter) { NodeBody(node, screen) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NodeBody(node: Node, screen: Screen) {
     var m: Modifier = Modifier
+    // animate={true}: its size, padding and colours glide when they change.
+    val glide = node.bool("animate") == true
+    if (glide) m = m.animateContentSize()
     node.number("width")?.let { m = m.width(it.dp) }
     node.number("height")?.let { m = m.height(it.dp) }
-    color(node.text("background"))?.let { m = m.background(it) }
+    val bg = color(node.text("background"))
+    if (glide) {
+        val shown by animateColorAsState(bg ?: Color.Transparent, tween(250))
+        m = m.background(shown)
+    } else {
+        bg?.let { m = m.background(it) }
+    }
     node.number("padding")?.let { m = m.padding(it.dp) }
     // The mouse pointer over it (a mouse on a tablet or a Chromebook).
     pointerIcon(node.text("cursor"))?.let { m = m.pointerHoverIcon(it) }

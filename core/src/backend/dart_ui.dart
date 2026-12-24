@@ -1135,12 +1135,54 @@ Widget _common(Widget w, Map<String, dynamic> a) {
   if (cursor is String && cursor.trim().isNotEmpty) w = MouseRegion(cursor: _cursor(cursor.trim().split(RegExp(r'\s+')).first), child: w);
   final bg = _color(a['background']);
   final pad = _num(a['padding']);
-  if (pad != null || bg != null) {
-    w = Container(padding: pad == null ? null : EdgeInsets.all(pad), color: bg, child: w);
+  // animate={true}: its size, padding and colours glide when they change.
+  final glide = a['animate'] == true;
+  const time = Duration(milliseconds: 250);
+  if (pad != null || bg != null || glide) {
+    w = glide
+        ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, padding: EdgeInsets.all(pad ?? 0), color: bg ?? const Color(0x00000000), child: w)
+        : Container(padding: pad == null ? null : EdgeInsets.all(pad), color: bg, child: w);
   }
   final width = _num(a['width']), height = _num(a['height']);
-  if (width != null || height != null) w = SizedBox(width: width, height: height, child: w);
+  if (width != null || height != null) {
+    w = glide ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, width: width, height: height, child: w) : SizedBox(width: width, height: height, child: w);
+  }
+  final how = a['transition'];
+  if (how == 'fade' || how == 'slide' || how == 'scale') w = _Appear(how as String, w);
   return w;
+}
+
+/// transition="fade" | "slide" | "scale": how a view comes in when it appears.
+class _Appear extends StatefulWidget {
+  final String how;
+  final Widget child;
+  const _Appear(this.how, this.child);
+  @override
+  State<_Appear> createState() => _AppearState();
+}
+
+class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: Duration(milliseconds: widget.how == 'slide' ? 300 : 250))..forward();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return widget.child;
+    final t = CurvedAnimation(parent: _c, curve: widget.how == 'scale' ? Curves.easeOutBack : Curves.easeOutCubic);
+    return FadeTransition(
+      opacity: CurvedAnimation(parent: _c, curve: Curves.easeOut),
+      child: switch (widget.how) {
+        'slide' => SlideTransition(position: Tween(begin: const Offset(0, 0.3), end: Offset.zero).animate(t), child: widget.child),
+        'scale' => ScaleTransition(scale: Tween(begin: 0.85, end: 1.0).animate(t), child: widget.child),
+        _ => widget.child,
+      },
+    );
+  }
 }
 
 Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widget> children, Map<String, Function> on) {

@@ -16,7 +16,7 @@ pub mod record;
 pub(crate) mod desugar;
 pub(crate) mod platform;
 pub mod targets;
-mod imports;
+pub(crate) mod imports;
 pub use imports::find_import_file;
 /// A source file's text (for tools that read the program, such as `elysium diagram`).
 pub fn read_source_text(file: &std::path::Path) -> crate::error::Result<String> {

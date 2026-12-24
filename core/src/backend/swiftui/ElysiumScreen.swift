@@ -300,6 +300,35 @@ struct NodeView: View {
             .modifier(Tint(color: color(node.text("color"))))
             .background(color(node.text("background")) ?? .clear)
             .modifier(Pointer(name: node.text("cursor")))
+            // animate={true}: its size, padding and colours glide when they change.
+            .animation(node.bool("animate") == true ? .easeOut(duration: 0.25) : nil, value: looks)
+            .modifier(Appear(how: node.text("transition") ?? ""))
+    }
+
+    /// What animate={true} watches: the attributes that glide.
+    private var looks: String {
+        ["width", "height", "padding", "background", "color"].map { node.args[$0].map { "\($0)" } ?? "" }.joined(separator: "|")
+    }
+}
+
+/// transition="fade" | "slide" | "scale": how a view comes in when it appears.
+struct Appear: ViewModifier {
+    let how: String
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    func body(content: Content) -> some View {
+        if how != "fade" && how != "slide" && how != "scale" || still {
+            content
+        } else {
+            content
+                .opacity(shown ? 1 : 0)
+                .offset(y: how == "slide" && !shown ? 16 : 0)
+                .scaleEffect(how == "scale" && !shown ? 0.85 : 1)
+                .onAppear {
+                    withAnimation(how == "scale" ? .spring(response: 0.3, dampingFraction: 0.7) : .easeOut(duration: how == "slide" ? 0.3 : 0.25)) { shown = true }
+                }
+        }
     }
 }
 

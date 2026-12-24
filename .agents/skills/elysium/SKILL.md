@@ -170,7 +170,7 @@ component Counter {
 }
 ```
 
-A `Button` or a `Card` with `onClick` shows the pointing hand and lightens under the mouse by itself. `cursor="grab"` (any CSS name, or a picture: `cursor="hand.png 4 2"`) sets any view's own pointer.
+A `Button` or a `Card` with `onClick` shows the pointing hand and lightens under the mouse by itself. `cursor="grab"` (any CSS name, or a picture: `cursor="hand.png 4 2"`) sets any view's own pointer. `transition="fade"` (or `"slide"`, `"scale"`) animates a view in when it appears, and `animate={true}` makes changes to its size, padding and colours glide. For games, `ease.cubicOut(t)` and the other curves, plus `ease.tween(from, to, seconds, "cubicOut")` with `.step(dt)`, move numbers smoothly (no import).
 
 A layout that fits the screen reads `screen.size()` (`"phone"` under 600 points wide, `"tablet"` under 1024, else `"desktop"`) or `screen.width()` and `screen.height()`. The component draws again by itself, keeping its state, when the window resizes or the phone turns. `screen.orientation()`, `screen.safeArea()` (`{top, bottom, left, right}`), `screen.keyboardHeight()` and `screen.fold()` (`{state, angle, panels, hinges}`, state `"none"`, `"flat"`, `"half"` or `"closed"`) work the same way.
 
