@@ -109,6 +109,9 @@ pub struct Material {
     pub roughness: f32,
     /// 0 is paint, wood or stone; 1 is metal (its shine takes its colour).
     pub metalness: f32,
+    /// A normal map from the assets (relief: grout, brick, grain), and how deep.
+    pub normal: Option<String>,
+    pub relief: f32,
 }
 
 /// What a shape is painted with: its colour, its picture (-1: none), how
@@ -122,11 +125,14 @@ pub struct Paint {
     pub metalness: f32,
     /// Lamps lit at the corners (a plane shadows fall on), not per pixel.
     pub lamps_done: bool,
+    /// Its normal map (-1: none), and how deep its relief is.
+    pub normal: i32,
+    pub relief: f32,
 }
 
 impl Paint {
     fn plain(c: [f32; 4], image: i32) -> Paint {
-        Paint { c, image, repeat: 0.0, roughness: 1.0, metalness: 0.0, lamps_done: false }
+        Paint { c, image, repeat: 0.0, roughness: 1.0, metalness: 0.0, lamps_done: false, normal: -1, relief: 1.0 }
     }
 }
 
@@ -136,6 +142,9 @@ impl Paint {
 pub const LAMPS_DONE: f32 = 1.0;
 pub const NO_SUN: f32 = 2.0;
 pub const TWO_SIDED: f32 = 4.0;
+/// It has a normal map; it is a piece of the ground drawn over its plane (a shadow).
+pub const BUMPY: f32 = 8.0;
+pub const GROUND: f32 = 16.0;
 
 /// The scene's lights for the GPU, which works out lamps and shine at each
 /// pixel: the sky (rgb, ambient), the eye, the sun (direction, then
@@ -640,11 +649,14 @@ fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Groun
         }
         out
     };
-    let flags = if lamps_here { LAMPS_DONE } else { 0.0 } + if ground.is_some_and(|g| !g.main) { NO_SUN } else { 0.0 };
+    let flags = if lamps_here { LAMPS_DONE } else { 0.0 }
+        + if ground.is_some_and(|g| !g.main) { NO_SUN } else { 0.0 }
+        + if paint.normal >= 0 { BUMPY } else { 0.0 }
+        + if ground.is_some() { GROUND } else { 0.0 };
     let _ = (ambient, tint);
     STATE.with(|st| {
         let mut st = st.borrow_mut();
-        st.using3(image);
+        st.using3(image, paint.normal);
         let out = &mut st.verts3;
         for tri in tris {
             let t = &tri.p;
@@ -664,6 +676,24 @@ fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Groun
                 Some(ns) if ground.is_none() => (ns[k], false),
                 _ => (n, true),
             };
+            // The way the picture goes across, in the world (for a normal
+            // map), with the side its up is on; its length is the relief.
+            let tangent = {
+                let (e1, e2) = (sub(t[1], t[0]), sub(t[2], t[0]));
+                let (du1, dv1, du2, dv2) = (tri.uv[1][0] - tri.uv[0][0], tri.uv[1][1] - tri.uv[0][1], tri.uv[2][0] - tri.uv[0][0], tri.uv[2][1] - tri.uv[0][1]);
+                let det = du1 * dv2 - du2 * dv1;
+                if paint.normal < 0 || det.abs() < 1e-12 {
+                    [1.0, 0.0, 0.0, 1.0]
+                } else {
+                    let r = 1.0 / det;
+                    let tg = norm([(e1[0] * dv2 - e2[0] * dv1) * r, (e1[1] * dv2 - e2[1] * dv1) * r, (e1[2] * dv2 - e2[2] * dv1) * r]);
+                    // Down the picture (v grows down it); its up is the other way.
+                    let down = [(e2[0] * du1 - e1[0] * du2) * r, (e2[1] * du1 - e1[1] * du2) * r, (e2[2] * du1 - e1[2] * du2) * r];
+                    let side = if dot(cross(n, tg), down) > 0.0 { -1.0 } else { 1.0 };
+                    let k = paint.relief.max(1e-3);
+                    [tg[0] * k, tg[1] * k, tg[2] * k, side]
+                }
+            };
             for (k, (p, uv)) in t.iter().zip(&tri.uv).enumerate() {
                 let (d, flat) = facing(k);
                 let l = shine(d, flat, *p);
@@ -676,6 +706,7 @@ fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Groun
                 out.extend_from_slice(p);
                 out.extend_from_slice(&d);
                 out.extend_from_slice(&[paint.roughness, paint.metalness, flags + if flat { TWO_SIDED } else { 0.0 }]);
+                out.extend_from_slice(&tangent);
             }
         }
         debug_assert!(out.len() % STRIDE3 == 0);
@@ -837,14 +868,19 @@ fn paint(a: &[V], i: usize) -> Result<Paint, Ctl> {
                 Some(p) => crate::game::load(p)?.map_or(-1, |id| id as i32),
                 None => -1,
             };
-            Paint { c: m.color, image, repeat: m.repeat, roughness: m.roughness, metalness: m.metalness, lamps_done: false }
+            let normal = match &m.normal {
+                Some(p) => crate::game::load(p)?.map_or(-1, |id| id as i32),
+                None => -1,
+            };
+            Paint { c: m.color, image, repeat: m.repeat, roughness: m.roughness, metalness: m.metalness, lamps_done: false, normal, relief: m.relief }
         }
         Some(v) => Paint::plain(color(v), -1),
     })
 }
 
 /// `game.material(name, {...})`: a material made (or changed) from a record:
-/// "color", "picture", "repeat" (metres), "roughness", "metalness", "opacity".
+/// "color", "picture", "repeat" (metres), "roughness", "metalness", "opacity",
+/// "normal" (a normal map) and "relief" (how deep it is, 1).
 fn material(a: &[V]) -> R {
     let name = a.first().map(show).unwrap_or_default();
     let field = |k: &str| match a.get(1) {
@@ -866,7 +902,11 @@ fn material(a: &[V]) -> R {
         _ => [0.8, 0.8, 0.8, 1.0],
     };
     c[3] *= num("opacity", 1.0).clamp(0.0, 1.0);
-    let m = Material { color: c, picture, repeat: num("repeat", 0.0).max(0.0), roughness: num("roughness", 0.5).clamp(0.0, 1.0), metalness: num("metalness", 0.0).clamp(0.0, 1.0) };
+    let normal = match field("normal") {
+        Some(V::Str(p)) if !p.is_empty() => Some(p.to_string()),
+        _ => None,
+    };
+    let m = Material { color: c, picture, repeat: num("repeat", 0.0).max(0.0), roughness: num("roughness", 0.5).clamp(0.0, 1.0), metalness: num("metalness", 0.0).clamp(0.0, 1.0), normal, relief: num("relief", 1.0).clamp(0.0, 4.0) };
     SCENE.with(|s| s.borrow_mut().materials.insert(name, m));
     Ok(V::Nil)
 }

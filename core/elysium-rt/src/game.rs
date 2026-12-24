@@ -29,9 +29,10 @@ pub(crate) struct State {
     /// each corner, drawn with a depth buffer before the 2D ones.
     pub verts3: Vec<f32>,
     /// Where each image's 3D triangles start in `verts3` (corners), as `runs`.
-    /// Each run of 3D corners: where it starts, its image, and the viewport
-    /// (x, y, w, h in game pixels; w 0 for the whole game) it's cut to.
-    pub runs3: Vec<(usize, i32, [f32; 4])>,
+    /// Each run of 3D corners: where it starts, its image, the viewport
+    /// (x, y, w, h in game pixels; w 0 for the whole game) it's cut to, and
+    /// its normal map (-1: none; a material's "normal").
+    pub runs3: Vec<(usize, i32, [f32; 4], i32)>,
     /// Where 3D is drawn (`game.viewport`), in game pixels; w 0 for the whole game.
     pub viewport: [f32; 4],
     /// The images loaded so far, by id; `image_ids` finds them by name.
@@ -165,8 +166,10 @@ pub(crate) const STRIDE: usize = 8;
 /// A 3D corner: its place on screen (clip space, 4), on its picture (2),
 /// its colour (4), the light it gets from the sun and other lights (3,
 /// before the ambient), its place in the world (3), its direction (3),
-/// roughness, metalness and flags (`game3d::LAMPS_DONE` and the others).
-pub(crate) const STRIDE3: usize = 22;
+/// roughness, metalness and flags (`game3d::LAMPS_DONE` and the others),
+/// then the way its picture goes across (a tangent, with the side its
+/// picture's up is on), for a normal map.
+pub(crate) const STRIDE3: usize = 26;
 
 impl State {
     /// Start a frame: nothing drawn yet.
@@ -179,11 +182,12 @@ impl State {
         self.cursor_ui = "";
     }
 
-    /// The 3D triangles that follow are drawn with image `id` (-1: none).
-    pub(crate) fn using3(&mut self, id: i32) {
+    /// The 3D triangles that follow are drawn with image `id` and normal
+    /// map `normal` (-1: none).
+    pub(crate) fn using3(&mut self, id: i32, normal: i32) {
         let vp = self.viewport;
-        if self.runs3.last().map(|r| (r.1, r.2)) != Some((id, vp)) {
-            self.runs3.push((self.verts3.len() / STRIDE3, id, vp));
+        if self.runs3.last().map(|r| (r.1, r.2, r.3)) != Some((id, vp, normal)) {
+            self.runs3.push((self.verts3.len() / STRIDE3, id, vp, normal));
         }
     }
 

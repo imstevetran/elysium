@@ -1,0 +1,17 @@
+// Relief from a normal map: the same stone tiles twice, flat on the left
+// and with a normal map on the right, whose bevelled edges catch the low
+// sun and the lamp.
+
+func main() {
+    game.material("flat", {"picture": "stone-tiles.png", "repeat": 1.0, "roughness": 0.5})
+    game.material("tiles", {"picture": "stone-tiles.png", "normal": "tiles-normal.png", "repeat": 1.0, "roughness": 0.5})
+    game.run("Relief", 640, 400, (dt) -> {
+        game.clear("#9ec9f0")
+        game.camera(0.0, 2.5, 4.0, 0.0, 0.0, 0.0)
+        game.light(-1.0, 0.6, 0.2)
+        game.lamp(1.0, 0.5, 0.5, 2.5, "#ffd0a0")
+        game.plane(-1.6, 0.0, 0.0, 3.0, 4.0, "flat")
+        game.plane(1.6, 0.0, 0.0, 3.0, 4.0, "tiles")
+        game.box(0.0, 1.0, -1.5, 1.0, 1.0, 1.0, "tiles", 0.6)
+    })
+}

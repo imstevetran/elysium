@@ -391,6 +391,17 @@ fn materials_repeat_pictures_and_shine() {
     assert!(red.0 > red.1 + 90, "red plastic: {:?}", red);
 }
 
+#[test]
+fn a_normal_map_gives_relief() {
+    let Some(px) = capture("game3d/relief", 1, 640, 400) else { return };
+    // The flat tiles are one shade (and the grout); the bumpy ones' edges
+    // facing the low sun on the left are bright, the others dark.
+    let flat: Vec<u8> = (40..200).step_by(4).map(|x| px(x, 290).0).collect();
+    let bumpy: Vec<u8> = (440..600).step_by(4).map(|x| px(x, 290).0).collect();
+    assert!(flat.iter().max().unwrap() < &160, "flat tiles: {:?}", flat);
+    assert!(bumpy.iter().max().unwrap() > &190 && bumpy.iter().min().unwrap() < &65, "bevelled tiles: {:?}", bumpy);
+}
+
 /// Build `examples/<name>.ely`, run `frames` frames offscreen, and
 /// give the frame's pixels as (red, green, blue). None without a GPU.
 fn capture(name: &str, frames: u32, w: usize, h: usize) -> Option<impl Fn(usize, usize) -> (u8, u8, u8)> {

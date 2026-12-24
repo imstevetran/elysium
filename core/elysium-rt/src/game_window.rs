@@ -38,6 +38,8 @@ const SHADER3: &str = r#"
 @group(0) @binding(1) var pick: sampler;
 struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f32>, counts: vec4<f32>, lights: array<vec4<f32>, 16>, lamps: array<vec4<f32>, 16> };
 @group(1) @binding(0) var<uniform> scene: Scene;
+@group(2) @binding(0) var bumps: texture_2d<f32>;
+@group(2) @binding(1) var bumpsPick: sampler;
 struct Out {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -46,8 +48,9 @@ struct Out {
     @location(3) world: vec3<f32>,
     @location(4) normal: vec3<f32>,
     @location(5) surface: vec3<f32>,
+    @location(6) tangent: vec4<f32>,
 };
-@vertex fn vs(@location(0) pos: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>, @location(3) lit: vec3<f32>, @location(4) world: vec3<f32>, @location(5) normal: vec3<f32>, @location(6) surface: vec3<f32>) -> Out {
+@vertex fn vs(@location(0) pos: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>, @location(3) lit: vec3<f32>, @location(4) world: vec3<f32>, @location(5) normal: vec3<f32>, @location(6) surface: vec3<f32>, @location(7) tangent: vec4<f32>) -> Out {
     var o: Out;
     o.pos = pos;
     o.uv = uv;
@@ -56,6 +59,7 @@ struct Out {
     o.world = world;
     o.normal = normal;
     o.surface = surface;
+    o.tangent = tangent;
     return o;
 }
 fn lin(c: vec3<f32>) -> vec3<f32> {
@@ -72,24 +76,52 @@ fn shine(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, power: f32) -> f32 {
     let lamps_done = (flags & 1u) != 0u;
     let no_sun = (flags & 2u) != 0u;
     let two_sided = (flags & 4u) != 0u;
+    let bumpy = (flags & 8u) != 0u;
+    let ground = (flags & 16u) != 0u;
     let v = normalize(scene.eye.xyz - i.world);
-    var n = normalize(i.normal);
-    if two_sided && dot(n, v) < 0.0 { n = -n; }
+    let geo = normalize(i.normal);
+    // A normal map tilts the surface at each pixel: its red across the
+    // picture, its green up the picture, its blue straight out.
+    var bent = geo;
+    // Sampled outside the `if`: WebGPU samples only in uniform control flow
+    // (a surface with no normal map has the flat one).
+    let bump = textureSample(bumps, bumpsPick, i.uv).rgb;
+    let tex = textureSample(pic, pick, i.uv);
+    if bumpy {
+        var m = bump;
+        if scene.counts.z > 0.5 { m = pow(m, vec3<f32>(1.0 / 2.2)); }
+        let t = normalize(i.tangent.xyz - geo * dot(geo, i.tangent.xyz));
+        let up = cross(geo, t) * i.tangent.w;
+        // The tangent's length is how deep the relief is (a material's "relief").
+        let k = length(i.tangent.xyz);
+        let d = (m * 2.0 - 1.0) * vec3<f32>(k, k, 1.0);
+        bent = normalize(t * d.x + up * d.y + geo * max(d.z, 0.05));
+    }
+    var n = bent;
+    if two_sided && dot(geo, v) < 0.0 { n = -n; }
     // Diffuse, as the corners work it out: the lamps here, at each pixel.
     var sum = i.lit;
+    // On a normal map, the sun and the other lights are worked out here too.
+    if bumpy && !ground {
+        let face = select(1.0, sign(dot(geo, scene.sun.xyz)), two_sided);
+        sum = select(max(dot(bent, scene.sun.xyz) * face, 0.0) * scene.sunColor.xyz, vec3<f32>(0.0), no_sun);
+        for (var k = 0u; k < u32(scene.counts.x); k++) {
+            let l = scene.lights[k * 2u].xyz;
+            sum += max(dot(bent, l) * select(1.0, sign(dot(geo, l)), two_sided), 0.0) * scene.lights[k * 2u + 1u].xyz;
+        }
+    }
     let lamps = u32(scene.counts.y);
     if !lamps_done {
         for (var k = 0u; k < lamps; k++) {
             let to = scene.lamps[k * 2u].xyz - i.world;
             let fade = max(1.0 - length(to) / scene.lamps[k * 2u].w, 0.0);
             let l = normalize(to);
-            let by = select(max(dot(n, l), 0.0), abs(dot(normalize(i.normal), l)), two_sided);
+            let by = select(max(dot(n, l), 0.0), max(dot(bent, l) * sign(dot(geo, l)), 0.0), two_sided);
             sum += fade * fade * by * scene.lamps[k * 2u + 1u].xyz;
         }
     }
     let ambient = scene.sky.w;
     let light = vec3<f32>(ambient) + (1.0 - ambient) * min(sum, vec3<f32>(1.0));
-    let tex = textureSample(pic, pick, i.uv);
     let base = tex.rgb * i.color.rgb;
     let rough = clamp(i.surface.x, 0.0, 1.0);
     let metal = clamp(i.surface.y, 0.0, 1.0);
@@ -149,6 +181,8 @@ struct Painter {
     /// The scene's lights (`game3d::uniform`), written each frame.
     scene: wgpu::Buffer,
     scene_group: wgpu::BindGroup,
+    /// A normal map that leaves the surface as it is (straight out).
+    flat: wgpu::BindGroup,
 }
 
 /// Put `rgba` into all of `texture`.
@@ -213,8 +247,9 @@ impl Painter {
             layout: &scene_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: scene.as_entire_binding() }],
         });
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout), depth: None, white: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group };
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
+        p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
     }
 
@@ -270,7 +305,7 @@ impl Painter {
     /// triangles (`count3` corners after the 2D ones, in `runs3` by image),
     /// then each 2D run.
     #[allow(clippy::too_many_arguments)]
-    fn encode(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, size: (u32, u32), buffer: &wgpu::Buffer, runs: &[(usize, i32)], runs3: &[(usize, i32, [f32; 4])], count: usize, count3: usize, clear: wgpu::Color, game: (f64, f64)) {
+    fn encode(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, size: (u32, u32), buffer: &wgpu::Buffer, runs: &[(usize, i32)], runs3: &[(usize, i32, [f32; 4], i32)], count: usize, count3: usize, clear: wgpu::Color, game: (f64, f64)) {
         if self.depth.as_ref().map(|d| d.0) != Some(size) {
             let t = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("elysium depth"),
@@ -308,7 +343,7 @@ impl Painter {
             pass.set_vertex_buffer(0, buffer.slice((count * STRIDE * 4) as u64..));
             pass.set_pipeline(&self.pipeline3);
             pass.set_bind_group(1, &self.scene_group, &[]);
-            for (i, &(start, id, vp)) in runs3.iter().enumerate() {
+            for (i, &(start, id, vp, normal)) in runs3.iter().enumerate() {
                 let end = runs3.get(i + 1).map_or(count3, |r| r.0);
                 let g = if id < 0 { &self.white } else { &self.images[id as usize].3 };
                 // Cut to its viewport (the picture's pixels per game pixel across).
@@ -327,6 +362,7 @@ impl Painter {
                 }
                 pass.set_scissor_rect(x, y, w, h);
                 pass.set_bind_group(0, g, &[]);
+                pass.set_bind_group(2, if normal < 0 { &self.flat } else { &self.images[normal as usize].3 }, &[]);
                 pass.draw(start as u32..end as u32, 0..1);
             }
             pass.set_scissor_rect(0, 0, size.0.max(1), size.1.max(1));
@@ -532,7 +568,7 @@ impl Gpu {
     }
 
     /// Draw the triangles (in game pixels, `size` across) over `clear`.
-    fn draw(&mut self, verts: &[f32], verts3: &[f32], runs: &[(usize, i32)], runs3: &[(usize, i32, [f32; 4])], clear: [f32; 4], size: (f64, f64)) {
+    fn draw(&mut self, verts: &[f32], verts3: &[f32], runs: &[(usize, i32)], runs3: &[(usize, i32, [f32; 4], i32)], clear: [f32; 4], size: (f64, f64)) {
         let texture = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -1011,7 +1047,7 @@ fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat, group: &wgpu::Bi
 
 fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat, images: &wgpu::BindGroupLayout, scene: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium 3d"), source: wgpu::ShaderSource::Wgsl(SHADER3.into()) });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d"), bind_group_layouts: &[Some(images), Some(scene)], immediate_size: 0 });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d"), bind_group_layouts: &[Some(images), Some(scene), Some(images)], immediate_size: 0 });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("elysium 3d"),
         layout: Some(&layout),
@@ -1022,7 +1058,7 @@ fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat, images: &wgpu::
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: (STRIDE3 * 4) as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3, 4 => Float32x3, 5 => Float32x3, 6 => Float32x3],
+                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3, 4 => Float32x3, 5 => Float32x3, 6 => Float32x3, 7 => Float32x4],
             })],
         },
         primitive: wgpu::PrimitiveState::default(),
