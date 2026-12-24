@@ -36,8 +36,10 @@ struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @loc
 const SHADER3: &str = r#"
 @group(0) @binding(0) var pic: texture_2d<f32>;
 @group(0) @binding(1) var pick: sampler;
-struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f32>, counts: vec4<f32>, lights: array<vec4<f32>, 16>, lamps: array<vec4<f32>, 16> };
+struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f32>, counts: vec4<f32>, lights: array<vec4<f32>, 16>, lamps: array<vec4<f32>, 16>, sunView: mat4x4<f32>, shadow: vec4<f32> };
 @group(1) @binding(0) var<uniform> scene: Scene;
+@group(1) @binding(1) var sunMap: texture_depth_2d;
+@group(1) @binding(2) var sunPick: sampler_comparison;
 @group(2) @binding(0) var bumps: texture_2d<f32>;
 @group(2) @binding(1) var bumpsPick: sampler;
 struct Out {
@@ -66,10 +68,60 @@ fn lin(c: vec3<f32>) -> vec3<f32> {
     if scene.counts.z > 0.5 { return pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2)); }
     return c;
 }
-// Blinn-Phong: how much of a light from `l` shines back to the eye.
-fn shine(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, power: f32) -> f32 {
+// How much of the sun reaches `world` (0 in shadow, 1 in the sun): its
+// depth from the sun against the shadow map's, at nine points around it
+// for a soft edge (percentage-closer filtering, as in Bevy's
+// shadow_sampling). `geo` moves the point off its surface a little, so a
+// surface doesn't shade itself.
+fn sunlight(world: vec3<f32>, geo: vec3<f32>) -> f32 {
+    if scene.shadow.x < 0.5 { return 1.0; }
+    let texel = scene.shadow.y;
+    let lifted = world + geo * 0.02;
+    let p = scene.sunView * vec4<f32>(lifted, 1.0);
+    let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || p.z > 1.0 { return 1.0; }
+    var seen = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            seen += textureSampleCompareLevel(sunMap, sunPick, uv + vec2<f32>(f32(x), f32(y)) * texel * 1.5, p.z - 0.0015);
+        }
+    }
+    return seen / 9.0;
+}
+// Physically based shine, after Bevy's bevy_pbr (MIT or Apache-2.0), which
+// follows Filament: GGX highlights, Smith visibility, Schlick's Fresnel.
+const PI: f32 = 3.14159265;
+fn D_GGX(a: f32, nh: f32) -> f32 {
+    let k = a / (1.0 - nh * nh + nh * nh * a * a);
+    return k * k / PI;
+}
+fn V_SmithGGXCorrelated(a: f32, nv: f32, nl: f32) -> f32 {
+    let a2 = a * a;
+    let lv = nl * sqrt((nv - a2 * nv) * nv + a2);
+    let ll = nv * sqrt((nl - a2 * nl) * nl + a2);
+    return 0.5 / (lv + ll);
+}
+fn F_Schlick(f0: vec3<f32>, f90: f32, vh: f32) -> vec3<f32> {
+    return f0 + (f90 - f0) * pow(1.0 - vh, 5.0);
+}
+// How much of a light from `l` shines back to the eye, in the units of
+// the diffuse light (a white surface facing a light of strength 1 is 1).
+fn shine(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, a: f32, f0: vec3<f32>) -> vec3<f32> {
     let h = normalize(l + v);
-    return pow(max(dot(n, h), 0.0), power) * (power + 8.0) / 25.0 * max(dot(n, l), 0.0);
+    let nl = max(dot(n, l), 0.0);
+    let nv = max(dot(n, v), 1e-4);
+    let f90 = clamp(dot(f0, vec3<f32>(50.0 * 0.33)), 0.0, 1.0);
+    return PI * D_GGX(a, max(dot(n, h), 0.0)) * V_SmithGGXCorrelated(a, nv, nl) * F_Schlick(f0, f90, max(dot(l, h), 0.0)) * nl;
+}
+// The share of the surroundings a surface reflects (Karis's fit, as in
+// Bevy's F_AB and EnvBRDFApprox).
+fn env_brdf(f0: vec3<f32>, rough: f32, nv: f32) -> vec3<f32> {
+    let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
+    let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let r = rough * c0 + c1;
+    let a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    let ab = max(vec2<f32>(-1.04, 1.04) * a004 + r.zw, vec2<f32>(0.00005));
+    return f0 * ab.x + ab.y;
 }
 @fragment fn fs(i: Out) -> @location(0) vec4<f32> {
     let flags = u32(i.surface.z + 0.5);
@@ -101,11 +153,13 @@ fn shine(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, power: f32) -> f32 {
     if two_sided && dot(geo, v) < 0.0 { n = -n; }
     // Diffuse, as the corners work it out: the lamps here, at each pixel.
     var sum = i.lit;
-    // On a normal map, the sun and the other lights are worked out here too.
+    // The sun, at each pixel, where its shadow map says it reaches (a flat
+    // face is lit from either side, as the corners light it).
+    let sun_by = select(max(dot(n, scene.sun.xyz), 0.0), max(dot(bent, scene.sun.xyz) * sign(dot(geo, scene.sun.xyz)), 0.0), two_sided);
+    let sun = select(sunlight(i.world, geo * select(1.0, sign(dot(geo, scene.sun.xyz)), two_sided)), 0.0, no_sun);
+    sum += sun_by * sun * scene.sunColor.xyz;
+    // On a normal map, the other lights are worked out here too.
     if bumpy && !ground {
-        let face = select(1.0, sign(dot(geo, scene.sun.xyz)), two_sided);
-        // The corners carry the rest (lamps where their shadows fall, a glow).
-        sum += select(max(dot(bent, scene.sun.xyz) * face, 0.0) * scene.sunColor.xyz, vec3<f32>(0.0), no_sun);
         for (var k = 0u; k < u32(scene.counts.x); k++) {
             let l = scene.lights[k * 2u].xyz;
             sum += max(dot(bent, l) * select(1.0, sign(dot(geo, l)), two_sided), 0.0) * scene.lights[k * 2u + 1u].xyz;
@@ -127,34 +181,39 @@ fn shine(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, power: f32) -> f32 {
     let rough = clamp(i.surface.x, 0.0, 1.0);
     let metal = clamp(i.surface.y, 0.0, 1.0);
     // Metal has no diffuse colour of its own: its colour is in its shine.
-    var out = base * lin(light) * (1.0 - metal * 0.9);
-    let gloss = 1.0 - rough;
-    if gloss > 0.001 {
-        let power = exp2(gloss * 10.0 + 1.0);
-        let tint = mix(vec3<f32>(0.04), base, metal);
-        var spec = vec3<f32>(0.0);
-        if !no_sun { spec += shine(n, v, scene.sun.xyz, power) * scene.sunColor.xyz; }
-        let lights = u32(scene.counts.x);
-        for (var k = 0u; k < lights; k++) {
-            spec += shine(n, v, scene.lights[k * 2u].xyz, power) * scene.lights[k * 2u + 1u].xyz;
-        }
-        for (var k = 0u; k < lamps; k++) {
-            let to = scene.lamps[k * 2u].xyz - i.world;
-            let fade = max(1.0 - length(to) / scene.lamps[k * 2u].w, 0.0);
-            spec += shine(n, v, normalize(to), power) * fade * fade * scene.lamps[k * 2u + 1u].xyz;
-        }
-        // The sky in it (from the clear colour, darker below the horizon),
-        // more at a glancing angle (Fresnel), and blurred away as it roughens.
-        let r = reflect(-v, n);
-        // A rough metal still reflects, blurred; rough paint hardly does.
-        let clear = lin(scene.sky.rgb);
-        let sky = mix(vec3<f32>(dot(clear, vec3<f32>(0.3, 0.59, 0.11))), clear, 0.45) * 1.15;
-        let env = mix(sky * vec3<f32>(0.35, 0.32, 0.3), sky, smoothstep(-0.25, 0.35, r.y));
-        let fresnel = tint + (vec3<f32>(1.0) - tint) * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-        let reflects = mix(gloss * gloss, 1.0 - 0.5 * rough, metal);
-        out += tint * spec * gloss + env * fresnel * reflects;
+    var out = base * lin(light) * (1.0 - metal);
+    // Shine: highlights from each light and the sky reflected, both by
+    // how rough (blurred, weaker highlights) and how metal (tinted) it is.
+    let a = max(rough, 0.089) * max(rough, 0.089);
+    let f0 = mix(vec3<f32>(0.04), base, metal);
+    var spec = vec3<f32>(0.0);
+    spec += shine(n, v, scene.sun.xyz, a, f0) * scene.sunColor.xyz * sun;
+    let lights = u32(scene.counts.x);
+    for (var k = 0u; k < lights; k++) {
+        spec += shine(n, v, scene.lights[k * 2u].xyz, a, f0) * scene.lights[k * 2u + 1u].xyz;
     }
+    for (var k = 0u; k < lamps; k++) {
+        let to = scene.lamps[k * 2u].xyz - i.world;
+        let fade = max(1.0 - length(to) / scene.lamps[k * 2u].w, 0.0);
+        spec += shine(n, v, normalize(to), a, f0) * fade * fade * scene.lamps[k * 2u + 1u].xyz;
+    }
+    // The sky in it: from the clear colour, darker below the horizon, and
+    // evened out (blurred) as the surface roughens.
+    let r = reflect(-v, n);
+    let clear = lin(scene.sky.rgb);
+    let sky = mix(vec3<f32>(dot(clear, vec3<f32>(0.3, 0.59, 0.11))), clear, 0.45) * 1.15;
+    let sharp = mix(sky * vec3<f32>(0.35, 0.32, 0.3), sky, smoothstep(-0.25, 0.35, r.y));
+    let env = mix(sharp, sky * 0.7, rough * rough);
+    out += spec + env * env_brdf(f0, rough, max(dot(n, v), 1e-4));
     return vec4<f32>(out, tex.a * i.color.a);
+}
+"#;
+
+/// The sun's shadow map: the depth of what casts, seen from the sun.
+const SHADOW_SHADER: &str = r#"
+@group(0) @binding(0) var<uniform> sunView: mat4x4<f32>;
+@vertex fn vs(@location(0) world: vec3<f32>) -> @builtin(position) vec4<f32> {
+    return sunView * vec4<f32>(world, 1.0);
 }
 "#;
 
@@ -184,6 +243,13 @@ struct Painter {
     scene_group: wgpu::BindGroup,
     /// A normal map that leaves the surface as it is (straight out).
     flat: wgpu::BindGroup,
+    /// The sun's shadow map, the pipeline that draws it, its view of the
+    /// sun (a uniform) and the casters' corners.
+    sun_map: wgpu::TextureView,
+    sun_pipeline: wgpu::RenderPipeline,
+    sun_view: wgpu::Buffer,
+    sun_group: wgpu::BindGroup,
+    casters: Option<wgpu::Buffer>,
 }
 
 /// Put `rgba` into all of `texture`.
@@ -230,13 +296,59 @@ impl Painter {
         });
         let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("elysium scene"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+        let map = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("elysium sun shadows"),
+            size: wgpu::Extent3d { width: crate::game3d::SHADOW_MAP, height: crate::game3d::SHADOW_MAP, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let sun_map = map.create_view(&wgpu::TextureViewDescriptor::default());
+        // Compared in the shader: a point is lit where it's no deeper than the map.
+        let sun_pick = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("elysium sun shadows"),
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let sun_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("elysium sun"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
+                visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                 count: None,
             }],
         });
+        let sun_view = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium sun"), size: 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let sun_group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("elysium sun"), layout: &sun_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: sun_view.as_entire_binding() }] });
+        let sun_pipeline = shadow_pipeline(device, &sun_layout);
         let scene = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("elysium scene"),
             size: (crate::game3d::UNIFORM * 4) as u64,
@@ -246,9 +358,13 @@ impl Painter {
         let scene_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("elysium scene"),
             layout: &scene_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: scene.as_entire_binding() }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: scene.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&sun_map) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sun_pick) },
+            ],
         });
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group };
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
@@ -281,8 +397,26 @@ impl Painter {
     }
 
     /// Put the images loaded since last time on the GPU, and this frame's lights.
-    fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        queue.write_buffer(&self.scene, 0, as_bytes(&crate::game3d::uniform(self.srgb)));
+    fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> u32 {
+        let u = crate::game3d::uniform(self.srgb);
+        queue.write_buffer(&self.scene, 0, as_bytes(&u));
+        // The sun's shadow map: its view, and the corners that cast.
+        let casters = crate::game3d::sun_casters();
+        if !casters.is_empty() {
+            let at = crate::game3d::UNIFORM - 20;
+            queue.write_buffer(&self.sun_view, 0, as_bytes(&u[at..at + 16]));
+            let bytes = as_bytes(&casters);
+            if self.casters.as_ref().map_or(true, |b| b.size() < bytes.len() as u64) {
+                self.casters = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("elysium casters"),
+                    size: (bytes.len() as u64).next_power_of_two(),
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            queue.write_buffer(self.casters.as_ref().unwrap(), 0, bytes);
+        }
+        let corners = (casters.len() / 3) as u32;
         STATE.with(|s| {
             let s = s.borrow();
             for (id, (on_gpu, image)) in self.images.iter_mut().zip(s.images.iter()).enumerate() {
@@ -300,13 +434,14 @@ impl Painter {
                 self.images.push((g, t, image.version, g3));
             }
         });
+        corners
     }
 
     /// One frame into `encoder` (a `size` picture): clear to `clear`, the 3D
     /// triangles (`count3` corners after the 2D ones, in `runs3` by image),
     /// then each 2D run.
     #[allow(clippy::too_many_arguments)]
-    fn encode(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, size: (u32, u32), buffer: &wgpu::Buffer, runs: &[(usize, i32)], runs3: &[(usize, i32, [f32; 4], i32)], count: usize, count3: usize, clear: wgpu::Color, game: (f64, f64)) {
+    fn encode(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, size: (u32, u32), buffer: &wgpu::Buffer, runs: &[(usize, i32)], runs3: &[(usize, i32, [f32; 4], i32)], count: usize, count3: usize, clear: wgpu::Color, game: (f64, f64), corners: u32) {
         if self.depth.as_ref().map(|d| d.0) != Some(size) {
             let t = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("elysium depth"),
@@ -320,6 +455,28 @@ impl Painter {
                 texture_binding_view_dimension: None,
             });
             self.depth = Some((size, t.create_view(&wgpu::TextureViewDescriptor::default())));
+        }
+        // The sun's shadow map, drawn first (cleared when nothing casts, so
+        // last frame's shadows don't stay).
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("elysium sun shadows"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.sun_map,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if let (Some(buffer), true) = (self.casters.as_ref(), corners > 0) {
+                pass.set_pipeline(&self.sun_pipeline);
+                pass.set_bind_group(0, &self.sun_group, &[]);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..corners, 0..1);
+            }
         }
         let depth = &self.depth.as_ref().unwrap().1;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -581,7 +738,7 @@ impl Gpu {
         let data = vertex_data(verts, verts3, size, self.srgb);
         let bytes = as_bytes(&data);
         let need = (bytes.len() as u64).max(STRIDE as u64 * 4);
-        self.painter.sync(&self.device, &self.queue);
+        let corners = self.painter.sync(&self.device, &self.queue);
         if self.buffer.as_ref().map_or(true, |b| b.size() < need) {
             self.buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("elysium game"),
@@ -599,7 +756,7 @@ impl Gpu {
         let fix = |c: f32| if self.srgb { linear(c) } else { c };
         let clear = wgpu::Color { r: fix(clear[0]) as f64, g: fix(clear[1]) as f64, b: fix(clear[2]) as f64, a: clear[3] as f64 };
         let picture = (self.config.width, self.config.height);
-        self.painter.encode(&self.device, &mut encoder, &view, picture, buffer, runs, runs3, verts.len() / STRIDE, verts3.len() / STRIDE3, clear, size);
+        self.painter.encode(&self.device, &mut encoder, &view, picture, buffer, runs, runs3, verts.len() / STRIDE, verts3.len() / STRIDE3, clear, size, corners);
         self.queue.submit([encoder.finish()]);
         self.window.pre_present_notify();
         self.queue.present(texture);
@@ -1046,6 +1203,36 @@ fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat, group: &wgpu::Bi
         })
 }
 
+/// Draws the sun's shadow map: depth only, from the casters' corners (x, y,
+/// z), both sides of each triangle, pushed back a little by its slope so
+/// a surface doesn't shade itself.
+fn shadow_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium sun shadows"), source: wgpu::ShaderSource::Wgsl(SHADOW_SHADER.into()) });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium sun shadows"), bind_group_layouts: &[Some(layout)], immediate_size: 0 });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("elysium sun shadows"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x3] })],
+        },
+        fragment: None,
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat, images: &wgpu::BindGroupLayout, scene: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium 3d"), source: wgpu::ShaderSource::Wgsl(SHADER3.into()) });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d"), bind_group_layouts: &[Some(images), Some(scene), Some(images)], immediate_size: 0 });
@@ -1160,8 +1347,8 @@ fn capture(path: &str, frames: u32, w: f64, h: f64, frame: &V) -> R {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let clear = wgpu::Color { r: clear[0] as f64, g: clear[1] as f64, b: clear[2] as f64, a: clear[3] as f64 };
     let mut painter = Painter::new(&device, &queue, format, false);
-    painter.sync(&device, &queue);
-    painter.encode(&device, &mut encoder, &view, (pw, ph), &buffer, &runs, &runs3, verts.len() / STRIDE, verts3.len() / STRIDE3, clear, (w, h));
+    let corners = painter.sync(&device, &queue);
+    painter.encode(&device, &mut encoder, &view, (pw, ph), &buffer, &runs, &runs3, verts.len() / STRIDE, verts3.len() / STRIDE3, clear, (w, h), corners);
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
         wgpu::TexelCopyBufferInfo { buffer: &read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(ph) } },

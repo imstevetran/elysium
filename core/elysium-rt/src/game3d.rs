@@ -20,12 +20,10 @@
 //!   draws that model (glTF, with a skeleton or moving parts) at `seconds`
 //!   into its animation (by name, or number), round and round; `nil` puts
 //!   it back at rest. `game.animations(model)` lists their names.
-//! - `game.shadows(on)`: shapes and models cast shadows on the planes (the
-//!   ground) from then on. At the end of a frame each triangle that faces
-//!   the light is pushed along it onto each plane under it, cut to the
-//!   plane's pieces, and drawn a hair above the plane in the plane's own
-//!   colour or picture, lit only by the ambient light: where shadows
-//!   overlap they don't get darker. Shadows don't fall on other shapes.
+//! - `game.shadows(on)`: shapes and models cast shadows from then on. The
+//!   main light's fall on every surface by the GPU's shadow map (see
+//!   `sun_view`; the shader works the sun out at each pixel); the other
+//!   lights' and lamps' soft shadows fall on the planes, worked out here.
 //!
 //! Each shape is lit and put through the camera here, on the CPU: the GPU
 //! gets triangles in clip space (x, y, z, w) with a picture position and a
@@ -88,6 +86,10 @@ struct Scene {
     /// This frame's planes, and the triangles that cast shadows on them.
     planes: Vec<Plane>,
     casters: Vec<[V3; 3]>,
+    /// Last frame's casters, kept for the GPU's shadow map (drawn from the
+    /// sun after the frame), and the sun's view that map is drawn in.
+    sun_casters: Vec<[V3; 3]>,
+    sun_view: Option<[[f32; 4]; 4]>,
     /// Every triangle, to block the other lights and lamps (when there are
     /// any): each shape's, with a ball around them.
     blockers: Vec<Blocker>,
@@ -155,7 +157,12 @@ pub const GROUND: f32 = 16.0;
 /// pixel: the sky (rgb, ambient), the eye, the sun (direction, then
 /// colour), how many lights and lamps, then up to 8 lights (direction,
 /// colour times strength) and 8 lamps (place and reach, colour).
-pub const UNIFORM: usize = 5 * 4 + 16 * 4 + 16 * 4;
+/// The sun's shadow map: its view (16 floats) and whether there is one.
+pub const UNIFORM: usize = 5 * 4 + 16 * 4 + 16 * 4 + 16 + 4;
+/// Where the sun's view and its shadow settings are in `uniform`.
+const SUN_AT: usize = 5 * 4 + 16 * 4 + 16 * 4;
+/// The shadow map's size, in pixels each way.
+pub const SHADOW_MAP: u32 = 2048;
 
 pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
     let mut u = [0.0; UNIFORM];
@@ -180,8 +187,55 @@ pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
             u[at + 3] = *reach;
             u[at + 4..at + 7].copy_from_slice(c);
         }
+        if let Some(m) = s.sun_view {
+            // Column after column, as WGSL reads a mat4x4.
+            for (col, row) in (0..4).flat_map(|c| (0..4).map(move |r| (c, r))) {
+                u[SUN_AT + col * 4 + row] = m[row][col];
+            }
+            u[SUN_AT + 16] = 1.0;
+            u[SUN_AT + 17] = 1.0 / SHADOW_MAP as f32;
+        }
     });
     u
+}
+
+/// The sun's view for a shadow map of `casters`: looking along the light,
+/// just wide enough for them (so the map's pixels are spent on what casts),
+/// and deep enough for the ground far behind them. Rows of a matrix that
+/// takes world points to x, y in -1..1 and depth in 0..1.
+fn sun_view(casters: &[[V3; 3]], light: V3) -> Option<[[f32; 4]; 4]> {
+    if casters.is_empty() {
+        return None;
+    }
+    let f = norm([-light[0], -light[1], -light[2]]);
+    let up = if f[1].abs() > 0.99 { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] };
+    let r = norm(cross(f, up));
+    let u = cross(r, f);
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in casters.iter().flatten() {
+        let q = [dot(*p, r), dot(*p, u), dot(*p, f)];
+        for k in 0..3 {
+            lo[k] = lo[k].min(q[k]);
+            hi[k] = hi[k].max(q[k]);
+        }
+    }
+    // A margin around them, and room behind for the ground they shade.
+    let pad = ((hi[0] - lo[0]).max(hi[1] - lo[1]) * 0.02).max(0.05);
+    let (x0, x1, y0, y1) = (lo[0] - pad, hi[0] + pad, lo[1] - pad, hi[1] + pad);
+    let (z0, z1) = (lo[2] - pad, hi[2] + 200.0);
+    let (sx, sy, sz) = (2.0 / (x1 - x0), 2.0 / (y1 - y0), 1.0 / (z1 - z0));
+    Some([
+        [r[0] * sx, r[1] * sx, r[2] * sx, -(x0 + x1) / (x1 - x0)],
+        [u[0] * sy, u[1] * sy, u[2] * sy, -(y0 + y1) / (y1 - y0)],
+        [f[0] * sz, f[1] * sz, f[2] * sz, -z0 * sz],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+}
+
+/// The corners (x, y, z in the world) of the triangles that cast the sun's
+/// shadows this frame, for the GPU's shadow map: empty without shadows.
+pub fn sun_casters() -> Vec<f32> {
+    SCENE.with(|s| s.borrow().sun_casters.iter().flatten().flatten().copied().collect())
 }
 
 /// How many times a picture goes across `len` metres, for a paint that
@@ -220,6 +274,8 @@ thread_local! {
         shadows: false,
         planes: Vec::new(),
         casters: Vec::new(),
+        sun_casters: Vec::new(),
+        sun_view: None,
         blockers: Vec::new(),
         materials: HashMap::new(),
     });
@@ -344,105 +400,22 @@ pub fn forget_frame() {
         s.planes.clear();
         s.casters.clear();
         s.blockers.clear();
+        s.sun_casters.clear();
+        s.sun_view = None;
     });
-}
-
-/// Points of a polygon (x, z) inside the rectangle [x0, x1] by [z0, z1].
-fn clip_rect(poly: Vec<[f32; 2]>, x0: f32, x1: f32, z0: f32, z1: f32) -> Vec<[f32; 2]> {
-    // One edge at a time (Sutherland–Hodgman): keep the inside, add where
-    // the outline crosses the edge.
-    let edges: [(usize, f32, bool); 4] = [(0, x0, true), (0, x1, false), (1, z0, true), (1, z1, false)];
-    let mut out = poly;
-    for (axis, at, low) in edges {
-        if out.is_empty() {
-            break;
-        }
-        let inside = |p: &[f32; 2]| if low { p[axis] >= at } else { p[axis] <= at };
-        let mut next = Vec::with_capacity(out.len() + 2);
-        for i in 0..out.len() {
-            let (a, b) = (out[i], out[(i + 1) % out.len()]);
-            let (ia, ib) = (inside(&a), inside(&b));
-            if ia {
-                next.push(a);
-            }
-            if ia != ib {
-                let t = (at - a[axis]) / (b[axis] - a[axis]);
-                next.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-            }
-        }
-        out = next;
-    }
-    out
-}
-
-/// The frame's shadows, as triangles on each plane's pieces: for each piece
-/// (in the order `quad` makes them) the triangles that cover it. The same
-/// sums on every target.
-fn shadow_tris(planes: &[Plane], casters: &[[V3; 3]], light: V3) -> Vec<(usize, Vec<Tri>)> {
-    let mut out = Vec::new();
-    // Light from below the horizon (or level with it) casts none.
-    if light[1] < 0.05 {
-        return out;
-    }
-    for (k, pl) in planes.iter().enumerate() {
-        let h = pl.at[1];
-        let (w, d) = (pl.half[0] * 2.0, pl.half[1] * 2.0);
-        let (left, near) = (pl.at[0] - pl.half[0], pl.at[2] + pl.half[1]);
-        // Each caster on the plane, as an outline (x, z), and its extent.
-        let flat: Vec<(Vec<[f32; 2]>, [f32; 4])> = casters
-            .iter()
-            .filter(|t| t.iter().any(|p| p[1] > h + 1e-4))
-            .map(|t| {
-                let pts: Vec<[f32; 2]> = t
-                    .iter()
-                    .map(|p| {
-                        let s = ((p[1] - h) / light[1]).max(0.0);
-                        [p[0] - light[0] * s, p[2] - light[2] * s]
-                    })
-                    .collect();
-                let b = pts.iter().fold([f32::MAX, f32::MIN, f32::MAX, f32::MIN], |b, p| [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])]);
-                (pts, b)
-            })
-            .collect();
-        let g = shadow_grid(pl.g);
-        for i in 0..g {
-            for j in 0..g {
-                // The piece quad() cuts at (i, j): u across, v from near to far.
-                let (x0, x1) = (left + w * i as f32 / g as f32, left + w * (i + 1) as f32 / g as f32);
-                let (z1, z0) = (near - d * j as f32 / g as f32, near - d * (j + 1) as f32 / g as f32);
-                let mut tris = Vec::new();
-                for (pts, b) in &flat {
-                    if b[1] < x0 || b[0] > x1 || b[3] < z0 || b[2] > z1 {
-                        continue;
-                    }
-                    let poly = clip_rect(pts.clone(), x0, x1, z0, z1);
-                    // One that only touches the piece's edge leaves nothing to draw.
-                    let area: f32 = (0..poly.len()).map(|i| poly[i][0] * poly[(i + 1) % poly.len()][1] - poly[(i + 1) % poly.len()][0] * poly[i][1]).sum();
-                    if area.abs() < 1e-9 {
-                        continue;
-                    }
-                    let at = |q: [f32; 2]| -> (V3, UV) { ([q[0], h + LIFT, q[1]], [(q[0] - left) / w * pl.rk[0], (1.0 - (near - q[1]) / d) * pl.rk[1]]) };
-                    for m in 1..poly.len().saturating_sub(1) {
-                        let (a, b, c) = (at(poly[0]), at(poly[m]), at(poly[m + 1]));
-                        tris.push(Tri { p: [a.0, b.0, c.0], uv: [a.1, b.1, c.1], n: None });
-                    }
-                }
-                if !tris.is_empty() {
-                    out.push((k, tris));
-                }
-            }
-        }
-    }
-    out
 }
 
 /// Draw the frame's shadows (before its triangles go to the GPU).
 pub fn finish_frame() {
-    let (planes, casters, blockers, light, lights, lamps) = SCENE.with(|s| {
+    let (planes, blockers, lights, lamps) = SCENE.with(|s| {
         let mut s = s.borrow_mut();
-        (std::mem::take(&mut s.planes), std::mem::take(&mut s.casters), std::mem::take(&mut s.blockers), s.light, s.lights.clone(), s.lamps.clone())
+        let casters = std::mem::take(&mut s.casters);
+        // The sun's shadows fall on every surface by the GPU's shadow map.
+        s.sun_view = sun_view(&casters, s.light);
+        s.sun_casters = casters;
+        (std::mem::take(&mut s.planes), std::mem::take(&mut s.blockers), s.lights.clone(), s.lamps.clone())
     });
-    if planes.is_empty() || (casters.is_empty() && blockers.is_empty()) {
+    if planes.is_empty() || blockers.is_empty() {
         return;
     }
     // Other lights and lamps: soft shadows. Which of them reach each
@@ -505,11 +478,6 @@ pub fn finish_frame() {
         if !tris.is_empty() {
             emit_lit(&tris, pl.paint, None, Some(Ground { main: true, vis: Some(v) }));
         }
-    }
-    // The main light's shadows: lit by the other lights that reach them.
-    for (k, tris) in shadow_tris(&planes, &casters, light) {
-        let pl = &planes[k];
-        emit_lit(&tris, pl.paint, None, Some(Ground { main: false, vis: vis[k].as_ref() }));
     }
 }
 
@@ -636,7 +604,6 @@ fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Groun
         let by = |l: V3| if flat { dot(d, l).abs() } else { dot(d, l).max(0.0) };
         // On the ground: how much of other light (or lamp) k reaches `at`.
         let reaches = |k: usize| ground.and_then(|g| g.vis).map_or(1.0, |v| v.at(at, k));
-        let main = if ground.is_some_and(|g| !g.main) { 0.0 } else { by(light) };
         let near: Vec<(f32, [f32; 3])> = lamps
             .iter()
             .enumerate()
@@ -650,7 +617,8 @@ fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Groun
         let through: Vec<f32> = lights.iter().enumerate().map(|(k, (l, _, _))| by(*l) * reaches(k)).collect();
         let mut out = [0.0; 3];
         for (ch, o) in out.iter_mut().enumerate() {
-            let lit = main * tint[ch] + lights.iter().zip(&through).map(|((_, s, c), b)| s * c[ch] * b).sum::<f32>();
+            // The sun is worked out at each pixel by the GPU (with its shadow map).
+            let lit = lights.iter().zip(&through).map(|((_, s, c), b)| s * c[ch] * b).sum::<f32>();
             let sum = if by_pixel { 0.0 } else { lit } + near.iter().map(|(k, c)| k * c[ch]).sum::<f32>();
             *o = sum + paint.emissive[ch];
         }
@@ -660,7 +628,7 @@ fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Groun
         + if ground.is_some_and(|g| !g.main) { NO_SUN } else { 0.0 }
         + if paint.normal >= 0 { BUMPY } else { 0.0 }
         + if ground.is_some() { GROUND } else { 0.0 };
-    let _ = (ambient, tint);
+    let _ = (ambient, tint, light);
     STATE.with(|st| {
         let mut st = st.borrow_mut();
         st.using3(image, paint.normal);

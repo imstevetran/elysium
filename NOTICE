@@ -1,0 +1,13 @@
+Elysium
+Copyright (c) Steve Tran and the Elysium contributors.
+
+Parts of Elysium's runtimes are ported from other open-source projects.
+Their licenses allow it; each is credited here and in the source it went into.
+
+Bevy (https://github.com/bevyengine/bevy)
+  MIT License or Apache License 2.0, at your option.
+  Copyright (c) Bevy Contributors.
+  Ported: physically based shading (GGX distribution, Smith visibility,
+  Schlick's Fresnel, the environment BRDF fit) from bevy_pbr's
+  pbr_lighting.wesl, into core/elysium-rt/src/game_window.rs,
+  core/src/backend/js_runtime.js and core/src/backend/dart_runtime.dart.

@@ -1,0 +1,15 @@
+// Shadows on every surface: a ball above a box shades the box's top, and
+// the box shades the ground.
+
+func main() {
+    game.shadows(true)
+    game.run("Shadows", 640, 400, (dt) -> {
+        let t = game.time()
+        game.clear("#9ec9f0")
+        game.camera(0.0, 5.0, 5.0, 0.0, 0.5, 0.0)
+        game.light(0.2, 1.0, 0.1)
+        game.plane(0.0, 0.0, 0.0, 10.0, 10.0, "#c8b89a")
+        game.box(0.0, 0.5, 0.0, 2.0, 1.0, 2.0, "#e0e0e0")
+        game.sphere(math.sin(t) * 0.6, 2.2, 0.0, 0.5, "#3a86ff")
+    })
+}

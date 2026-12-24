@@ -266,8 +266,10 @@ fn a_3d_scene_draws_with_depth_and_a_hud() {
     // colours, and a sign turned by its node, with the picture inside the file.
     let (r, g, b) = px(125, 150);
     assert!(g > 100 && r < 60 && b < 80, "the tree's leaves {:?}", (r, g, b));
+    // The bark is brown, in the shade of the leaves (the sun's shadows fall
+    // on every surface).
     let (r, g, b) = px(133, 200);
-    assert!(r > 55 && r < 110 && g < r && b < g, "the tree's bark {:?}", (r, g, b));
+    assert!(r > 30 && r < 110 && g < r && b < g, "the tree's bark {:?}", (r, g, b));
     let (r, g, b) = px(150, 225);
     assert!(b > 130 && r < 60 && g < 100, "the sign's blue {:?}", (r, g, b));
     let (r, g, b) = px(140, 226);
@@ -385,8 +387,11 @@ fn materials_repeat_pictures_and_shine() {
     let (a, b, c) = (px(100, 330), px(130, 330), px(160, 330));
     assert!(b.0 > a.0 + 30 && b.0 > c.0 + 30, "the tiles repeat across the floor: {:?} {:?} {:?}", a, b, c);
     assert!(px(230, 175).0 > 240 && px(230, 175).2 > 240, "the sun shines on the chrome: {:?}", px(230, 175));
-    let gold = px(320, 175);
-    assert!(gold.0 > gold.2 + 100 && gold.1 > gold.2 + 60, "gold: {:?}", gold);
+    // Gold, beside the sun's highlight (which is white-gold).
+    let gold = px(305, 190);
+    assert!(gold.0 as i32 > gold.2 as i32 + 100 && gold.1 as i32 > gold.2 as i32 + 60, "gold: {:?}", gold);
+    let spot = px(320, 175);
+    assert!(spot.0 > 240 && spot.1 > 240, "the sun's highlight on the gold: {:?}", spot);
     let red = px(415, 175);
     assert!(red.0 > red.1 + 90, "red plastic: {:?}", red);
     // The bulb glows: its top, which no light faces, is as bright as its middle.
@@ -504,4 +509,13 @@ fn webgpu_builds_games_only() {
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("--target webgpu builds a game") && err.contains("--target web"), "{}", err);
+}
+
+/// The sun's shadows fall on every surface (a shadow map): a ball above a
+/// box shades the box's top, which stays lit around it.
+#[test]
+fn shadows_fall_on_shapes() {
+    let Some(px) = capture("game3d/shadows", 1, 640, 400) else { return };
+    let (shade, lit) = (px(320, 177), px(275, 200));
+    assert!(lit.0 > 200 && shade.0 < lit.0 / 2, "the ball's shadow on the box {:?}, the box's top {:?}", shade, lit);
 }

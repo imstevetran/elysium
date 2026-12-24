@@ -2199,7 +2199,7 @@ class Scene3D {
       // A smooth or metal surface: the shine of each light and the sky in it,
       // for the whole triangle (natively the shader works it per pixel).
       final add = glossy ? _gloss(face, n, t, c, ground) : null;
-      List<double> paint(List<double> l) => add == null ? [c[0] * l[0], c[1] * l[1], c[2] * l[2], c[3]] : [for (var k = 0; k < 3; k++) c[k] * l[k] * (1 - _surface.$2 * 0.9) + add[k], c[3]];
+      List<double> paint(List<double> l) => add == null ? [c[0] * l[0], c[1] * l[1], c[2] * l[2], c[3]] : [for (var k = 0; k < 3; k++) c[k] * l[k] * (1 - _surface.$2) + add[k], c[3]];
       final rgba = face.n == null && lamps.isEmpty && ground == null ? paint(flat) : [for (var k = 0; k < 3; k++) ...paint(lit(k))];
       final each = rgba.length >= 12;
       final corners = [for (var k = 0; k < 3; k++) (clip[k], k < face.uv.length ? face.uv[k] : const <double>[], each ? rgba.sublist(k * 4, k * 4 + 4) : rgba)];
@@ -2221,36 +2221,43 @@ class Scene3D {
     final v = _norm(_sub(eye, centre));
     var d = face.n != null && ground == null ? _norm([for (var k = 0; k < 3; k++) face.n![0][k] + face.n![1][k] + face.n![2][k]]) : n;
     if (_dot(d, v) < 0) d = [-d[0], -d[1], -d[2]];
-    final gloss = 1 - rough, power = math_.pow(2, gloss * 10 + 1).toDouble();
-    final tintc = [for (var k = 0; k < 3; k++) 0.04 + (c[k] - 0.04) * metal];
-    double spot(P3 l) {
-      final h = _norm([l[0] + v[0], l[1] + v[1], l[2] + v[2]]);
-      return math_.pow(math_.max(0.0, _dot(d, h)), power) * (power + 8) / 25 * math_.max(0.0, _dot(d, l));
-    }
-
+    // Physically based, after Bevy's bevy_pbr (MIT or Apache-2.0): GGX,
+    // Smith visibility, Schlick's Fresnel, and Karis's fit for the sky.
+    final f0 = [for (var k = 0; k < 3; k++) 0.04 + (c[k] - 0.04) * metal];
+    final a = math_.pow(math_.max(rough, 0.089), 2).toDouble(), nv = math_.max(1e-4, _dot(d, v));
+    final f90 = ((f0[0] + f0[1] + f0[2]) * 16.5).clamp(0.0, 1.0);
     final spec = [0.0, 0.0, 0.0];
-    void add(double k, P3 col) {
+    void add(P3 l, double k, P3 col) {
+      final h = _norm([l[0] + v[0], l[1] + v[1], l[2] + v[2]]);
+      final nl = math_.max(0.0, _dot(d, l)), nh = math_.max(0.0, _dot(d, h)), lh = math_.max(0.0, _dot(l, h));
+      final q = a / (1 - nh * nh + nh * nh * a * a), dd = q * q / math_.pi;
+      final a2 = a * a, both = nl * math_.sqrt((nv - a2 * nv) * nv + a2) + nv * math_.sqrt((nl - a2 * nl) * nl + a2);
+      final vis = 0.5 / (both > 0 ? both : 1e-6), p5 = math_.pow(1 - lh, 5).toDouble();
       for (var ch = 0; ch < 3; ch++) {
-        spec[ch] += k * col[ch];
+        spec[ch] += k * math_.pi * dd * vis * (f0[ch] + (f90 - f0[ch]) * p5) * nl * col[ch];
       }
     }
 
-    if (!(ground != null && !ground.main)) add(spot(light), tint);
+    if (!(ground != null && !ground.main)) add(light, 1, tint);
     for (final (l, s, col) in lights) {
-      add(spot(l) * s, col);
+      add(l, s, col);
     }
     for (final (p, reach, col) in lamps) {
       final to = _sub(p, centre), fade = math_.max(0.0, 1 - math_.sqrt(_dot(to, to)) / reach);
-      if (fade > 0) add(spot(_norm(to)) * fade * fade, col);
+      if (fade > 0) add(_norm(to), fade * fade, col);
     }
     final rv = [for (var k = 0; k < 3; k++) 2 * _dot(d, v) * d[k] - v[k]];
     final grey = sky[0] * 0.3 + sky[1] * 0.59 + sky[2] * 0.11;
     final up = ((rv[1] + 0.25) / 0.6).clamp(0.0, 1.0);
-    final fres = math_.pow(1 - math_.max(0.0, _dot(d, v)), 5).toDouble();
-    final reflects = gloss * gloss + (1 - 0.5 * rough - gloss * gloss) * metal;
+    final r = [-rough + 1, -0.0275 * rough + 0.0425, -0.572 * rough + 1.04, 0.022 * rough - 0.04];
+    final a004 = math_.min(r[0] * r[0], math_.pow(2, -9.28 * nv).toDouble()) * r[0] + r[1];
+    final bx = math_.max(0.00005, -1.04 * a004 + r[2]), by = math_.max(0.00005, 1.04 * a004 + r[3]);
     return [
       for (var ch = 0; ch < 3; ch++)
-        tintc[ch] * spec[ch] * gloss + (grey + (sky[ch] - grey) * 0.45) * 1.15 * (0.33 + 0.67 * up) * (tintc[ch] + (1 - tintc[ch]) * fres) * reflects
+        () {
+          final s = (grey + (sky[ch] - grey) * 0.45) * 1.15, sharp = s * (0.33 + 0.67 * up);
+          return spec[ch] + (sharp + (s * 0.7 - sharp) * rough * rough) * (f0[ch] * bx + by);
+        }()
     ];
   }
 

@@ -2070,6 +2070,23 @@ const __ely = (() => {
     const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, tint: [1, 1, 1], lights: [], lamps: [], shadows: false, planes: [], casters: [], blockers: [], flats: [] };
     let tris3 = [];
     const models = new Map();
+    // Physically based shine, after Bevy's bevy_pbr (MIT or Apache-2.0), as
+    // game_window.rs's shader works it: GGX, Smith visibility, Schlick's Fresnel.
+    function pbrShine(n, v, l, a, f0, nv) {
+      const h = norm3([l[0] + v[0], l[1] + v[1], l[2] + v[2]]);
+      const nl = Math.max(0, dot3(n, l)), nh = Math.max(0, dot3(n, h)), lh = Math.max(0, dot3(l, h));
+      const k = a / (1 - nh * nh + nh * nh * a * a), D = (k * k) / Math.PI;
+      const a2 = a * a, V = 0.5 / (nl * Math.sqrt((nv - a2 * nv) * nv + a2) + nv * Math.sqrt((nl - a2 * nl) * nl + a2) || 1e-6);
+      const f90 = Math.min(1, Math.max(0, (f0[0] + f0[1] + f0[2]) * 16.5)), p5 = (1 - lh) ** 5;
+      return f0.map((f) => Math.PI * D * V * (f + (f90 - f) * p5) * nl);
+    }
+    // The share of the surroundings a surface reflects (Karis's fit, Bevy's EnvBRDFApprox).
+    function envBrdf(f0, rough, nv) {
+      const r = [-1 * rough + 1, -0.0275 * rough + 0.0425, -0.572 * rough + 1.04, 0.022 * rough - 0.04];
+      const a004 = Math.min(r[0] * r[0], Math.pow(2, -9.28 * nv)) * r[0] + r[1];
+      const x = Math.max(0.00005, -1.04 * a004 + r[2]), y = Math.max(0.00005, 1.04 * a004 + r[3]);
+      return f0.map((f) => f * x + y);
+    }
     function norm3(a) { const l = Math.hypot(a[0], a[1], a[2]); return l === 0 ? [0, 1, 0] : [a[0] / l, a[1] / l, a[2] / l]; }
     const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -2177,25 +2194,23 @@ const __ely = (() => {
           const v = norm3(sub3(scene.eye, centre));
           let d = tri.n && !ground ? norm3([0, 1, 2].map((k) => tri.n[0][k] + tri.n[1][k] + tri.n[2][k])) : n;
           if (dot3(d, v) < 0) d = d.map((x) => -x);
-          const gloss = 1 - rough, power = Math.pow(2, gloss * 10 + 1);
           const base = [r / 255, g / 255, b / 255];
-          const tintc = base.map((x) => 0.04 + (x - 0.04) * metal);
-          const spot = (l) => { const h = norm3([l[0] + v[0], l[1] + v[1], l[2] + v[2]]); return Math.pow(Math.max(0, dot3(d, h)), power) * (power + 8) / 25 * Math.max(0, dot3(d, l)); };
+          const f0 = base.map((x) => 0.04 + (x - 0.04) * metal);
+          const a = Math.max(rough, 0.089) ** 2, nv = Math.max(1e-4, dot3(d, v));
           const spec = [0, 0, 0];
-          const add = (k, c3) => { for (let ch = 0; ch < 3; ch++) spec[ch] += k * c3[ch]; };
-          if (!(ground && !ground.main)) add(spot(scene.light), scene.tint);
-          for (const [l, s, c3] of scene.lights) add(spot(l) * s, c3);
-          for (const [p, reach, c3] of scene.lamps) { const to = sub3(p, centre), fade = Math.max(0, 1 - Math.hypot(...to) / reach); if (fade > 0) add(spot(norm3(to)) * fade * fade, c3); }
+          const add = (l, k, c3) => { const s = pbrShine(d, v, l, a, f0, nv); for (let ch = 0; ch < 3; ch++) spec[ch] += k * s[ch] * c3[ch]; };
+          if (!(ground && !ground.main)) add(scene.light, 1, scene.tint);
+          for (const [l, s, c3] of scene.lights) add(l, s, c3);
+          for (const [p, reach, c3] of scene.lamps) { const to = sub3(p, centre), fade = Math.max(0, 1 - Math.hypot(...to) / reach); if (fade > 0) add(norm3(to), fade * fade, c3); }
           const rv = [0, 1, 2].map((k) => 2 * dot3(d, v) * d[k] - v[k]);
           const grey = sky3[0] * 0.3 + sky3[1] * 0.59 + sky3[2] * 0.11;
           const up = Math.min(1, Math.max(0, (rv[1] + 0.25) / 0.6));
-          const fres = Math.pow(1 - Math.max(0, dot3(d, v)), 5);
-          const reflects = gloss * gloss + (1 - 0.5 * rough - gloss * gloss) * metal;
+          const brdf = envBrdf(f0, rough, nv);
           // As a light on the colour (light × colour + shine), so a picture takes it too.
           lit = [0, 1, 2].map((ch) => {
-            const s = (grey + (sky3[ch] - grey) * 0.45) * 1.15, env = s * (0.33 + 0.67 * up);
-            const extra = tintc[ch] * spec[ch] * gloss + env * (tintc[ch] + (1 - tintc[ch]) * fres) * reflects;
-            return lit[ch] * (1 - metal * 0.9) + extra / Math.max(0.05, base[ch]);
+            const s = (grey + (sky3[ch] - grey) * 0.45) * 1.15, sharp = s * (0.33 + 0.67 * up), env = sharp + (s * 0.7 - sharp) * rough * rough;
+            const extra = spec[ch] + env * brdf[ch];
+            return lit[ch] * (1 - metal) + extra / Math.max(0.05, base[ch]);
           });
         }
         const whole = t.map((p) => m.map((row) => row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]));
