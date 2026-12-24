@@ -2021,6 +2021,11 @@ const __ely = (() => {
       }
     }
     // A rectangle [x0, x1, z0, z1] without the parts inside `cuts`, as rectangles.
+    // A cell less the higher planes a shadow's bounds `b` reach.
+    function cutsFor(b, cuts, x0, x1, z0, z1, whole) {
+      const near = cuts.filter(([a, bb, c, d]) => !(a >= b[1] || bb <= b[0] || c >= b[3] || d <= b[2]));
+      return near.length ? rectMinus([x0, x1, z0, z1], near) : whole;
+    }
     function rectMinus(rect, cuts) {
       let left = [rect];
       for (const [a, b, c, d] of cuts) {
@@ -2147,20 +2152,57 @@ const __ely = (() => {
         }
       });
       if (light[1] < 0.05) return;
+      // Each caster's shadow on a height, worked out once a frame for each
+      // height the planes are at (many small planes often share one).
+      const byHeight = new Map();
+      const footprints = (h) => {
+        let all = byHeight.get(h);
+        if (all) return all;
+        all = [];
+        for (const t of casters) {
+          let above = false;
+          for (const p of t) if (p[1] > h + 1e-4) { above = true; break; }
+          if (!above) continue;
+          let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+          const pts = t.map((p) => {
+            const s = Math.max(0, (p[1] - h) / light[1]), x = p[0] - light[0] * s, z = p[2] - light[2] * s;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (z < z0) z0 = z;
+            if (z > z1) z1 = z;
+            return [x, z];
+          });
+          all.push([pts, [x0, x1, z0, z1]]);
+        }
+        byHeight.set(h, all);
+        return all;
+      };
       planes.forEach((pl, k) => {
         const h = pl.at[1], w = pl.half[0] * 2, d = pl.half[1] * 2, left = pl.at[0] - pl.half[0], near = pl.at[2] + pl.half[1];
-        const flat = [];
-        for (const t of casters) {
-          if (!t.some((p) => p[1] > h + 1e-4)) continue;
-          const pts = t.map((p) => { const s = Math.max(0, (p[1] - h) / light[1]); return [p[0] - light[0] * s, p[2] - light[2] * s]; });
-          flat.push([pts, [Math.min(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[1]))]]);
-        }
+        // Only the shadows that fall on this plane's rectangle.
+        const px0 = left, px1 = left + w, pz0 = near - d, pz1 = near;
+        const flat = footprints(h).filter(([, b]) => !(b[1] < px0 || b[0] > px1 || b[3] < pz0 || b[2] > pz1));
+        if (!flat.length) return;
         const g = shadowGrid(pl.g);
+        // Each shadow goes to the cells its bounds reach, in the casters'
+        // order, so a cell looks only at the shadows that can fall on it.
+        const cells = new Array(g * g);
+        const cell = (v, lo, size) => Math.min(g - 1, Math.max(0, Math.floor(((v - lo) / size) * g)));
+        for (const f of flat) {
+          const b = f[1], i0 = cell(b[0], left, w), i1 = cell(b[1], left, w), j0 = cell(near - b[3], 0, d), j1 = cell(near - b[2], 0, d);
+          for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) (cells[i * g + j] ||= []).push(f);
+        }
         for (let i = 0; i < g; i++) for (let j = 0; j < g; j++) {
+          const here = cells[i * g + j];
+          if (!here) continue;
           const x0 = left + (w * i) / g, x1 = left + (w * (i + 1)) / g, z1 = near - (d * j) / g, z0 = near - (d * (j + 1)) / g;
           const tris = [];
-          const free = rectMinus([x0, x1, z0, z1], covers[k]);
-          for (const [pts, b] of flat) for (const [fx0, fx1, fz0, fz1] of free) {
+          // The higher planes in this cell. A shadow is cut only by the ones
+          // it reaches (one small plane on the ground would otherwise split
+          // the whole cell into pieces that every shadow is tried against).
+          const cuts = covers[k].filter(([a, b, c, d]) => !(a >= x1 || b <= x0 || c >= z1 || d <= z0));
+          const whole = [[x0, x1, z0, z1]];
+          for (const [pts, b] of here) for (const [fx0, fx1, fz0, fz1] of (cuts.length ? cutsFor(b, cuts, x0, x1, z0, z1, whole) : whole)) {
             if (b[1] < fx0 || b[0] > fx1 || b[3] < fz0 || b[2] > fz1) continue;
             const poly = clipRect(pts, fx0, fx1, fz0, fz1);
             // One that only touches the piece's edge leaves nothing to draw.
