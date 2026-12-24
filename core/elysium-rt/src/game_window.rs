@@ -657,6 +657,9 @@ struct Painter {
     /// Bloom and the tonemap: the 3D drawn in high range, the passes after
     /// it, their layouts, a smooth sampler and their settings (a uniform).
     pipeline3_hdr: wgpu::RenderPipeline,
+    /// The same for see-through triangles: depth tested, not written.
+    glass3: wgpu::RenderPipeline,
+    glass3_hdr: wgpu::RenderPipeline,
     hdr: Option<Hdr>,
     post_layout: wgpu::BindGroupLayout,
     bloom_layout: wgpu::BindGroupLayout,
@@ -1011,7 +1014,7 @@ impl Painter {
             }],
         });
         let prepass3 = depth_pipeline3(device, &cameras_layout);
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None, sky_view: None };
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, false), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, false), glass3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, true), glass3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, true), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None, sky_view: None };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
@@ -1150,8 +1153,23 @@ impl Painter {
             if let Some(scene) = lit {
                 pass.set_bind_group(1, scene, &[]);
             }
+            let glass_from = STATE.with(|s| s.borrow().glass_from).unwrap_or(usize::MAX);
             for (i, &(start, id, vp, normal)) in runs3.iter().enumerate() {
                 let end = runs3.get(i + 1).map_or(count3, |r| r.0);
+                // See-through runs come last: blended, not hiding what's
+                // behind them (and left out of the depth for soft corners).
+                let pipe = if i < glass_from {
+                    pipeline
+                } else if std::ptr::eq(pipeline, &self.pipeline3) {
+                    &self.glass3
+                } else if std::ptr::eq(pipeline, &self.pipeline3_hdr) {
+                    &self.glass3_hdr
+                } else {
+                    break;
+                };
+                if i == glass_from {
+                    pass.set_pipeline(pipe);
+                }
                 let g = if id < 0 { &self.white } else { &self.images[id as usize].3 };
                 // Cut to its viewport (the picture's pixels per game pixel across).
                 let (x, y, w, h) = if vp[2] > 0.0 && game.0 > 0.0 && game.1 > 0.0 {
@@ -1173,7 +1191,7 @@ impl Painter {
                     pass.set_pipeline(if std::ptr::eq(pipeline, &self.pipeline3_hdr) { &self.sky_pipeline_hdr } else { &self.sky_pipeline });
                     pass.set_bind_group(0, sky, &[]);
                     pass.draw(0..3, 0..1);
-                    pass.set_pipeline(pipeline);
+                    pass.set_pipeline(pipe);
                     pass.set_bind_group(1, scene, &[]);
                 }
                 if let Some((_, cameras)) = &self.cameras {
@@ -2278,7 +2296,9 @@ fn shadow_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgp
     })
 }
 
-fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat, images: &wgpu::BindGroupLayout, scene: &wgpu::BindGroupLayout, cameras: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+/// The 3D's pipeline: solid (writing depth), or see-through (`glass`:
+/// tested against the depth, not writing it, so what's behind still shows).
+fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat, images: &wgpu::BindGroupLayout, scene: &wgpu::BindGroupLayout, cameras: &wgpu::BindGroupLayout, glass: bool) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium 3d"), source: wgpu::ShaderSource::Wgsl(SHADER3.into()) });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium 3d"), bind_group_layouts: &[Some(images), Some(scene), Some(images), Some(cameras)], immediate_size: 0 });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2297,7 +2317,7 @@ fn pipeline3(device: &wgpu::Device, format: wgpu::TextureFormat, images: &wgpu::
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH,
-            depth_write_enabled: Some(true),
+            depth_write_enabled: Some(!glass),
             depth_compare: Some(wgpu::CompareFunction::Less),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),

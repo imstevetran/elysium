@@ -670,3 +670,15 @@ fn a_panorama_sky_is_drawn_behind() {
     let grass = px(100, 380);
     assert!(grass.2 as f32 > grass.0 as f32 * 0.82, "the grass lit by the blue sky: {:?}", grass);
 }
+
+/// See-through surfaces don't hide what's behind them: the red box shows
+/// through the glass one in front of it, and the glass ball inside the
+/// glass box shows too.
+#[test]
+fn glass_shows_what_is_behind_it() {
+    let Some(px) = capture("game3d/glass", 2, 640, 400) else { return };
+    let red = px(305, 225);
+    assert!(red.0 > red.1 + 30 && red.0 > red.2 + 30, "the red box through the glass: {:?}", red);
+    let ball = px(345, 222);
+    assert!(ball.2 > ball.0 + 25, "the glass ball inside the glass box: {:?}", ball);
+}

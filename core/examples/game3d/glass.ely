@@ -1,0 +1,16 @@
+// See-through surfaces: a material's "opacity" under 1 lets what's behind
+// it show. They're drawn after the solid shapes, the farthest first, so
+// glass in front of glass blends the right way round.
+
+func main() {
+    game.material("glass", {"color": "#88ccff", "opacity": 0.35, "roughness": 0.05})
+    game.run("Glass", 640, 400, (dt) -> {
+        game.clear("#101218")
+        game.camera(0.0, 1.8, 5.0, 0.0, 0.8, 0.0)
+        game.light(0.4, 1.0, 0.6)
+        game.plane(0.0, 0.0, 0.0, 8.0, 8.0, "#d8d2c4")
+        game.box(0.0, 0.6, 0.6, 1.2, 1.2, 1.2, "glass")
+        game.box(0.0, 0.6, -1.0, 0.8, 1.2, 0.8, "#e04030")
+        game.sphere(0.3, 0.6, 0.6, 0.35, "glass")
+    })
+}

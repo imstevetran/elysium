@@ -837,6 +837,12 @@ pub fn forget_frame() {
 
 /// Draw the frame's shadows (before its triangles go to the GPU).
 pub fn finish_frame() {
+    finish_planes();
+    crate::game::STATE.with(|s| s.borrow_mut().see_through_last());
+}
+
+/// The sun's view, and other lights' soft shadows on the planes.
+fn finish_planes() {
     let (planes, blockers, lights, lamps) = SCENE.with(|s| {
         let mut s = s.borrow_mut();
         let casters = std::mem::take(&mut s.casters);

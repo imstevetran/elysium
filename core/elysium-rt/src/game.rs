@@ -36,6 +36,9 @@ pub(crate) struct State {
     /// Each 3D run's camera matrix (world to clip space), column after
     /// column: the GPU projects the corners with it.
     pub mats3: Vec<[f32; 16]>,
+    /// The first run of see-through triangles (drawn last, farthest first,
+    /// without writing depth), or nothing when all are solid.
+    pub glass_from: Option<usize>,
     /// Where 3D is drawn (`game.viewport`), in game pixels; w 0 for the whole game.
     pub viewport: [f32; 4],
     /// The images loaded so far, by id; `image_ids` finds them by name.
@@ -194,6 +197,59 @@ impl State {
             self.runs3.push((self.verts3.len() / STRIDE3, id, vp, normal));
             self.mats3.push(m);
         }
+    }
+
+    /// See-through triangles (a corner's alpha under 1) go last, the
+    /// farthest from the camera first, so each blends over what's behind
+    /// it; the solid ones keep their order. Each run is split in two.
+    pub(crate) fn see_through_last(&mut self) {
+        self.glass_from = None;
+        let v3 = &self.verts3;
+        let n = v3.len() / STRIDE3;
+        let see = |t: usize| (0..3).any(|c| v3[(t * 3 + c) * STRIDE3 + 9] < 0.999);
+        if !(0..n / 3).any(see) {
+            return;
+        }
+        let mut verts = Vec::with_capacity(v3.len());
+        let mut runs = Vec::with_capacity(self.runs3.len() * 2);
+        let mut mats = Vec::with_capacity(self.runs3.len() * 2);
+        // How far each see-through triangle is: its corners' w in clip space.
+        let mut glass: Vec<(f32, usize, usize)> = Vec::new();
+        for (r, run) in self.runs3.iter().enumerate() {
+            let end = self.runs3.get(r + 1).map_or(n, |x| x.0);
+            let start = verts.len() / STRIDE3;
+            for t in run.0 / 3..end / 3 {
+                if see(t) {
+                    let m = &self.mats3[r];
+                    let w: f32 = (0..3).map(|c| {
+                        let v = &v3[(t * 3 + c) * STRIDE3..];
+                        m[3] * v[13] + m[7] * v[14] + m[11] * v[15] + m[15]
+                    }).sum();
+                    glass.push((w, r, t));
+                } else {
+                    verts.extend_from_slice(&v3[t * 3 * STRIDE3..(t * 3 + 3) * STRIDE3]);
+                }
+            }
+            if verts.len() / STRIDE3 > start {
+                runs.push((start, run.1, run.2, run.3));
+                mats.push(self.mats3[r]);
+            }
+        }
+        glass.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        self.glass_from = Some(runs.len());
+        let mut last = None;
+        for (_, r, t) in glass {
+            if last != Some(r) {
+                let run = self.runs3[r];
+                runs.push((verts.len() / STRIDE3, run.1, run.2, run.3));
+                mats.push(self.mats3[r]);
+                last = Some(r);
+            }
+            verts.extend_from_slice(&v3[t * 3 * STRIDE3..(t * 3 + 3) * STRIDE3]);
+        }
+        self.verts3 = verts;
+        self.runs3 = runs;
+        self.mats3 = mats;
     }
 
     /// The triangles that follow are drawn with image `id` (-1: none).
