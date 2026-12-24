@@ -10,4 +10,7 @@ func main() {
     let missing = process.run("no-such-program-elysium", [])
     print(missing.code)
     print(missing.err != "")
+    let slow = process.run("node", ["-e", "setTimeout(() => console.log('late'), 5000)"], nil, 1)
+    print(slow.code)
+    print(slow.err)
 }

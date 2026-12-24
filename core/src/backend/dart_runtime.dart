@@ -1547,32 +1547,15 @@ final Map<String, Map<String, Fn>> modules = {
       return null;
     },
   },
-  // Run another program: {code, out, err}; code -1 when it couldn't start.
-  // (The time limit isn't kept on Dart yet.)
+  // Run another program: {code, out, err}; code -1 when it couldn't start
+  // or took longer than its time limit (seconds).
   'process': {
     'run': (a) {
       final cmd = '${a[0]}';
       final args = [for (final x in (a.length > 1 && a[1] is List ? a[1] as List : const [])) x is String ? x : show(x)];
       final input = a.length > 2 && a[2] is String ? a[2] as String : null;
-      try {
-        if (input == null) {
-          final r = io.Process.runSync(cmd, args);
-          return <String, dynamic>{'code': r.exitCode, 'out': '${r.stdout}', 'err': '${r.stderr}'};
-        }
-        // Input through a file, as runSync has no stdin.
-        final f = io.File('${io.Directory.systemTemp.path}/elysium-input-${io.pid}-${DateTime.now().microsecondsSinceEpoch}');
-        f.writeAsStringSync(input);
-        try {
-          final r = io.Platform.isWindows
-              ? io.Process.runSync('cmd', ['/c', '$cmd ${args.join(' ')} < "${f.path}"'])
-              : io.Process.runSync('/bin/sh', ['-c', 'exec "\$0" "\$@" < "\$ELYSIUM_INPUT"', cmd, ...args], environment: {'ELYSIUM_INPUT': f.path});
-          return <String, dynamic>{'code': r.exitCode, 'out': '${r.stdout}', 'err': '${r.stderr}'};
-        } finally {
-          f.deleteSync();
-        }
-      } on io.ProcessException catch (e) {
-        return <String, dynamic>{'code': -1, 'out': '', 'err': "couldn't run $cmd: ${e.message}"};
-      }
+      final secs = a.length > 3 && a[3] is num && (a[3] as num) > 0 ? a[3] as num : 0;
+      return _runProgram(cmd, args, input, secs);
     },
   },
   'env': {
@@ -3429,6 +3412,43 @@ final Map<String, Fn> _auth = {
 // ---------- http ----------
 // Synchronous, like the other targets: on desktops it runs `curl`. Phones
 // can't block on the network, so there it is a clear error.
+/// Runs `cmd args` and waits for it. Dart can't wait on a program with a
+/// time limit, so on macOS and Linux a shell watchdog stops it once the time
+/// is up (and leaves a mark to say so); on Windows it has no limit yet.
+/// Input goes through a file, as runSync has no stdin.
+Map<String, dynamic> _runProgram(String cmd, List<String> args, String? input, num secs) {
+  final stamp = '${io.Directory.systemTemp.path}/elysium-run-${io.pid}-${DateTime.now().microsecondsSinceEpoch}';
+  final inFile = input == null ? null : (io.File('$stamp.in')..writeAsStringSync(input));
+  final late = io.File('$stamp.late');
+  try {
+    io.ProcessResult r;
+    if (io.Platform.isWindows) {
+      r = inFile == null ? io.Process.runSync(cmd, args) : io.Process.runSync('cmd', ['/c', '$cmd ${args.join(' ')} < "${inFile.path}"']);
+    } else if (secs > 0 || inFile != null) {
+      final script = secs > 0
+          ? '"\$0" "\$@" < "\$ELY_IN" & p=\$!; ( sleep "\$ELY_SECS"; kill -9 \$p 2>/dev/null && : > "\$ELY_LATE" ) >/dev/null 2>&1 & w=\$!; wait \$p; c=\$?; kill \$w 2>/dev/null; exit \$c'
+          : 'exec "\$0" "\$@" < "\$ELY_IN"';
+      r = io.Process.runSync('/bin/sh', ['-c', script, cmd, ...args],
+          environment: {'ELY_IN': inFile?.path ?? '/dev/null', 'ELY_SECS': '$secs', 'ELY_LATE': late.path});
+      // The shell found no such program: as if it couldn't start.
+      if (r.exitCode == 127 && '${r.stderr}'.contains(cmd)) {
+        throw io.ProcessException(cmd, args, 'No such file or directory', 127);
+      }
+    } else {
+      r = io.Process.runSync(cmd, args);
+    }
+    if (late.existsSync()) {
+      return <String, dynamic>{'code': -1, 'out': '${r.stdout}', 'err': '$cmd took longer than $secs seconds and was stopped'};
+    }
+    return <String, dynamic>{'code': r.exitCode, 'out': '${r.stdout}', 'err': '${r.stderr}'};
+  } on io.ProcessException catch (e) {
+    return <String, dynamic>{'code': -1, 'out': '', 'err': "couldn't run $cmd: ${e.message}"};
+  } finally {
+    if (inFile != null && inFile.existsSync()) inFile.deleteSync();
+    if (late.existsSync()) late.deleteSync();
+  }
+}
+
 dynamic _httpSync(String method, dynamic url, dynamic body, dynamic headers) {
   final dev = RegExp(r'^__([a-z]+)__/').firstMatch('$url');
   if (dev != null) panic("${dev.group(1)!.toUpperCase()} devices can't be reached from the Dart target yet");
