@@ -389,6 +389,9 @@ fn materials_repeat_pictures_and_shine() {
     assert!(gold.0 > gold.2 + 100 && gold.1 > gold.2 + 60, "gold: {:?}", gold);
     let red = px(415, 175);
     assert!(red.0 > red.1 + 90, "red plastic: {:?}", red);
+    // The bulb glows: its top, which no light faces, is as bright as its middle.
+    let (top, mid) = (px(535, 152), px(535, 168));
+    assert!(top.0 > 240 && top.2 > 150 && top.0 as i32 - mid.0 as i32 > -10, "the bulb glows: {:?} {:?}", top, mid);
 }
 
 #[test]

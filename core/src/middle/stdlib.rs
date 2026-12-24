@@ -54,6 +54,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     // fs
     ("fs", "readFile", "(String) -> String?"),
     ("fs", "writeFile", "(String, Any) -> Bool"),
+    ("fs", "readBytes", "(String) -> [Int]?"),
+    ("fs", "writeBytes", "(String, [Int]) -> Bool"),
     ("fs", "appendFile", "(String, Any) -> Bool"),
     ("fs", "exists", "(String) -> Bool"),
     ("fs", "removeFile", "(String) -> Bool"),

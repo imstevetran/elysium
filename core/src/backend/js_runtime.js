@@ -836,6 +836,9 @@ const __ely = (() => {
     readFile: (p) => { needNode("fs"); try { return nodeFs.readFileSync(p, "utf8"); } catch { return null; } },
     remove: (p) => { needNode("fs"); try { nodeFs.rmSync(p, { recursive: true }); return true; } catch { return false; } },
     writeFile: (p, s) => { needNode("fs"); nodeFs.writeFileSync(p, String(s)); return true; },
+    // Bytes as numbers from 0 to 255 (a number past that keeps its lowest 8 bits).
+    readBytes: (p) => { needNode("fs"); try { return Array.from(nodeFs.readFileSync(p)); } catch { return null; } },
+    writeBytes: (p, b) => { needNode("fs"); try { nodeFs.writeFileSync(p, Uint8Array.from(b, (x) => Number(x) & 255)); return true; } catch { return false; } },
     appendFile: (p, s) => { needNode("fs"); nodeFs.appendFileSync(p, String(s)); return true; },
     exists: (p) => { needNode("fs"); return nodeFs.existsSync(p); },
     removeFile: (p) => { needNode("fs"); try { nodeFs.unlinkSync(p); return true; } catch { return false; } },
@@ -2159,6 +2162,8 @@ const __ely = (() => {
             let sum = main * scene.tint[ch];
             scene.lights.forEach(([, s, c], k) => { sum += s * c[ch] * through[k]; });
             for (const [k, c] of near) sum += k * c[ch];
+            // Light of its own (a material's "emissive").
+            if (mat) sum += mat.emissive[ch];
             return scene.ambient + (1 - scene.ambient) * Math.min(1, sum);
           });
         };
@@ -3127,7 +3132,9 @@ const __ely = (() => {
         const rgba = typeof f.color === "string" ? rgb(f.color) : picture ? [255, 255, 255, 255] : [204, 204, 204, 255];
         const clamp = (x, d) => Math.min(1, Math.max(0, x == null ? d : Number(x)));
         rgba[3] = Math.round(rgba[3] * clamp(f.opacity, 1));
-        materials.set(String(name), { rgba, picture, repeat: Math.max(0, num(f.repeat, 0)), roughness: clamp(f.roughness, 0.5), metalness: clamp(f.metalness, 0) });
+        // "emissive": a strength (its own colour glows that much), or the colour it glows.
+        const emissive = typeof f.emissive === "string" ? rgb(f.emissive).slice(0, 3).map((v, k) => (rgba[k] > 5 ? Math.min(4, v / rgba[k]) : v / 255)) : [0, 1, 2].map(() => Math.max(0, num(f.emissive, 0)));
+        materials.set(String(name), { rgba, picture, repeat: Math.max(0, num(f.repeat, 0)), roughness: clamp(f.roughness, 0.5), metalness: clamp(f.metalness, 0), emissive });
         return null;
       },
       cube: (x, y, z, s, c, spin) => { const t = boxTris([x, y, z], [s, s, s], num(spin, 0), grid(c, num(s, 1), false, [num(x, 0), num(y, 0), num(z, 0)]), repeatOf(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },

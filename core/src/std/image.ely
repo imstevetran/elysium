@@ -1,0 +1,215 @@
+/// Summary: Pictures made in code: an image of pixels to draw on, and saved as a PNG file (for a game's materials, icons, charts), on every target.
+
+/// Summary: A picture of width by height pixels, each red, green, blue and alpha from 0 to 255, row by row from the top left.
+class Image {
+    /// Summary: How many pixels across.
+    let width: Int
+    /// Summary: How many pixels down.
+    let height: Int
+    /// Summary: Four numbers a pixel (red, green, blue, alpha), row by row from the top left.
+    var data: [Int]
+}
+
+/// Summary: A new image, w by h pixels, all see-through.
+func new(w: Int, h: Int) -> Image {
+    let width = if w > 0 { w } else { 1 }
+    let height = if h > 0 { h } else { 1 }
+    var data: [Int] = []
+    for i in 0..(width * height * 4) {
+        data.push(0)
+    }
+    Image(width, height, data)
+}
+
+/// Summary: The value of one hexadecimal digit (0 for any other character).
+func hexDigit(c: Int) -> Int {
+    if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else if c >= 65 && c <= 70 { c - 55 } else { 0 }
+}
+
+/// Summary: A colour as [red, green, blue, alpha], 0 to 255: "#rgb", "#rrggbb" or "#rrggbbaa", or white, black, red, green, blue, grey or transparent.
+func rgba(color: String) -> [Int] {
+    if color == "white" { return [255, 255, 255, 255] }
+    if color == "black" { return [0, 0, 0, 255] }
+    if color == "red" { return [255, 0, 0, 255] }
+    if color == "green" { return [0, 128, 0, 255] }
+    if color == "blue" { return [0, 0, 255, 255] }
+    if color == "grey" || color == "gray" { return [128, 128, 128, 255] }
+    if color == "transparent" { return [0, 0, 0, 0] }
+    let s = if color.startsWith("#") { color.substring(1) } else { color }
+    let d = (i: Int) -> hexDigit(s.charCodeAt(i))
+    if s.length == 3 {
+        return [d(0) * 17, d(1) * 17, d(2) * 17, 255]
+    }
+    if s.length >= 6 {
+        let a = if s.length >= 8 { d(6) * 16 + d(7) } else { 255 }
+        return [d(0) * 16 + d(1), d(2) * 16 + d(3), d(4) * 16 + d(5), a]
+    }
+    [0, 0, 0, 255]
+}
+
+/// Summary: Two hexadecimal digits for a number from 0 to 255.
+func hex2(n: Int) -> String {
+    let digits = "0123456789abcdef"
+    let v = if n < 0 { 0 } else if n > 255 { 255 } else { n }
+    digits.substring(v / 16, v / 16 + 1) + digits.substring(v % 16, v % 16 + 1)
+}
+
+/// Summary: Sets the pixel at x, y (from the top left) to red, green, blue and alpha from 0 to 255; one outside the image is left out.
+func setRgba(img: Image, x: Int, y: Int, r: Int, g: Int, b: Int, a: Int) {
+    if x < 0 || y < 0 || x >= img.width || y >= img.height { return }
+    let i = (y * img.width + x) * 4
+    img.data[i] = r
+    img.data[i + 1] = g
+    img.data[i + 2] = b
+    img.data[i + 3] = a
+}
+
+/// Summary: Sets the pixel at x, y (from the top left) to a colour ("#rrggbb", "#rrggbbaa" or a name).
+func set(img: Image, x: Int, y: Int, color: String) {
+    let c = rgba(color)
+    setRgba(img, x, y, c[0], c[1], c[2], c[3])
+}
+
+/// Summary: The pixel at x, y as [red, green, blue, alpha], 0 to 255 ([0, 0, 0, 0] outside the image).
+func getRgba(img: Image, x: Int, y: Int) -> [Int] {
+    if x < 0 || y < 0 || x >= img.width || y >= img.height { return [0, 0, 0, 0] }
+    let i = (y * img.width + x) * 4
+    [img.data[i], img.data[i + 1], img.data[i + 2], img.data[i + 3]]
+}
+
+/// Summary: The pixel at x, y as "#rrggbbaa".
+func get(img: Image, x: Int, y: Int) -> String {
+    let c = getRgba(img, x, y)
+    "#" + hex2(c[0]) + hex2(c[1]) + hex2(c[2]) + hex2(c[3])
+}
+
+/// Summary: Fills a rectangle (x, y from the top left, w by h pixels) with a colour; the part outside the image is left out.
+func rect(img: Image, x: Int, y: Int, w: Int, h: Int, color: String) {
+    let c = rgba(color)
+    for j in y..(y + h) {
+        for i in x..(x + w) {
+            setRgba(img, i, j, c[0], c[1], c[2], c[3])
+        }
+    }
+}
+
+/// Summary: Fills the whole image with a colour.
+func fill(img: Image, color: String) {
+    rect(img, 0, 0, img.width, img.height, color)
+}
+
+/// Summary: The table crc32 works from, one entry for each byte.
+func crcTable() -> [Int] {
+    var table: [Int] = []
+    for n in 0..256 {
+        var c = n
+        for k in 0..8 {
+            c = if bits.and(c, 1) == 1 { bits.xor(3988292384, bits.shiftRight(c, 1)) } else { bits.shiftRight(c, 1) }
+        }
+        table.push(c)
+    }
+    table
+}
+
+/// Summary: The CRC-32 of bytes (PNG's and zip's checksum), given the table from crcTable.
+func crc32(bytes: [Int], table: [Int]) -> Int {
+    var c = 4294967295
+    for b in bytes {
+        c = bits.xor(table[bits.and(bits.xor(c, b), 255)], bits.shiftRight(c, 8))
+    }
+    bits.xor(c, 4294967295)
+}
+
+/// Summary: The four bytes of a number, highest first.
+func be32(n: Int) -> [Int] {
+    [bits.and(bits.shiftRight(n, 24), 255), bits.and(bits.shiftRight(n, 16), 255), bits.and(bits.shiftRight(n, 8), 255), bits.and(n, 255)]
+}
+
+/// Summary: A PNG chunk: its length, its kind, its bytes and their CRC.
+func chunk(kind: String, body: [Int], table: [Int]) -> [Int] {
+    var out = be32(body.length)
+    var typed: [Int] = []
+    for i in 0..4 { typed.push(kind.charCodeAt(i)) }
+    for b in body { typed.push(b) }
+    for b in typed { out.push(b) }
+    for b in be32(crc32(typed, table)) { out.push(b) }
+    out
+}
+
+/// Summary: The image as the bytes of a PNG file (RGBA, 8 bits a channel, stored without compression so it is quick to make).
+func png(img: Image) -> [Int] {
+    let table = crcTable()
+    var out: [Int] = [137, 80, 78, 71, 13, 10, 26, 10]
+    var header: [Int] = []
+    for b in be32(img.width) { header.push(b) }
+    for b in be32(img.height) { header.push(b) }
+    for b in [8, 6, 0, 0, 0] { header.push(b) }
+    for v in chunk("IHDR", header, table) { out.push(v) }
+    // Each row starts with filter 0 (none).
+    var raw: [Int] = []
+    let row = img.width * 4
+    for y in 0..img.height {
+        raw.push(0)
+        for i in 0..row {
+            raw.push(img.data[y * row + i])
+        }
+    }
+    // zlib: a header, stored deflate blocks of up to 65535 bytes, then the Adler-32 of the raw bytes.
+    var z: [Int] = [120, 1]
+    var at = 0
+    var a = 1
+    var b = 0
+    while at < raw.length || at == 0 {
+        let n = math.min(65535, raw.length - at)
+        let last = if at + n >= raw.length { 1 } else { 0 }
+        for v in [last, bits.and(n, 255), bits.shiftRight(n, 8), bits.and(bits.xor(n, 65535), 255), bits.shiftRight(bits.xor(n, 65535), 8)] { z.push(v) }
+        for i in at..(at + n) {
+            let v = raw[i]
+            z.push(v)
+            a = (a + v) % 65521
+            b = (b + a) % 65521
+        }
+        at = at + n
+        if n == 0 { at = 1 }
+    }
+    for v in be32(b * 65536 + a) { z.push(v) }
+    for v in chunk("IDAT", z, table) { out.push(v) }
+    for v in chunk("IEND", [], table) { out.push(v) }
+    out
+}
+
+/// Summary: Saves the image as a PNG file; false if it couldn't be written.
+func savePng(img: Image, path: String) -> Bool {
+    fs.writeBytes(path, png(img))
+}
+
+spec "image" {
+    it "sets and gets pixels" {
+        let img = new(4, 3)
+        set(img, 1, 2, "#ff8000")
+        expect get(img, 1, 2) == "#ff8000ff"
+        expect get(img, 0, 0) == "#00000000"
+        expect getRgba(img, 9, 9) == [0, 0, 0, 0]
+    }
+    it "reads colours" {
+        expect rgba("#fff") == [255, 255, 255, 255]
+        expect rgba("#11223380") == [17, 34, 51, 128]
+        expect rgba("transparent") == [0, 0, 0, 0]
+    }
+    it "fills a rectangle" {
+        let img = new(3, 3)
+        fill(img, "black")
+        rect(img, 1, 1, 5, 5, "white")
+        expect get(img, 0, 0) == "#000000ff"
+        expect get(img, 2, 2) == "#ffffffff"
+    }
+    it "checksums as PNG does" {
+        expect crc32([73, 69, 78, 68], crcTable()) == 2923585666
+    }
+    it "makes a PNG" {
+        let bytes = png(new(2, 2))
+        expect bytes[0] == 137
+        expect bytes[1] == 80
+        expect bytes.length == 8 + 25 + 12 + 2 + 5 + 18 + 4 + 12
+    }
+}

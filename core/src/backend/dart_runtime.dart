@@ -1139,6 +1139,15 @@ final Map<String, Map<String, Fn>> modules = {
       io.File('${a[0]}').writeAsStringSync(show(a[1]));
       return true;
     },
+    // Bytes as numbers from 0 to 255 (a number past that keeps its lowest 8 bits).
+    'readBytes': (a) {
+      try {
+        return <dynamic>[...io.File('${a[0]}').readAsBytesSync()];
+      } catch (_) {
+        return null;
+      }
+    },
+    'writeBytes': (a) => _tryBool(() => io.File('${a[0]}').writeAsBytesSync([for (final x in a[1] as List) (x as num).toInt() & 255])),
     'appendFile': (a) {
       io.File('${a[0]}').writeAsStringSync(show(a[1]), mode: io.FileMode.append);
       return true;
@@ -2011,7 +2020,9 @@ class Mat3 {
   final List<double> rgba;
   final String? picture;
   final double repeat, roughness, metalness;
-  Mat3(this.rgba, this.picture, this.repeat, this.roughness, this.metalness);
+  // Light of its own, in red, green and blue (a share of full light).
+  final List<double> emissive;
+  Mat3(this.rgba, this.picture, this.repeat, this.roughness, this.metalness, this.emissive);
 }
 
 /// How many times a picture goes across `len` metres (game3d.rs's times).
@@ -2072,6 +2083,8 @@ class Scene3D {
   P3 sky = [0.6, 0.75, 0.9];
   // The surface of what emit draws: roughness and metalness.
   (double, double) _surface = (1, 0);
+  // Its light of its own (a material's "emissive").
+  List<double> _glow = const [0, 0, 0];
   List<Tri3> pending = [];
   // Shadows (game.shadows), the same sums as game3d.rs: this frame's planes
   // and the triangles that face the light, cast at the end of the frame.
@@ -2170,7 +2183,7 @@ class Scene3D {
         }
 
         return [
-          for (var ch = 0; ch < 3; ch++) ambient + (1 - ambient) * math_.min(1.0, main * tint[ch] + others(ch) + near.fold(0.0, (sum, x) => sum + x.$1 * x.$2[ch]))
+          for (var ch = 0; ch < 3; ch++) ambient + (1 - ambient) * math_.min(1.0, main * tint[ch] + others(ch) + near.fold(0.0, (sum, x) => sum + x.$1 * x.$2[ch]) + _glow[ch])
         ];
       }
       // Each corner is lit where it is (it matters for lamps and shadows), a
@@ -2723,7 +2736,10 @@ class Scene3D {
     List<double> col(int i) => mat(i)?.rgba ?? (i < a.length && a[i] != null && !isPicture(a[i]) ? rgba(a[i]) : (i < a.length && isPicture(a[i]) ? const [1.0, 1.0, 1.0, 1.0] : const [0.8, 0.8, 0.8, 1.0]));
     String? pic(int i) => mat(i) != null ? mat(i)!.picture : i < a.length && isPicture(a[i]) ? '${a[i]}' : null;
     double rep(int i) => mat(i)?.repeat ?? 0;
-    (double, double) surf(int i) => mat(i) == null ? (1.0, 0.0) : (mat(i)!.roughness, mat(i)!.metalness);
+    (double, double) surf(int i) {
+      _glow = mat(i)?.emissive ?? const [0, 0, 0];
+      return mat(i) == null ? (1.0, 0.0) : (mat(i)!.roughness, mat(i)!.metalness);
+    }
     // A lamp's pool of light needs a plane in small pieces to show.
     // (And soft shadows from other lights: 8 pieces a side.)
     int g(int i) => lamps.isNotEmpty ? 16 : shadows && lights.isNotEmpty ? 8 : pic(i) != null ? 4 : 1;
@@ -2757,7 +2773,11 @@ class Scene3D {
         double num_(String k, double d) => f[k] is num ? (f[k] as num).toDouble() : d;
         final c = f['color'] is String ? [...rgba(f['color'])] : picture != null ? [1.0, 1.0, 1.0, 1.0] : [0.8, 0.8, 0.8, 1.0];
         c[3] *= num_('opacity', 1).clamp(0.0, 1.0);
-        materials['${a[0]}'] = Mat3(c, picture, math_.max(0.0, num_('repeat', 0)), num_('roughness', 0.5).clamp(0.0, 1.0), num_('metalness', 0).clamp(0.0, 1.0));
+        // "emissive": a strength (its own colour glows that much), or the colour it glows.
+        final glow = f['emissive'] is String
+            ? [for (var k = 0; k < 3; k++) c[k] > 0.02 ? math_.min(4.0, rgba(f['emissive'])[k] / c[k]) : rgba(f['emissive'])[k]]
+            : [for (var k = 0; k < 3; k++) math_.max(0.0, num_('emissive', 0))];
+        materials['${a[0]}'] = Mat3(c, picture, math_.max(0.0, num_('repeat', 0)), num_('roughness', 0.5).clamp(0.0, 1.0), num_('metalness', 0).clamp(0.0, 1.0), glow);
       case 'cube':
         final s = n(3, 1);
         final mid = [n(0, 0), n(1, 0), n(2, 0)];
@@ -2824,6 +2844,7 @@ class Scene3D {
         }
     }
     _surface = (1, 0);
+    _glow = const [0, 0, 0];
     return null;
   }
 

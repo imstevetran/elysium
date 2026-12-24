@@ -112,6 +112,9 @@ pub struct Material {
     /// A normal map from the assets (relief: grout, brick, grain), and how deep.
     pub normal: Option<String>,
     pub relief: f32,
+    /// Light of its own, in red, green and blue (a share of full light),
+    /// whatever lights reach it: a bulb, a screen, a flame.
+    pub emissive: [f32; 3],
 }
 
 /// What a shape is painted with: its colour, its picture (-1: none), how
@@ -128,11 +131,13 @@ pub struct Paint {
     /// Its normal map (-1: none), and how deep its relief is.
     pub normal: i32,
     pub relief: f32,
+    /// Light of its own (`Material::emissive`).
+    pub emissive: [f32; 3],
 }
 
 impl Paint {
     fn plain(c: [f32; 4], image: i32) -> Paint {
-        Paint { c, image, repeat: 0.0, roughness: 1.0, metalness: 0.0, lamps_done: false, normal: -1, relief: 1.0 }
+        Paint { c, image, repeat: 0.0, roughness: 1.0, metalness: 0.0, lamps_done: false, normal: -1, relief: 1.0, emissive: [0.0; 3] }
     }
 }
 
@@ -624,6 +629,9 @@ fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Groun
     // Lamps are worked out at each pixel by the GPU, except where their
     // shadows fall (the ground's pieces), which are worked out here.
     let lamps_here = ground.is_some() || paint.lamps_done;
+    // A normal map's surface (not a shadow over it) has the sun and the
+    // other lights worked out at each pixel: its corners carry the rest.
+    let by_pixel = paint.normal >= 0 && ground.is_none();
     let shine = |d: V3, flat: bool, at: V3| -> [f32; 3] {
         let by = |l: V3| if flat { dot(d, l).abs() } else { dot(d, l).max(0.0) };
         // On the ground: how much of other light (or lamp) k reaches `at`.
@@ -642,10 +650,9 @@ fn emit_lit(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Groun
         let through: Vec<f32> = lights.iter().enumerate().map(|(k, (l, _, _))| by(*l) * reaches(k)).collect();
         let mut out = [0.0; 3];
         for (ch, o) in out.iter_mut().enumerate() {
-            let sum = main * tint[ch]
-                + lights.iter().zip(&through).map(|((_, s, c), b)| s * c[ch] * b).sum::<f32>()
-                + near.iter().map(|(k, c)| k * c[ch]).sum::<f32>();
-            *o = sum;
+            let lit = main * tint[ch] + lights.iter().zip(&through).map(|((_, s, c), b)| s * c[ch] * b).sum::<f32>();
+            let sum = if by_pixel { 0.0 } else { lit } + near.iter().map(|(k, c)| k * c[ch]).sum::<f32>();
+            *o = sum + paint.emissive[ch];
         }
         out
     };
@@ -872,7 +879,7 @@ fn paint(a: &[V], i: usize) -> Result<Paint, Ctl> {
                 Some(p) => crate::game::load(p)?.map_or(-1, |id| id as i32),
                 None => -1,
             };
-            Paint { c: m.color, image, repeat: m.repeat, roughness: m.roughness, metalness: m.metalness, lamps_done: false, normal, relief: m.relief }
+            Paint { c: m.color, image, repeat: m.repeat, roughness: m.roughness, metalness: m.metalness, lamps_done: false, normal, relief: m.relief, emissive: m.emissive }
         }
         Some(v) => Paint::plain(color(v), -1),
     })
@@ -880,7 +887,7 @@ fn paint(a: &[V], i: usize) -> Result<Paint, Ctl> {
 
 /// `game.material(name, {...})`: a material made (or changed) from a record:
 /// "color", "picture", "repeat" (metres), "roughness", "metalness", "opacity",
-/// "normal" (a normal map) and "relief" (how deep it is, 1).
+/// "normal" (a normal map), "relief" (how deep it is, 1) and "emissive".
 fn material(a: &[V]) -> R {
     let name = a.first().map(show).unwrap_or_default();
     let field = |k: &str| match a.get(1) {
@@ -906,7 +913,17 @@ fn material(a: &[V]) -> R {
         Some(V::Str(p)) if !p.is_empty() => Some(p.to_string()),
         _ => None,
     };
-    let m = Material { color: c, picture, repeat: num("repeat", 0.0).max(0.0), roughness: num("roughness", 0.5).clamp(0.0, 1.0), metalness: num("metalness", 0.0).clamp(0.0, 1.0), normal, relief: num("relief", 1.0).clamp(0.0, 4.0) };
+    // "emissive": a strength (its own colour glows that much), or the colour it glows.
+    let emissive = match field("emissive") {
+        Some(V::Int(i)) => [(i as f32).max(0.0); 3],
+        Some(V::Float(f)) => [(f as f32).max(0.0); 3],
+        Some(v @ V::Str(_)) => {
+            let e = color(&v);
+            [0, 1, 2].map(|k| if c[k] > 0.02 { (e[k] / c[k]).min(4.0) } else { e[k] })
+        }
+        _ => [0.0; 3],
+    };
+    let m = Material { color: c, picture, repeat: num("repeat", 0.0).max(0.0), roughness: num("roughness", 0.5).clamp(0.0, 1.0), metalness: num("metalness", 0.0).clamp(0.0, 1.0), normal, relief: num("relief", 1.0).clamp(0.0, 4.0), emissive };
     SCENE.with(|s| s.borrow_mut().materials.insert(name, m));
     Ok(V::Nil)
 }

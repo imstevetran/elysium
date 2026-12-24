@@ -133,6 +133,23 @@ fn fs(name: &str, a: &[V]) -> Option<R> {
     Some(match name {
         "readFile" => Ok(sfs::read_to_string(&p).map(string).unwrap_or(V::Nil)),
         "writeFile" => bool_v(sfs::write(&p, show(&arg(a, 1))).is_ok()),
+        // Bytes as numbers from 0 to 255 (a picture, a sound): a number past
+        // that keeps its lowest 8 bits.
+        "readBytes" => Ok(match sfs::read(&p) {
+            Ok(bytes) => list(bytes.into_iter().map(|b| V::Int(b as i64)).collect()),
+            Err(_) => V::Nil,
+        }),
+        "writeBytes" => {
+            let bytes: Vec<u8> = match arg(a, 1) {
+                V::List(l) => l.borrow().iter().map(|v| match v {
+                    V::Int(i) => *i as u8,
+                    V::Float(f) => *f as i64 as u8,
+                    _ => 0,
+                }).collect(),
+                _ => Vec::new(),
+            };
+            bool_v(sfs::write(&p, bytes).is_ok())
+        }
         "appendFile" => {
             use std::io::Write as _;
             let ok = sfs::OpenOptions::new()

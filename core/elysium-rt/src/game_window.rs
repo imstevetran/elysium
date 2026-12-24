@@ -104,7 +104,8 @@ fn shine(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, power: f32) -> f32 {
     // On a normal map, the sun and the other lights are worked out here too.
     if bumpy && !ground {
         let face = select(1.0, sign(dot(geo, scene.sun.xyz)), two_sided);
-        sum = select(max(dot(bent, scene.sun.xyz) * face, 0.0) * scene.sunColor.xyz, vec3<f32>(0.0), no_sun);
+        // The corners carry the rest (lamps where their shadows fall, a glow).
+        sum += select(max(dot(bent, scene.sun.xyz) * face, 0.0) * scene.sunColor.xyz, vec3<f32>(0.0), no_sun);
         for (var k = 0u; k < u32(scene.counts.x); k++) {
             let l = scene.lights[k * 2u].xyz;
             sum += max(dot(bent, l) * select(1.0, sign(dot(geo, l)), two_sided), 0.0) * scene.lights[k * 2u + 1u].xyz;

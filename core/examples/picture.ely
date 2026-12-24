@@ -1,0 +1,21 @@
+// A picture made in code: a checkerboard with a red border, saved as a PNG
+// file, then its bytes read back.
+
+func main() {
+    let img = image.new(16, 16)
+    for y in 0..16 {
+        for x in 0..16 {
+            let light = (x / 4 + y / 4) % 2 == 0
+            image.set(img, x, y, if light { "#e8d5b0" } else { "#8a5a2b" })
+        }
+    }
+    image.rect(img, 0, 0, 16, 1, "#c0392b")
+    image.rect(img, 0, 15, 16, 1, "#c0392b")
+    print("pixel 5,5: " + image.get(img, 5, 5))
+    let path = "elysium-picture.png"
+    print("saved: " + image.savePng(img, path))
+    let bytes = fs.readBytes(path) ?? []
+    print("bytes: " + bytes.length)
+    print("starts: " + bytes[0] + " " + bytes[1] + " " + bytes[2] + " " + bytes[3])
+    print("removed: " + fs.removeFile(path))
+}

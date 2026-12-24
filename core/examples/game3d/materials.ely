@@ -1,11 +1,13 @@
 // Materials: a floor of tiles that repeat every metre, and spheres of
-// chrome, gold and glossy plastic, lit by the sun and a warm lamp.
+// chrome, gold and glossy plastic, lit by the sun and a warm lamp, and a
+// bulb that glows on its own.
 
 func main() {
     game.material("tiles", {"picture": "tiles.png", "repeat": 1.0, "roughness": 0.4})
     game.material("chrome", {"color": "#d8d8e0", "roughness": 0.15, "metalness": 1.0})
     game.material("gold", {"color": "#e0b040", "roughness": 0.35, "metalness": 1.0})
     game.material("plastic", {"color": "#d23c3c", "roughness": 0.3})
+    game.material("bulb", {"color": "#ffe0a8", "emissive": 1.0})
     game.run("Materials", 640, 400, (dt) -> {
         game.clear("#9ec9f0")
         game.camera(0.0, 2.2, 5.0, 0.0, 0.4, 0.0)
@@ -16,5 +18,6 @@ func main() {
         game.sphere(0.0, 0.6, 0.0, 0.6, "gold")
         game.sphere(1.4, 0.6, 0.0, 0.6, "plastic")
         game.cube(2.2, 0.4, 1.5, 0.8, "#88aa66", 0.5)
+        game.sphere(2.2, 1.3, 1.5, 0.2, "bulb")
     })
 }
