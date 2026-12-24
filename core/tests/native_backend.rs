@@ -659,4 +659,10 @@ fn a_panorama_sky_is_drawn_behind() {
     assert!(side.2 > side.0 + 30, "blue sky to the side: {:?}", side);
     let ground = px(60, 260);
     assert!(ground.0 > ground.2 + 25 && ground.0 < 140, "brown ground below the horizon: {:?}", ground);
+    // The mirror ball reflects the picture: sky blue in its top half, the
+    // brown ground in its lower half.
+    let top = px(225, 262);
+    assert!(top.2 > top.0 + 60, "the mirror ball's top reflects the sky: {:?}", top);
+    let low = px(240, 340);
+    assert!(low.0 > low.2 + 25 && low.1 < 110, "its lower half reflects the ground: {:?}", low);
 }

@@ -46,6 +46,9 @@ struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f3
 // Bounced light: what reaches each pixel from the lit surfaces around it,
 // at half size (black when it's off, and on the pass it's gathered from).
 @group(1) @binding(4) var bounceMap: texture_2d<f32>;
+// The sky picture (game.sky), reflected: blank when there's none.
+@group(1) @binding(5) var skyMap: texture_2d<f32>;
+@group(1) @binding(6) var skyPick: sampler;
 @group(2) @binding(0) var bumps: texture_2d<f32>;
 @group(2) @binding(1) var bumpsPick: sampler;
 // The run's camera matrix: world to clip space.
@@ -238,7 +241,14 @@ fn bounce_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
     let clear = lin(scene.sky.rgb);
     let sky = mix(vec3<f32>(dot(clear, vec3<f32>(0.3, 0.59, 0.11))), clear, 0.45) * 1.15;
     let sharp = mix(sky * vec3<f32>(0.35, 0.32, 0.3), sky, smoothstep(-0.25, 0.35, r.y));
-    let env = mix(sharp, sky * 0.7, rough * rough);
+    var env = mix(sharp, sky * 0.7, rough * rough);
+    // With a sky picture, the picture itself, from its smaller copies as
+    // the surface roughens (so a rough surface's reflection blurs).
+    if scene.fogRange.z > 0.5 {
+        let levels = f32(textureNumLevels(skyMap));
+        let ruv = vec2<f32>(atan2(r.x, -r.z) / 6.2831853 + 0.5, acos(clamp(r.y, -1.0, 1.0)) / PI);
+        env = textureSampleLevel(skyMap, skyPick, ruv, rough * (levels - 1.0)).rgb;
+    }
     out += spec + env * env_brdf(f0, rough, max(dot(n, v), 1e-4)) * open;
     // Bounced light, on what isn't metal (as the rest of its diffuse light).
     // Blended from its four nearest half-size pixels, so it doesn't step.
@@ -665,7 +675,7 @@ struct Painter {
     no_ao: wgpu::TextureView,
     /// The sizes of the occlusion and the bounced light the scene's bind
     /// groups read (nothing: white, black), once they're made.
-    scene_reads: Option<(Option<(u32, u32)>, Option<(u32, u32)>)>,
+    scene_reads: Option<(Option<(u32, u32)>, Option<(u32, u32)>, Option<usize>)>,
     /// Each 3D run's camera matrix, 256 bytes apart (read at its offset).
     cameras_layout: wgpu::BindGroupLayout,
     cameras: Option<(wgpu::Buffer, wgpu::BindGroup)>,
@@ -685,6 +695,8 @@ struct Painter {
     sky_settings: wgpu::Buffer,
     sky_pick: wgpu::Sampler,
     sky_group: Option<wgpu::BindGroup>,
+    /// The sky picture the scene groups reflect, by its image.
+    sky_view: Option<(usize, wgpu::TextureView)>,
 }
 
 /// Put `rgba` into all of `texture`, and its smaller copies (mipmaps) into
@@ -823,6 +835,13 @@ impl Painter {
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry { binding: 6, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
         let map = device.create_texture(&wgpu::TextureDescriptor {
@@ -927,7 +946,10 @@ impl Painter {
             wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
         );
         let no_ao = white_ao.create_view(&wgpu::TextureViewDescriptor::default());
-        let scene_group = scene_bind(device, &scene_layout, &scene, &sun_map, &sun_pick, &no_ao, &no_glow);
+        // Smooth, all the way round, not past straight up or down; its
+        // smaller copies blur a rough surface's reflection.
+        let sky_pick = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("elysium sky"), address_mode_u: wgpu::AddressMode::Repeat, mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::MipmapFilterMode::Linear, ..Default::default() });
+        let scene_group = scene_bind(device, &scene_layout, &scene, &sun_map, &sun_pick, &no_ao, &no_glow, (&no_glow, &sky_pick));
         let ao_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("elysium occlusion"),
             entries: &[
@@ -969,8 +991,6 @@ impl Painter {
         let sky_pipeline = post_pipeline(device, &sky_module, &sky_layout, "sky", format, None, true);
         let sky_pipeline_hdr = post_pipeline(device, &sky_module, &sky_layout, "sky", HDR, None, true);
         let sky_settings = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium sky"), size: 44 * 4, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        // Smooth, all the way round, not past straight up or down.
-        let sky_pick = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("elysium sky"), address_mode_u: wgpu::AddressMode::Repeat, mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
         let bounce_settings = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium bounce"), size: 44 * 4, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let ao_settings = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium occlusion"), size: 44 * 4, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let cameras_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -983,7 +1003,7 @@ impl Painter {
             }],
         });
         let prepass3 = depth_pipeline3(device, &cameras_layout);
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None };
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None, sky_view: None };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
@@ -1083,6 +1103,11 @@ impl Painter {
                 self.images.push((g, t, image.version, g3));
             }
         });
+        // The scene groups reflect the sky picture (made again when it changes).
+        let sky_id = crate::game3d::sky().map(|(id, _)| id).filter(|&id| id < self.images.len());
+        if self.sky_view.as_ref().map(|s| s.0) != sky_id {
+            self.sky_view = sky_id.map(|id| (id, self.images[id].1.create_view(&wgpu::TextureViewDescriptor::default())));
+        }
         self.sky_group = crate::game3d::sky().and_then(|(id, k)| {
             let (_, texture, _, _) = self.images.get(id)?;
             queue.write_buffer(&self.sky_settings, 0, as_bytes(&k));
@@ -1205,11 +1230,12 @@ impl Painter {
             // The scene groups read the new pictures.
             self.scene_reads = None;
         }
-        let reads = (wanted, if bounce_on { Some(half) } else { None });
+        let reads = (wanted, if bounce_on { Some(half) } else { None }, self.sky_view.as_ref().map(|s| s.0));
         if self.scene_reads != Some(reads) {
             let open = if on { &self.ao.as_ref().unwrap().soft } else { &self.no_ao };
-            self.scene_group = scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, open, &self.no_glow);
-            self.scene_bounce = if bounce_on { Some(scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, open, &self.bounce.as_ref().unwrap().raw)) } else { None };
+            let sky = (self.sky_view.as_ref().map_or(&self.no_glow, |s| &s.1), &self.sky_pick);
+            self.scene_group = scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, open, &self.no_glow, sky);
+            self.scene_bounce = if bounce_on { Some(scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, open, &self.bounce.as_ref().unwrap().raw, sky)) } else { None };
             self.scene_reads = Some(reads);
         }
         if !on {
@@ -2130,7 +2156,8 @@ fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat, group: &wgpu::Bi
 
 /// The scene's bind group: its lights, the sun's shadow map and its
 /// sampler, how open each pixel is (soft corners) and the bounced light.
-fn scene_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, scene: &wgpu::Buffer, sun_map: &wgpu::TextureView, sun_pick: &wgpu::Sampler, open: &wgpu::TextureView, bounce: &wgpu::TextureView) -> wgpu::BindGroup {
+#[allow(clippy::too_many_arguments)]
+fn scene_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, scene: &wgpu::Buffer, sun_map: &wgpu::TextureView, sun_pick: &wgpu::Sampler, open: &wgpu::TextureView, bounce: &wgpu::TextureView, sky: (&wgpu::TextureView, &wgpu::Sampler)) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("elysium scene"),
         layout,
@@ -2140,6 +2167,8 @@ fn scene_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, scene: &wgp
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sun_pick) },
             wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(open) },
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(bounce) },
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(sky.0) },
+            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(sky.1) },
         ],
     })
 }

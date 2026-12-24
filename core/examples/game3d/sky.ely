@@ -2,14 +2,20 @@
 // way round, from straight up at its top to straight down at its bottom),
 // drawn behind the 3D wherever the camera looks. Natively and on WebGPU;
 // the canvas and Flutter show the clear colour. game.sky("none") takes it away.
+// Smooth and metal surfaces reflect it: the mirror ball shows the sky above
+// and the ground below, the rough one a blur of them.
 
 func main() {
     game.sky("sky.png")
+    game.material("chrome", {"color": "#f2f2f2", "metalness": 1.0, "roughness": 0.05})
+    game.material("brushed", {"color": "#f2f2f2", "metalness": 1.0, "roughness": 0.6})
     game.run("Sky", 640, 400, (dt) -> {
         game.clear("#cfe3f5")
         game.camera(0.0, 1.6, 4.0, 0.0, 1.9, 0.0)
         game.light(0.4, 1.0, 0.6)
         game.plane(0.0, 0.0, 0.0, 6.0, 6.0, "#7aa05a")
         game.box(1.5, 0.5, 0.0, 1.0, 1.0, 1.0, "#d8d2c4")
+        game.sphere(-0.6, 1.0, 1.2, 0.5, "chrome")
+        game.sphere(-1.9, 1.0, 0.6, 0.5, "brushed")
     })
 }

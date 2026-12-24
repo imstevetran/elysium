@@ -258,6 +258,10 @@ pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
             u[SKY_AT + 3] = 1.0;
             u[SKY_AT + 4..SKY_AT + 7].copy_from_slice(&ground);
         }
+        // A sky picture to reflect (the GPU reads it from the scene's group).
+        if s.sky >= 0 {
+            u[FOG_AT + 6] = 1.0;
+        }
         if let Some((c, start, end)) = s.fog {
             u[FOG_AT..FOG_AT + 3].copy_from_slice(&c);
             u[FOG_AT + 3] = 1.0;
