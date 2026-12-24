@@ -3140,6 +3140,12 @@ const __ely = (() => {
       pose: (name, which, secs) => { if (which == null) poses.delete(String(name)); else poses.set(String(name), [show(which), num(secs, 0)]); return null; },
       // The names, once the model has loaded (in a page that's a moment).
       animations: (name) => { if (ctx) loadModel(name); const l = models.get(name); return l && l.model ? l.model.animations.map((a) => a.name) : []; },
+      // Bloom, tonemapping and exposure are the GPU's (native, WebGPU): the canvas leaves them out.
+      // The shadow map's area is the GPU's; the canvas's shadows fall on planes.
+      shadowArea: (_x, _y, _z, _r) => null,
+      bloom: (_s) => null,
+      tonemap: (_m) => null,
+      exposure: (_e) => null,
       shadows: (on) => { scene.shadows = on !== false && on != null; if (!scene.shadows) { scene.planes = []; scene.casters = []; scene.blockers = []; } return null; },
       material: (name, rec) => {
         const f = rec && typeof rec === "object" ? (rec instanceof Map ? Object.fromEntries(rec) : rec) : {};

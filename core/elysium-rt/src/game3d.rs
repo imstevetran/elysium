@@ -89,7 +89,17 @@ struct Scene {
     /// Last frame's casters, kept for the GPU's shadow map (drawn from the
     /// sun after the frame), and the sun's view that map is drawn in.
     sun_casters: Vec<[V3; 3]>,
-    sun_view: Option<[[f32; 4]; 4]>,
+    sun_view: Option<([[f32; 4]; 4], f32)>,
+    /// Where the sun's shadow map is spent (`game.shadowArea`): a ball's
+    /// middle and radius, or everything that casts.
+    shadow_area: Option<(V3, f32)>,
+    /// After the 3D is drawn: how strongly bright light spills into a glow
+    /// (`game.bloom`, 0 none), how light is fitted to the screen
+    /// (`game.tonemap`: 0 none, 1 ACES, 2 AgX, 3 Reinhard) and the exposure
+    /// in stops (`game.exposure`).
+    bloom: f32,
+    tonemap: u8,
+    exposure: f32,
     /// Every triangle, to block the other lights and lamps (when there are
     /// any): each shape's, with a ball around them.
     blockers: Vec<Blocker>,
@@ -176,6 +186,9 @@ pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
         u[16] = s.lights.len().min(8) as f32;
         u[17] = s.lamps.len().min(8) as f32;
         u[18] = if srgb { 1.0 } else { 0.0 };
+        // Drawn into a picture of high range (bloom, a tonemap): light isn't
+        // cut at full, so what's brighter than white can glow.
+        u[19] = if s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 { 1.0 } else { 0.0 };
         for (k, (d, strength, c)) in s.lights.iter().take(8).enumerate() {
             let at = 20 + k * 8;
             u[at..at + 3].copy_from_slice(d);
@@ -187,23 +200,30 @@ pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
             u[at + 3] = *reach;
             u[at + 4..at + 7].copy_from_slice(c);
         }
-        if let Some(m) = s.sun_view {
+        if let Some((m, bias)) = s.sun_view {
             // Column after column, as WGSL reads a mat4x4.
             for (col, row) in (0..4).flat_map(|c| (0..4).map(move |r| (c, r))) {
                 u[SUN_AT + col * 4 + row] = m[row][col];
             }
             u[SUN_AT + 16] = 1.0;
             u[SUN_AT + 17] = 1.0 / SHADOW_MAP as f32;
+            u[SUN_AT + 18] = bias;
         }
     });
     u
 }
 
+/// How far (in metres along the light) a point may be behind the depth in
+/// the shadow map and still count as lit: enough that a surface doesn't
+/// shade itself, little enough that light doesn't leak under a slab.
+const SHADOW_BIAS: f32 = 0.025;
+
 /// The sun's view for a shadow map of `casters`: looking along the light,
-/// just wide enough for them (so the map's pixels are spent on what casts),
-/// and deep enough for the ground far behind them. Rows of a matrix that
-/// takes world points to x, y in -1..1 and depth in 0..1.
-fn sun_view(casters: &[[V3; 3]], light: V3) -> Option<[[f32; 4]; 4]> {
+/// just wide enough for them (or for `area`, a ball, when the program set
+/// one), and deep enough for the ground behind them. Rows of a matrix that
+/// takes world points to x, y in -1..1 and depth in 0..1, and the bias in
+/// that depth.
+fn sun_view(casters: &[[V3; 3]], light: V3, area: Option<(V3, f32)>) -> Option<([[f32; 4]; 4], f32)> {
     if casters.is_empty() {
         return None;
     }
@@ -219,17 +239,43 @@ fn sun_view(casters: &[[V3; 3]], light: V3) -> Option<[[f32; 4]; 4]> {
             hi[k] = hi[k].max(q[k]);
         }
     }
-    // A margin around them, and room behind for the ground they shade.
-    let pad = ((hi[0] - lo[0]).max(hi[1] - lo[1]) * 0.02).max(0.05);
+    // Only the area the program spends the map on, when it set one.
+    if let Some((c, radius)) = area {
+        let q = [dot(c, r), dot(c, u)];
+        for k in 0..2 {
+            lo[k] = lo[k].max(q[k] - radius);
+            hi[k] = hi[k].min(q[k] + radius);
+        }
+        if lo[0] >= hi[0] || lo[1] >= hi[1] {
+            return None;
+        }
+    }
+    // A margin around them, and room behind for the ground they shade (as
+    // deep again as they are wide, at least 20 m).
+    let wide = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+    let pad = (wide * 0.02).max(0.05);
     let (x0, x1, y0, y1) = (lo[0] - pad, hi[0] + pad, lo[1] - pad, hi[1] + pad);
-    let (z0, z1) = (lo[2] - pad, hi[2] + 200.0);
+    let (z0, z1) = (lo[2] - pad, hi[2] + wide.max(20.0));
     let (sx, sy, sz) = (2.0 / (x1 - x0), 2.0 / (y1 - y0), 1.0 / (z1 - z0));
-    Some([
-        [r[0] * sx, r[1] * sx, r[2] * sx, -(x0 + x1) / (x1 - x0)],
-        [u[0] * sy, u[1] * sy, u[2] * sy, -(y0 + y1) / (y1 - y0)],
-        [f[0] * sz, f[1] * sz, f[2] * sz, -z0 * sz],
-        [0.0, 0.0, 0.0, 1.0],
-    ])
+    Some((
+        [
+            [r[0] * sx, r[1] * sx, r[2] * sx, -(x0 + x1) / (x1 - x0)],
+            [u[0] * sy, u[1] * sy, u[2] * sy, -(y0 + y1) / (y1 - y0)],
+            [f[0] * sz, f[1] * sz, f[2] * sz, -z0 * sz],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        SHADOW_BIAS * sz,
+    ))
+}
+
+/// What's done to the 3D after it's drawn: bloom's strength, the tonemap
+/// (0 none), the exposure in stops, and whether any of it is on (else the
+/// 3D is drawn straight to the screen, as before).
+pub fn post() -> ([f32; 4], bool) {
+    SCENE.with(|s| {
+        let s = s.borrow();
+        ([s.bloom, s.tonemap as f32, s.exposure, 0.0], s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0)
+    })
 }
 
 /// The corners (x, y, z in the world) of the triangles that cast the sun's
@@ -276,6 +322,10 @@ thread_local! {
         casters: Vec::new(),
         sun_casters: Vec::new(),
         sun_view: None,
+        shadow_area: None,
+        bloom: 0.0,
+        tonemap: 0,
+        exposure: 0.0,
         blockers: Vec::new(),
         materials: HashMap::new(),
     });
@@ -411,7 +461,7 @@ pub fn finish_frame() {
         let mut s = s.borrow_mut();
         let casters = std::mem::take(&mut s.casters);
         // The sun's shadows fall on every surface by the GPU's shadow map.
-        s.sun_view = sun_view(&casters, s.light);
+        s.sun_view = sun_view(&casters, s.light, s.shadow_area);
         s.sun_casters = casters;
         (std::mem::take(&mut s.planes), std::mem::take(&mut s.blockers), s.lights.clone(), s.lamps.clone())
     });
@@ -989,6 +1039,37 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
                     s.lights.push((d, strength, tint(a.get(4))));
                 }
             });
+            Ok(V::Nil)
+        }
+        "bloom" => {
+            let k = n(a, 0, 0.0).clamp(0.0, 1.0);
+            SCENE.with(|s| s.borrow_mut().bloom = k);
+            Ok(V::Nil)
+        }
+        "tonemap" => {
+            let mode = match a.first() {
+                Some(V::Str(m)) => match m.to_lowercase().as_str() {
+                    "aces" => 1,
+                    "agx" => 2,
+                    "reinhard" => 3,
+                    _ => 0,
+                },
+                _ => 0,
+            };
+            SCENE.with(|s| s.borrow_mut().tonemap = mode);
+            Ok(V::Nil)
+        }
+        "exposure" => {
+            let e = n(a, 0, 0.0).clamp(-16.0, 16.0);
+            SCENE.with(|s| s.borrow_mut().exposure = e);
+            Ok(V::Nil)
+        }
+        "shadowArea" => {
+            // Spend the sun's shadow map on a ball (middle, radius): nothing
+            // outside it is shaded by the sun. A radius of 0 or less: everything.
+            let radius = n(a, 3, 0.0);
+            let area = if radius > 0.0 { Some(([n(a, 0, 0.0), n(a, 1, 0.0), n(a, 2, 0.0)], radius)) } else { None };
+            SCENE.with(|s| s.borrow_mut().shadow_area = area);
             Ok(V::Nil)
         }
         "shadows" => {

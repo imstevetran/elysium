@@ -11,3 +11,6 @@ Bevy (https://github.com/bevyengine/bevy)
   Schlick's Fresnel, the environment BRDF fit) from bevy_pbr's
   pbr_lighting.wesl, into core/elysium-rt/src/game_window.rs,
   core/src/backend/js_runtime.js and core/src/backend/dart_runtime.dart.
+  Ported: bloom (13-tap downsampling with Karis's average, tent upsampling,
+  energy-conserving mix) from bevy_core_pipeline, and the fitted ACES
+  tonemap, into core/elysium-rt/src/game_window.rs.

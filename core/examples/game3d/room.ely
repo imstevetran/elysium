@@ -1,0 +1,19 @@
+// A room in the sun: walls under a ceiling slab stay in its shade (the
+// shadow map's bias is a couple of centimetres), and game.shadowArea spends
+// the map on the room, not on the far block.
+
+func main() {
+    game.shadows(true)
+    game.shadowArea(0.0, 1.5, 0.0, 4.0)
+    game.run("Room", 640, 400, (dt) -> {
+        game.clear("#9ec9f0")
+        game.camera(0.0, 1.5, 1.5, 0.0, 1.8, -2.0)
+        game.light(0.3, 1.0, 0.5)
+        game.plane(0.0, 0.0, 0.0, 6.0, 6.0, "#b08a60")
+        game.box(0.0, 1.4, -2.0, 4.0, 2.8, 0.2, "#ece6da")
+        game.box(-2.0, 1.4, 0.0, 0.2, 2.8, 4.0, "#ece6da")
+        game.box(2.0, 1.4, 0.0, 0.2, 2.8, 4.0, "#ece6da")
+        game.box(0.0, 2.9, 0.0, 4.2, 0.2, 4.2, "#cfc9bd")
+        game.box(30.0, 5.0, -30.0, 10.0, 10.0, 10.0, "#888888")
+    })
+}

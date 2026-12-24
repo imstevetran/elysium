@@ -519,3 +519,22 @@ fn shadows_fall_on_shapes() {
     let (shade, lit) = (px(320, 177), px(275, 200));
     assert!(lit.0 > 200 && shade.0 < lit.0 / 2, "the ball's shadow on the box {:?}, the box's top {:?}", shade, lit);
 }
+
+/// game.bloom and game.tonemap: a bulb brighter than white is near white
+/// at its middle, and spills a glow onto the dark around it.
+#[test]
+fn bright_light_blooms() {
+    let Some(px) = capture("game3d/glow", 1, 640, 400) else { return };
+    let (core, halo, dark) = (px(227, 165), px(250, 165), px(300, 120));
+    assert!(core.0 > 230 && core.1 > 220, "the bulb {:?}", core);
+    assert!(halo.0 as i32 > dark.0 as i32 + 15 && halo.0 > halo.2, "its glow {:?} against the dark {:?}", halo, dark);
+}
+
+/// No sunlight leaks under a ceiling slab sitting on the walls: the top of
+/// the back wall is as shaded as its middle (the bias is centimetres).
+#[test]
+fn no_light_leaks_under_a_slab() {
+    let Some(px) = capture("game3d/room", 1, 640, 400) else { return };
+    let (top, middle) = (px(320, 104), px(320, 250));
+    assert!((top.0 as i32 - middle.0 as i32).abs() < 12 && middle.0 < 120, "the wall's top {:?} and middle {:?}", top, middle);
+}

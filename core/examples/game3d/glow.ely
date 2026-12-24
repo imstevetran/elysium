@@ -1,0 +1,21 @@
+// Bloom and tonemapping: bulbs brighter than white spill a glow around
+// them, and the tonemap fits the bright light to the screen.
+
+func main() {
+    game.material("bulb", {"color": "#ffcf87", "emissive": 3.0})
+    game.material("neon", {"color": "#3af0ff", "emissive": 2.0})
+    game.material("floor", {"color": "#30343c", "roughness": 0.35})
+    game.bloom(0.25)
+    game.tonemap("agx")
+    game.run("Glow", 640, 400, (dt) -> {
+        game.clear("#07080c")
+        game.camera(0.0, 2.2, 6.0, 0.0, 1.0, 0.0)
+        game.light(0.3, 1.0, 0.4, 0.08)
+        game.lamp(-1.6, 1.6, 0.0, 4.0, "#ffcf87")
+        game.lamp(1.6, 1.0, 0.0, 3.0, "#3af0ff")
+        game.plane(0.0, 0.0, 0.0, 12.0, 12.0, "floor")
+        game.sphere(-1.6, 1.6, 0.0, 0.25, "bulb")
+        game.box(1.6, 1.0, 0.0, 0.15, 1.6, 0.15, "neon")
+        game.cube(0.0, 0.5, -0.5, 1.0, "#b0b0b0", 0.6)
+    })
+}

@@ -1713,7 +1713,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'shadows', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'shadows', 'shadowArea', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -2767,6 +2767,12 @@ class Scene3D {
         if (lamps.length < 8) lamps.add(([n(0, 0), n(1, 1), n(2, 0)], math_.max(0.01, n(3, 5)).toDouble(), lightColor(4)));
       case 'addLight':
         if (lights.length < 8) lights.add((_norm([n(0, 0), n(1, 1), n(2, 0)]), n(3, 0.5).clamp(0, 1).toDouble(), lightColor(4)));
+      // Bloom, tonemapping and exposure are the GPU's (native, WebGPU): Flutter leaves them out.
+      case 'shadowArea':
+      case 'bloom':
+      case 'tonemap':
+      case 'exposure':
+        return null;
       case 'shadows':
         shadows = a.isNotEmpty && a[0] != null && a[0] != false;
         if (!shadows) {

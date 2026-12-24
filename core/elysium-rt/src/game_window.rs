@@ -76,14 +76,14 @@ fn lin(c: vec3<f32>) -> vec3<f32> {
 fn sunlight(world: vec3<f32>, geo: vec3<f32>) -> f32 {
     if scene.shadow.x < 0.5 { return 1.0; }
     let texel = scene.shadow.y;
-    let lifted = world + geo * 0.02;
+    let lifted = world + geo * 0.01;
     let p = scene.sunView * vec4<f32>(lifted, 1.0);
     let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || p.z > 1.0 { return 1.0; }
     var seen = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
-            seen += textureSampleCompareLevel(sunMap, sunPick, uv + vec2<f32>(f32(x), f32(y)) * texel * 1.5, p.z - 0.0015);
+            seen += textureSampleCompareLevel(sunMap, sunPick, uv + vec2<f32>(f32(x), f32(y)) * texel * 1.5, p.z - scene.shadow.z);
         }
     }
     return seen / 9.0;
@@ -176,7 +176,7 @@ fn env_brdf(f0: vec3<f32>, rough: f32, nv: f32) -> vec3<f32> {
         }
     }
     let ambient = scene.sky.w;
-    let light = vec3<f32>(ambient) + (1.0 - ambient) * min(sum, vec3<f32>(1.0));
+    let light = vec3<f32>(ambient) + (1.0 - ambient) * select(min(sum, vec3<f32>(1.0)), max(sum, vec3<f32>(0.0)), scene.counts.w > 0.5);
     let base = tex.rgb * i.color.rgb;
     let rough = clamp(i.surface.x, 0.0, 1.0);
     let metal = clamp(i.surface.y, 0.0, 1.0);
@@ -217,6 +217,110 @@ const SHADOW_SHADER: &str = r#"
 }
 "#;
 
+/// After the 3D is drawn into a picture of high range: bloom, after Bevy's
+/// bevy_core_pipeline (MIT or Apache-2.0), which follows Jimenez's (Call of
+/// Duty) 13-tap downsampling with Karis's average against fireflies and a
+/// tent upsampling; then the tonemap and exposure, onto the screen.
+const POST_SHADER: &str = r#"
+struct Post { k: vec4<f32>, flags: vec4<f32> };
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var pick: sampler;
+@group(0) @binding(2) var glow: texture_2d<f32>;
+@group(0) @binding(3) var<uniform> post: Post;
+struct V { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
+// One triangle over the whole picture.
+@vertex fn full(@builtin(vertex_index) i: u32) -> V {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: V;
+    o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = vec2<f32>(p.x, 1.0 - p.y);
+    return o;
+}
+fn tap(uv: vec2<f32>, o: vec2<f32>) -> vec3<f32> {
+    return textureSampleLevel(src, pick, uv + o / vec2<f32>(textureDimensions(src)), 0.0).rgb;
+}
+fn luma(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
+// A group of four, weighed down by how bright it is (Karis), so one
+// bright pixel doesn't flicker into a large glow.
+fn karis(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, d: vec3<f32>) -> vec4<f32> {
+    let m = (a + b + c + d) * 0.25;
+    let w = 1.0 / (1.0 + luma(m) * 0.25);
+    return vec4<f32>(m * w, w);
+}
+@fragment fn down_first(i: V) -> @location(0) vec4<f32> {
+    let a = tap(i.uv, vec2<f32>(-2.0, 2.0)); let b = tap(i.uv, vec2<f32>(0.0, 2.0)); let c = tap(i.uv, vec2<f32>(2.0, 2.0));
+    let d = tap(i.uv, vec2<f32>(-2.0, 0.0)); let e = tap(i.uv, vec2<f32>(0.0, 0.0)); let f = tap(i.uv, vec2<f32>(2.0, 0.0));
+    let g = tap(i.uv, vec2<f32>(-2.0, -2.0)); let h = tap(i.uv, vec2<f32>(0.0, -2.0)); let k = tap(i.uv, vec2<f32>(2.0, -2.0));
+    let j = tap(i.uv, vec2<f32>(-1.0, 1.0)); let l = tap(i.uv, vec2<f32>(1.0, 1.0));
+    let m = tap(i.uv, vec2<f32>(-1.0, -1.0)); let n = tap(i.uv, vec2<f32>(1.0, -1.0));
+    let s = karis(j, l, m, n) * 0.5 + (karis(a, b, d, e) + karis(b, c, e, f) + karis(d, e, g, h) + karis(e, f, h, k)) * 0.125;
+    return vec4<f32>(s.rgb / s.w, 1.0);
+}
+@fragment fn down(i: V) -> @location(0) vec4<f32> {
+    let a = tap(i.uv, vec2<f32>(-2.0, 2.0)); let b = tap(i.uv, vec2<f32>(0.0, 2.0)); let c = tap(i.uv, vec2<f32>(2.0, 2.0));
+    let d = tap(i.uv, vec2<f32>(-2.0, 0.0)); let e = tap(i.uv, vec2<f32>(0.0, 0.0)); let f = tap(i.uv, vec2<f32>(2.0, 0.0));
+    let g = tap(i.uv, vec2<f32>(-2.0, -2.0)); let h = tap(i.uv, vec2<f32>(0.0, -2.0)); let k = tap(i.uv, vec2<f32>(2.0, -2.0));
+    let j = tap(i.uv, vec2<f32>(-1.0, 1.0)); let l = tap(i.uv, vec2<f32>(1.0, 1.0));
+    let m = tap(i.uv, vec2<f32>(-1.0, -1.0)); let n = tap(i.uv, vec2<f32>(1.0, -1.0));
+    let s = e * 0.125 + (a + c + g + k) * 0.03125 + (b + d + f + h) * 0.0625 + (j + l + m + n) * 0.125;
+    return vec4<f32>(s, 1.0);
+}
+// Added onto the larger picture above it (a 3 by 3 tent).
+@fragment fn up(i: V) -> @location(0) vec4<f32> {
+    let s = tap(i.uv, vec2<f32>(0.0, 0.0)) * 4.0
+        + (tap(i.uv, vec2<f32>(0.0, 1.0)) + tap(i.uv, vec2<f32>(-1.0, 0.0)) + tap(i.uv, vec2<f32>(1.0, 0.0)) + tap(i.uv, vec2<f32>(0.0, -1.0))) * 2.0
+        + tap(i.uv, vec2<f32>(-1.0, 1.0)) + tap(i.uv, vec2<f32>(1.0, 1.0)) + tap(i.uv, vec2<f32>(-1.0, -1.0)) + tap(i.uv, vec2<f32>(1.0, -1.0));
+    return vec4<f32>(s / 16.0, 1.0);
+}
+// ACES, fitted by Stephen Hill (as Bevy's AcesFitted).
+fn aces(c: vec3<f32>) -> vec3<f32> {
+    let i = mat3x3<f32>(vec3<f32>(0.59719, 0.07600, 0.02840), vec3<f32>(0.35458, 0.90834, 0.13383), vec3<f32>(0.04823, 0.01566, 0.83777));
+    let o = mat3x3<f32>(vec3<f32>(1.60475, -0.10208, -0.00327), vec3<f32>(-0.53108, 1.10813, -0.07276), vec3<f32>(-0.07367, -0.00605, 1.07602));
+    let v = i * c;
+    let a = v * (v + 0.0245786) - 0.000090537;
+    let b = v * (0.983729 * v + 0.4329510) + 0.238081;
+    return clamp(o * (a / b), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+// AgX (Troy Sobotka's), with Benjamin Wrensch's fitted curve.
+fn agx(c: vec3<f32>) -> vec3<f32> {
+    let i = mat3x3<f32>(vec3<f32>(0.842479062253094, 0.0423282422610123, 0.0423756549057051), vec3<f32>(0.0784335999999992, 0.878468636469772, 0.0784336), vec3<f32>(0.0792237451477643, 0.0791661274605434, 0.879142973793104));
+    let o = mat3x3<f32>(vec3<f32>(1.19687900512017, -0.0528968517574562, -0.0529716355144438), vec3<f32>(-0.0980208811401368, 1.15190312990417, -0.0980434501171241), vec3<f32>(-0.0990297440797205, -0.0989611768448433, 1.15107367264116));
+    var v = clamp((log2(max(i * c, vec3<f32>(1e-10))) + 12.47393) / 16.5, vec3<f32>(0.0), vec3<f32>(1.0));
+    let v2 = v * v;
+    let v4 = v2 * v2;
+    v = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;
+    return pow(max(o * v, vec3<f32>(0.0)), vec3<f32>(2.2));
+}
+@fragment fn show(i: V) -> @location(0) vec4<f32> {
+    let c = textureSampleLevel(src, pick, i.uv, 0.0);
+    let srgb = post.flags.x > 0.5;
+    var rgb = c.rgb;
+    if !srgb { rgb = pow(max(rgb, vec3<f32>(0.0)), vec3<f32>(2.2)); }
+    // The glow: the blurred levels added up, mixed in (Bevy's energy-conserving bloom).
+    var g = textureSampleLevel(glow, pick, i.uv, 0.0).rgb / max(post.k.w, 1.0);
+    if !srgb { g = pow(max(g, vec3<f32>(0.0)), vec3<f32>(2.2)); }
+    rgb = mix(rgb, g, post.k.x);
+    rgb = rgb * exp2(post.k.z);
+    let mode = u32(post.k.y + 0.5);
+    if mode == 1u { rgb = aces(rgb); }
+    else if mode == 2u { rgb = agx(rgb); }
+    else if mode == 3u { let l = luma(rgb); rgb = rgb / (1.0 + l); }
+    if !srgb { rgb = pow(max(rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)); }
+    return vec4<f32>(rgb, c.a);
+}
+"#;
+
+/// The picture of high range the 3D is drawn into, and bloom's.
+const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// What's drawn for bloom and the tonemap: the 3D's picture, the levels of
+/// its glow (half its size, then halves), each level's view.
+struct Hdr {
+    size: (u32, u32),
+    view: wgpu::TextureView,
+    levels: Vec<wgpu::TextureView>,
+}
+
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// The pipeline and the pictures on the GPU: each run of triangles is drawn
@@ -250,6 +354,20 @@ struct Painter {
     sun_view: wgpu::Buffer,
     sun_group: wgpu::BindGroup,
     casters: Option<wgpu::Buffer>,
+    /// Bloom and the tonemap: the 3D drawn in high range, the passes after
+    /// it, their layouts, a smooth sampler and their settings (a uniform).
+    pipeline3_hdr: wgpu::RenderPipeline,
+    hdr: Option<Hdr>,
+    post_layout: wgpu::BindGroupLayout,
+    bloom_layout: wgpu::BindGroupLayout,
+    down_first: wgpu::RenderPipeline,
+    down: wgpu::RenderPipeline,
+    up: wgpu::RenderPipeline,
+    show: wgpu::RenderPipeline,
+    smooth: wgpu::Sampler,
+    post: wgpu::Buffer,
+    /// A 1 by 1 picture for the glow when bloom is off.
+    no_glow: wgpu::TextureView,
 }
 
 /// Put `rgba` into all of `texture`.
@@ -349,6 +467,49 @@ impl Painter {
         let sun_view = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium sun"), size: 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let sun_group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("elysium sun"), layout: &sun_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: sun_view.as_entire_binding() }] });
         let sun_pipeline = shadow_pipeline(device, &sun_layout);
+        let tex = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+            count: None,
+        };
+        let pick = wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
+        let bloom_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("elysium bloom"), entries: &[tex(0), pick] });
+        let post_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("elysium post"),
+            entries: &[
+                tex(0),
+                pick,
+                tex(2),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+            ],
+        });
+        let post_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium post"), source: wgpu::ShaderSource::Wgsl(POST_SHADER.into()) });
+        let down_first = post_pipeline(device, &post_module, &bloom_layout, "down_first", HDR, None, false);
+        let down = post_pipeline(device, &post_module, &bloom_layout, "down", HDR, None, false);
+        let add = wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add }, alpha: wgpu::BlendComponent::REPLACE };
+        let up = post_pipeline(device, &post_module, &bloom_layout, "up", HDR, Some(add), false);
+        let show = post_pipeline(device, &post_module, &post_layout, "show", format, None, true);
+        let smooth = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("elysium post"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        let post = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium post"), size: 32, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let no_glow = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("elysium no glow"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default());
         let scene = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("elysium scene"),
             size: (crate::game3d::UNIFORM * 4) as u64,
@@ -364,7 +525,7 @@ impl Painter {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sun_pick) },
             ],
         });
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None };
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_group, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
@@ -397,9 +558,13 @@ impl Painter {
     }
 
     /// Put the images loaded since last time on the GPU, and this frame's lights.
-    fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> u32 {
+    fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: (u32, u32)) -> u32 {
         let u = crate::game3d::uniform(self.srgb);
         queue.write_buffer(&self.scene, 0, as_bytes(&u));
+        // Bloom and the tonemap's settings, with how many levels the glow has.
+        let (k, _) = crate::game3d::post();
+        let post = [k[0], k[1], k[2], bloom_levels(size) as f32, if self.srgb { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0];
+        queue.write_buffer(&self.post, 0, as_bytes(&post));
         // The sun's shadow map: its view, and the corners that cast.
         let casters = crate::game3d::sun_casters();
         if !casters.is_empty() {
@@ -435,6 +600,113 @@ impl Painter {
             }
         });
         corners
+    }
+
+    /// The 3D runs (each with its picture, normal map and viewport) into `pass`.
+    #[allow(clippy::too_many_arguments)]
+    fn draw3(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, buffer: &wgpu::Buffer, runs3: &[(usize, i32, [f32; 4], i32)], count: usize, count3: usize, size: (u32, u32), game: (f64, f64)) {
+        if count3 > 0 {
+            // The 3D corners follow the 2D ones, with their own size.
+            pass.set_vertex_buffer(0, buffer.slice((count * STRIDE * 4) as u64..));
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(1, &self.scene_group, &[]);
+            for (i, &(start, id, vp, normal)) in runs3.iter().enumerate() {
+                let end = runs3.get(i + 1).map_or(count3, |r| r.0);
+                let g = if id < 0 { &self.white } else { &self.images[id as usize].3 };
+                // Cut to its viewport (the picture's pixels per game pixel across).
+                let (x, y, w, h) = if vp[2] > 0.0 && game.0 > 0.0 && game.1 > 0.0 {
+                    let (kx, ky) = (size.0 as f64 / game.0, size.1 as f64 / game.1);
+                    let x0 = ((vp[0] as f64 * kx).round().max(0.0) as u32).min(size.0);
+                    let y0 = ((vp[1] as f64 * ky).round().max(0.0) as u32).min(size.1);
+                    let x1 = (((vp[0] + vp[2]) as f64 * kx).round().max(0.0) as u32).min(size.0);
+                    let y1 = (((vp[1] + vp[3]) as f64 * ky).round().max(0.0) as u32).min(size.1);
+                    (x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+                } else {
+                    (0, 0, size.0, size.1)
+                };
+                if w == 0 || h == 0 {
+                    continue;
+                }
+                pass.set_scissor_rect(x, y, w, h);
+                pass.set_bind_group(0, g, &[]);
+                pass.set_bind_group(2, if normal < 0 { &self.flat } else { &self.images[normal as usize].3 }, &[]);
+                pass.draw(start as u32..end as u32, 0..1);
+            }
+            pass.set_scissor_rect(0, 0, size.0.max(1), size.1.max(1));
+        }
+    }
+
+    /// Bloom and the tonemap: the 3D into a picture of high range, then its
+    /// glow, halved level by level and added back up (`show` puts it on
+    /// the screen in the 2D's pass).
+    #[allow(clippy::too_many_arguments)]
+    fn post_passes(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, size: (u32, u32), buffer: &wgpu::Buffer, runs3: &[(usize, i32, [f32; 4], i32)], count: usize, count3: usize, clear: wgpu::Color, game: (f64, f64), settings: [f32; 4]) {
+        if self.hdr.as_ref().map(|h| h.size) != Some(size) {
+            let make = |w: u32, h: u32, mips: u32| {
+                device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("elysium hdr"),
+                    size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+                    mip_level_count: mips,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: HDR,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+            };
+            let view = make(size.0, size.1, 1).create_view(&wgpu::TextureViewDescriptor::default());
+            let (w, h) = ((size.0 / 2).max(1), (size.1 / 2).max(1));
+            let n = bloom_levels(size);
+            let chain = make(w, h, n);
+            let levels = (0..n)
+                .map(|k| chain.create_view(&wgpu::TextureViewDescriptor { base_mip_level: k, mip_level_count: Some(1), ..Default::default() }))
+                .collect();
+            self.hdr = Some(Hdr { size, view, levels });
+        }
+        let depth = &self.depth.as_ref().unwrap().1;
+        let hdr = self.hdr.as_ref().unwrap();
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("elysium 3d hdr"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &hdr.view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store } })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.draw3(&mut pass, &self.pipeline3_hdr, buffer, runs3, count, count3, size, game);
+        }
+        let levels = hdr.levels.len();
+        if settings[0] > 0.0 {
+            let pass_over = |encoder: &mut wgpu::CommandEncoder, pipeline: &wgpu::RenderPipeline, from: &wgpu::TextureView, to: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>| {
+                let g = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("elysium bloom"),
+                    layout: &self.bloom_layout,
+                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(from) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.smooth) }],
+                });
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("elysium bloom"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &g, &[]);
+                pass.draw(0..3, 0..1);
+            };
+            let black = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+            pass_over(encoder, &self.down_first, &hdr.view, &hdr.levels[0], black);
+            for k in 1..levels {
+                pass_over(encoder, &self.down, &hdr.levels[k - 1], &hdr.levels[k], black);
+            }
+            for k in (1..levels).rev() {
+                pass_over(encoder, &self.up, &hdr.levels[k], &hdr.levels[k - 1], wgpu::LoadOp::Load);
+            }
+        }
+        let _ = levels;
     }
 
     /// One frame into `encoder` (a `size` picture): clear to `clear`, the 3D
@@ -478,6 +750,11 @@ impl Painter {
                 pass.draw(0..corners, 0..1);
             }
         }
+        let (settings, post_on) = crate::game3d::post();
+        let post_on = post_on && count3 > 0;
+        if post_on {
+            self.post_passes(device, encoder, size, buffer, runs3, count, count3, clear, game, settings);
+        }
         let depth = &self.depth.as_ref().unwrap().1;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("elysium game"),
@@ -496,34 +773,25 @@ impl Painter {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if count3 > 0 {
-            // The 3D corners follow the 2D ones, with their own size.
-            pass.set_vertex_buffer(0, buffer.slice((count * STRIDE * 4) as u64..));
-            pass.set_pipeline(&self.pipeline3);
-            pass.set_bind_group(1, &self.scene_group, &[]);
-            for (i, &(start, id, vp, normal)) in runs3.iter().enumerate() {
-                let end = runs3.get(i + 1).map_or(count3, |r| r.0);
-                let g = if id < 0 { &self.white } else { &self.images[id as usize].3 };
-                // Cut to its viewport (the picture's pixels per game pixel across).
-                let (x, y, w, h) = if vp[2] > 0.0 && game.0 > 0.0 && game.1 > 0.0 {
-                    let (kx, ky) = (size.0 as f64 / game.0, size.1 as f64 / game.1);
-                    let x0 = ((vp[0] as f64 * kx).round().max(0.0) as u32).min(size.0);
-                    let y0 = ((vp[1] as f64 * ky).round().max(0.0) as u32).min(size.1);
-                    let x1 = (((vp[0] + vp[2]) as f64 * kx).round().max(0.0) as u32).min(size.0);
-                    let y1 = (((vp[1] + vp[3]) as f64 * ky).round().max(0.0) as u32).min(size.1);
-                    (x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
-                } else {
-                    (0, 0, size.0, size.1)
-                };
-                if w == 0 || h == 0 {
-                    continue;
-                }
-                pass.set_scissor_rect(x, y, w, h);
-                pass.set_bind_group(0, g, &[]);
-                pass.set_bind_group(2, if normal < 0 { &self.flat } else { &self.images[normal as usize].3 }, &[]);
-                pass.draw(start as u32..end as u32, 0..1);
-            }
-            pass.set_scissor_rect(0, 0, size.0.max(1), size.1.max(1));
+        if post_on {
+            // The 3D, with its glow and tonemap, from its picture of high range.
+            let hdr = self.hdr.as_ref().unwrap();
+            let glow = if settings[0] > 0.0 { &hdr.levels[0] } else { &self.no_glow };
+            let g = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("elysium post"),
+                layout: &self.post_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&hdr.view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.smooth) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(glow) },
+                    wgpu::BindGroupEntry { binding: 3, resource: self.post.as_entire_binding() },
+                ],
+            });
+            pass.set_pipeline(&self.show);
+            pass.set_bind_group(0, &g, &[]);
+            pass.draw(0..3, 0..1);
+        } else {
+            self.draw3(&mut pass, &self.pipeline3, buffer, runs3, count, count3, size, game);
         }
         pass.set_vertex_buffer(0, buffer.slice(..));
         pass.set_pipeline(&self.pipeline);
@@ -738,7 +1006,7 @@ impl Gpu {
         let data = vertex_data(verts, verts3, size, self.srgb);
         let bytes = as_bytes(&data);
         let need = (bytes.len() as u64).max(STRIDE as u64 * 4);
-        let corners = self.painter.sync(&self.device, &self.queue);
+        let corners = self.painter.sync(&self.device, &self.queue, (self.config.width, self.config.height));
         if self.buffer.as_ref().map_or(true, |b| b.size() < need) {
             self.buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("elysium game"),
@@ -1203,6 +1471,40 @@ fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat, group: &wgpu::Bi
         })
 }
 
+/// How many levels a picture's glow has: from half its size, halving, down
+/// to about 8 pixels, at most 6.
+fn bloom_levels(size: (u32, u32)) -> u32 {
+    let side = (size.0 / 2).max(1).min((size.1 / 2).max(1));
+    let mut n = 1;
+    while n < 6 && (side >> n) >= 8 {
+        n += 1;
+    }
+    n
+}
+
+/// A pass over the whole picture (bloom's, or the last onto the screen,
+/// which shares the 2D's pass and so its depth buffer).
+fn post_pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, layout: &wgpu::BindGroupLayout, entry: &str, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>, depth: bool) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("elysium post"), bind_group_layouts: &[Some(layout)], immediate_size: 0 });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("elysium post"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState { module, entry_point: Some("full"), compilation_options: Default::default(), buffers: &[] },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: depth.then(|| wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState { module, entry_point: Some(entry), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })] }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 /// Draws the sun's shadow map: depth only, from the casters' corners (x, y,
 /// z), both sides of each triangle, pushed back a little by its slope so
 /// a surface doesn't shade itself.
@@ -1347,7 +1649,7 @@ fn capture(path: &str, frames: u32, w: f64, h: f64, frame: &V) -> R {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let clear = wgpu::Color { r: clear[0] as f64, g: clear[1] as f64, b: clear[2] as f64, a: clear[3] as f64 };
     let mut painter = Painter::new(&device, &queue, format, false);
-    let corners = painter.sync(&device, &queue);
+    let corners = painter.sync(&device, &queue, (pw, ph));
     painter.encode(&device, &mut encoder, &view, (pw, ph), &buffer, &runs, &runs3, verts.len() / STRIDE, verts3.len() / STRIDE3, clear, (w, h), corners);
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
