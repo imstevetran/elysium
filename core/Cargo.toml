@@ -1,6 +1,6 @@
 [package]
 name = "elysium"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "Elysium 2.0 compiler - a human-friendly, AI-compatible programming language"
 

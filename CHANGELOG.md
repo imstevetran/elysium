@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.5.0
+
+Apps fit the screen they're on, schedules run at a time of day, game controllers work everywhere, and native programs are much faster.
+
+**Install:** `npm install -g elysium-lang`, then `elysium new app my-app`.
+
+### New
+- **Layouts that fit the screen:** `screen.width()`, `screen.height()` and `screen.size()` (`"phone"`, `"tablet"` or `"desktop"`). A component draws again, keeping its state, when the window resizes or the phone turns.
+- **The screen's shape:** `screen.orientation()`, `screen.safeArea()` (the notch and the home bar), `screen.keyboardHeight()` and `screen.fold()`. `screen.fold()` covers foldable phones: open, half open or closed, the hinge angle where the phone reports it, and where the fold lines are. Works on Android, iOS, Flutter and the web.
+- **Controls:** the `input` module covers keyboards, mice, game controllers and joysticks, each an `InputDevice`. Name actions instead of keys, bind combinations (`"Ctrl+S"`) and sequences (`"Down, Right, pad:A"`), and let players remap them. Specs can simulate presses.
+- **Hardware needs:** a `hardware` kind lists its figures with units. `needs` marks a function that can't run without it, and `when has` checks the device it runs on. `elysium hardware <device>` shows a device's profile.
+- **Schedules at a clock time:** `"daily at 08:00"`, `"at 9 pm"`, `"every monday at 9:00"`, `"weekdays at 6pm"` and cron now run at that time of day (#6). `datetime.nextRun(schedule, from)` says when one runs next.
+- **Benchmarks:** `benchmarks/` can be rerun with one command, and a CI job fails on a slowdown against main.
+- **Web 3D on the GPU:** pages draw 3D with WebGL2 where the browser has it, about twice as fast, and a canvas where it doesn't. WebGPU pages are sharp on phones, and taps land where the finger is.
+
+### Changed
+- **Native programs are much faster:**
+  - numbers and conditions are plain machine values;
+  - reading a character no longer copies the string;
+  - JSON is written in one buffer.
+  - Native is now the fastest target on the benchmark loop.
+- **Crashes name the Elysium line** on native, Dart and Node.
+- **`elysium check` finds more:**
+  - a missing return;
+  - a name defined twice;
+  - a type that doesn't exist;
+  - a wrong argument;
+  - arithmetic on something that isn't a number.
+- **`?? b`** takes an optional `b`.
+- **`elysium dev`** keeps dicts, sets and class instances across a reload.
+- **Debug and release builds:** a build is a debug build unless `--release`, on every target. `build.debug` tells the program which it is.
+- **Numbers on the web:** views show Floats as `3.0`, as every other target does.
+- **Dart:** `process.run`'s time limit now works on Dart on macOS and Linux (#3); Windows still has none.
+- **Docs:**
+  - Known limitations, said plainly;
+  - a guide to how the compiler works;
+  - SECURITY.md, GOVERNANCE.md and an RFC process.
+
 ## 0.4.0
 
 The first release since May: Elysium now makes servers, 3D games and board
