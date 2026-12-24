@@ -2067,6 +2067,13 @@ const __ely = (() => {
     // The same sums as the native runtime (elysium-rt/src/game3d.rs): each
     // shape is lit flat and put through the camera here. A canvas has no
     // depth buffer, so a frame's triangles are drawn far to near.
+    // How much of a lamp's light goes towards `l` (the way to it): all for
+    // a lamp (no aim); for a spot, all in its cone, fading over its outer part.
+    const cone = (aim, l) => {
+      if (!aim) return 1;
+      const t = Math.min(1, Math.max(0, (-(aim[0] * l[0] + aim[1] * l[1] + aim[2] * l[2]) - aim[3]) / Math.max(1e-4, (1 - aim[3]) * 0.3)));
+      return t * t * (3 - 2 * t);
+    };
     const scene = { eye: [0, 2, 6], look: [0, 0, 0], fov: 60, light: norm3([0.5, 1, 0.3]), ambient: 0.35, tint: [1, 1, 1], lights: [], lamps: [], shadows: false, planes: [], casters: [], blockers: [], flats: [] };
     let tris3 = [];
     const models = new Map();
@@ -2170,9 +2177,10 @@ const __ely = (() => {
           // How much of other light (or lamp) k reaches `at`.
           const reaches = (k) => (ground && ground.vis ? visAt(ground.vis, at, k) : 1);
           const main = ground && !ground.main ? 0 : by(scene.light);
-          const near = scene.lamps.map(([p, reach, c], k) => {
+          const near = scene.lamps.map(([p, reach, c, aim], k) => {
             const to = sub3(p, at), fade = Math.max(0, 1 - Math.hypot(to[0], to[1], to[2]) / reach);
-            return [fade > 0 ? fade * fade * by(norm3(to)) * reaches(scene.lights.length + k) : 0, c];
+            const l = norm3(to);
+            return [fade > 0 ? fade * fade * by(l) * cone(aim, l) * reaches(scene.lights.length + k) : 0, c];
           });
           const through = scene.lights.map(([l], k) => by(l) * reaches(k));
           return [0, 1, 2].map((ch) => {
@@ -2205,7 +2213,7 @@ const __ely = (() => {
           const add = (l, k, c3) => { const s = pbrShine(d, v, l, a, f0, nv); for (let ch = 0; ch < 3; ch++) spec[ch] += k * s[ch] * c3[ch]; };
           if (!(ground && !ground.main)) add(scene.light, 1, scene.tint);
           for (const [l, s, c3] of scene.lights) add(l, s, c3);
-          for (const [p, reach, c3] of scene.lamps) { const to = sub3(p, centre), fade = Math.max(0, 1 - Math.hypot(...to) / reach); if (fade > 0) add(norm3(to), fade * fade, c3); }
+          for (const [p, reach, c3, aim] of scene.lamps) { const to = sub3(p, centre), fade = Math.max(0, 1 - Math.hypot(...to) / reach); if (fade > 0) add(norm3(to), fade * fade * cone(aim, norm3(to)), c3); }
           const rv = [0, 1, 2].map((k) => 2 * dot3(d, v) * d[k] - v[k]);
           const grey = sky3[0] * 0.3 + sky3[1] * 0.59 + sky3[2] * 0.11;
           const up = Math.min(1, Math.max(0, (rv[1] + 0.25) / 0.6));
@@ -2848,8 +2856,15 @@ const __ely = (() => {
     const lampPieces = (size, at) => {
       const near = scene.lamps.filter(([p, reach]) => !at || Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) < reach + size);
       if (!near.length) return 1;
-      const reach = Math.min(...near.map((l) => l[1]));
-      return Math.min(16, Math.max(1, Math.ceil(size / Math.max(0.05, reach / 4))));
+      // A spot's pool is as wide as its cone where it lands: pieces of about
+      // half of that show its edge.
+      const piece = (l) => {
+        if (!l[3] || !at) return l[1] / 4;
+        const half = Math.acos(Math.max(-1, Math.min(1, l[3][3])));
+        return Math.min(l[1] / 4, (Math.hypot(l[0][0] - at[0], l[0][1] - at[1], l[0][2] - at[2]) * Math.tan(Math.min(half, 1.4))) / 2);
+      };
+      const step = Math.min(...near.map(piece));
+      return Math.min(16, Math.max(1, Math.ceil(size / Math.max(0.05, step))));
     };
     // `size`: how big the face (or the box) is across. Planes take soft
     // shadows in 8 pieces a side.
@@ -3143,8 +3158,16 @@ const __ely = (() => {
       viewport: (x, y, w, h) => { viewport3 = Number(w) > 0 && Number(h) > 0 ? [Number(x) || 0, Number(y) || 0, Number(w), Number(h)] : null; return null; },
       camera: (x, y, z, lx, ly, lz, fov) => { scene.eye = [x, y, z]; scene.look = [lx, ly, lz]; scene.fov = Math.min(170, Math.max(1, num(fov, 60))); return null; },
       light: (x, y, z, ambient, color) => { scene.light = norm3([x, y, z]); scene.ambient = Math.min(1, Math.max(0, num(ambient, 0.35))); scene.tint = tint(color); scene.lights = []; scene.lamps = []; return null; },
+      // A spot: a lamp that shines towards a point, in a cone `angle` degrees across.
+      spot: (x, y, z, ax, ay, az, angle, reach, color) => {
+        const at = [num(x, 0), num(y, 3), num(z, 0)], d = sub3([num(ax, 0), num(ay, 0), num(az, 0)], at);
+        const aim = Math.hypot(...d) < 1e-4 ? [0, -1, 0] : norm3(d);
+        const half = (Math.min(179, Math.max(1, num(angle, 45))) * Math.PI) / 360;
+        if (scene.lamps.length < 8) scene.lamps.push([at, Math.max(0.01, num(reach, 8)), tint(color), [...aim, Math.cos(half)]]);
+        return null;
+      },
       lamp: (x, y, z, reach, color) => {
-        if (scene.lamps.length < 8) scene.lamps.push([[num(x, 0), num(y, 1), num(z, 0)], Math.max(0.01, num(reach, 5)), tint(color)]);
+        if (scene.lamps.length < 8) scene.lamps.push([[num(x, 0), num(y, 1), num(z, 0)], Math.max(0.01, num(reach, 5)), tint(color), null]);
         return null;
       },
       addLight: (x, y, z, strength, color) => {

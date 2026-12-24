@@ -76,7 +76,9 @@ struct Scene {
     tint: [f32; 3],
     /// Lamps (`game.lamp`): lights at a point, each with how far it reaches
     /// and its colour. Their shadows are soft, as the added lights'.
-    lamps: Vec<(V3, f32, [f32; 3])>,
+    /// Lamps and spots: place, reach, colour, and where a spot points
+    /// (its aim, then the cosine of half its cone; a lamp's is below -1).
+    lamps: Vec<(V3, f32, [f32; 3], [f32; 4])>,
     /// Models loaded so far: at rest, in parts (an OBJ file is one), and a
     /// glTF model as read, to pose.
     models: HashMap<String, Option<Loaded>>,
@@ -183,14 +185,30 @@ pub const GROUND: f32 = 16.0;
 /// colour times strength) and 8 lamps (place and reach, colour).
 /// The sun's shadow map: its view (16 floats) and whether there is one.
 /// Then the fog: its colour (and whether there is any), where it starts and ends.
-/// Then the sky's light and the ground's.
-pub const UNIFORM: usize = 5 * 4 + 16 * 4 + 16 * 4 + 16 + 4 + 8 + 8;
+/// Then the sky's light and the ground's, then each lamp's aim (spots).
+pub const UNIFORM: usize = 5 * 4 + 16 * 4 + 16 * 4 + 16 + 4 + 8 + 8 + 32;
 /// Where the sun's view and its shadow settings are in `uniform`.
 pub const SUN_AT: usize = 5 * 4 + 16 * 4 + 16 * 4;
 /// Where the fog is in `uniform`.
 const FOG_AT: usize = SUN_AT + 20;
 /// Where the sky's and the ground's light are in `uniform`.
 const SKY_AT: usize = FOG_AT + 8;
+/// Where the lamps' aims are in `uniform`.
+const AIM_AT: usize = SKY_AT + 8;
+/// A point lamp's "aim": light all round.
+const ALL_ROUND: [f32; 4] = [0.0, -1.0, 0.0, -2.0];
+
+/// How much of a lamp's light goes towards `l` (the way from a point to
+/// the lamp): all of it for a lamp; for a spot, all inside its cone, fading
+/// out over its outer part, none outside.
+pub fn cone(aim: [f32; 4], l: V3) -> f32 {
+    if aim[3] < -1.5 {
+        return 1.0;
+    }
+    let cd = -dot(l, [aim[0], aim[1], aim[2]]);
+    let t = ((cd - aim[3]) / ((1.0 - aim[3]) * 0.3).max(1e-4)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 /// The shadow map's size, in pixels each way.
 pub const SHADOW_MAP: u32 = 2048;
 
@@ -214,11 +232,12 @@ pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
             u[at..at + 3].copy_from_slice(d);
             u[at + 4..at + 7].copy_from_slice(&[c[0] * strength, c[1] * strength, c[2] * strength]);
         }
-        for (k, (p, reach, c)) in s.lamps.iter().take(8).enumerate() {
+        for (k, (p, reach, c, aim)) in s.lamps.iter().take(8).enumerate() {
             let at = 20 + 64 + k * 8;
             u[at..at + 3].copy_from_slice(p);
             u[at + 3] = *reach;
             u[at + 4..at + 7].copy_from_slice(c);
+            u[AIM_AT + k * 4..AIM_AT + k * 4 + 4].copy_from_slice(aim);
         }
         if let Some((m, bias)) = s.sun_view {
             // Column after column, as WGSL reads a mat4x4.
@@ -1027,11 +1046,12 @@ fn lit_corners(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Gr
             }
         }
         if lamps_here {
-            for (k, (p, reach, c)) in lamps.iter().enumerate() {
+            for (k, (p, reach, c, aim)) in lamps.iter().enumerate() {
                 let to = sub(*p, at);
                 let fade = (1.0 - dot(to, to).sqrt() / reach).max(0.0);
                 if fade > 0.0 {
-                    let b = fade * fade * by(norm(to)) * reaches(lights.len() + k);
+                    let l = norm(to);
+                    let b = fade * fade * by(l) * cone(*aim, l) * reaches(lights.len() + k);
                     for ch in 0..3 {
                         out[ch] += b * c[ch];
                     }
@@ -1413,13 +1433,31 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
             });
             Ok(V::Nil)
         }
+        "spot" => {
+            // A spot: a lamp at x, y, z that shines towards aimX, aimY, aimZ
+            // in a cone `angle` degrees across (softening at its edge), as
+            // far as `reach`.
+            SCENE.with(|s| {
+                let mut s = s.borrow_mut();
+                let at = [n(a, 0, 0.0), n(a, 1, 3.0), n(a, 2, 0.0)];
+                let towards = [n(a, 3, 0.0), n(a, 4, 0.0), n(a, 5, 0.0)];
+                let d = sub(towards, at);
+                let d = if dot(d, d) < 1e-8 { [0.0, -1.0, 0.0] } else { norm(d) };
+                let angle = n(a, 6, 45.0).clamp(1.0, 179.0);
+                let reach = n(a, 7, 8.0).max(0.01);
+                if s.lamps.len() < 8 {
+                    s.lamps.push((at, reach, tint(a.get(8)), [d[0], d[1], d[2], (angle.to_radians() / 2.0).cos()]));
+                }
+            });
+            Ok(V::Nil)
+        }
         "lamp" => {
             SCENE.with(|s| {
                 let mut s = s.borrow_mut();
                 let at = [n(a, 0, 0.0), n(a, 1, 1.0), n(a, 2, 0.0)];
                 let reach = n(a, 3, 5.0).max(0.01);
                 if s.lamps.len() < 8 {
-                    s.lamps.push((at, reach, tint(a.get(4))));
+                    s.lamps.push((at, reach, tint(a.get(4)), ALL_ROUND));
                 }
             });
             Ok(V::Nil)

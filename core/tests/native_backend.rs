@@ -600,3 +600,14 @@ fn light_bounces_off_a_red_wall() {
     let (r, g, b) = px(560, 360);
     assert!((r as i32 - g as i32).abs() < 4 && (r as i32 - b as i32).abs() < 4, "white away from it: {:?}", (r, g, b));
 }
+
+/// A spot lights a pool inside its cone and nothing outside it: a white
+/// pool on the floor under the ball, a warm oval on the wall.
+#[test]
+fn a_spot_lights_only_its_cone() {
+    let Some(px) = capture("game3d/spot", 2, 640, 400) else { return };
+    let (pool, floor) = (px(275, 228), px(150, 330));
+    assert!(pool.0 as i32 > floor.0 as i32 + 30, "the pool is brighter: {:?} {:?}", pool, floor);
+    let (oval, wall) = (px(250, 135), px(420, 100));
+    assert!(oval.0 as i32 > wall.0 as i32 + 30 && oval.0 > oval.2, "a warm oval on the wall: {:?} {:?}", oval, wall);
+}

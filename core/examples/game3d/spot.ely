@@ -1,0 +1,16 @@
+// A spot light: a lamp that shines one way, in a cone. Above the floor it
+// lights a round pool with a soft edge; a white one on the ball, a warm one
+// from the side on the wall. game.spot(x, y, z, aimX, aimY, aimZ, angle, reach, colour).
+
+func main() {
+    game.run("Spot", 640, 400, (dt) -> {
+        game.clear("#0e0f14")
+        game.camera(0.0, 3.2, 5.5, 0.0, 0.4, 0.0)
+        game.light(0.3, 1.0, 0.2, 0.15, "#8090c0")
+        game.spot(0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 40.0, 8.0)
+        game.spot(-3.0, 1.5, 1.0, -1.5, 1.0, -2.0, 30.0, 8.0, "#ffb060")
+        game.plane(0.0, 0.0, 0.0, 10.0, 8.0, "#9a9a9a")
+        game.box(0.0, 1.5, -2.0, 6.0, 3.0, 0.2, "#c8c8c8")
+        game.sphere(0.0, 0.5, 0.0, 0.5, "#f4f4f4")
+    })
+}

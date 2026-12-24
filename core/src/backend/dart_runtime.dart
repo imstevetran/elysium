@@ -1716,7 +1716,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'shadows', 'shadowArea', 'fog', 'occlusion', 'bounce', 'skyLight', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'spot', 'shadows', 'shadowArea', 'fog', 'occlusion', 'bounce', 'skyLight', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -2043,6 +2043,14 @@ class _Blocker {
   }
 }
 
+/// How much of a lamp's light goes towards `l` (the way to it): all for a
+/// lamp (no aim); for a spot, all in its cone, fading over its outer part.
+double _cone(List<double>? aim, P3 l) {
+  if (aim == null) return 1.0;
+  final t = ((-(aim[0] * l[0] + aim[1] * l[1] + aim[2] * l[2]) - aim[3]) / math_.max(1e-4, (1 - aim[3]) * 0.3)).clamp(0.0, 1.0);
+  return t * t * (3 - 2 * t);
+}
+
 /// Which of the other lights, then the lamps, reach each corner of a
 /// plane's pieces (game3d.rs's Vis).
 class Vis3 {
@@ -2080,7 +2088,8 @@ class Scene3D {
   // The main light's colour (white unless game.light gives one).
   P3 tint = [1, 1, 1];
   // Lamps (game.lamp): a point, how far it reaches, a colour; soft shadows.
-  List<(P3, double, P3)> lamps = [];
+  // A spot's aim and the cosine of half its cone (a lamp has none).
+  List<(P3, double, P3, List<double>?)> lamps = [];
   // Materials by name, and the sky (the clear colour) smooth surfaces reflect.
   final Map<String, Mat3> materials = {};
   P3 sky = [0.6, 0.75, 0.9];
@@ -2174,10 +2183,11 @@ class Scene3D {
         final near = [
           for (var k = 0; k < lamps.length; k++)
             (() {
-              final (p, reach, c) = lamps[k];
+              final (p, reach, c, aim) = lamps[k];
               final to = _sub(p, at);
               final fade = math_.max(0.0, 1 - math_.sqrt(_dot(to, to)) / reach);
-              return (fade > 0 ? fade * fade * by(_norm(to)) * reaches(lights.length + k) : 0.0, c);
+              final l = _norm(to);
+              return (fade > 0 ? fade * fade * by(l) * _cone(aim, l) * reaches(lights.length + k) : 0.0, c);
             })()
         ];
         final through = [for (var k = 0; k < lights.length; k++) by(lights[k].$1) * reaches(k)];
@@ -2264,9 +2274,9 @@ class Scene3D {
     for (final (l, s, col) in lights) {
       add(l, s, col);
     }
-    for (final (p, reach, col) in lamps) {
+    for (final (p, reach, col, aim) in lamps) {
       final to = _sub(p, centre), fade = math_.max(0.0, 1 - math_.sqrt(_dot(to, to)) / reach);
-      if (fade > 0) add(_norm(to), fade * fade, col);
+      if (fade > 0) add(_norm(to), fade * fade * _cone(aim, _norm(to)), col);
     }
     final rv = [for (var k = 0; k < 3; k++) 2 * _dot(d, v) * d[k] - v[k]];
     final grey = sky[0] * 0.3 + sky[1] * 0.59 + sky[2] * 0.11;
@@ -2786,7 +2796,13 @@ class Scene3D {
         lights = [];
         lamps = [];
       case 'lamp':
-        if (lamps.length < 8) lamps.add(([n(0, 0), n(1, 1), n(2, 0)], math_.max(0.01, n(3, 5)).toDouble(), lightColor(4)));
+        if (lamps.length < 8) lamps.add(([n(0, 0), n(1, 1), n(2, 0)], math_.max(0.01, n(3, 5)).toDouble(), lightColor(4), null));
+      case 'spot':
+        final at = [n(0, 0).toDouble(), n(1, 3).toDouble(), n(2, 0).toDouble()];
+        final d = _sub([n(3, 0).toDouble(), n(4, 0).toDouble(), n(5, 0).toDouble()], at);
+        final aim = _dot(d, d) < 1e-8 ? [0.0, -1.0, 0.0] : _norm(d);
+        final half = n(6, 45).clamp(1, 179).toDouble() * math_.pi / 360;
+        if (lamps.length < 8) lamps.add((at, math_.max(0.01, n(7, 8)).toDouble(), lightColor(8), [...aim, math_.cos(half)]));
       case 'addLight':
         if (lights.length < 8) lights.add((_norm([n(0, 0), n(1, 1), n(2, 0)]), n(3, 0.5).clamp(0, 1).toDouble(), lightColor(4)));
       // Bloom, tonemapping and exposure are the GPU's (native, WebGPU): Flutter leaves them out.

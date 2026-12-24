@@ -36,7 +36,7 @@ struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @loc
 const SHADER3: &str = r#"
 @group(0) @binding(0) var pic: texture_2d<f32>;
 @group(0) @binding(1) var pick: sampler;
-struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f32>, counts: vec4<f32>, lights: array<vec4<f32>, 16>, lamps: array<vec4<f32>, 16>, sunView: mat4x4<f32>, shadow: vec4<f32>, fog: vec4<f32>, fogRange: vec4<f32>, skyLight: vec4<f32>, groundLight: vec4<f32> };
+struct Scene { sky: vec4<f32>, eye: vec4<f32>, sun: vec4<f32>, sunColor: vec4<f32>, counts: vec4<f32>, lights: array<vec4<f32>, 16>, lamps: array<vec4<f32>, 16>, sunView: mat4x4<f32>, shadow: vec4<f32>, fog: vec4<f32>, fogRange: vec4<f32>, skyLight: vec4<f32>, groundLight: vec4<f32>, aims: array<vec4<f32>, 8> };
 @group(1) @binding(0) var<uniform> scene: Scene;
 @group(1) @binding(1) var sunMap: texture_depth_2d;
 @group(1) @binding(2) var sunPick: sampler_comparison;
@@ -81,6 +81,14 @@ fn lin(c: vec3<f32>) -> vec3<f32> {
 fn srgb(c: vec3<f32>) -> vec3<f32> {
     if scene.counts.z < 0.5 { return c; }
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+// How much of lamp k's light goes towards `l` (the way to it): all for a
+// lamp; for a spot, all in its cone, fading over its outer part.
+fn cone(k: u32, l: vec3<f32>) -> f32 {
+    let aim = scene.aims[k];
+    if aim.w < -1.5 { return 1.0; }
+    let t = clamp((dot(-l, aim.xyz) - aim.w) / max((1.0 - aim.w) * 0.3, 1e-4), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
 }
 // How much of the sun reaches `world` (0 in shadow, 1 in the sun): its
 // depth from the sun against the shadow map's, at nine points around it
@@ -190,7 +198,7 @@ fn bounce_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
             let fade = max(1.0 - length(to) / scene.lamps[k * 2u].w, 0.0);
             let l = normalize(to);
             let by = select(max(dot(n, l), 0.0), max(dot(bent, l) * sign(dot(geo, l)), 0.0), two_sided);
-            sum += fade * fade * by * scene.lamps[k * 2u + 1u].xyz;
+            sum += fade * fade * by * cone(k, l) * scene.lamps[k * 2u + 1u].xyz;
         }
     }
     let ambient = scene.sky.w;
@@ -222,7 +230,7 @@ fn bounce_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
     for (var k = 0u; k < lamps; k++) {
         let to = scene.lamps[k * 2u].xyz - i.world;
         let fade = max(1.0 - length(to) / scene.lamps[k * 2u].w, 0.0);
-        spec += shine(n, v, normalize(to), a, f0) * fade * fade * scene.lamps[k * 2u + 1u].xyz;
+        spec += shine(n, v, normalize(to), a, f0) * fade * fade * cone(k, normalize(to)) * scene.lamps[k * 2u + 1u].xyz;
     }
     // The sky in it: from the clear colour, darker below the horizon, and
     // evened out (blurred) as the surface roughens.
