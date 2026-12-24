@@ -294,6 +294,7 @@ fn desugar_module_calls_in_children(children: &mut [ast::ViewChild], aliases: &s
                 desugar_module_calls_in_expr(iter, aliases);
                 desugar_module_calls_in_children(body, aliases);
             }
+            ast::ViewChild::Splice { expr, .. } => desugar_module_calls_in_expr(expr, aliases),
         }
     }
 }

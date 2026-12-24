@@ -85,6 +85,11 @@ pub const VIEWS: &[ViewSpec] = &[
     ViewSpec { name: "Screen", positional: None, named: &[("title", ArgType::String, false)], events: &[], children: true },
 ];
 
+/// `Views`: views given to a component between its tags.
+pub fn is_views(t: &Type) -> bool {
+    matches!(t, Type::Named(n, args) if n == "Views" && args.is_empty())
+}
+
 pub fn view_spec(name: &str) -> Option<&'static ViewSpec> {
     VIEWS.iter().find(|v| v.name == name)
 }
@@ -380,13 +385,29 @@ impl TypeChecker {
             }
             given.push(pname);
         }
+        // Views between its tags are its `children: Views`, if it takes them.
+        let takes_children = sig.props.iter().any(|(n, t, _)| n == "children" && is_views(t));
+        if !v.children.is_empty() {
+            if takes_children {
+                if given.iter().any(|g| g == "children") {
+                    self.errors.push(CompileError::new(format!("`{}` has its `children` between its tags or as a prop, not both", v.name)));
+                }
+                self.check_view_children(&v.children);
+                given.push("children".into());
+            } else {
+                self.errors.push(CompileError::new(format!(
+                    "`{}` is a component and can't hold other views. To take them, give it a prop `children: Views` and put `{{children}}` in its markup",
+                    v.name
+                )));
+            }
+        } else if takes_children {
+            // None given: no views.
+            given.push("children".into());
+        }
         for (p, _, has_default) in &sig.props {
             if !has_default && !given.contains(p) {
                 self.errors.push(CompileError::new(format!("`{}` needs its prop `{}`", v.name, p)));
             }
-        }
-        if !v.children.is_empty() {
-            self.errors.push(CompileError::new(format!("`{}` is a component and can't hold other views", v.name)));
         }
         if let Some(h) = v.handlers.first() {
             self.errors.push(CompileError::new(format!(
@@ -400,6 +421,19 @@ impl TypeChecker {
         for c in children {
             match c {
                 ViewChild::View(v) => self.check_view(v),
+                ViewChild::Splice { expr, at } => {
+                    let found = self.errors.len();
+                    let t = self.check_expr(expr);
+                    if !matches!(self.shallow(&t), Type::Unknown | Type::Error | Type::Var(_)) && !is_views(&t) {
+                        self.errors.push(CompileError::new(format!(
+                            "`{{...}}` among views puts views in: it takes a component's `children: Views`, but this is {}. Show a value with <Text>",
+                            self.type_display(&t)
+                        )));
+                    }
+                    if let Some(at) = at {
+                        self.place(found, at);
+                    }
+                }
                 ViewChild::If { cond, then, els, at } => {
                     let found = self.errors.len();
                     let t = self.check_expr(cond);

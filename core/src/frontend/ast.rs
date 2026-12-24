@@ -238,6 +238,9 @@ pub enum ViewChild {
     If { cond: Expr, then: Vec<ViewChild>, els: Vec<ViewChild>, at: Option<crate::error::SourceSpan> },
     /// `for item in items { ... }` inside a view; `at` is where `items` is.
     For { var: String, iter: Expr, body: Vec<ViewChild>, at: Option<crate::error::SourceSpan> },
+    /// `{children}` inside a view: the views a component was given between
+    /// its tags (a `Views` value), put in here.
+    Splice { expr: Expr, at: Option<crate::error::SourceSpan> },
 }
 
 #[derive(Debug, Clone)]

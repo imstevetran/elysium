@@ -860,7 +860,7 @@ impl<'a> JsEmitter<'a> {
         // expression's type by where it is, and a Float shows as `3.0`.
         let own: Vec<_> = v.args.iter().filter(|a| a.name.as_deref() != Some("key")).collect();
         if let Some(props) = self.components.get(&v.name).cloned() {
-            let args: Vec<String> = own
+            let mut args: Vec<String> = own
                 .iter()
                 .enumerate()
                 .map(|(i, a)| {
@@ -875,6 +875,11 @@ impl<'a> JsEmitter<'a> {
                     format!("{}: {}", prop(&n), value)
                 })
                 .collect();
+            // Views between its tags: its `children`.
+            if props.iter().any(|p| p == "children") && !own.iter().any(|a| a.name.as_deref() == Some("children")) {
+                let kids = self.view_children(&v.children);
+                args.push(format!("children: [{}]", kids));
+            }
             return format!("__ui.comp({}, {{{}}}{})", mangle(&v.name), args.join(", "), key);
         }
         let mut named = Vec::new();
@@ -922,6 +927,10 @@ impl<'a> JsEmitter<'a> {
         for c in children {
             match c {
                 ViewChild::View(v) => parts.push(self.view(v)),
+                ViewChild::Splice { expr, .. } => {
+                    let e = self.expr(expr);
+                    parts.push(format!("...({} ?? [])", e));
+                }
                 ViewChild::If { cond, then, els, .. } => {
                     let c = self.expr(cond);
                     let t = self.view_children(then);

@@ -1,0 +1,24 @@
+// A component that takes views between its tags: `children: Views`, put in with {children}.
+
+component Panel(title: String, children: Views) {
+    render {
+        <Column spacing={4} padding={8} background="#eeeeee">
+            <Text bold={true}>{title}</Text>
+            {children}
+        </Column>
+    }
+}
+
+component App {
+    state n = 0
+
+    render {
+        <Column spacing={8}>
+            <Panel title="Counter">
+                <Text>"Count: " + n</Text>
+                <Button label="Add" onClick={n = n + 1} />
+            </Panel>
+            <Panel title="Empty" />
+        </Column>
+    }
+}

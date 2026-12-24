@@ -1706,7 +1706,7 @@ impl<'a> DartEmitter<'a> {
 
     fn view(&mut self, v: &ViewNode) -> String {
         if let Some(props) = self.components.get(&v.name).cloned() {
-            let args: Vec<String> = v
+            let mut args: Vec<String> = v
                 .args
                 .iter()
                 .enumerate()
@@ -1728,6 +1728,11 @@ impl<'a> DartEmitter<'a> {
                     format!("{}: {}", member_name(&n), value)
                 })
                 .collect();
+            // Views between its tags: its `children`.
+            if props.iter().any(|p| p == "children") && !v.args.iter().any(|a| a.name.as_deref() == Some("children")) {
+                let kids = self.view_children(&v.children);
+                args.push(format!("{}: <Widget>[{}]", member_name("children"), kids));
+            }
             if self.lazy.contains(&v.name) {
                 // Drawn once its library is in (`$ui.Lazy`); a key goes on the outside.
                 let lib = lazy_library(&mangle(&v.name));
@@ -1779,6 +1784,10 @@ impl<'a> DartEmitter<'a> {
         for c in children {
             match c {
                 ViewChild::View(v) => parts.push(self.view(v)),
+                ViewChild::Splice { expr, .. } => {
+                    let e = self.expr(expr);
+                    parts.push(format!("...(({} ?? const <Widget>[]) as List).cast<Widget>()", e));
+                }
                 ViewChild::If { cond, then, els, .. } => {
                     let c = self.expr(cond);
                     let t = self.view_children(then);

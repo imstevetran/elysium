@@ -187,7 +187,7 @@ component Notes {
                 <Text>"Box"</Text>
             </Column>
             for note in notes {
-                <Card transition="slide"><Text>note</Text></Card>
+                <Card transition="slide"><Text>{note}</Text></Card>
             }
         </Column>
     }
@@ -195,6 +195,30 @@ component Notes {
 ```
 
 **Easing.** The `ease` module (no import, written in Elysium, the same on every target) has the usual curves: `ease.quadIn(t)`, `quadOut`, `quadInOut`, the same for `cubic` and `sine`, `backIn`/`backOut`/`backInOut` (overshoots), `elasticIn`/`elasticOut`, `bounceIn`/`bounceOut` and `smooth`. Each takes time from 0 to 1 and gives how far along to be. `ease.by(name, t)` picks one by name. `ease.lerp(a, b, t)` gives the number that share of the way from `a` to `b`. A tween moves one number for you: `let slide = ease.tween(40.0, 440.0, 0.5, "cubicOut")` makes one, `slide.step(dt)` moves it a frame on and gives its value, `slide.done()` says whether it has arrived, and `slide.restart()` plays it again. See `examples/easing.ely`.
+
+**Views inside a component.** A component that holds other views, like a card or a dialog, takes a prop `children: Views`. The views written between its tags become `children`, and `{children}` in its markup puts them in. Their handlers change the state of the component that wrote them, as if they were written there. With nothing between its tags, `children` is empty.
+
+```elysium
+component Panel(title: String, children: Views) {
+    render {
+        <Column spacing={4} padding={8} background="#eeeeee">
+            <Text bold={true}>{title}</Text>
+            {children}
+        </Column>
+    }
+}
+
+component App {
+    state n = 0
+
+    render {
+        <Panel title="Counter">
+            <Text>"Count: " + n</Text>
+            <Button label="Add" onClick={n = n + 1} />
+        </Panel>
+    }
+}
+```
 
 ---
 

@@ -24,7 +24,7 @@ fn programs(dir: &str) -> Vec<std::path::PathBuf> {
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .expect("read test dir")
         .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().map_or(false, |e| e == "ely"))
+        .filter(|p| p.extension().map_or(false, |e| e == "ely" || e == "elyx"))
         .collect();
     files.sort();
     assert!(!files.is_empty(), "no programs in {}", dir.display());

@@ -1,0 +1,14 @@
+// expect-error: give it a prop `children: Views`
+component Badge(label: String) {
+    render {
+        <Text>{label}</Text>
+    }
+}
+
+component App {
+    render {
+        <Badge label="New">
+            <Text>"inside"</Text>
+        </Badge>
+    }
+}

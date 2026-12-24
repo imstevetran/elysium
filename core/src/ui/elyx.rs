@@ -278,6 +278,10 @@ pub fn to_view(node: &ElyxNode) -> Result<ViewNode> {
                             v.args.push(ViewArg { name: None, value, binding: false, span: None });
                         }
                     }
+                    // `{children}`, or any `{...}` in a built-in container: views put in here.
+                    ElyxNode::Expr(e) if is_children(&e.value) || crate::type_checker::views::view_spec(tag).is_some_and(|s| s.children) => {
+                        v.children.push(ViewChild::Splice { expr: e.value.clone(), at: Some(e.span.clone()) })
+                    }
                     ElyxNode::Expr(e) => v.args.push(ViewArg { name: None, value: e.value.clone(), binding: false, span: Some(e.span.clone()) }),
                     ElyxNode::For { .. } | ElyxNode::If { .. } => v.children.extend(to_children(std::slice::from_ref(c))?),
                 }
@@ -321,10 +325,16 @@ fn to_children(nodes: &[ElyxNode]) -> Result<Vec<ViewChild>> {
             ElyxNode::For { var, iter, body, at } => out.push(ViewChild::For { var: var.clone(), iter: iter.clone(), body: to_children(body)?, at: Some(at.clone()) }),
             ElyxNode::If { cond, then, els, at } => out.push(ViewChild::If { cond: cond.clone(), then: to_children(then)?, els: to_children(els)?, at: Some(at.clone()) }),
             ElyxNode::Fragment(cs) => out.extend(to_children(cs)?),
+            ElyxNode::Expr(e) if is_children(&e.value) => out.push(ViewChild::Splice { expr: e.value.clone(), at: Some(e.span.clone()) }),
             other => out.push(ViewChild::View(to_view(other)?)),
         }
     }
     Ok(out)
+}
+
+/// `{children}`: a component's views from between its tags.
+fn is_children(e: &Expr) -> bool {
+    matches!(e, Expr::Identifier(n) if n == "children")
 }
 
 /// `v -> done = v` or `(v) -> ...`: the event's value gets a name.

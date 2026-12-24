@@ -15,6 +15,7 @@ export default async (t) => {
   const card = document.querySelector(".ely-card");
   t.eq(card.classList.contains("ely-in-slide"), true, "a new card slides in");
   t.eq(getComputedStyle(card).animationName, "ely-slide", "with the slide animation");
+  t.eq(card.textContent, "Note 1", "showing its note");
   t.click("Add");
   t.click("Add");
   await tick();

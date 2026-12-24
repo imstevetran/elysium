@@ -300,6 +300,17 @@ fn keyed_rows_keep_their_state() {
     assert_eq!(s.words(), ["Bo 2", "Cy 1"]);
 }
 
+/// A component's views from between its tags (`children: Views`) are
+/// drawn inside it, and their handlers change the state of the component
+/// that wrote them.
+#[test]
+fn a_component_holds_the_views_it_is_given() {
+    let mut s = Screen::start("../tests/screens/children.elyx");
+    assert_eq!(s.words(), ["Counter", "Count: 0", "Empty"]);
+    s.event("Button", "Add", "onClick", "null");
+    assert_eq!(s.words(), ["Counter", "Count: 1", "Empty"]);
+}
+
 #[test]
 fn time_travel_steps_through_changes() {
     let mut s = Screen::start("../tests/screens/keyed.elyx");

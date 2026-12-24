@@ -132,11 +132,15 @@ fn view(v: &ViewNode, props: &std::collections::HashMap<String, Vec<String>>) ->
         .unwrap_or(Expr::Literal(n(Literal::Nil)));
     let args: Vec<&ViewArg> = v.args.iter().filter(|a| a.name.as_deref() != Some("key")).collect();
     if let Some(names) = props.get(&v.name) {
-        let given: Vec<(String, Node<Expr>)> = args
+        let mut given: Vec<(String, Node<Expr>)> = args
             .iter()
             .enumerate()
             .map(|(i, a)| (a.name.clone().unwrap_or_else(|| names.get(i).cloned().unwrap_or_default()), n(a.value.clone())))
             .collect();
+        // Views between its tags: its `children`.
+        if names.iter().any(|p| p == "children") && !given.iter().any(|g| g.0 == "children") {
+            given.push(("children".into(), n(children(&v.children, props))));
+        }
         return Expr::Record(vec![
             ("t".into(), n(str_lit("comp"))),
             ("cls".into(), n(str_lit(&v.name))),
@@ -179,6 +183,8 @@ fn children(cs: &[ViewChild], props: &std::collections::HashMap<String, Vec<Stri
         .iter()
         .map(|c| match c {
             ViewChild::View(v) => n(view(v, props)),
+            // `{children}`: a list of views, flattened in with the rest.
+            ViewChild::Splice { expr, .. } => n(expr.clone()),
             ViewChild::If { cond, then, els, .. } => n(Expr::IfThenElse {
                 condition: b(cond.clone()),
                 then_expr: b(children(then, props)),

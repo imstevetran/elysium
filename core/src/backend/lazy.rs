@@ -42,6 +42,7 @@ pub fn conditional_components(program: &Program, root: Option<&str>) -> Vec<Stri
                     walk_children(els, true, comps, direct, maybe);
                 }
                 ViewChild::For { body, .. } => walk_children(body, cond, comps, direct, maybe),
+                ViewChild::Splice { .. } => {}
             }
         }
     }

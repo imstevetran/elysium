@@ -18,7 +18,7 @@ component Motion {
             <Column spacing={8}>
                 for note in notes {
                     <Card transition="slide">
-                        <Text>note</Text>
+                        <Text>{note}</Text>
                     </Card>
                 }
             </Column>

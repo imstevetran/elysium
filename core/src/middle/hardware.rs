@@ -713,6 +713,7 @@ impl Scan {
                     self.expr(iter);
                     self.view(body);
                 }
+                ast::ViewChild::Splice { expr, .. } => self.expr(expr),
             }
         }
     }
@@ -1031,6 +1032,7 @@ impl Lower<'_> {
                     self.view(els);
                 }
                 ast::ViewChild::For { body, .. } => self.view(body),
+                ast::ViewChild::Splice { .. } => {}
             }
         }
     }

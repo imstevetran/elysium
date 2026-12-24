@@ -1,0 +1,10 @@
+// expect-error: it takes a component's `children: Views`
+component App {
+    state n = 3
+
+    render {
+        <Column>
+            {n}
+        </Column>
+    }
+}
