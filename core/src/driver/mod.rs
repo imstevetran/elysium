@@ -4,6 +4,7 @@ pub mod cli;
 
 mod arduino;
 mod commands;
+pub mod compat;
 mod compile;
 mod dev;
 pub use dev::dev;

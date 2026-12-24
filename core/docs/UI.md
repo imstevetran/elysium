@@ -342,6 +342,8 @@ component TodoApp {
 
 ### Implementation Note: One Language, a Backend per Platform
 
+Which standard module works on which platform, what it uses there and its limits, is in [COMPAT.md](COMPAT.md). `elysium compat app.ely` says which platforms a program runs on.
+
 The UI layer is part of the language, not a framework bolted on: `component`, `state`, views and events have first‑class syntax. **How** a component is shown is decided by the build target. Each target has its own backend, and each backend uses the best UI technology for that platform. Developers only write “what” to show.
 
 | Target | Backend emits | UI technology | Status |

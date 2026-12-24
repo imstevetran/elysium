@@ -39,6 +39,7 @@ fn main() {
         }
         cli::Commands::Diagram { kind, file, func, out } => driver::diagram(kind, file, func.as_deref(), out.as_deref()),
         cli::Commands::Hardware { name, file } => driver::hardware(name.as_deref(), file.as_deref()),
+        cli::Commands::Compat { path, markdown } => driver::compat::command(path.as_deref(), *markdown),
         cli::Commands::Lsp => driver::serve_lsp(),
         cli::Commands::Mcp { root } => driver::serve_mcp(root.clone()),
         cli::Commands::Fmt { paths, check } => driver::format_paths(paths, *check),

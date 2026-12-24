@@ -72,6 +72,7 @@ Elysium is built by one developer, in the open and free to use. If it saves you 
 | [For AI assistants](core/docs/ai.md) | The guide `elysium agents` puts in projects |
 | [Questions](core/docs/faq.md) | How it compares with Flutter, React Native and Rust |
 | [Known limitations](core/docs/limitations.md) | What it can't do yet, said plainly |
+| [Where it runs](core/docs/COMPAT.md) | Each module on each platform, and what it uses there |
 | [Roadmap](ROADMAP.md), [changelog](CHANGELOG.md) | Where it's going, and what each release brought |
 
 ## How the repository is laid out

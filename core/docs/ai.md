@@ -106,6 +106,7 @@ elysium build --target webgpu game.ely -o out/  # a game as a WebGPU page
 elysium run --target arduino --port /dev/ttyUSB0 blink.ely   # an ESP32: build, upload, show its output
 ELYSIUM_GPIO=sim elysium run blink.ely  # a board's program without the board: pin changes printed
 elysium hardware Esp32S3               # what a device has (its profile); no name: every profile and hardware kind
+elysium compat app.ely                 # which platforms a program (or a package folder) runs on, and what stops the others
 ELYSIUM_DEVICE=Esp32S3 elysium check app.ely   # refuse a device that can't run the program ("device" in elysium.json)
 elysium build --release ...            # the build to ship: optimized, obfuscated, no dev tools (every target)
 elysium add date-fns                   # a library: from the registry, or ported from npm on the spot

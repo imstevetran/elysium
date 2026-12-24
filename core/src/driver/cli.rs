@@ -130,6 +130,16 @@ pub enum Commands {
         #[arg(long)]
         file: Option<PathBuf>,
     },
+    /// Where things run: with no file, each standard module on each
+    /// platform; with a program's file or a package's folder, the platforms
+    /// it runs on and the calls that stop it on the others
+    Compat {
+        /// A program's entry file, or a package's folder
+        path: Option<PathBuf>,
+        /// Print the table as docs/COMPAT.md has it
+        #[arg(long)]
+        markdown: bool,
+    },
     /// Serve the Language Server Protocol on stdin and stdout, so an
     /// editor marks Elysium's problems as you type
     Lsp,

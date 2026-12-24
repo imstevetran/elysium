@@ -65,7 +65,7 @@ const BUILTINS: &[&str] = &[
 const MODULES: &[&str] = &["gpio", "math", "datetime", "string", "console", "json", "env", "dict", "wifi", "http", "i2c", "mqtt", "spi", "bits"];
 
 /// The module functions a board has (the rest stop the build, saying so).
-const SUPPORTED: &[(&str, &[&str])] = &[
+pub const SUPPORTED: &[(&str, &[&str])] = &[
     ("gpio", &["output", "input", "write", "read", "analogRead", "pwm"]),
     (
         "math",
