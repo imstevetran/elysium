@@ -213,7 +213,15 @@ fn bounce_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
     let all = select(min(sum + sun_part, vec3<f32>(1.0)), max(sum + sun_part, vec3<f32>(0.0)), hdr);
     // The light from all around: even, or the sky's from above and the
     // ground's from below (game.skyLight).
-    let around = select(vec3<f32>(ambient), mix(scene.groundLight.rgb, scene.skyLight.rgb, n.y * 0.5 + 0.5) * ambient, scene.skyLight.w > 0.5);
+    var around = select(vec3<f32>(ambient), mix(scene.groundLight.rgb, scene.skyLight.rgb, n.y * 0.5 + 0.5) * ambient, scene.skyLight.w > 0.5);
+    // With a sky picture, its light from where the surface faces: the
+    // picture's copy of four by two pixels, evened over half the world.
+    if scene.fogRange.z > 0.5 {
+        let levels = f32(textureNumLevels(skyMap));
+        let nuv = vec2<f32>(atan2(n.x, -n.z) / 6.2831853 + 0.5, acos(clamp(n.y, -1.0, 1.0)) / PI);
+        let c = textureSampleLevel(skyMap, skyPick, nuv, max(levels - 3.0, 0.0)).rgb;
+        around = select(c, pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)), scene.counts.z > 0.5) * ambient;
+    }
     let light = (around + (1.0 - ambient) * other) * open + (1.0 - ambient) * (all - other);
     let base = tex.rgb * srgb(i.color.rgb);
     let rough = clamp(i.surface.x, 0.0, 1.0);

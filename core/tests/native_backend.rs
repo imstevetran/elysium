@@ -665,4 +665,8 @@ fn a_panorama_sky_is_drawn_behind() {
     assert!(top.2 > top.0 + 60, "the mirror ball's top reflects the sky: {:?}", top);
     let low = px(240, 340);
     assert!(low.0 > low.2 + 25 && low.1 < 110, "its lower half reflects the ground: {:?}", low);
+    // The grass's light from all around comes from the sky above it: bluer
+    // than under an even white (blue at 0.75 of red there, 0.87 here).
+    let grass = px(100, 380);
+    assert!(grass.2 as f32 > grass.0 as f32 * 0.82, "the grass lit by the blue sky: {:?}", grass);
 }
