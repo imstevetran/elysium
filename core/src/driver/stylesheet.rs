@@ -729,8 +729,12 @@ fn prop(k: &str, v: &str) -> Result<Vec<(String, Val)>, String> {
             let first = sizes[0];
             if sizes.iter().all(|s| *s == first) {
                 Ok(vec![("padding".into(), Val::Num(first.unwrap_or(0.0)))])
+            } else if sizes.len() <= 4 {
+                // By side, as CSS says it: "12 20", "12 20 8", "12 20 8 4".
+                let n = |x: f64| if x.fract() == 0.0 { format!("{}", x as i64) } else { format!("{}", x) };
+                Ok(vec![("padding".into(), Val::Str(sizes.iter().map(|s| n(s.unwrap_or(0.0))).collect::<Vec<_>>().join(" ")))])
             } else {
-                Err("a view's padding is the same on every side".into())
+                Err("a padding is one to four sizes".into())
             }
         }
         "width" | "height" | "top" | "left" | "right" | "bottom" => size(k),
@@ -1074,6 +1078,12 @@ mod tests {
             ]
         );
         assert!(s.warnings.iter().any(|w| w.contains("transform")), "{:?}", s.warnings);
+    }
+
+    #[test]
+    fn padding_by_side_stays_by_side() {
+        let s = from_css(".bar { padding: 8px 1rem }");
+        assert_eq!(props_of(&s, "bar"), vec![("padding".into(), Val::Str("8 16".into()))]);
     }
 
     #[test]

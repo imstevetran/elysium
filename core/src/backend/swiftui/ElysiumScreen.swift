@@ -250,6 +250,19 @@ func fontName(_ name: String) -> String {
     return found
 }
 
+/// padding={12}, or by side as in CSS: "12 20" (top and bottom, then the
+/// sides), "12 20 8" (top, sides, bottom), "12 20 8 4" (top, right, bottom, left).
+func sides(_ v: String?) -> EdgeInsets {
+    let n = (v ?? "").split(separator: " ").compactMap { Double($0.replacingOccurrences(of: "px", with: "")) }.map { CGFloat($0) }
+    switch n.count {
+    case 1: return EdgeInsets(top: n[0], leading: n[0], bottom: n[0], trailing: n[0])
+    case 2: return EdgeInsets(top: n[0], leading: n[1], bottom: n[0], trailing: n[1])
+    case 3: return EdgeInsets(top: n[0], leading: n[1], bottom: n[2], trailing: n[1])
+    case 4: return EdgeInsets(top: n[0], leading: n[3], bottom: n[2], trailing: n[1])
+    default: return EdgeInsets()
+    }
+}
+
 /// A variable font at a weight, by its `wght` axis; nil for a font of one weight.
 func varied(_ name: String, size: CGFloat, weight: CGFloat) -> Font? {
     let wght = 0x77676874
@@ -527,7 +540,7 @@ struct NodeView: View {
     }
 
     private func styled<V: View>(_ v: V) -> some View {
-        v.padding(node.number("padding") ?? 0)
+        v.padding(sides(node.text("padding")))
             .frame(width: node.number("width"), height: node.number("height"), alignment: frameAlignment)
             .frame(minWidth: node.number("minWidth"), maxWidth: node.number("maxWidth") ?? (fillsWidth && node.number("width") == nil ? .infinity : nil),
                    minHeight: node.number("minHeight"), maxHeight: node.number("maxHeight") ?? (fillsHeight && node.number("height") == nil ? .infinity : nil),

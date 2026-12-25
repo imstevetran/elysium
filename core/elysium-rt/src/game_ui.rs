@@ -166,8 +166,22 @@ fn border(b: &V) -> Option<(f32, [f32; 4])> {
     })
 }
 
-fn padding(v: &View) -> f32 {
-    num(&key(&v.args, "padding")).unwrap_or(if v.name == "Card" { 12.0 } else { 0.0 })
+/// padding={12}, or by side as in CSS: "12 20" (top and bottom, then the
+/// sides), "12 20 8" (top, sides, bottom) or "12 20 8 4" (top, right,
+/// bottom, left). Top, right, bottom, left.
+fn padding(v: &View) -> [f32; 4] {
+    let p = key(&v.args, "padding");
+    if let V::Str(t) = &p {
+        let n: Vec<f32> = t.split_whitespace().filter_map(|w| w.trim_end_matches("px").parse().ok()).collect();
+        return match n.len() {
+            1 => [n[0]; 4],
+            2 => [n[0], n[1], n[0], n[1]],
+            3 => [n[0], n[1], n[2], n[1]],
+            4 => [n[0], n[1], n[2], n[3]],
+            _ => [0.0; 4],
+        };
+    }
+    [num(&p).unwrap_or(if v.name == "Card" { 12.0 } else { 0.0 }); 4]
 }
 
 /// A Text's lines: with a `width` it wraps at spaces to fit inside it (a
@@ -175,7 +189,8 @@ fn padding(v: &View) -> f32 {
 fn lines(v: &View) -> Vec<String> {
     let t = v.values.iter().map(text).collect::<String>();
     let Some(w) = num(&key(&v.args, "width")) else { return vec![t] };
-    let fit = (((w - 2.0 * padding(v)) / (text_size(v) * 0.6) + 1e-4).floor() as usize).max(1);
+    let [_, pr, _, pl] = padding(v);
+    let fit = (((w - pl - pr) / (text_size(v) * 0.6) + 1e-4).floor() as usize).max(1);
     let mut out = Vec::new();
     for para in t.split('\n') {
         let mut line = String::new();
@@ -237,9 +252,9 @@ fn image_name(v: &View) -> String {
 
 /// The Taffy node of `v` in a parent laid out as a column (or a row).
 fn build(tree: &mut TaffyTree<(f32, f32)>, v: &View, in_column: bool) -> NodeId {
-    let pad = padding(v);
+    let [pt, pr, pb, pl] = padding(v);
     let mut style = Style {
-        padding: Rect { left: px(pad), right: px(pad), top: px(pad), bottom: px(pad) },
+        padding: Rect { left: px(pl), right: px(pr), top: px(pt), bottom: px(pb) },
         flex_shrink: 0.0,
         ..Default::default()
     };
@@ -551,7 +566,7 @@ fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool, held: bo
     if let Some((width, c)) = border(&key(&v.args, "border")) {
         game::stroke_rounded(x, y, w, h, radius, width, c);
     }
-    let pad = padding(v);
+    let [pt, pr, pb, pl] = padding(v);
     match v.name.as_str() {
         "Text" => {
             let c = match key(&v.args, "color") {
@@ -559,7 +574,7 @@ fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool, held: bo
                 c => game::color(&c),
             };
             for (k, l) in lines(v).iter().enumerate() {
-                game::write(l, x + pad, y + pad + k as f32 * line_gap(text_size(v)), text_size(v), c);
+                game::write(l, x + pl, y + pt + k as f32 * line_gap(text_size(v)), text_size(v), c);
             }
         }
         "Button" => {
@@ -571,7 +586,7 @@ fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool, held: bo
             let tw = t.chars().count() as f32 * BUTTON_TEXT * 0.6;
             game::write(&t, x + (w - tw) / 2.0, y + (h - BUTTON_TEXT) / 2.0, BUTTON_TEXT, c);
         }
-        "Image" => game::draw_image(&image_name(v), x + pad, y + pad, w - 2.0 * pad, h - 2.0 * pad),
+        "Image" => game::draw_image(&image_name(v), x + pl, y + pt, w - pl - pr, h - pt - pb),
         _ => {}
     }
 }

@@ -310,7 +310,8 @@ const __ui = (() => {
       if (has) s.setProperty(name, css(a[k])); else s.removeProperty(name);
       d.classList.toggle("ely-" + name.slice(6), has);
     }
-    s.padding = px(a.padding) || "";
+    // padding={12}, or by side as in CSS: "12 20", "12 20 8", "12 20 8 4".
+    s.padding = typeof a.padding === "string" ? a.padding.trim().split(/\s+/).slice(0, 4).map((n) => px(Number(n.replace(/px$/, "")))).join(" ") : px(a.padding) || "";
     s.width = px(a.width) || "";
     s.height = px(a.height) || "";
     s.cursor = cursorCss(a.cursor);

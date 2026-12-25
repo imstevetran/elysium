@@ -272,6 +272,18 @@ fun variedFamily(name: String?, weight: Int): FontFamily? {
 }
 val variedFamilies = mutableMapOf<String, FontFamily?>()
 
+/** padding as top, right, bottom, left: one number, or CSS's "12 20", "12 20 8", "12 20 8 4". */
+fun sidesOf(v: String?): List<Float>? {
+    val n = v?.trim()?.split(Regex("\\s+"))?.mapNotNull { it.removeSuffix("px").toFloatOrNull() } ?: return null
+    return when (n.size) {
+        1 -> listOf(n[0], n[0], n[0], n[0])
+        2 -> listOf(n[0], n[1], n[0], n[1])
+        3 -> listOf(n[0], n[1], n[2], n[1])
+        4 -> n
+        else -> null
+    }
+}
+
 /** A Button's or a TextField's font: a variable file at its weight, or the family named. */
 fun typeFamily(node: Node): FontFamily? {
     val f = node.text("font") ?: return null
@@ -505,7 +517,8 @@ private fun NodeBody(node: Node, screen: Screen) {
     borderOf(node.text("border"))?.let { (w, c) -> m = m.border(w.dp, c, shape) }
     // Rounded corners clip what's inside (a picture, a game).
     if ((node.number("radius") ?: 0.0) > 0) m = m.clip(shape)
-    node.number("padding")?.let { m = m.padding(it.dp) }
+    // padding={12}, or by side as in CSS: "12 20", "12 20 8", "12 20 8 4".
+    sidesOf(node.text("padding"))?.let { (t, r, b, l) -> m = m.padding(start = l.dp, top = t.dp, end = r.dp, bottom = b.dp) }
     // The mouse pointer over it (a mouse on a tablet or a Chromebook).
     pointerIcon(node.text("cursor"))?.let { m = m.pointerHoverIcon(it) }
     // What a screen reader says: description (an icon-only button), a toggle's

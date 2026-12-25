@@ -18,7 +18,7 @@ component Look {
                 <Text size={22} weight={700}>"Oak Lane"</Text>
                 <Text color="#57534e">"A bungalow from 1938."</Text>
             </Column>
-            <Column padding={20} radius={14} background="gradient(135, #1f3a5f, #3d6a9e)" color="#ffffff">
+            <Column padding="14 24" radius={14} background="gradient(135, #1f3a5f, #3d6a9e)" color="#ffffff">
                 <Text size={18} weight={600}>"Build pack ready"</Text>
             </Column>
             <Row spacing={12}>

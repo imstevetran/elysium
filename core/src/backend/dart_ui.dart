@@ -1487,7 +1487,7 @@ Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
   // background: a colour, a gradient(...), or dots(...) (drawn behind it).
   final paint = _Paint.of(a['background']);
   final bg = paint.color;
-  final pad = _num(a['padding']);
+  final pad = _sides(a['padding']);
   // animate={true}: its size, padding and colours glide when they change.
   final glide = a['animate'] == true;
   const time = Duration(milliseconds: 250);
@@ -1508,8 +1508,8 @@ Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
 
   if (pad != null || bg != null || glide || decorated) {
     w = glide
-        ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, padding: EdgeInsets.all(pad ?? 0), decoration: deco ?? BoxDecoration(color: bg ?? const Color(0x00000000)), clipBehavior: radius != null ? Clip.antiAlias : Clip.none, child: w)
-        : Container(padding: pad == null ? null : EdgeInsets.all(pad), color: decorated ? null : bg, decoration: deco, clipBehavior: radius != null && deco != null ? Clip.antiAlias : Clip.none, child: w);
+        ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, padding: pad ?? EdgeInsets.zero, decoration: deco ?? BoxDecoration(color: bg ?? const Color(0x00000000)), clipBehavior: radius != null ? Clip.antiAlias : Clip.none, child: w)
+        : Container(padding: pad, color: decorated ? null : bg, decoration: deco, clipBehavior: radius != null && deco != null ? Clip.antiAlias : Clip.none, child: w);
   }
   // Dots cover the whole box, its padding too, inside its corners.
   if (paint.dots != null) {
@@ -1536,6 +1536,21 @@ Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
   final grow = _num(a['grow']);
   if (grow != null && grow > 0) return _Grow(grow.round().clamp(1, 1000), w);
   return w;
+}
+
+/// padding={12}, or by side as in CSS: "12 20" (top and bottom, then the
+/// sides), "12 20 8" (top, sides, bottom), "12 20 8 4" (top, right, bottom, left).
+EdgeInsets? _sides(dynamic v) {
+  if (v is num) return EdgeInsets.all(v.toDouble());
+  if (v is! String) return null;
+  final n = v.trim().split(RegExp(r'\s+')).map((w) => double.tryParse(w.replaceAll('px', ''))).whereType<double>().toList();
+  return switch (n.length) {
+    1 => EdgeInsets.all(n[0]),
+    2 => EdgeInsets.fromLTRB(n[1], n[0], n[1], n[0]),
+    3 => EdgeInsets.fromLTRB(n[1], n[0], n[1], n[2]),
+    4 => EdgeInsets.fromLTRB(n[3], n[0], n[1], n[2]),
+    _ => null,
+  };
 }
 
 /// size, weight and font on a Button or a TextField.
