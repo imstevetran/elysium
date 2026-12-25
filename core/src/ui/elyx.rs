@@ -271,7 +271,13 @@ pub fn to_view(node: &ElyxNode) -> Result<ViewNode> {
                     v.handlers.push(ViewHandler { event: "onClick".into(), param: None, body: Block { statements: stmts } });
                 }
             }
-            let holds_views = crate::type_checker::views::view_spec(tag).map_or(true, |s| s.children);
+            // A Button holds views when it's given some (an icon and a label);
+            // text alone, or a `{value}`, is its label.
+            let holds_views = if tag == "Button" {
+                children.iter().any(|c| matches!(c, ElyxNode::Element { .. } | ElyxNode::For { .. } | ElyxNode::If { .. } | ElyxNode::Fragment(_)))
+            } else {
+                crate::type_checker::views::view_spec(tag).map_or(true, |s| s.children)
+            };
             for c in children {
                 match c {
                     ElyxNode::Element { .. } => v.children.push(ViewChild::View(to_view(c)?)),
@@ -294,7 +300,7 @@ pub fn to_view(node: &ElyxNode) -> Result<ViewNode> {
                         }
                     }
                     // `{children}`, or any `{...}` in a built-in container: views put in here.
-                    ElyxNode::Expr(e) if is_children(&e.value) || crate::type_checker::views::view_spec(tag).is_some_and(|s| s.children) => {
+                    ElyxNode::Expr(e) if is_children(&e.value) || (holds_views && crate::type_checker::views::view_spec(tag).is_some_and(|s| s.children)) => {
                         v.children.push(ViewChild::Splice { expr: e.value.clone(), at: Some(e.span.clone()) })
                     }
                     ElyxNode::Expr(e) => v.args.push(ViewArg { name: None, value: e.value.clone(), binding: false, span: Some(e.span.clone()) }),

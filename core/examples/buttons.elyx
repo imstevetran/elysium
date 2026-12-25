@@ -1,0 +1,26 @@
+// Buttons that hold views (an icon and a label), a card that's a button
+// for the keyboard and screen readers, and type on a button and a text field.
+
+component Buttons {
+    state saved = 0
+    state opened = 0
+    state name = ""
+
+    render {
+        <Column spacing={12} padding={24}>
+            <Button onClick={saved = saved + 1} radius={10}>
+                <Row spacing={8} align="center">
+                    <Svg path="M5 3h11l3 3v15H5z M8 3v5h7V3" stroke="#ffffff" strokeWidth={2} viewBox="0 0 24 24" width={18} />
+                    <Text weight={600}>"Save"</Text>
+                </Row>
+            </Button>
+            <Button size={18} weight={700} onClick={saved = saved + 1}>"Save again"</Button>
+            <Text>"Saved " + saved + " times"</Text>
+            <Card onClick={opened = opened + 1}>
+                <Text weight={600}>"Oak Lane"</Text>
+                <Text>"Opened " + opened + " times"</Text>
+            </Card>
+            <TextField value={name} placeholder="Your name" size={20} weight={500} onChange={(t) -> { name = t }} />
+        </Column>
+    }
+}

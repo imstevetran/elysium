@@ -1079,8 +1079,8 @@ Every view also takes `padding`, `width`, `height` (numbers), `color` and
 | `Svg`        | `path` (SVG path data); `stroke`, `strokeWidth`, `fill`, `viewBox` | | no |
 | `Text`       | values to show; `size`, `bold`, `weight`, `font`, `letterSpacing`, `lineHeight`, `align`, `tabular`, `heading` |                         | no          |
 | `Link`       | values to show; `to` (a screen's path or a web address), `size`, `bold` | `onClick` (default: `nav.go(to)`) | no |
-| `Button`     | `label` (or one value); `enabled`, `variant`  | `onClick`               | no          |
-| `TextField`  | `value` (bindable String), `placeholder`      | `onChange`, `onSubmit`  | no          |
+| `Button`     | `label` (or one value); `enabled`, `variant`, `size`, `weight`, `font` | `onClick`  | views given (an icon and a label) |
+| `TextField`  | `value` (bindable String), `placeholder`, `size`, `weight`, `font` | `onChange`, `onSubmit`  | no          |
 | `Checkbox`   | `checked` (bindable Bool), `label`            | `onChange`              | no          |
 | `Switch`     | `on` (bindable Bool), `label`                 | `onChange`              | no          |
 | `Slider`     | `value` (bindable Float), `min`, `max`        | `onChange`              | no          |

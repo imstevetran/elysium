@@ -1,0 +1,22 @@
+// examples/buttons.elyx in the browser: a Button that holds views, a card
+// that's a button for the keyboard, and type on a button and a text field.
+const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+export default async (t) => {
+  await frames();
+  const buttons = [...document.querySelectorAll("button.ely-button")];
+  t.eq(buttons[0].querySelector("svg") !== null && buttons[0].textContent, "Save", "a button holds an icon and a label");
+  buttons[0].click();
+  await frames();
+  t.eq([...document.querySelectorAll("p")].some((p) => p.textContent === "Saved 1 times"), true, "and is clicked as one");
+  t.eq(buttons[1].style.fontSize + " " + buttons[1].style.fontWeight, "18px 700", "a button's size and weight");
+  const card = document.querySelector(".ely-card");
+  t.eq(card.getAttribute("role") + " " + card.tabIndex, "button 0", "a clickable card is a button the keyboard reaches");
+  card.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await frames();
+  t.eq([...card.querySelectorAll("p")].map((p) => p.textContent).join(" | "), "Oak Lane | Opened 1 times", "Enter clicks it");
+  card.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+  await frames();
+  t.eq(card.querySelectorAll("p")[1].textContent, "Opened 2 times", "and so does Space");
+  const field = document.querySelector("input.ely-textfield, input[type=text]");
+  t.eq(field.style.fontSize + " " + field.style.fontWeight, "20px 500", "a text field's size and weight");
+};

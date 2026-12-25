@@ -1538,6 +1538,19 @@ Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
   return w;
 }
 
+/// size, weight and font on a Button or a TextField.
+TextStyle? _typeStyle(Map<String, dynamic> a) {
+  final size = _num(a['size']), weight = _num(a['weight']);
+  final family = _fontFamily(a['font']);
+  if (size == null && weight == null && family == null) return null;
+  return TextStyle(
+    fontSize: size,
+    fontWeight: weight == null ? null : _weight(weight),
+    fontVariations: weight == null ? null : [FontVariation.weight(weight.clamp(1, 1000).toDouble())],
+    fontFamily: family,
+  );
+}
+
 /// shadow={n} (0 to 4, how high it floats) or "0 8 24 #1c191722" (across,
 /// down, blur, colour), blurred as much as on the web.
 BoxShadow? _shadow(dynamic v) {
@@ -1852,7 +1865,10 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
                 elevation: lift?.clamp(0, 4).toDouble(),
               )
             : null,
-        child: Text(ely.show(a['label'] ?? first() ?? '')),
+        // Its label, or the views it holds (an icon and a label).
+        child: children.isNotEmpty
+            ? (children.length == 1 ? children.first : Row(mainAxisSize: MainAxisSize.min, children: children))
+            : Text(ely.show(a['label'] ?? first() ?? ''), style: _typeStyle(a)),
       );
       final rest = {...a}..remove('border');
       if (!behind) rest..remove('background')..remove('radius');
@@ -1865,6 +1881,7 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
         placeholder: a['placeholder'] as String?,
         onChanged: changed('onChange'),
         onSubmitted: on['onSubmit'] == null ? null : (v) => on['onSubmit']!(v),
+        style: _typeStyle(a),
       );
     case 'Checkbox':
       final c = changed('onChange');
@@ -1969,7 +1986,9 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
     case 'Card':
       final click = on['onClick'];
       final body = Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children));
-      w = Card(clipBehavior: Clip.antiAlias, child: click == null ? body : InkWell(onTap: () => click(), child: body));
+      // A card that answers a click is a button for screen readers (and
+      // the keyboard: Enter or Space, as InkWell has it).
+      w = Card(clipBehavior: Clip.antiAlias, child: click == null ? body : Semantics(button: true, child: InkWell(onTap: () => click(), child: body)));
     case 'Screen':
       // The screen's rows, with a list's rows among them, are built as they
       // scroll into view.
@@ -2036,7 +2055,8 @@ class _TextFieldView extends StatefulWidget {
   final String? placeholder;
   final void Function(dynamic)? onChanged;
   final void Function(String)? onSubmitted;
-  const _TextFieldView({required this.value, this.placeholder, this.onChanged, this.onSubmitted});
+  final TextStyle? style;
+  const _TextFieldView({required this.value, this.placeholder, this.onChanged, this.onSubmitted, this.style});
 
   @override
   State<_TextFieldView> createState() => _TextFieldViewState();
@@ -2060,6 +2080,7 @@ class _TextFieldViewState extends State<_TextFieldView> {
   @override
   Widget build(BuildContext context) {
     return TextField(
+      style: widget.style,
       controller: _c,
       decoration: InputDecoration(hintText: widget.placeholder, border: const OutlineInputBorder()),
       onChanged: widget.onChanged,

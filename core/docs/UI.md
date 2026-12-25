@@ -154,6 +154,25 @@ Views take attributes for their look: `color`, `background`, `padding`, `width`,
 
 **For screen readers.** `<Text heading={1}>` is a heading, 1 (the page's title) to 6: an `<h1>` on the web, a header with its level in Flutter, SwiftUI and Compose. It doesn't change how the text looks. Any view takes `description="Close"`, which is what a screen reader says for it (give one to a button that shows only an icon), `pressed={starred}` for a toggle that's on, and `expanded={open}` for something that opens, such as a menu or a section. See `examples/access.elyx`. `radius={8}` rounds the corners, `border="1 #e4e4e7"` draws a line around the view (its width, then its colour; a colour alone is 1 wide), and `shadow={2}` floats it over what's under it (0 for none, up to 4). These three work on every view and every target, game menus included.
 
+**Buttons that hold views.** `<Button>"Save"</Button>` shows its label; given views, it shows them instead, so a button can have an icon beside its label and the type of a design, and keeps its own hover, press and focus ring on every target:
+
+```elysium
+component Toolbar {
+    state saved = 0
+
+    render {
+        <Button onClick={saved = saved + 1}>
+            <Row spacing={8} align="center">
+                <Svg path="M5 3h11l3 3v15H5z" stroke="#ffffff" strokeWidth={2} viewBox="0 0 24 24" width={18} />
+                <Text weight={600}>"Save"</Text>
+            </Row>
+        </Button>
+    }
+}
+```
+
+A Button with a label takes `size`, `weight` and `font` itself, and so does a `TextField`. A `Card` with `onClick` is a button for the keyboard and screen readers too: Tab reaches it, Enter or Space clicks it, and a screen reader calls it a button. See `examples/buttons.elyx`.
+
 **How a view looks.** `shadow="0 8 24 #1c191722"` is a soft shadow as a design gives it: its offset across and down, its blur, then its colour (`#rrggbbaa` and `"text/13"` are see-through), blurred the same on every target. `background` takes a gradient, `"gradient(135, #1f3a5f, #3d6a9e)"` (its angle as in CSS, 180 going down, then two or more colours), or a grid of dots, `"dots(#d6cfc0, 16, 1.5)"` (their colour, how far apart, how big, and a colour under them last if they need one). `opacity={0.5}` lets what's under a view show through. `hoverBackground` and `hoverColor` are its colours under the mouse, and `pressedBackground` its background while it's pressed, on any view (a `Card` that opens something, a row of a list), on the web, Flutter, SwiftUI (a mouse or trackpad on an iPad or a Mac) and Compose. See `examples/look.elyx`. A view's `width` and `height` include its padding and border, on every target, so a padded view stays inside the room it's given. See `examples/cards.elyx`.
 
 ```elysium
@@ -319,8 +338,8 @@ See `examples/styles.elyx` and `examples/styles/app.scss`.
 | `Svg`        | A vector drawing            | `path` (SVG path data), `stroke`, `strokeWidth`, `fill`, `viewBox` |
 | `Text`       | Simple text label           | its text, `size`, `bold`, `weight`, `font`, `letterSpacing`, `lineHeight`, `align`, `tabular`, `heading`, `color` |
 | `Link`       | Text that goes to a screen or a web address | `to` (`"/house/3"` or `"https://..."`), `size`, `bold` |
-| `Button`     | Clickable button            | `label`, `onClick`, `variant` (a theme role) |
-| `TextField`  | Text input                  | `value` (two‑way), `onChange` |
+| `Button`     | Clickable button            | `label` or the views it holds, `onClick`, `variant` (a theme role), `size`, `weight`, `font` |
+| `TextField`  | Text input                  | `value` (two‑way), `onChange`, `size`, `weight`, `font` |
 | `Image`      | Image display               | `src`, `width`, `height`      |
 | `Column`     | Vertical stack layout       | children views, `align`, `justify` |
 | `Row`        | Horizontal stack layout     | children views, `align`, `justify`, `wrap` |

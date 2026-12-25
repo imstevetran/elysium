@@ -271,6 +271,12 @@ fun variedFamily(name: String?, weight: Int): FontFamily? {
     }
 }
 val variedFamilies = mutableMapOf<String, FontFamily?>()
+
+/** A Button's or a TextField's font: a variable file at its weight, or the family named. */
+fun typeFamily(node: Node): FontFamily? {
+    val f = node.text("font") ?: return null
+    return node.number("weight")?.let { variedFamily(f, it.toInt()) } ?: fontFamilyOf(f)
+}
 fun isFontFile(n: String): Boolean = n.lowercase().let { it.endsWith(".ttf") || it.endsWith(".otf") }
 val fontFiles = mutableMapOf<String, FontFamily?>()
 var appAssets: android.content.res.AssetManager? = null
@@ -570,13 +576,28 @@ private fun NodeBody(node: Node, screen: Screen) {
                     val v = node.text("variant")!!
                     ButtonDefaults.buttonColors(containerColor = fill, contentColor = role("on" + v.replaceFirstChar { it.uppercase() }) ?: Color.White)
                 } ?: ButtonDefaults.buttonColors(),
-            ) { Text(node.text("label") ?: node.values.firstOrNull() ?: "") }
+            ) {
+                // Its label, or the views it holds (an icon and a label).
+                if (node.children.isEmpty()) {
+                    Text(node.text("label") ?: node.values.firstOrNull() ?: "", fontSize = node.number("size")?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified, fontWeight = node.number("weight")?.let { FontWeight(it.toInt().coerceIn(1, 1000)) }, fontFamily = typeFamily(node))
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Kids(node, screen) }
+                }
+            }
             "TextField" -> OutlinedTextField(
                 value = node.text("value") ?: "",
                 onValueChange = { screen.sendText(node, "onChange", it) },
                 modifier = m.fillMaxWidth(),
                 placeholder = { Text(node.text("placeholder") ?: "") },
                 singleLine = true,
+                // size, weight and font.
+                textStyle = LocalTextStyle.current.merge(
+                    androidx.compose.ui.text.TextStyle(
+                        fontSize = node.number("size")?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified,
+                        fontWeight = node.number("weight")?.let { FontWeight(it.toInt().coerceIn(1, 1000)) },
+                        fontFamily = typeFamily(node),
+                    )
+                ),
             )
             "Checkbox" -> Row(m.clickable { screen.send(node, "onChange", if (node.bool("checked") == true) "false" else "true") }, verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = node.bool("checked") == true, onCheckedChange = { screen.send(node, "onChange", it.toString()) })
@@ -678,7 +699,8 @@ private fun NodeBody(node: Node, screen: Screen) {
                     LazyColumn(m, verticalArrangement = spacing) { items(node.children, key = { it.key }) { NodeView(it, screen) } }
                 }
             }
-            "Card" -> Card(m.fillMaxWidth().clickable(enabled = "onClick" in node.events) { screen.send(node, "onClick") }) {
+            // A card that answers a click is a button for TalkBack and the keyboard.
+            "Card" -> Card(m.fillMaxWidth().clickable(enabled = "onClick" in node.events, role = androidx.compose.ui.semantics.Role.Button) { screen.send(node, "onClick") }) {
                 Column(Modifier.padding(12.dp), verticalArrangement = spacing) { Kids(node, screen) }
             }
             "Screen" -> Scaffold(

@@ -330,6 +330,16 @@ fn a_component_holds_the_views_it_is_given() {
 }
 
 #[test]
+fn a_button_holds_views() {
+    let mut s = Screen::start("buttons.elyx");
+    let button = &s.tree["children"][0];
+    assert_eq!(button["type"], "Button");
+    assert_eq!(button["children"][0]["children"][1]["values"][0], "Save");
+    s.event("Button", "Save again", "onClick", "null");
+    assert!(s.words().iter().any(|w| w == "Saved 1 times"), "{:?}", s.words());
+}
+
+#[test]
 fn time_travel_steps_through_changes() {
     let mut s = Screen::start("../tests/screens/keyed.elyx");
     s.event("Button", "Like Bo", "onClick", "null");

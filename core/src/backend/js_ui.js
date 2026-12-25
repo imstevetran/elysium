@@ -254,6 +254,15 @@ const __ui = (() => {
       case "Button":
       case "Card":
         d.addEventListener("click", () => rec.v.on.onClick && rec.v.on.onClick());
+        // A card that answers a click is a button for the keyboard too.
+        if (rec.v.name === "Card") {
+          d.addEventListener("keydown", (e) => {
+            if ((e.key === "Enter" || e.key === " ") && rec.v.on.onClick && e.target === d) {
+              e.preventDefault();
+              rec.v.on.onClick();
+            }
+          });
+        }
         break;
       // A link to a screen goes there here; a web address, or a click that
       // asks for a new tab, is the browser's.
@@ -354,7 +363,9 @@ const __ui = (() => {
         s.fontVariantNumeric = a.tabular === true ? "tabular-nums" : "";
         break;
       case "Button":
-        set(d, "textContent", text(a.label ?? first(v) ?? ""));
+        // Its label, or the views it holds (an icon and a label).
+        if (!v.children.length) set(d, "textContent", text(a.label ?? first(v) ?? ""));
+        typeCss(s, a);
         // variant="danger": the theme's role for its colour (white text on it,
         // or the theme's `onDanger`).
         if (typeof a.variant === "string" && a.background == null) {
@@ -366,10 +377,18 @@ const __ui = (() => {
       case "Card":
         // A card that answers a click shows the pointer and lightens under it.
         d.classList.toggle("ely-clickable", typeof v.on.onClick === "function");
+        // ...and a button for the keyboard and screen readers.
+        if (typeof v.on.onClick === "function") {
+          if (d.getAttribute("role") !== "button") { d.setAttribute("role", "button"); d.tabIndex = 0; }
+        } else if (d.hasAttribute("role")) {
+          d.removeAttribute("role");
+          d.removeAttribute("tabindex");
+        }
         break;
       case "TextField":
         set(d, "value", String(a.value ?? ""));
         d.placeholder = a.placeholder ?? "";
+        typeCss(s, a);
         break;
       case "Checkbox":
         d.firstChild.checked = a.checked === true;
@@ -421,6 +440,12 @@ const __ui = (() => {
     if (d[key] !== value) d[key] = value;
   }
 
+  // size, weight and font on a Button or a TextField.
+  function typeCss(s, a) {
+    s.fontSize = px(a.size) || "";
+    s.fontWeight = typeof a.weight === "number" ? String(a.weight) : "";
+    s.fontFamily = fontCss(a.font);
+  }
   // A web address ("https://...", "mailto:..."), not a screen of the app.
   function external(to) { return typeof to === "string" && /^[a-z][a-z0-9+.-]*:/i.test(to); }
   function same(a, b) {
@@ -855,6 +880,7 @@ const __ui = (() => {
     .ely-button:disabled { opacity: .38; cursor: default; }
     .ely-button, .ely-card { transition: filter .12s; }
     .ely-button:not(:disabled):hover, .ely-card.ely-clickable:hover { filter: brightness(1.1); }
+    .ely-card.ely-clickable:focus-visible, .ely-button:focus-visible { outline: 2px solid var(--ely-primary, #4f5b92); outline-offset: 2px; }
     .ely-button:not(:disabled):active, .ely-card.ely-clickable:active { filter: brightness(.9); }
     .ely-card.ely-clickable { cursor: pointer; }
     .ely-in-fade { animation: ely-fade .25s ease-out; }

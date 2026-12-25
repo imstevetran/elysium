@@ -307,6 +307,30 @@ struct NodeView: View {
         styled(content)
     }
 
+    /// A Button's label, or the views it holds (an icon and a label).
+    @ViewBuilder private var buttonLabel: some View {
+        if node.children.isEmpty {
+            Text(node.text("label") ?? node.values.first ?? "").font(typeFont)
+        } else {
+            HStack(spacing: 8) { kids }
+        }
+    }
+
+    /// size, weight and font on a Button or a TextField (nil: the system's).
+    private var typeFont: Font? {
+        let size = node.number("size")
+        let w = node.number("weight")
+        guard size != nil || w != nil || node.text("font") != nil else { return nil }
+        let s = size ?? 17
+        let all: [Font.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
+        let weight = w.map { all[max(0, min(8, Int(($0 / 100).rounded()) - 1))] } ?? .regular
+        if let f = node.text("font").map(fontName) {
+            if let w, let v = varied(f, size: s, weight: w) { return v }
+            return .custom(f, size: s).weight(weight)
+        }
+        return .system(size: s, weight: weight)
+    }
+
     private var kids: some View {
         ForEach(node.children, id: \.key) { NodeView(node: $0, screen: screen) }
             .environment(\.parent, Parent(row: node.type == "Row", stretch: node.text("align") == "stretch", cell: node.type == "Grid"))
@@ -369,7 +393,7 @@ struct NodeView: View {
                     .accessibilityAddTraits(.isLink)
             }
         case "Button":
-            Button(node.text("label") ?? node.values.first ?? "") { screen.send(node, "onClick") }
+            Button { screen.send(node, "onClick") } label: { buttonLabel }
                 .buttonStyle(.borderedProminent)
                 // variant="danger": the theme's role for its colour.
                 .tint(node.text("variant").flatMap(role) ?? role("primary"))
@@ -381,6 +405,7 @@ struct NodeView: View {
                 text: Binding(get: { node.text("value") ?? "" }, set: { screen.send(node, "onChange", text: $0) })
             )
             .textFieldStyle(.roundedBorder)
+            .font(typeFont)
             .onSubmit { screen.send(node, "onSubmit", text: node.text("value") ?? "") }
         case "Checkbox":
             let on = node.bool("checked") == true
@@ -453,6 +478,10 @@ struct NodeView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.gray.opacity(0.12)))
                 .onTapGesture { screen.send(node, "onClick") }
+                // A card that answers a click is a button for VoiceOver and the keyboard.
+                .accessibilityElement(children: node.events.contains("onClick") ? .combine : .contain)
+                .accessibilityAddTraits(node.events.contains("onClick") ? .isButton : [])
+                .accessibilityAction { screen.send(node, "onClick") }
         case "Screen":
             NavigationStack {
                 ScrollView {
