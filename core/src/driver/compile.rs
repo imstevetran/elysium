@@ -414,7 +414,18 @@ fn trim_cache(target: &Path, cap: u64, now: u64, used: &mut std::collections::Ha
     // nothing used or written in the last ten minutes.
     let mut gone: Vec<(PathBuf, u64, u64)> = all
         .into_iter()
-        .filter(|(p, _, _)| locks.iter().any(|(f, _)| p.starts_with(f)))
+        // Only what Cargo looks for before reusing it: the compiled crates in
+        // deps/ and the programs beside it. A build script's own folder
+        // (build/*/out, such as SQLite's bindgen.rs) isn't checked: taking one
+        // file from it leaves Cargo sure it's built and the build broken.
+        .filter(|(p, _, _)| {
+            locks.iter().any(|(f, _)| {
+                p.strip_prefix(f).is_ok_and(|rest| {
+                    let parts: Vec<_> = rest.components().collect();
+                    parts.len() == 1 || (parts.len() == 2 && parts[0].as_os_str() == "deps")
+                })
+            })
+        })
         .map(|(p, len, written)| {
             let last = used.get(&p).copied().unwrap_or(written).max(written);
             (p, len, last)
@@ -1838,4 +1849,32 @@ fn doc_comments(text: &str) -> std::collections::HashMap<String, String> {
         pending.clear();
     }
     docs
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::trim_cache;
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn trimming_takes_compiled_crates_and_leaves_build_script_output() {
+        let target = std::env::temp_dir().join(format!("ely-trim-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&target);
+        let debug = target.join("debug");
+        fs::create_dir_all(debug.join("deps")).unwrap();
+        fs::create_dir_all(debug.join("build/libsqlite3-sys-1/out")).unwrap();
+        fs::write(debug.join(".cargo-lock"), "").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        let files = [debug.join("deps/libold.rlib"), debug.join("oldapp"), debug.join("build/libsqlite3-sys-1/out/bindgen.rs")];
+        for f in &files {
+            fs::write(f, vec![0u8; 1000]).unwrap();
+            fs::File::options().write(true).open(f).unwrap().set_modified(old).unwrap();
+        }
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
+        trim_cache(&target, 100, now, &mut std::collections::HashMap::new());
+        assert!(!files[0].exists() && !files[1].exists(), "the old crate and program go");
+        assert!(files[2].exists(), "a build script's output stays");
+        let _ = fs::remove_dir_all(&target);
+    }
 }
