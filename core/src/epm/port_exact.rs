@@ -432,7 +432,7 @@ fn plain_commonjs(script: &mut Script) {
             _ => false,
         }
     };
-    let body: Vec<Stmt> = commonjs_branch(body).into_iter().filter(|s| !es_marker(s)).collect();
+    let body: Vec<Stmt> = commonjs_branch(body).into_iter().filter(|s| !es_marker(s)).flat_map(inline_enum).collect();
     // Comma expressions at the top, one statement each; an object export, one name each.
     let mut out = Vec::new();
     for s in body {
@@ -1116,6 +1116,38 @@ fn proto_method<'a>(e: &'a Expr, class: &str) -> Option<&'a str> {
 fn is_proto_method(e: &Expr, class: &str, method: &str) -> bool {
     proto_method(e, class) == Some(method)
         || (class == "Object" && matches!(e.unwrap_parens(), Expr::Member(m) if matches!(m.obj.unwrap_parens(), Expr::Object(o) if o.props.is_empty()) && matches!(&m.prop, MemberProp::Ident(x) if &*x.sym == method)))
+}
+
+/// A TypeScript enum, `(function (Kind) { Kind["A"] = "a"; })(Kind || (Kind = {}))`:
+/// `Kind = Kind || {}`, then the function's statements, which set its keys.
+fn inline_enum(s: Stmt) -> Vec<Stmt> {
+    let Stmt::Expr(ExprStmt { expr, .. }) = &s else { return vec![s] };
+    let Expr::Call(c) = expr.unwrap_parens() else { return vec![s] };
+    let Callee::Expr(callee) = &c.callee else { return vec![s] };
+    let Expr::Fn(f) = callee.unwrap_parens() else { return vec![s] };
+    let [param] = f.function.params.as_slice() else { return vec![s] };
+    let Pat::Ident(name) = &param.pat else { return vec![s] };
+    let [arg] = c.args.as_slice() else { return vec![s] };
+    let Expr::Bin(BinExpr { op: BinaryOp::LogicalOr, left, right, .. }) = arg.expr.unwrap_parens() else { return vec![s] };
+    let same = |e: &Expr| matches!(e.unwrap_parens(), Expr::Ident(i) if i.sym == name.id.sym);
+    let Expr::Assign(a) = right.unwrap_parens() else { return vec![s] };
+    let assigns_it = matches!(&a.left, AssignTarget::Simple(SimpleAssignTarget::Ident(i)) if i.id.sym == name.id.sym);
+    let Some(body) = &f.function.body else { return vec![s] };
+    if !same(left) || !assigns_it || !matches!(&*a.right, Expr::Object(o) if o.props.is_empty()) || !body.stmts.iter().all(|s| matches!(s, Stmt::Expr(_))) {
+        return vec![s];
+    }
+    let span = c.span;
+    let it = || Box::new(Expr::Ident(name.id.clone()));
+    let empty = Box::new(Expr::Object(ObjectLit { span, props: vec![] }));
+    let start = Expr::Assign(AssignExpr {
+        span,
+        op: AssignOp::Assign,
+        left: AssignTarget::Simple(SimpleAssignTarget::Ident(name.clone())),
+        right: Box::new(Expr::Bin(BinExpr { span, op: BinaryOp::LogicalOr, left: it(), right: empty })),
+    });
+    let mut out = vec![Stmt::Expr(ExprStmt { span, expr: Box::new(start) })];
+    out.extend(body.stmts.iter().cloned());
+    out
 }
 
 /// `Array.prototype.slice`.
@@ -2898,6 +2930,10 @@ impl Porter {
             let (o, k) = (self.expr(&args[0].expr).0, self.expr(&args[1].expr).0);
             return (format!("js.hasKey({}, {})", o, k), Kind::Bool);
         }
+        // `Object.prototype.toString.call(v)`, or a name for it: "[object Array]".
+        if method == "call" && args.len() == 1 && (is_proto_method(&m.obj, "Object", "toString") || m.obj.as_ident().is_some_and(|i| self.proto_names.get(&*i.sym).is_some_and(|p| p == "Object.toString"))) {
+            return (format!("js.typeTag({})", self.expr(&args[0].expr).0), Kind::Str);
+        }
         // `String.prototype.replace.call(s, a, b)`, or a name for it: s.replace(a, b).
         if method == "call" && !args.is_empty() {
             let proto = match &*m.obj {
@@ -2993,6 +3029,18 @@ impl Porter {
                 ("Math", "min") if a.len() == 2 => return (math("min"), Kind::Num),
                 ("Math", "round") => return (format!("js.round({})", a.join(", ")), Kind::Num),
                 ("Number", "isFinite") if a.len() == 1 => return (format!("js.numberIsFinite({})", a[0]), Kind::Bool),
+                ("Number", "parseInt") if !a.is_empty() => {
+                    return (format!("js.parseInt({}, {})", a[0], a.get(1).cloned().unwrap_or_else(|| "nil".into())), Kind::Num)
+                }
+                ("Number", "parseFloat") if a.len() == 1 => return (format!("js.parseFloat({})", a[0]), Kind::Num),
+                ("Number", "isNaN") if a.len() == 1 => return (format!("js.numberIsNaN({})", a[0]), Kind::Bool),
+                ("Number", "isInteger") if a.len() == 1 => return (format!("js.numberIsInteger({})", a[0]), Kind::Bool),
+                ("Math", f @ ("log" | "log2" | "log10" | "exp" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "hypot")) => {
+                    let a: Vec<String> = a.iter().map(|x| format!("js.number({})", x)).collect();
+                    return (format!("math.{}({})", f, a.join(", ")), Kind::Num);
+                }
+                ("Math", "trunc") if a.len() == 1 => return (format!("js.trunc({})", a[0]), Kind::Num),
+                ("Math", "sign") if a.len() == 1 => return (format!("js.sign({})", a[0]), Kind::Num),
                 ("Object", "keys") if a.len() == 1 => return (format!("js.keys({})", a[0]), Kind::Any),
                 ("Array", "isArray") if a.len() == 1 => return (format!("js.isArray({})", a[0]), Kind::Bool),
                 // `String.fromCharCode(a, b)`: text from UTF-16 code units.
@@ -3037,6 +3085,15 @@ impl Porter {
             let f = self.callback(&args[0].expr, 3);
             let kind = if matches!(method, "every" | "some") { Kind::Bool } else { Kind::Any };
             return (format!("js.{}({}, {})", method, target, f), kind);
+        }
+        // `xs.reduce((sum, x) => sum + x, 0)`, with or without its start.
+        if matches!(method, "reduce" | "reduceRight") && (1..=2).contains(&args.len()) {
+            let f = self.callback(&args[0].expr, 4);
+            let start = match args.get(1) {
+                Some(s) => format!("[{}]", self.expr(&s.expr).0),
+                None => "[]".into(),
+            };
+            return (format!("js.reduce({}, {}, {}, {})", target, f, start, method == "reduceRight"), Kind::Any);
         }
         if method == "sort" && args.len() <= 1 {
             let f = match args.first() {

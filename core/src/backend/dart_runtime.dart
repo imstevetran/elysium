@@ -1508,6 +1508,59 @@ final Map<String, Map<String, Fn>> modules = {
     },
     'parseInt': (a) => _jsParseInt(_jsStr(_arg(a, 0)), _arg(a, 1)),
     'numberIsFinite': (a) => _arg(a, 0) is num && (_arg(a, 0) as num).isFinite,
+    'numberIsNaN': (a) => _arg(a, 0) is num && (_arg(a, 0) as num).isNaN,
+    'numberIsInteger': (a) => _arg(a, 0) is num && (_arg(a, 0) as num).isFinite && (_arg(a, 0) as num) == (_arg(a, 0) as num).truncateToDouble(),
+    'trunc': (a) {
+      final n = _jsNum(_arg(a, 0));
+      return n.isFinite ? n.truncateToDouble() : n;
+    },
+    'sign': (a) {
+      final n = _jsNum(_arg(a, 0));
+      return n.isNaN ? n : (n > 0 ? 1.0 : (n < 0 ? -1.0 : n));
+    },
+    'typeTag': (a) {
+      final v = _arg(a, 0);
+      final t = v == null
+          ? 'Null'
+          : v is bool
+              ? 'Boolean'
+              : v is num
+                  ? 'Number'
+                  : v is String
+                      ? 'String'
+                      : v is List
+                          ? 'Array'
+                          : v is Function
+                              ? 'Function'
+                              : v is _JsCollection
+                                  ? (v.isSet ? 'Set' : 'Map')
+                                  : v is RegExp
+                                      ? 'RegExp'
+                                      : 'Object';
+      return '[object $t]';
+    },
+    'reduce': (a) {
+      final xs = _arg(a, 0);
+      if (xs is! List) throw Exception('TypeError: ${_jsStr(xs)}.reduce is not a function');
+      final f = _arg(a, 1) as Function;
+      final start = _arg(a, 2) as List;
+      final right = _arg(a, 3) == true;
+      final items = List<dynamic>.of(xs);
+      final order = [for (var i = 0; i < items.length; i++) right ? items.length - 1 - i : i];
+      var k = 0;
+      dynamic acc;
+      if (start.isNotEmpty) {
+        acc = start[0];
+      } else {
+        if (items.isEmpty) throw Exception('TypeError: Reduce of empty array with no initial value');
+        acc = items[order[0]];
+        k = 1;
+      }
+      for (; k < order.length; k++) {
+        acc = f(acc, items[order[k]], order[k].toDouble(), xs);
+      }
+      return acc;
+    },
     'join': (a) => (_arg(a, 0) as List).map((x) => _jsEmpty(x) ? '' : _jsStr(x)).join(_arg(a, 1) == null ? ',' : _jsStr(_arg(a, 1))),
     'split': (a) {
       final (t, sep) = (_jsStr(_arg(a, 0)), _jsStr(_arg(a, 1)));

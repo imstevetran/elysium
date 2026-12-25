@@ -178,3 +178,9 @@ fn base64_js_passes_its_own_tests() {
         &[("base64Js_bigData_test.ely", 1), ("base64Js_convert_test.ely", 3), ("base64Js_corrupt_test.ely", 1), ("base64Js_urlSafe_test.ely", 1)],
     );
 }
+
+#[test]
+fn hex_rgb_passes_its_own_tests() {
+    // `Number.parseInt`.
+    port_and_test("hex-rgb", &[("hexRgb_test.ely", 3)]);
+}

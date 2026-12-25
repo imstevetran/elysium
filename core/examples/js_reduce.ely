@@ -1,0 +1,12 @@
+// What a port's `reduce`, `Object.prototype.toString.call` and `Number`'s
+// tests become: the same on every target.
+func main() {
+    let words: [Any] = ["a", "bb", "ccc"]
+    print(js.reduce(words, (acc: Any, w: Any, i: Any, all: Any) -> acc + w, [">"], false))
+    print(js.reduce(words, (acc: Any, w: Any, i: Any, all: Any) -> acc + w, [], true))
+    print(js.str(js.reduce([1, 2, 3, 4], (a: Any, b: Any, i: Any, all: Any) -> js.number(a) + js.number(b), [], false)))
+    print(js.typeTag(words) + " " + js.typeTag(nil) + " " + js.typeTag("x") + " " + js.typeTag(true) + " " + js.typeTag({"a": 1}))
+    print(js.typeTag(js.collection("set", [])) + " " + js.typeTag(js.collection("map", [])))
+    print(js.numberIsInteger(3) + " " + js.numberIsInteger(2.5) + " " + js.numberIsNaN(js.number("x")) + " " + js.numberIsNaN("x"))
+    print(js.str(js.trunc(-2.7)) + " " + js.str(js.sign(-3)) + " " + js.str(js.parseInt("ff", 16)))
+}

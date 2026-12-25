@@ -289,6 +289,29 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             })
         }
         "parseInt" => V::Float(parse_int(&to_str(&v(0)), &v(1))),
+        "numberIsNaN" => V::Bool(matches!(v(0), V::Float(x) if x.is_nan())),
+        "numberIsInteger" => V::Bool(matches!(v(0), V::Int(_)) || matches!(v(0), V::Float(x) if x.is_finite() && x == x.trunc())),
+        "trunc" => V::Float(number(&v(0)).trunc()),
+        "sign" => {
+            let n = number(&v(0));
+            V::Float(if n.is_nan() || n == 0.0 { n } else { n.signum() })
+        }
+        "typeTag" => {
+            let t = match v(0) {
+                V::Nil => "Null",
+                V::Bool(_) => "Boolean",
+                V::Int(_) | V::Float(_) => "Number",
+                V::Str(_) => "String",
+                V::List(_) => "Array",
+                V::Fun(_) => "Function",
+                ref r @ V::Rec(_) if collection_of(r).is_some() => {
+                    if collection_of(r).is_some_and(|(set, _)| set) { "Set" } else { "Map" }
+                }
+                _ => "Object",
+            };
+            string(format!("[object {}]", t))
+        }
+        "reduce" => return Some(reduce(&v(0), &v(1), &v(2), truthy(&v(3)))),
         "numberIsFinite" => V::Bool(matches!(v(0), V::Int(_)) || matches!(v(0), V::Float(x) if x.is_finite())),
         "join" => match v(0) {
             V::List(items) => {
@@ -653,6 +676,28 @@ pub fn set(obj: &V, key: &V, value: V) -> R {
 }
 
 /// `list.filter(f)`, `every`, `some`, `forEach`: f gets (item, index, list).
+/// `xs.reduce(f, start)` (start: `[]` when not given) and `reduceRight`.
+fn reduce(xs: &V, f: &V, start: &V, right: bool) -> R {
+    let V::List(items) = xs else { return panic(format!("TypeError: {}.reduce is not a function", to_str(xs))) };
+    let items: Vec<V> = items.borrow().clone();
+    let order: Vec<usize> = if right { (0..items.len()).rev().collect() } else { (0..items.len()).collect() };
+    let given = match start {
+        V::List(s) => s.borrow().first().cloned(),
+        _ => None,
+    };
+    let (mut acc, skip) = match given {
+        Some(s) => (s, 0),
+        None => match order.first() {
+            Some(&i) => (items[i].clone(), 1),
+            None => return panic("TypeError: Reduce of empty array with no initial value".to_string()),
+        },
+    };
+    for &i in &order[skip..] {
+        acc = crate::value::call(f, vec![acc, items[i].clone(), V::Float(i as f64), xs.clone()])?;
+    }
+    Ok(acc)
+}
+
 fn each(name: &str, xs: &V, f: &V) -> R {
     let V::List(items) = xs else { return panic(format!("{} needs a list, got {}", name, type_of(xs))) };
     let items: Vec<V> = items.borrow().clone();

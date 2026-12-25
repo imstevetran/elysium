@@ -1247,6 +1247,18 @@ const __ely = (() => {
     toFixed: (x, digits) => jsNum(x).toFixed(jsNum(digits) || 0),
     parseInt: (text, radix) => parseInt(jsStr(text), radix === null || radix === undefined ? undefined : jsNum(radix)),
     numberIsFinite: (v) => Number.isFinite(v),
+    numberIsNaN: (v) => Number.isNaN(v),
+    numberIsInteger: (v) => Number.isInteger(v),
+    trunc: (v) => Math.trunc(jsNum(v)),
+    sign: (v) => Math.sign(jsNum(v)),
+    // `Object.prototype.toString.call(v)`: "[object Array]".
+    typeTag: (v) => Object.prototype.toString.call(v === undefined ? null : v),
+    // `xs.reduce(f, start)` (start is [] when not given) and `reduceRight`.
+    reduce: (xs, f, start, right) => {
+      if (!Array.isArray(xs)) throw new TypeError(jsStr(xs) + ".reduce is not a function");
+      const g = (acc, x, i, all) => f(acc, x, i, all);
+      return start.length ? (right ? xs.reduceRight(g, start[0]) : xs.reduce(g, start[0])) : right ? xs.reduceRight(g) : xs.reduce(g);
+    },
     join: (xs, sep) => xs.map((x) => (jsEmpty(x) ? "" : jsStr(x))).join(sep === null || sep === undefined ? "," : jsStr(sep)),
     split: (text, sep) => jsStr(text).split(jsStr(sep)),
     map: (xs, f) => xs.map((x, i) => f(x, i, xs)),
