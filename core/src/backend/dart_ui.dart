@@ -2055,6 +2055,11 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
         for (final c in children)
           c is _Pinned ? Positioned(top: c.top, left: c.left, right: c.right, bottom: c.bottom, child: c.child) : _bare(c),
       ]);
+      // A Stack with a Sheet takes the width it's given, for the sheet.
+      if (children.any((c) => c is _Pinned && c.child is _Sheet)) {
+        final stack = w;
+        w = LayoutBuilder(builder: (_, box) => box.hasBoundedWidth ? SizedBox(width: box.maxWidth, child: stack) : stack);
+      }
     case 'ScrollView':
       w = SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children));
     case 'ListView':
@@ -2062,6 +2067,17 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       // A plain list right in a screen gives the screen its rows (below).
       if (a.keys.every((k) => k == 'spacing')) return rows;
       w = rows;
+    case 'Sheet':
+      // Pinned over its whole Stack, it draws its panel at the bottom; the
+      // room above lets taps through to the views under it.
+      final change = on['onChange'];
+      return _Pinned(0, 0, 0, 0, _Sheet(
+        open: a['open'] is bool ? a['open'] as bool : null,
+        peek: _num(a['peek']) ?? 96,
+        height: _num(a['height']),
+        onChange: change == null ? null : (bool v) => change(v),
+        child: _common(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _spaced(children, 8, true)), {...a, 'height': null, 'padding': a['padding'] ?? '0 16 16'}),
+      ));
     case 'Card':
       final click = on['onClick'];
       final body = Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children));
@@ -2080,7 +2096,85 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       w = Text('<$name>');
   }
   w = _common(w, a, on['onAppear']);
-  return const {'TextField', 'Checkbox', 'Switch', 'Slider'}.contains(name) && w is! _Grow && w is! _Pinned ? _Wide(w) : w;
+  final wide = const {'TextField', 'Checkbox', 'Switch', 'Slider'}.contains(name) || (name == 'Stack' && children.any((c) => c is _Pinned && c.child is _Sheet));
+  return wide && w is! _Grow && w is! _Pinned ? _Wide(w) : w;
+}
+
+/// A Sheet's panel: `peek` tall at the bottom, opened (a tap on its handle,
+/// or a drag) to `height`, or 85% of the room; its views scroll inside it.
+class _Sheet extends StatefulWidget {
+  final bool? open;
+  final double peek;
+  final double? height;
+  final void Function(bool)? onChange;
+  final Widget child;
+  const _Sheet({this.open, required this.peek, this.height, this.onChange, required this.child});
+  @override
+  State<_Sheet> createState() => _SheetState();
+}
+
+class _SheetState extends State<_Sheet> {
+  late bool _open = widget.open ?? false;
+  double? _dragged;
+
+  @override
+  void didUpdateWidget(_Sheet old) {
+    super.didUpdateWidget(old);
+    if (widget.open != null && widget.open != _open) _open = widget.open!;
+  }
+
+  void _set(bool open) {
+    setState(() {
+      _open = open;
+      _dragged = null;
+    });
+    widget.onChange?.call(open);
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final room = box.hasBoundedHeight ? box.maxHeight : MediaQuery.of(context).size.height;
+        final full = math.max(widget.peek, widget.height ?? room * 0.85);
+        final h = (_dragged ?? (_open ? full : widget.peek)).clamp(widget.peek, full);
+        final surface = _role('surface') ?? Theme.of(context).colorScheme.surface;
+        final handle = Semantics(
+          button: true,
+          expanded: _open,
+          label: 'Sheet',
+          onTap: () => _set(!_open),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _set(!_open),
+            onVerticalDragUpdate: (d) => setState(() => _dragged = ((_dragged ?? h) - d.delta.dy).clamp(widget.peek, full)),
+            onVerticalDragEnd: (d) {
+              final speed = -(d.primaryVelocity ?? 0);
+              _set(speed.abs() > 500 ? speed > 0 : (_dragged ?? h) > (widget.peek + full) / 2);
+            },
+            child: SizedBox(
+              height: 24,
+              child: Center(
+                child: Container(width: 36, height: 4, decoration: BoxDecoration(color: (_role('text') ?? const Color(0xFF1C1B1F)).withValues(alpha: 0.25), borderRadius: BorderRadius.circular(2))),
+              ),
+            ),
+          ),
+        );
+        return Align(
+          alignment: Alignment.bottomCenter,
+          child: AnimatedContainer(
+            duration: _dragged == null ? const Duration(milliseconds: 250) : Duration.zero,
+            curve: Curves.easeOutCubic,
+            height: h,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: surface,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+              boxShadow: const [BoxShadow(color: Color(0x1F000000), blurRadius: 24, offset: Offset(0, -4))],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(children: [handle, Expanded(child: SingleChildScrollView(child: widget.child))]),
+          ),
+        );
+      });
 }
 
 /// A view that takes the width it's given; inside a `Row` it shares the free width.

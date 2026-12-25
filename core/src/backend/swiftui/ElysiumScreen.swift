@@ -471,7 +471,8 @@ struct NodeView: View {
             let a: HorizontalAlignment = .leading
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .topLeading), count: n), alignment: a, spacing: spacing) { kids }
         case "Stack":
-            Pinned(fill: fillsWidth) { kids }
+            // A Stack with a Sheet takes the width it's offered, for the sheet.
+            Pinned(fill: fillsWidth || node.children.contains { $0.type == "Sheet" }) { kids }
         case "ScrollView":
             ScrollView { VStack(alignment: .leading, spacing: spacing) { kids }.environment(\.scrolling, true) }
         case "ListView":
@@ -481,6 +482,12 @@ struct NodeView: View {
                 LazyVStack(alignment: .leading, spacing: spacing) { kids }
             } else {
                 ScrollView { LazyVStack(alignment: .leading, spacing: spacing) { kids }.environment(\.scrolling, true) }
+            }
+        case "Sheet":
+            SheetView(node: node, screen: screen) {
+                VStack(alignment: .leading, spacing: 8) { kids }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(EdgeInsets(top: 0, leading: 16, bottom: 16, trailing: 16))
             }
         case "Card":
             VStack(alignment: .leading, spacing: spacing) { kids }
@@ -547,7 +554,8 @@ struct NodeView: View {
 
     private func styled<V: View>(_ v: V) -> some View {
         v.padding(sides(node.text("padding")))
-            .frame(width: node.number("width"), height: node.number("height"), alignment: frameAlignment)
+            // A Sheet's height is how tall it opens, not its frame.
+            .frame(width: node.number("width"), height: node.type == "Sheet" ? nil : node.number("height"), alignment: frameAlignment)
             .frame(minWidth: node.number("minWidth"), maxWidth: node.number("maxWidth") ?? (fillsWidth && node.number("width") == nil ? .infinity : nil),
                    minHeight: node.number("minHeight"), maxHeight: node.number("maxHeight") ?? (fillsHeight && node.number("height") == nil ? .infinity : nil),
                    alignment: .topLeading)
@@ -569,7 +577,8 @@ struct NodeView: View {
             .modifier(Appear(how: node.text("transition") ?? ""))
             // What its Row, Column or Stack reads: its share of the room, its pins.
             .layoutValue(key: GrowKey.self, value: node.number("grow") ?? 0)
-            .layoutValue(key: PinKey.self, value: [node.number("top"), node.number("left"), node.number("right"), node.number("bottom")])
+            // A Sheet covers its whole Stack (and draws its panel at the bottom).
+            .layoutValue(key: PinKey.self, value: node.type == "Sheet" ? [0, 0, 0, 0] : [node.number("top"), node.number("left"), node.number("right"), node.number("bottom")])
     }
 
     /// border="1 #e4e4e7": its width, then its colour (a colour alone: 1 wide).
@@ -789,6 +798,59 @@ extension View {
     /// The view changed by `apply` when there's a value, else as it is.
     @ViewBuilder func given<T, R: View>(_ value: T?, _ apply: (Self, T) -> R) -> some View {
         if let v = value { apply(self, v) } else { self }
+    }
+}
+
+/// A Sheet's panel: `peek` tall at the bottom, opened (a tap on its handle,
+/// or a drag) to `height`, or 85% of the room; its views scroll inside it.
+struct SheetView<Content: View>: View {
+    let node: Node
+    let screen: Screen
+    @ViewBuilder let content: () -> Content
+    @State private var own = false
+    @State private var dragged: CGFloat?
+
+    private var open: Bool { node.bool("open") ?? own }
+    private var peek: CGFloat { node.number("peek") ?? 96 }
+
+    private func set(_ value: Bool) {
+        own = value
+        dragged = nil
+        screen.send(node, "onChange", value ? "true" : "false")
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let full: CGFloat = max(peek, node.number("height") ?? geo.size.height * 0.85)
+            let h: CGFloat = min(full, max(peek, dragged ?? (open ? full : peek)))
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                VStack(spacing: 0) {
+                    Capsule().fill(Color.primary.opacity(0.25)).frame(width: 36, height: 4)
+                        .frame(maxWidth: .infinity).frame(height: 24)
+                        .contentShape(Rectangle())
+                        .onTapGesture { set(!open) }
+                        // Measured on the screen: the handle moves with the finger.
+                        .gesture(DragGesture(coordinateSpace: .global)
+                            .onChanged { g in dragged = min(full, max(peek, (open ? full : peek) - g.translation.height)) }
+                            .onEnded { g in
+                                let speed: CGFloat = -(g.predictedEndTranslation.height - g.translation.height)
+                                let at: CGFloat = dragged ?? h
+                                set(abs(speed) > 120 ? speed > 0 : at > (peek + full) / 2)
+                            })
+                        .accessibilityElement()
+                        .accessibilityLabel("Sheet")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityValue(open ? "expanded" : "collapsed")
+                        .accessibilityAction { set(!open) }
+                    ScrollView { content() }
+                }
+                .frame(height: h)
+                .frame(maxWidth: .infinity)
+                .background(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16).fill(role("surface") ?? Color(white: 1)).shadow(color: .black.opacity(0.12), radius: 12, y: -4))
+                .animation(dragged == nil ? .easeOut(duration: 0.25) : nil, value: h)
+            }
+        }
     }
 }
 

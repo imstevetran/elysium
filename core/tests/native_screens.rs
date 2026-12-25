@@ -362,6 +362,17 @@ fn an_svg_draws_several_paths() {
 }
 
 #[test]
+fn a_sheet_tells_the_app_it_opened() {
+    let mut s = Screen::start("sheet.elyx");
+    let sheet = s.find("Sheet", "");
+    assert_eq!(sheet["args"]["peek"], 120);
+    assert_eq!(sheet["args"]["open"], false);
+    s.event("Sheet", "", "onChange", "true");
+    assert_eq!(s.find("Sheet", "")["args"]["open"], true);
+    assert_eq!(s.find("Button", "")["args"]["label"], "Close the inspector");
+}
+
+#[test]
 fn time_travel_steps_through_changes() {
     let mut s = Screen::start("../tests/screens/keyed.elyx");
     s.event("Button", "Like Bo", "onClick", "null");

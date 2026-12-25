@@ -1099,6 +1099,7 @@ Every view also takes `padding`, `width`, `height` (numbers), `color` and
 | `ScrollView` |                                               |                         | yes         |
 | `ListView`   | `spacing`                                     |                         | yes         |
 | `Card`       |                                               | `onClick`               | yes         |
+| `Sheet`      | `peek`, `height`, `open`                      | `onChange` (Bool)       | yes         |
 | `Screen`     | `title`                                       |                         | yes         |
 
 A misspelled view, value or event is an error with a suggestion

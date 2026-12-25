@@ -363,6 +363,7 @@ See `examples/styles.elyx` and `examples/styles/app.scss`.
 | `Row`        | Horizontal stack layout     | children views, `align`, `justify`, `wrap` |
 | `Grid`       | Children in equal columns, row after row | `columns`, `spacing` |
 | `Stack`      | Children on top of each other, at its top left | children views; a child takes `top`, `left`, `right`, `bottom` |
+| `Sheet`      | A panel at the bottom of its Stack, opened by its handle | children views; `peek`, `height`, `open`, `onChange` |
 | `ScrollView` | Scrollable container        | `axis` (vertical/horizontal)  |
 | `ListView`   | Scrollable list that draws only the rows on screen | rows as children (`for r in rows { ... }`), `spacing` |
 | `Game`       | A game in a box of the page | `onFrame={(dt) -> ...}`, `width`, `height` |
@@ -447,6 +448,27 @@ component Mail {
     }
 }
 ```
+
+**A bottom sheet.** On a phone a side panel (an inspector, filters, a route's steps) is usually a sheet over the screen. `<Sheet>` is that panel: put it last in a `Stack` and it sits at the bottom, over the views before it, `peek` tall (96 by default) with a handle. A tap on the handle, a drag, or Enter on it opens it to `height` (or 85% of the Stack), and its views scroll inside it. With `open` and `onChange` the app holds whether it's open, so a button can open it; without them it holds that itself. On a wider screen, put the same views in a `Row` beside the rest instead:
+
+```elysium
+component Plan {
+    state open = false
+
+    render {
+        <Stack height={560}>
+            <Column padding={16} grow={1} minHeight={560}>
+                <Text>"Oak Lane, 1,840 sq ft"</Text>
+            </Column>
+            <Sheet peek={120} height={360} open={open} onChange={(o) -> { open = o }}>
+                <Text weight={600}>"Inspector"</Text>
+            </Sheet>
+        </Stack>
+    }
+}
+```
+
+See `examples/sheet.elyx`.
 
 The full example is `examples/responsive.elyx`.
 

@@ -1,0 +1,22 @@
+// A bottom sheet, as a phone shows an inspector: the plan fills the screen
+// and the sheet sits over it, peeking, until a tap on its handle or a drag
+// opens it. The app holds whether it's open, so a button can open it too.
+
+component Plan {
+    state open = false
+    state rooms = 3
+
+    render {
+        <Stack height={560}>
+            <Column padding={16} spacing={8} background="dots(#d6cfc0, 16, 1.5)" grow={1} minHeight={560}>
+                <Text size={20} weight={600}>"Oak Lane, 1,840 sq ft"</Text>
+                <Button label={if open { "Close the inspector" } else { "Open the inspector" }} onClick={open = !open} />
+            </Column>
+            <Sheet peek={120} height={360} open={open} onChange={(o) -> { open = o }}>
+                <Text weight={600}>"Inspector"</Text>
+                <Text>"Bedrooms: " + rooms</Text>
+                <Button label="Add a bedroom" onClick={rooms = rooms + 1} />
+            </Sheet>
+        </Stack>
+    }
+}

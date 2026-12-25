@@ -123,7 +123,7 @@ const __ui = (() => {
   const px = (v) => (typeof v === "number" ? v + "px" : null);
   const text = (v) => (typeof v === "string" ? v : __ely.show(v));
   const first = (v) => (v.values.length ? v.values[0] : null);
-  const CONTAINERS = new Set(["Column", "Row", "Grid", "Stack", "ScrollView", "ListView", "Card", "Screen"]);
+  const CONTAINERS = new Set(["Column", "Row", "Grid", "Stack", "ScrollView", "ListView", "Card", "Screen", "Sheet"]);
   const WIDE = new Set(["TextField", "Checkbox", "Switch", "Slider"]);
   const TAG = {
     Text: "p", Button: "button", TextField: "input", Checkbox: "label", Switch: "label", Slider: "input",
@@ -170,6 +170,8 @@ const __ui = (() => {
       const main = document.createElement("div");
       main.className = "ely-screen-body";
       dom.append(h, main);
+    } else if (v.name === "Sheet") {
+      sheet(rec);
     }
     update(rec, v);
     // How it comes in (transition="fade" | "slide" | "scale").
@@ -375,6 +377,14 @@ const __ui = (() => {
         }
         d.disabled = a.enabled === false || !v.on.onClick;
         break;
+      case "Sheet":
+        // The app holds whether it's open (open={...}), or it does.
+        if (typeof a.open === "boolean") d._open = a.open;
+        else if (d._open === undefined) d._open = false;
+        d._peek = typeof a.peek === "number" ? a.peek : 96;
+        d._height = typeof a.height === "number" ? a.height : null;
+        if (!d._dragging) sheetAt(d, d._open);
+        break;
       case "Card":
         // A card that answers a click shows the pointer and lightens under it.
         d.classList.toggle("ely-clickable", typeof v.on.onClick === "function");
@@ -434,7 +444,7 @@ const __ui = (() => {
         break;
     }
     // Only containers hold views; the rest keep the text set above.
-    if (CONTAINERS.has(v.name) || v.children.length) children(rec, v.name === "Screen" ? d.lastChild : d, v.children.flat());
+    if (CONTAINERS.has(v.name) || v.children.length) children(rec, v.name === "Screen" || v.name === "Sheet" ? d.lastChild : d, v.children.flat());
   }
 
   function set(d, key, value) {
@@ -506,6 +516,66 @@ const __ui = (() => {
         if (Number.isFinite(x0)) fit([x0, y0, x1 - x0, y1 - y0]);
       });
     }
+  }
+  // A Sheet: a handle (a button: a tap opens or closes it, a drag moves it),
+  // then a body its views scroll in.
+  function sheet(rec) {
+    const d = rec.dom;
+    const handle = document.createElement("div");
+    handle.className = "ely-sheet-handle";
+    handle.setAttribute("role", "button");
+    handle.tabIndex = 0;
+    handle.setAttribute("aria-label", "Sheet");
+    const body = document.createElement("div");
+    body.className = "ely-sheet-body";
+    d.append(handle, body);
+    const set = (open) => {
+      d._open = open;
+      sheetAt(d, open);
+      fire(rec, "onChange", open);
+    };
+    let start = null, moved = false;
+    handle.addEventListener("pointerdown", (e) => {
+      start = { y: e.clientY, h: d.getBoundingClientRect().height, t: performance.now() };
+      moved = false;
+      handle.setPointerCapture(e.pointerId);
+    });
+    handle.addEventListener("pointermove", (e) => {
+      if (!start) return;
+      const dy = start.y - e.clientY;
+      if (Math.abs(dy) > 4) moved = true;
+      if (!moved) return;
+      d._dragging = true;
+      d.style.transition = "none";
+      start.at = Math.max(d._peek, Math.min(openHeight(d), start.h + dy));
+      d.style.height = start.at + "px";
+    });
+    const end = (e) => {
+      if (!start) return;
+      const s = start;
+      start = null;
+      d._dragging = false;
+      d.style.transition = "";
+      if (!moved) return set(!d._open);
+      // Where it's let go (as the drag last put it: the page may not have
+      // drawn that yet), or which way it was flung.
+      const h = s.at ?? s.h, speed = (s.y - e.clientY) / Math.max(1, performance.now() - s.t);
+      set(Math.abs(speed) > 0.5 ? speed > 0 : h > (d._peek + openHeight(d)) / 2);
+    };
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+    handle.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); set(!d._open); }
+    });
+  }
+  function openHeight(d) {
+    const room = d.offsetParent ? d.offsetParent.getBoundingClientRect().height : innerHeight;
+    return d._height ?? room * 0.85;
+  }
+  function sheetAt(d, open) {
+    d.style.height = (open ? openHeight(d) : d._peek) + "px";
+    aria(d.firstChild, "aria-expanded", open ? "true" : "false");
+    d.classList.toggle("ely-sheet-open", open);
   }
   function aria(d, name, value) {
     if (value == null) { if (d.hasAttribute(name)) d.removeAttribute(name); }
@@ -883,6 +953,11 @@ const __ui = (() => {
     .ely-screen > h1 { font-size: 22px; font-weight: 400; margin: 0; padding: 16px; }
     .ely-screen-body, .ely-column, .ely-listview, .ely-scrollview { display: flex; flex-direction: column; align-items: flex-start; }
     .ely-screen-body { padding: 0 16px 16px; gap: 4px; }
+    .ely-stack:has(> .ely-sheet) { align-self: stretch; }
+    .ely-sheet { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; background: var(--ely-surface, #fff); color: var(--ely-text, inherit); border-radius: 16px 16px 0 0; box-shadow: 0 -4px 24px rgba(0,0,0,.12); transition: height .25s cubic-bezier(.2,.8,.2,1); overflow: hidden; z-index: 1; }
+    .ely-sheet-handle { flex: none; height: 24px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; }
+    .ely-sheet-handle::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: currentColor; opacity: .25; }
+    .ely-sheet-body { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 0 16px 16px; }
     .ely-listview > * { content-visibility: auto; contain-intrinsic-size: auto 48px; }
     .ely-scrollview { overflow: auto; }
     .ely-row { display: flex; align-items: center; width: 100%; box-sizing: border-box; }

@@ -57,6 +57,8 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.text.style.TextDecoration
@@ -137,6 +139,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -682,11 +685,15 @@ private fun NodeBody(node: Node, screen: Screen) {
             }
             // Children on top of each other at the top left; one with top,
             // left, right or bottom pinned that far from those edges.
-            "Stack" -> Box(m) {
+            // A Stack with a Sheet takes the width it's offered, for the sheet.
+            "Stack" -> Box(if (node.children.any { it.type == "Sheet" }) m.fillMaxWidth() else m) {
                 node.children.forEach { child ->
                     key(child.key) {
                         val t = child.number("top"); val l = child.number("left"); val r = child.number("right"); val b = child.number("bottom")
-                        if (t == null && l == null && r == null && b == null) {
+                        if (child.type == "Sheet") {
+                            // A Sheet covers its Stack (and draws its panel at the bottom).
+                            Box(Modifier.matchParentSize()) { NodeView(child, screen) }
+                        } else if (t == null && l == null && r == null && b == null) {
                             NodeView(child, screen)
                         } else {
                             val h = if (l != null || r == null) Alignment.Start else Alignment.End
@@ -714,6 +721,7 @@ private fun NodeBody(node: Node, screen: Screen) {
                 }
             }
             // A card that answers a click is a button for TalkBack and the keyboard.
+            "Sheet" -> SheetView(node, screen) { Kids(node, screen) }
             "Card" -> Card(m.fillMaxWidth().clickable(enabled = "onClick" in node.events, role = androidx.compose.ui.semantics.Role.Button) { screen.send(node, "onClick") }) {
                 Column(Modifier.padding(12.dp), verticalArrangement = spacing) { Kids(node, screen) }
             }
@@ -975,6 +983,56 @@ fun drawnBounds(path: androidx.compose.ui.graphics.Path): androidx.compose.ui.ge
         }
     } while (m.nextContour())
     return if (x0 <= x1) androidx.compose.ui.geometry.Rect(x0, y0, x1, y1) else path.getBounds()
+}
+
+/** A Sheet's panel: `peek` tall at the bottom, opened (a tap on its handle,
+ *  or a drag) to `height`, or 85% of the room; its views scroll inside it. */
+@Composable
+fun SheetView(node: Node, screen: Screen, content: @Composable () -> Unit) {
+    var own by remember { mutableStateOf(false) }
+    var dragged by remember { mutableStateOf<Float?>(null) }
+    val open = node.bool("open") ?: own
+    val peek = (node.number("peek") ?: 96.0).toFloat()
+    fun set(v: Boolean) {
+        own = v
+        dragged = null
+        screen.send(node, "onChange", v.toString())
+    }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        val full = maxOf(peek, (node.number("height")?.toFloat() ?: (maxHeight.value * 0.85f)))
+        val target = (dragged ?: if (open) full else peek).coerceIn(peek, full)
+        val h by androidx.compose.animation.core.animateFloatAsState(target, if (dragged == null) androidx.compose.animation.core.tween(250) else androidx.compose.animation.core.snap(), label = "sheet")
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+        Column(
+            Modifier.fillMaxWidth().height(h.dp)
+                .shadow(8.dp, shape)
+                .background(role("surface") ?: MaterialTheme.colorScheme.surface, shape)
+        ) {
+            Box(
+                Modifier.fillMaxWidth().height(24.dp)
+                    .semantics {
+                        this.role = androidx.compose.ui.semantics.Role.Button
+                        contentDescription = "Sheet"
+                        this.stateDescription = if (open) "expanded" else "collapsed"
+                    }
+                    .clickable { set(!open) }
+                    .pointerInput(full, peek) {
+                        detectVerticalDragGestures(
+                            onDragEnd = { set((dragged ?: target) > (peek + full) / 2) },
+                            onDragCancel = { dragged = null },
+                        ) { _, dy: Float -> dragged = ((dragged ?: target) - with(density) { dy.toDp().value }).coerceIn(peek, full) }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(36.dp, 4.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f), androidx.compose.foundation.shape.RoundedCornerShape(2.dp)))
+            }
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) { content() }
+        }
+    }
 }
 
 /** One path of an Svg and how it's drawn (dash: on, off, ... as in SVG). */
