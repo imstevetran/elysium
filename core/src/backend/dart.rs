@@ -21,7 +21,7 @@ pub const UI_RUNTIME: &str = include_str!("dart_ui.dart");
 /// Built-in modules: `fs.readFile(p)` → `$ely.call("fs", "readFile", [p])`.
 const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js", "math", "env", "http",
-    "worker", "webworker", "exception", "process", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "parent", "screen", "server", "gpio", "wifi", "i2c", "tcp", "mqtt", "spi", "bits", "storage",
+    "worker", "webworker", "exception", "process", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "parent", "screen", "server", "gpio", "wifi", "i2c", "tcp", "sqlite", "mqtt", "spi", "bits", "storage",
 ];
 
 /// Names Dart reserves, or that would hide something the program needs.

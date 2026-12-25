@@ -1715,6 +1715,36 @@ const __ely = (() => {
     close: (conn) => { if (tcpWorker) tcpCall("close", conn); return null; },
   };
 
+  // sqlite: node:sqlite's synchronous database (Node 22.5 and later).
+  const sqliteDbs = new Map(), sqliteErrors = new Map();
+  let sqliteNext = 1, sqliteMod = null;
+  const sqliteParam = (v) => (v == null ? null : v === true ? 1 : v === false ? 0 : Array.isArray(v) ? Uint8Array.from(v, (x) => x & 255) : typeof v === "number" || typeof v === "bigint" ? v : show(v));
+  const sqliteValue = (v) => (v instanceof Uint8Array ? Array.from(v) : typeof v === "bigint" ? Number(v) : v === undefined ? null : v);
+  const sqliteWith = (id, f) => {
+    sqliteErrors.delete(id);
+    const d = sqliteDbs.get(id);
+    if (!d) { sqliteErrors.set(id, "the database is closed"); return null; }
+    try { return f(d); } catch (e) { sqliteErrors.set(id, String(e && e.message || e).replace(/^.*?: /, (m) => (m.startsWith("SQLITE_") ? "" : m))); return null; }
+  };
+  const sqlite = {
+    open: (path) => {
+      if (!isNode) panic("sqlite needs a computer: a page has no database files (run it natively or on Node)");
+      try {
+        sqliteMod = sqliteMod || nodeRequire("node:sqlite");
+        const d = new sqliteMod.DatabaseSync(String(path));
+        try { d.exec("PRAGMA busy_timeout = 5000"); } catch {}
+        const id = sqliteNext++;
+        sqliteDbs.set(id, d);
+        return id;
+      } catch (e) { writeErr("sqlite: can't open " + path + ": " + String(e && e.message || e) + "\n"); return null; }
+    },
+    exec: (id, text) => sqliteWith(id, (d) => { d.exec(String(text)); return true; }) ?? false,
+    run: (id, text, params) => sqliteWith(id, (d) => { const r = d.prepare(String(text)).run(...(params || []).map(sqliteParam)); return { changes: Number(r.changes), lastId: Number(r.lastInsertRowid) }; }),
+    query: (id, text, params) => sqliteWith(id, (d) => d.prepare(String(text)).all(...(params || []).map(sqliteParam)).map((row) => { const o = {}; for (const k of Object.keys(row)) o[k] = sqliteValue(row[k]); return o; })),
+    error: (id) => sqliteErrors.get(id) ?? "",
+    close: (id) => { const d = sqliteDbs.get(id); if (d) { try { d.close(); } catch {} sqliteDbs.delete(id); } return null; },
+  };
+
   // i2c: a sensor's bus. Real buses are the native target's (a Raspberry Pi)
   // or the Arduino target's; here ELYSIUM_GPIO=sim writes each transfer as
   // the other targets do (elysium-rt/src/i2c.rs) and reads give zeros.
@@ -4049,7 +4079,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, process: processMod, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen, storage,
-    transport, http, server, gpio, wifi, i2c, mqtt, tcp, spi, bits, worker, webworker: worker, game, parent,
+    transport, http, server, gpio, wifi, i2c, mqtt, tcp, sqlite, spi, bits, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();

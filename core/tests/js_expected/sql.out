@@ -1,0 +1,10 @@
+4 products
+Backpack: 3900
+Notebook: 450
+Ruler: 90
+under 500: 3 for 660
+restocked 1
+{"id":2,"name":"Pen","price":120,"stock":25}
+sold 5 backpacks: false, stock 3
+true
+no such table: orders

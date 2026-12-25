@@ -36,7 +36,7 @@ pub enum StdType {
 pub const COMPLETE_MODULES: &[&str] = &[
     "console", "fs", "string", "regex", "datetime", "math", "json", "set", "dict", "env", "exception",
     "worker", "game", "js", "parent", "process", "http", "transport", "server", "gpio", "i2c", "spi",
-    "mqtt", "wifi", "bits", "auth", "screen", "storage", "tcp",
+    "mqtt", "wifi", "bits", "auth", "screen", "storage", "tcp", "sqlite",
 ];
 
 const TABLE: &[(&str, &str, &str)] = &[
@@ -404,6 +404,13 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("tcp", "send", "(Int, [Int]) -> Bool"),
     ("tcp", "receive", "(Int, Int=) -> [Int]?"),
     ("tcp", "close", "(Int) -> Nil"),
+    // sqlite: a SQLite database (the sql module's own; use `sql.open`)
+    ("sqlite", "open", "(String) -> Int?"),
+    ("sqlite", "exec", "(Int, String) -> Bool"),
+    ("sqlite", "run", "(Int, String, [Any]) -> Any"),
+    ("sqlite", "query", "(Int, String, [Any]) -> [Any]?"),
+    ("sqlite", "error", "(Int) -> String"),
+    ("sqlite", "close", "(Int) -> Nil"),
     ("bits", "and", "(Int, Int) -> Int"),
     ("bits", "or", "(Int, Int) -> Int"),
     ("bits", "xor", "(Int, Int) -> Int"),

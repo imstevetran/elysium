@@ -20,6 +20,9 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 # the server module): rustls with ring, no OpenSSL.
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = { version = "1", optional = true }
+# SQLite (the `sqlite` feature, on in programs that use the sql module):
+# its own copy, compiled in, so nothing has to be installed.
+rusqlite = { version = "0.32", optional = true, features = ["bundled"] }
 # The `game` feature (decision 26): a window and the GPU. Only programs that
 # use the `game` module turn it on.
 wgpu = { version = "31", optional = true }
@@ -47,6 +50,8 @@ js-sys = { version = "0.3", optional = true }
 [features]
 # HTTPS for the server module.
 tls = ["dep:rustls", "dep:webpki-roots"]
+# SQLite databases for the sql module.
+sqlite = ["dep:rusqlite"]
 # What both game builds share: the GPU, the window (a canvas on the web),
 # pictures and sound.
 gpu = ["dep:wgpu", "dep:winit", "dep:cpal", "dep:png"]

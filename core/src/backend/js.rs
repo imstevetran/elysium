@@ -53,7 +53,7 @@ pub fn ui_runtime(debug: bool) -> String {
 const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js",
     "math", "env", "http", "worker", "webworker", "exception", "process", "unique", "jsobject", "jsreflect", "langchain",
-    "langgraph", "game", "parent", "screen", "server", "gpio", "wifi", "i2c", "mqtt", "spi", "bits", "storage", "tcp",
+    "langgraph", "game", "parent", "screen", "server", "gpio", "wifi", "i2c", "mqtt", "spi", "bits", "storage", "tcp", "sqlite",
 ];
 
 /// Names that are reserved in JavaScript but fine in Elysium.

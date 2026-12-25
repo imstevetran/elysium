@@ -612,6 +612,7 @@ pub fn reaches_outside(text: &str) -> BTreeSet<&'static str> {
         ("worker", "background workers (`worker`)"),
         ("mqtt", "the network (`mqtt`)"),
         ("tcp", "the network (`tcp`)"),
+        ("sqlite", "a database file (`sqlite`)"),
         ("wifi", "Wi-Fi (`wifi`)"),
     ];
     let mut found = BTreeSet::new();

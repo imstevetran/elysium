@@ -2,7 +2,7 @@
 
 <!-- Written by `elysium compat --markdown`; a test keeps it current. -->
 
-One source runs on every platform, and the standard modules work on each as far as the platform allows. ✅ works, 🟡 works with a limit (below), — isn't there. `elysium compat app.ely` says which platforms a program runs on, and which call stops it on the others; `elysium compat <package folder>` does the same for a package. The modules written in Elysium itself (`input`, `ease`, `image`, `py`, `big`, `compress`, `memcache`) are compiled with the program, so they run wherever it does.
+One source runs on every platform, and the standard modules work on each as far as the platform allows. ✅ works, 🟡 works with a limit (below), — isn't there. `elysium compat app.ely` says which platforms a program runs on, and which call stops it on the others; `elysium compat <package folder>` does the same for a package. The modules written in Elysium itself (`input`, `ease`, `image`, `py`, `big`, `compress`, `memcache`, `sql`) are compiled with the program, so they run wherever it does.
 
 | Module | Web page | WebGPU page | Node | Desktop | Raspberry Pi | iOS app | Android app | Flutter | ESP32 |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
@@ -34,6 +34,7 @@ One source runs on every platform, and the standard modules work on each as far 
 | `spi` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `mqtt` | — | — | ✅ | ✅ | ✅ | — | — | 🟡 | ✅ |
 | `tcp` | — | — | ✅ | ✅ | ✅ | — | — | 🟡 | — |
+| `sqlite` | — | — | ✅ | ✅ | ✅ | — | — | 🟡 | — |
 | `wifi` | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ✅ |
 | `js` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 
@@ -228,6 +229,14 @@ The platforms are built with:
 - — iOS app: not on phones yet
 - — Android app: not on phones yet
 - 🟡 Flutter: on a computer only
+- — ESP32: not on a board yet
+
+**`sqlite`**: SQLite databases (the sql module).
+- — Web page: a page has no database files
+- — WebGPU page: a page has no database files
+- — iOS app: not in native iOS UI yet
+- — Android app: not in native Android UI yet
+- 🟡 Flutter: the system's SQLite: computers and iOS, not Android
 - — ESP32: not on a board yet
 
 **`wifi`**: Joining a Wi-Fi network.

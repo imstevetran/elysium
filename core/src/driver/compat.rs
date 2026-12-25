@@ -186,6 +186,13 @@ const MODULES: &[(&str, &str, &[(&str, Level, &str)])] = {
             ("android", No, "not on phones yet"),
             ("flutter", Partly, "on a computer only"),
         ]),
+        ("sqlite", "SQLite databases (the sql module)", &[
+            ("web", No, "a page has no database files"),
+            ("webgpu", No, "a page has no database files"),
+            ("ios", No, "not in native iOS UI yet"),
+            ("android", No, "not in native Android UI yet"),
+            ("flutter", Partly, "the system's SQLite: computers and iOS, not Android"),
+        ]),
         ("wifi", "Joining a Wi-Fi network", &[
             ("web", Partly, "already online: connect does nothing"),
             ("webgpu", Partly, "already online: connect does nothing"),

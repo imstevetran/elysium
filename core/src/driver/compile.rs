@@ -734,6 +734,9 @@ pub(crate) fn write_crate(dir: &std::path::Path, name: &str, code: &str, kind: C
     if code.contains("call_mod(\"server\"") || code.contains("call_mod(\"mqtt\"") {
         wanted.push("\"tls\"");
     }
+    if code.contains("call_mod(\"sqlite\"") {
+        wanted.push("\"sqlite\"");
+    }
     let features = if wanted.is_empty() { String::new() } else { format!(", features = [{}]", wanted.join(", ")) };
     // A native screen answers the Compose host through JNI on Android.
     let android = if code.contains("Java_dev_elysium_screen_Core_start") {
@@ -1773,6 +1776,9 @@ pub fn build_rust(file: &PathBuf, dir: &Path, env: &str) -> error::Result<String
     }
     if code.contains("call_mod(\"server\"") || code.contains("call_mod(\"mqtt\"") {
         wanted.push("\"tls\"");
+    }
+    if code.contains("call_mod(\"sqlite\"") {
+        wanted.push("\"sqlite\"");
     }
     let features = if wanted.is_empty() { String::new() } else { format!(", features = [{}]", wanted.join(", ")) };
     let bin = if has_main { format!("\n[[bin]]\nname = \"{name}\"\npath = \"src/main.rs\"\n") } else { String::new() };

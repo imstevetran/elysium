@@ -7,6 +7,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert' as cv;
+import 'dart:ffi' as ffi;
 import 'dart:io' as io;
 import 'dart:isolate';
 import 'dart:math' as math_;
@@ -1806,6 +1807,7 @@ final Map<String, Map<String, Fn>> modules = {
   'i2c': _i2c,
   'mqtt': _mqtt,
   'tcp': _tcp,
+  'sqlite': _sqliteMod,
   'spi': _spi,
   'bits': _bits,
   // A computer is on its own network already; an ESP32 joins one (--target arduino).
@@ -5231,6 +5233,238 @@ final Map<String, dynamic Function(List<dynamic>)> _tcp = {
     try {
       s?.closeSync();
     } catch (_) {}
+    return null;
+  },
+};
+
+// ---------- sqlite: the system's SQLite, through dart:ffi ----------
+// (macOS, iOS and Linux have it; Windows has winsqlite3.)
+
+class _Sqlite {
+  final ffi.DynamicLibrary lib;
+  final ffi.DynamicLibrary libc;
+  _Sqlite(this.lib, this.libc);
+
+  late final malloc = libc.lookupFunction<ffi.Pointer<ffi.Uint8> Function(ffi.IntPtr), ffi.Pointer<ffi.Uint8> Function(int)>('malloc');
+  late final free = libc.lookupFunction<ffi.Void Function(ffi.Pointer<ffi.Void>), void Function(ffi.Pointer<ffi.Void>)>('free');
+  late final open = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Uint8>, ffi.Pointer<ffi.Pointer<ffi.Void>>, ffi.Int32, ffi.Pointer<ffi.Void>), int Function(ffi.Pointer<ffi.Uint8>, ffi.Pointer<ffi.Pointer<ffi.Void>>, int, ffi.Pointer<ffi.Void>)>('sqlite3_open_v2');
+  late final errmsg = lib.lookupFunction<ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<ffi.Void>), ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<ffi.Void>)>('sqlite3_errmsg');
+  late final busy = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Int32), int Function(ffi.Pointer<ffi.Void>, int)>('sqlite3_busy_timeout');
+  late final exec = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Uint8>, ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Void>), int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Uint8>, ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Void>)>('sqlite3_exec');
+  late final prepare = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Uint8>, ffi.Int32, ffi.Pointer<ffi.Pointer<ffi.Void>>, ffi.Pointer<ffi.Void>), int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Uint8>, int, ffi.Pointer<ffi.Pointer<ffi.Void>>, ffi.Pointer<ffi.Void>)>('sqlite3_prepare_v2');
+  late final bindNull = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Int32), int Function(ffi.Pointer<ffi.Void>, int)>('sqlite3_bind_null');
+  late final bindInt = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Int32, ffi.Int64), int Function(ffi.Pointer<ffi.Void>, int, int)>('sqlite3_bind_int64');
+  late final bindDouble = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Int32, ffi.Double), int Function(ffi.Pointer<ffi.Void>, int, double)>('sqlite3_bind_double');
+  late final bindText = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Int32, ffi.Pointer<ffi.Uint8>, ffi.Int32, ffi.Pointer<ffi.Void>), int Function(ffi.Pointer<ffi.Void>, int, ffi.Pointer<ffi.Uint8>, int, ffi.Pointer<ffi.Void>)>('sqlite3_bind_text');
+  late final bindBlob = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Int32, ffi.Pointer<ffi.Uint8>, ffi.Int32, ffi.Pointer<ffi.Void>), int Function(ffi.Pointer<ffi.Void>, int, ffi.Pointer<ffi.Uint8>, int, ffi.Pointer<ffi.Void>)>('sqlite3_bind_blob');
+  late final step = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>), int Function(ffi.Pointer<ffi.Void>)>('sqlite3_step');
+  late final columnCount = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>), int Function(ffi.Pointer<ffi.Void>)>('sqlite3_column_count');
+  late final columnName = lib.lookupFunction<ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<ffi.Void>, ffi.Int32), ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<ffi.Void>, int)>('sqlite3_column_name');
+  late final columnType = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Int32), int Function(ffi.Pointer<ffi.Void>, int)>('sqlite3_column_type');
+  late final columnInt = lib.lookupFunction<ffi.Int64 Function(ffi.Pointer<ffi.Void>, ffi.Int32), int Function(ffi.Pointer<ffi.Void>, int)>('sqlite3_column_int64');
+  late final columnDouble = lib.lookupFunction<ffi.Double Function(ffi.Pointer<ffi.Void>, ffi.Int32), double Function(ffi.Pointer<ffi.Void>, int)>('sqlite3_column_double');
+  late final columnText = lib.lookupFunction<ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<ffi.Void>, ffi.Int32), ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<ffi.Void>, int)>('sqlite3_column_text');
+  late final columnBlob = lib.lookupFunction<ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<ffi.Void>, ffi.Int32), ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<ffi.Void>, int)>('sqlite3_column_blob');
+  late final columnBytes = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>, ffi.Int32), int Function(ffi.Pointer<ffi.Void>, int)>('sqlite3_column_bytes');
+  late final finalize = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>), int Function(ffi.Pointer<ffi.Void>)>('sqlite3_finalize');
+  late final changes = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>), int Function(ffi.Pointer<ffi.Void>)>('sqlite3_changes');
+  late final lastId = lib.lookupFunction<ffi.Int64 Function(ffi.Pointer<ffi.Void>), int Function(ffi.Pointer<ffi.Void>)>('sqlite3_last_insert_rowid');
+  late final close = lib.lookupFunction<ffi.Int32 Function(ffi.Pointer<ffi.Void>), int Function(ffi.Pointer<ffi.Void>)>('sqlite3_close_v2');
+
+  /// Bytes in C memory (freed by the caller), with a NUL after them.
+  ffi.Pointer<ffi.Uint8> bytes(List<int> b) {
+    final p = malloc(b.length + 1);
+    final view = p.asTypedList(b.length + 1);
+    view.setAll(0, b);
+    view[b.length] = 0;
+    return p;
+  }
+
+  String text(ffi.Pointer<ffi.Uint8> p) {
+    if (p.address == 0) return '';
+    var n = 0;
+    while (p[n] != 0) {
+      n++;
+    }
+    return cv.utf8.decode(p.asTypedList(n), allowMalformed: true);
+  }
+}
+
+_Sqlite? _sqliteLib;
+_Sqlite _sqlite() {
+  if (_sqliteLib != null) return _sqliteLib!;
+  ffi.DynamicLibrary? lib;
+  for (final name in io.Platform.isMacOS ? ['/usr/lib/libsqlite3.dylib', 'libsqlite3.dylib'] : io.Platform.isWindows ? ['winsqlite3.dll', 'sqlite3.dll'] : io.Platform.isIOS ? <String>[] : ['libsqlite3.so.0', 'libsqlite3.so']) {
+    try {
+      lib = ffi.DynamicLibrary.open(name);
+      break;
+    } catch (_) {}
+  }
+  lib ??= io.Platform.isIOS ? ffi.DynamicLibrary.process() : null;
+  if (lib == null) panic("SQLite isn't installed on this system (libsqlite3)");
+  final libc = io.Platform.isWindows ? ffi.DynamicLibrary.open('ucrtbase.dll') : ffi.DynamicLibrary.process();
+  return _sqliteLib = _Sqlite(lib, libc);
+}
+
+final Map<int, ffi.Pointer<ffi.Void>> _sqliteDbs = {};
+final Map<int, String> _sqliteErrors = {};
+var _sqliteNext = 1;
+
+/// A statement prepared with its values bound, or null (its error noted).
+ffi.Pointer<ffi.Void>? _sqlitePrepare(_Sqlite s, int id, ffi.Pointer<ffi.Void> db, String text, List params, List<ffi.Pointer<ffi.Uint8>> held) {
+  final sql = s.bytes(cv.utf8.encode(text));
+  held.add(sql);
+  final out = s.malloc(8).cast<ffi.Pointer<ffi.Void>>();
+  held.add(out.cast());
+  if (s.prepare(db, sql, -1, out, ffi.nullptr) != 0) {
+    _sqliteErrors[id] = s.text(s.errmsg(db));
+    return null;
+  }
+  final stmt = out.value;
+  final transient = ffi.Pointer<ffi.Void>.fromAddress(-1);
+  for (var i = 0; i < params.length; i++) {
+    final v = params[i];
+    if (v == null) {
+      s.bindNull(stmt, i + 1);
+    } else if (v is bool) {
+      s.bindInt(stmt, i + 1, v ? 1 : 0);
+    } else if (v is int) {
+      s.bindInt(stmt, i + 1, v);
+    } else if (v is double) {
+      if (v == v.truncateToDouble() && v.abs() < 9.0e15) {
+        s.bindInt(stmt, i + 1, v.toInt());
+      } else {
+        s.bindDouble(stmt, i + 1, v);
+      }
+    } else if (v is List) {
+      final b = s.bytes([for (final x in v) (x as num).toInt() & 255]);
+      held.add(b);
+      s.bindBlob(stmt, i + 1, b, v.length, transient);
+    } else {
+      final b = cv.utf8.encode(show(v));
+      final p = s.bytes(b);
+      held.add(p);
+      s.bindText(stmt, i + 1, p, b.length, transient);
+    }
+  }
+  return stmt;
+}
+
+dynamic _sqliteWith(int id, dynamic Function(_Sqlite s, ffi.Pointer<ffi.Void> db, List<ffi.Pointer<ffi.Uint8>> held) f) {
+  _sqliteErrors.remove(id);
+  final db = _sqliteDbs[id];
+  if (db == null) {
+    _sqliteErrors[id] = 'the database is closed';
+    return null;
+  }
+  final s = _sqlite();
+  final held = <ffi.Pointer<ffi.Uint8>>[];
+  try {
+    return f(s, db, held);
+  } finally {
+    for (final p in held) {
+      s.free(p.cast());
+    }
+  }
+}
+
+final Map<String, dynamic Function(List<dynamic>)> _sqliteMod = {
+  'open': (a) {
+    final s = _sqlite();
+    final path = show(a[0]);
+    final name = s.bytes(cv.utf8.encode(path));
+    final out = s.malloc(8).cast<ffi.Pointer<ffi.Void>>();
+    try {
+      final rc = s.open(name, out, 0x06 | 0x40, ffi.nullptr);
+      final db = out.value;
+      if (rc != 0) {
+        writeErr("sqlite: can't open $path: ${db.address == 0 ? 'out of memory' : s.text(s.errmsg(db))}\n");
+        if (db.address != 0) s.close(db);
+        return null;
+      }
+      s.busy(db, 5000);
+      final id = _sqliteNext++;
+      _sqliteDbs[id] = db;
+      return id;
+    } finally {
+      s.free(name.cast());
+      s.free(out.cast());
+    }
+  },
+  'exec': (a) => _sqliteWith((a[0] as num).toInt(), (s, db, held) {
+        final sql = s.bytes(cv.utf8.encode(show(a[1])));
+        held.add(sql);
+        if (s.exec(db, sql, ffi.nullptr, ffi.nullptr, ffi.nullptr) != 0) {
+          _sqliteErrors[(a[0] as num).toInt()] = s.text(s.errmsg(db));
+          return false;
+        }
+        return true;
+      }) ?? false,
+  'run': (a) {
+    final id = (a[0] as num).toInt();
+    return _sqliteWith(id, (s, db, held) {
+      final stmt = _sqlitePrepare(s, id, db, show(a[1]), (_arg(a, 2) as List?) ?? const [], held);
+      if (stmt == null) return null;
+      try {
+        var rc = s.step(stmt);
+        while (rc == 100) {
+          rc = s.step(stmt);
+        }
+        if (rc != 101) {
+          _sqliteErrors[id] = s.text(s.errmsg(db));
+          return null;
+        }
+        return <String, dynamic>{'changes': s.changes(db), 'lastId': s.lastId(db)};
+      } finally {
+        s.finalize(stmt);
+      }
+    });
+  },
+  'query': (a) {
+    final id = (a[0] as num).toInt();
+    return _sqliteWith(id, (s, db, held) {
+      final stmt = _sqlitePrepare(s, id, db, show(a[1]), (_arg(a, 2) as List?) ?? const [], held);
+      if (stmt == null) return null;
+      try {
+        final n = s.columnCount(stmt);
+        final names = [for (var i = 0; i < n; i++) s.text(s.columnName(stmt, i))];
+        final rows = <dynamic>[];
+        for (;;) {
+          final rc = s.step(stmt);
+          if (rc == 101) break;
+          if (rc != 100) {
+            _sqliteErrors[id] = s.text(s.errmsg(db));
+            return null;
+          }
+          final row = <String, dynamic>{};
+          for (var i = 0; i < n; i++) {
+            switch (s.columnType(stmt, i)) {
+              case 1:
+                row[names[i]] = s.columnInt(stmt, i);
+              case 2:
+                row[names[i]] = s.columnDouble(stmt, i);
+              case 3:
+                row[names[i]] = s.text(s.columnText(stmt, i));
+              case 4:
+                final len = s.columnBytes(stmt, i);
+                final p = s.columnBlob(stmt, i);
+                row[names[i]] = len == 0 ? <dynamic>[] : <dynamic>[...p.asTypedList(len)];
+              default:
+                row[names[i]] = null;
+            }
+          }
+          rows.add(row);
+        }
+        return rows;
+      } finally {
+        s.finalize(stmt);
+      }
+    });
+  },
+  'error': (a) => _sqliteErrors[(a[0] as num).toInt()] ?? '',
+  'close': (a) {
+    final db = _sqliteDbs.remove((a[0] as num).toInt());
+    if (db != null) _sqlite().close(db);
     return null;
   },
 };

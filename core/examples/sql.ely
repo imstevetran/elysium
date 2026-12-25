@@ -1,0 +1,50 @@
+// A database: SQLite, the same on every computer target (native, Node,
+// Flutter on a computer). `query`, `run` and `exec` take SQL with ? for
+// each value; `db.table(...)` builds the SQL for the common cases.
+
+func main() {
+    let db = sql.open(":memory:")
+    if db != nil {
+        work(db)
+    } else {
+        print("can't open the database")
+    }
+}
+
+func work(db: sql.Database) {
+    db.createTable("products", {"id": "integer primary key", "name": "text not null", "price": "integer", "stock": "integer default 0"})
+    let products = db.table("products")
+    products.insertMany([
+        {"name": "Notebook", "price": 450, "stock": 12},
+        {"name": "Pen", "price": 120, "stock": 0},
+        {"name": "Backpack", "price": 3900, "stock": 3},
+        {"name": "Ruler", "price": 90, "stock": 40}
+    ])
+    print(products.count() + " products")
+
+    // The builder: where, orderBy, limit, select.
+    for p in products.where("stock", ">", 0).orderBy("price", "desc").select(["name", "price"]).all() ?? [] {
+        print(p.name + ": " + p.price)
+    }
+
+    // SQL of your own, with ? for the values.
+    let cheap = db.one("SELECT COUNT(*) AS n, SUM(price) AS total FROM products WHERE price < ?", [500]) ?? {"n": 0, "total": 0}
+    print("under 500: " + cheap.n + " for " + cheap.total)
+
+    print("restocked " + (products.where("stock", "=", 0).update({"stock": 25}) ?? 0))
+    print(json.stringify(products.find(2)))
+
+    // A transaction: kept when the work gives true, undone when false.
+    let sold = db.transaction(() -> {
+        let item = products.find(3) ?? {"stock": 0}
+        let left: Int = item.stock
+        products.where("id", "=", 3).update({"stock": left - 5})
+        left >= 5
+    })
+    let backpack = products.find(3) ?? {"stock": 0}
+    print("sold 5 backpacks: " + sold + ", stock " + backpack.stock)
+
+    print(db.query("SELECT * FROM orders", []) == nil)
+    print(db.error())
+    db.close()
+}

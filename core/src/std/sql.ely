@@ -1,0 +1,277 @@
+/// Summary: Databases with SQL: `sql.open("app.db")` opens (or makes) a SQLite file, the same on every computer target, and its `query`, `run` and `exec` send SQL with `?` for each value.
+
+/// Summary: An open database. `query` gives rows as records, `run` changes rows, `exec` runs SQL with no values (several statements); a failure gives nil (or false) and `error()` says why.
+class Database {
+    let path: String
+    let handle: Int
+    var problem: String
+
+    /// Summary: The rows a query gives, each a record of its columns; nil when it fails.
+    func query(text: String, values: [Any]) -> [Any]? {
+        problem = ""
+        sqlite.query(handle, text, values)
+    }
+
+    /// Summary: The first row a query gives, or nil when there's none (or it fails).
+    func one(text: String, values: [Any]) -> Any? {
+        let rows = sqlite.query(handle, text, values)
+        if rows == nil { return nil }
+        let all = rows ?? []
+        if all.length == 0 { nil } else { all[0] }
+    }
+
+    /// Summary: Run a statement that changes rows: a record of how many changed (`changes`) and the last row id it added (`lastId`); nil when it fails.
+    func run(text: String, values: [Any]) -> Any? {
+        problem = ""
+        sqlite.run(handle, text, values)
+    }
+
+    /// Summary: Run SQL with no values (several statements, separated by `;`); whether it worked.
+    func exec(text: String) -> Bool {
+        problem = ""
+        sqlite.exec(handle, text)
+    }
+
+    /// Summary: Run `work` in a transaction: what it changed is kept when it gives true, and undone when it gives false.
+    func transaction(work: () -> Bool) -> Bool {
+        if !sqlite.exec(handle, "BEGIN") { return false }
+        if work() {
+            sqlite.exec(handle, "COMMIT")
+        } else {
+            sqlite.exec(handle, "ROLLBACK")
+            false
+        }
+    }
+
+    /// Summary: Why the last call failed ("" when it worked).
+    func error() -> String {
+        if problem != "" { problem } else { sqlite.error(handle) }
+    }
+
+    /// Summary: A query on a table, built step by step: `db.table("users").where("age", ">", 30).orderBy("name", "asc").all()`.
+    func table(name: String) -> Query {
+        Query(self, name, [], [], [], [], -1, -1, "")
+    }
+
+    /// Summary: Make a table when it isn't there: its columns as a record from name to type (`{"id": "integer primary key", "name": "text not null"}`).
+    func createTable(name: String, columns: Any) -> Bool {
+        var parts: [String] = []
+        for k in js.keys(columns) {
+            let key: String = k
+            let kind: String = js.get(columns, k)
+            parts.push(quoteName(key) + " " + kind)
+        }
+        problem = ""
+        sqlite.exec(handle, "CREATE TABLE IF NOT EXISTS " + quoteName(name) + " (" + parts.join(", ") + ")")
+    }
+
+    /// Summary: Take away a table when it's there.
+    func dropTable(name: String) -> Bool {
+        problem = ""
+        sqlite.exec(handle, "DROP TABLE IF EXISTS " + quoteName(name))
+    }
+
+    /// Summary: Close the database.
+    func close() {
+        sqlite.close(handle)
+    }
+}
+
+/// Summary: Open a SQLite database file (made when it isn't there; ":memory:" for one that lives only while the program runs), or nil when it can't be opened.
+func open(path: String) -> Database? {
+    let handle = sqlite.open(path)
+    if handle == nil { return nil }
+    Database(path, handle ?? 0, "")
+}
+
+/// Summary: A table's or column's name in SQL, quoted ("user" stays a name even where it's a keyword).
+func quoteName(name: String) -> String {
+    "\"" + string.replaceAll(name, "\"", "\"\"") + "\""
+}
+
+// The comparisons `where` takes.
+let operators: [String] = ["=", "!=", "<>", "<", "<=", ">", ">=", "like", "not like", "is", "is not"]
+
+/// Summary: A query on one table, built a step at a time (each step gives a new query), then run with `all`, `first`, `count`, `insert`, `update` or `delete`.
+class Query {
+    let db: Database
+    let name: String
+    let wheres: [String]
+    let values: [Any]
+    let order: [String]
+    let columns: [String]
+    let maxRows: Int
+    let skipRows: Int
+    let problem: String
+
+    /// Summary: Only rows whose column compares so with a value: `where("age", ">=", 18)` (=, !=, <, <=, >, >=, like, not like, is, is not).
+    func where(column: String, op: String, value: Any) -> Query {
+        let o = string.toLower(string.trim(op))
+        if !operators.contains(o) {
+            return Query(db, name, wheres, values, order, columns, maxRows, skipRows, "there's no comparison `" + op + "` (there are: " + operators.join(", ") + ")")
+        }
+        var w = wheres.map((x) -> x)
+        var v = values.map((x) -> x)
+        w.push(quoteName(column) + " " + string.toUpper(o) + " ?")
+        v.push(value)
+        Query(db, name, w, v, order, columns, maxRows, skipRows, problem)
+    }
+
+    /// Summary: Only rows whose column is one of some values.
+    func whereIn(column: String, list: [Any]) -> Query {
+        var w = wheres.map((x) -> x)
+        var v = values.map((x) -> x)
+        if list.length == 0 {
+            w.push("0 = 1")
+        } else {
+            var marks: [String] = []
+            for x in list {
+                marks.push("?")
+                v.push(x)
+            }
+            w.push(quoteName(column) + " IN (" + marks.join(", ") + ")")
+        }
+        Query(db, name, w, v, order, columns, maxRows, skipRows, problem)
+    }
+
+    /// Summary: Only rows whose column is empty (NULL).
+    func whereNull(column: String) -> Query {
+        var w = wheres.map((x) -> x)
+        w.push(quoteName(column) + " IS NULL")
+        Query(db, name, w, values, order, columns, maxRows, skipRows, problem)
+    }
+
+    /// Summary: The rows in the order of a column, "asc" (smallest first) or "desc".
+    func orderBy(column: String, direction: String) -> Query {
+        let d = string.toLower(direction)
+        var o = order.map((x) -> x)
+        o.push(quoteName(column) + (if d == "desc" { " DESC" } else { " ASC" }))
+        Query(db, name, wheres, values, o, columns, maxRows, skipRows, problem)
+    }
+
+    /// Summary: At most this many rows.
+    func limit(n: Int) -> Query {
+        Query(db, name, wheres, values, order, columns, n, skipRows, problem)
+    }
+
+    /// Summary: Leave out this many rows first (for pages, after `orderBy`).
+    func offset(n: Int) -> Query {
+        Query(db, name, wheres, values, order, columns, maxRows, n, problem)
+    }
+
+    /// Summary: Only these columns in the rows.
+    func select(names: [String]) -> Query {
+        Query(db, name, wheres, values, order, names, maxRows, skipRows, problem)
+    }
+
+    /// Summary: The WHERE part of the SQL ("" when there's none).
+    func filter() -> String {
+        if wheres.length == 0 { "" } else { " WHERE " + wheres.join(" AND ") }
+    }
+
+    /// Summary: The SQL `all` sends.
+    func toSql() -> String {
+        var cols: [String] = []
+        for c in columns { cols.push(quoteName(c)) }
+        var text = "SELECT " + (if cols.length == 0 { "*" } else { cols.join(", ") }) + " FROM " + quoteName(name) + filter()
+        if order.length > 0 { text = text + " ORDER BY " + order.join(", ") }
+        if maxRows >= 0 || skipRows >= 0 { text = text + " LIMIT " + (if maxRows >= 0 { maxRows } else { -1 }) }
+        if skipRows >= 0 { text = text + " OFFSET " + skipRows }
+        text
+    }
+
+    /// Summary: The rows, each a record; nil when it fails.
+    func all() -> [Any]? {
+        if problem != "" {
+            db.problem = problem
+            return nil
+        }
+        db.query(toSql(), values)
+    }
+
+    /// Summary: The first row, or nil when there's none (or it fails).
+    func first() -> Any? {
+        let rows = limit(1).all()
+        if rows == nil { return nil }
+        let r = rows ?? []
+        if r.length == 0 { nil } else { r[0] }
+    }
+
+    /// Summary: The row whose `id` is this, or nil.
+    func find(id: Any) -> Any? {
+        where("id", "=", id).first()
+    }
+
+    /// Summary: How many rows there are (-1 when it fails).
+    func count() -> Int {
+        if problem != "" {
+            db.problem = problem
+            return -1
+        }
+        let row = db.one("SELECT COUNT(*) AS n FROM " + quoteName(name) + filter(), values)
+        if row == nil { return -1 }
+        let n: Int = row.n
+        n
+    }
+
+    /// Summary: Add a row (a record from column to value); its new id, or nil when it fails.
+    func insert(row: Any) -> Int? {
+        var cols: [String] = []
+        var marks: [String] = []
+        var v: [Any] = []
+        for k in js.keys(row) {
+            let key: String = k
+            cols.push(quoteName(key))
+            marks.push("?")
+            v.push(js.get(row, k))
+        }
+        let text = if cols.length == 0 { "INSERT INTO " + quoteName(name) + " DEFAULT VALUES" } else { "INSERT INTO " + quoteName(name) + " (" + cols.join(", ") + ") VALUES (" + marks.join(", ") + ")" }
+        let r = db.run(text, v)
+        if r == nil { return nil }
+        let id: Int = r.lastId
+        id
+    }
+
+    /// Summary: Add several rows, all or none (one transaction); whether it worked.
+    func insertMany(rows: [Any]) -> Bool {
+        db.transaction(() -> {
+            var ok = true
+            for r in rows {
+                if ok && insert(r) == nil { ok = false }
+            }
+            ok
+        })
+    }
+
+    /// Summary: Change the rows it picks (a record from column to new value); how many changed, or nil when it fails.
+    func update(changes: Any) -> Int? {
+        if problem != "" {
+            db.problem = problem
+            return nil
+        }
+        var sets: [String] = []
+        var v: [Any] = []
+        for k in js.keys(changes) {
+            let key: String = k
+            sets.push(quoteName(key) + " = ?")
+            v.push(js.get(changes, k))
+        }
+        for x in values { v.push(x) }
+        let r = db.run("UPDATE " + quoteName(name) + " SET " + sets.join(", ") + filter(), v)
+        if r == nil { return nil }
+        let n: Int = r.changes
+        n
+    }
+
+    /// Summary: Take away the rows it picks; how many went, or nil when it fails.
+    func delete() -> Int? {
+        if problem != "" {
+            db.problem = problem
+            return nil
+        }
+        let r = db.run("DELETE FROM " + quoteName(name) + filter(), values)
+        if r == nil { return nil }
+        let n: Int = r.changes
+        n
+    }
+}
