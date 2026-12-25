@@ -1,0 +1,477 @@
+// The puppy is the mouse pointer. Every frame the game works out a mood
+// from what the mouse is doing, then hands the system that mood's
+// pictures as the cursor:
+//
+//     game.cursor(pictures, hotX, hotY, fps)
+//
+// The pictures take turns `fps` times a second, and the hot spot (the pixel
+// that points) is the puppy's nose. Move and it trots the way you go;
+// click and it barks; right-click and it tilts its head (and a menu opens);
+// a middle click rolls it over; scroll and it wags; drag the ball and it
+// carries it; bury a file and it digs; shake the mouse and it shakes, or
+// gets dizzy; leave it and it sits, then sleeps.
+//
+// The pictures are drawn in code by make_puppy.ely.
+
+let W = 720
+let H = 480
+
+/// Summary: Each mood: its pictures, how fast they take turns, and where the nose is (facing right, in the 64 by 64 picture).
+func moods() -> [Any] {
+    [
+        {"name": "stand", "label": "Stand", "frames": [0], "fps": 0, "hot": [53, 24], "how": "still"},
+        {"name": "trot", "label": "Move", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 24], "how": "move the mouse"},
+        {"name": "bark", "label": "Click", "frames": [0, 1], "fps": 8, "hot": [53, 22], "how": "left button"},
+        {"name": "tilt", "label": "Right", "frames": [0, 1], "fps": 3, "hot": [49, 24], "how": "right button"},
+        {"name": "roll", "label": "Middle", "frames": [0, 1], "fps": 6, "hot": [59, 44], "how": "middle button"},
+        {"name": "carry", "label": "Drag", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 24], "how": "drag the ball"},
+        {"name": "dig", "label": "Busy", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 30], "how": "bury a file"},
+        {"name": "wag", "label": "Scroll", "frames": [0, 1, 2, 1], "fps": 8, "hot": [49, 24], "how": "scroll"},
+        {"name": "shake", "label": "Shake", "frames": [0, 1], "fps": 14, "hot": [53, 24], "how": "shake the mouse"},
+        {"name": "dizzy", "label": "Dizzy", "frames": [0, 1, 2, 3], "fps": 6, "hot": [49, 24], "how": "shake it hard"},
+        {"name": "sit", "label": "Sit", "frames": [0, 0, 0, 0, 0, 1], "fps": 3, "hot": [49, 24], "how": "wait 2 s"},
+        {"name": "sleep", "label": "Rest", "frames": [0, 1], "fps": 1.5, "hot": [55, 44], "how": "wait 6 s"}
+    ]
+}
+
+var coat = "biscuit"
+var tab = "Playground"
+var mood = "stand"
+var facing = "right"
+
+// The mouse, a moment ago, and how long it's been still.
+var lastX = 360.0
+var lastY = 240.0
+var still = 0.0
+
+// Moods that last a moment after what started them.
+var barkFor = 0.0
+var tiltFor = 0.0
+var rollFor = 0.0
+var wagFor = 0.0
+var digFor = 0.0
+var shakeFor = 0.0
+var dizzyFor = 0.0
+
+// Shaking: when the mouse turned back on itself, quickly, lately.
+var turns: [Float] = []
+var lastDir = 0
+
+// The desktop: files, the ball, and the menu a right click opens.
+var files: [Any] = [
+    {"name": "bone.txt", "x": 90.0, "y": 110.0, "buried": false},
+    {"name": "squeaky.mp3", "x": 90.0, "y": 210.0, "buried": false},
+    {"name": "treats", "x": 600.0, "y": 110.0, "buried": false}
+]
+var ballX = 470.0
+var ballY = 300.0
+var holding = false
+var menuOpen = false
+var menuX = 0.0
+var menuY = 0.0
+var menuFile = -1
+var digging = -1
+var said = "Move the mouse over the desktop."
+
+/// Summary: The mood named `name` from moods().
+func moodOf(name: String) -> Any {
+    var found: Any = moods()[0]
+    for m in moods() {
+        let n: String = m.name
+        if n == name {
+            found = m
+        }
+    }
+    found
+}
+
+/// Summary: The file under x, y (its index), or -1.
+func fileAt(x: Float, y: Float) -> Int {
+    var at = -1
+    var i = 0
+    for f in files {
+        let fx: Float = f.x
+        let fy: Float = f.y
+        let buried: Bool = f.buried
+        if !buried && x >= fx - 30.0 && x <= fx + 30.0 && y >= fy - 30.0 && y <= fy + 40.0 {
+            at = i
+        }
+        i = i + 1
+    }
+    at
+}
+
+/// Summary: The menu's items for a file, or for the desktop.
+func menuItems() -> [String] {
+    if menuFile >= 0 {
+        ["Open", "Sniff", "Bury", "Get Info"]
+    } else {
+        ["Dig up everything", "Fetch the ball", "New Folder"]
+    }
+}
+
+/// Summary: Does what a menu item says.
+func choose(item: String) {
+    if item == "Open" {
+        barkFor = 0.6
+        said = "Woof! It opened."
+    } else if item == "Sniff" {
+        tiltFor = 1.4
+        said = "Sniff sniff... smells like " + files[menuFile].name + "."
+    } else if item == "Bury" {
+        digging = menuFile
+        digFor = 1.6
+        said = "Digging a hole for " + files[menuFile].name + "..."
+    } else if item == "Get Info" {
+        tiltFor = 1.0
+        said = files[menuFile].name + ": 1 KB, smells great."
+    } else if item == "Dig up everything" {
+        digFor = 1.2
+        for f in files {
+            f.buried = false
+        }
+        said = "Everything is dug up again."
+    } else if item == "Fetch the ball" {
+        ballX = lastX - 30.0
+        ballY = lastY + 30.0
+        wagFor = 1.0
+        said = "Fetched!"
+    } else {
+        tiltFor = 0.8
+        said = "A puppy can't make folders."
+    }
+}
+
+/// Summary: Watches the mouse for a shake: quick turns back and forth.
+func watchShake(dx: Float, dt: Float, now: Float) {
+    let speed = math.abs(dx) / math.max(dt, 0.001)
+    let dir = if dx > 0.5 { 1 } else if dx < -0.5 { -1 } else { 0 }
+    if dir != 0 && lastDir != 0 && dir != lastDir && speed > 500.0 {
+        turns.push(now)
+    }
+    if dir != 0 {
+        lastDir = dir
+    }
+    var recent: [Float] = []
+    for t in turns {
+        if now - t < 0.7 {
+            recent.push(t)
+        }
+    }
+    turns = recent
+    if turns.length >= 7 {
+        dizzyFor = 2.0
+        turns = []
+        said = "Whoa... the room is spinning."
+    } else if turns.length >= 4 && dizzyFor <= 0.0 {
+        shakeFor = 0.6
+    }
+}
+
+/// Summary: The mood now, from the timers and the mouse, most pressing first.
+func pickMood(moving: Bool) -> String {
+    if dizzyFor > 0.0 { return "dizzy" }
+    if shakeFor > 0.0 { return "shake" }
+    if digFor > 0.0 { return "dig" }
+    if rollFor > 0.0 { return "roll" }
+    if holding { return "carry" }
+    if barkFor > 0.0 { return "bark" }
+    if tiltFor > 0.0 || menuOpen { return "tilt" }
+    if wagFor > 0.0 { return "wag" }
+    if moving { return "trot" }
+    if still > 6.0 { return "sleep" }
+    if still > 2.0 { return "sit" }
+    "stand"
+}
+
+/// Summary: The pictures of a mood, facing the way the puppy faces, in the current coat.
+func pictures(m: Any) -> [String] {
+    var out: [String] = []
+    let frames: [Int] = m.frames
+    for f in frames {
+        out.push(coat + "-" + m.name + "-" + facing + "-" + f + ".png")
+    }
+    out
+}
+
+/// Summary: A rounded pill with a label, filled when it's chosen; whether the mouse just clicked it.
+func pill(label: String, x: Float, y: Float, w: Float, on: Bool) -> Bool {
+    game.rect(x, y, w, 26.0, if on { "#ffffff" } else { "#e4e7eb" })
+    game.text(label, x + 10.0, y + 6.0, 14.0, if on { "#1f2430" } else { "#6b7280" })
+    let mx = game.mouseX()
+    let my = game.mouseY()
+    game.mouseButtonPressed(0) && mx >= x && mx <= x + w && my >= y && my <= y + 26.0
+}
+
+/// Summary: The top bar: the title and the three tabs.
+func topBar() {
+    game.rect(0.0, 0.0, W, 44.0, "#f6f7f9")
+    game.image(coat + "-sit-right-0.png", 10.0, 4.0, 36.0, 36.0)
+    game.text("Puppy cursor", 50.0, 14.0, 16.0, "#1f2430")
+    let tabs = ["Playground", "Sprite sheet", "Mechanism"]
+    var total = 0.0
+    for t in tabs {
+        total = total + t.length * 8.4 + 24.0
+    }
+    game.rect(W - total - 14.0, 8.0, total + 4.0, 30.0, "#e4e7eb")
+    var x = W - total - 12.0
+    for t in tabs {
+        let w = t.length * 8.4 + 20.0
+        if pill(t, x, 10.0, w, tab == t) {
+            tab = t
+        }
+        x = x + w + 4.0
+    }
+}
+
+/// Summary: A file on the desktop: a page with its corner folded, and its name.
+func drawFile(f: Any, hot: Bool) {
+    let x: Float = f.x
+    let y: Float = f.y
+    let name: String = f.name
+    if f.buried {
+        // A mound of earth where it went.
+        game.circle(x, y + 22.0, 22.0, "#a0703f")
+        game.circle(x - 8.0, y + 18.0, 6.0, "#b98450")
+        return
+    }
+    if hot {
+        game.rect(x - 34.0, y - 34.0, 68.0, 92.0, "#dfe7f5")
+    }
+    if name == "treats" {
+        game.rect(x - 26.0, y - 18.0, 52.0, 38.0, "#7fb2e5")
+        game.rect(x - 26.0, y - 24.0, 22.0, 8.0, "#7fb2e5")
+    } else {
+        game.rect(x - 20.0, y - 26.0, 40.0, 52.0, "#ffffff")
+        game.rect(x - 20.0, y - 26.0, 40.0, 2.0, "#c9ced6")
+        game.rect(x + 8.0, y - 26.0, 12.0, 12.0, "#dfe3e8")
+        game.text(if name.endsWith(".mp3") { "MP3" } else { "TXT" }, x - 13.0, y + 6.0, 11.0, "#9aa1ab")
+    }
+    let w = name.length * 6.6
+    game.rect(x - w / 2.0 - 4.0, y + 32.0, w + 8.0, 16.0, if hot { "#2f6fd6" } else { "#f2f3f5" })
+    game.text(name, x - w / 2.0, y + 34.0, 11.0, if hot { "#ffffff" } else { "#1f2430" })
+}
+
+/// Summary: The tennis ball.
+func drawBall(x: Float, y: Float) {
+    game.circle(x + 2.0, y + 14.0, 11.0, "#d9dde2")
+    game.circle(x, y, 13.0, "#c8e03c")
+    game.circle(x - 4.0, y - 4.0, 3.0, "#e7f39a")
+}
+
+/// Summary: The right-click menu, and what a click on it does.
+func drawMenu() {
+    let items = menuItems()
+    let h = items.length * 26.0 + 10.0
+    game.rect(menuX + 3.0, menuY + 4.0, 190.0, h, "#00000022")
+    game.rect(menuX, menuY, 190.0, h, "#fbfbfc")
+    var y = menuY + 5.0
+    let mx = game.mouseX()
+    let my = game.mouseY()
+    var picked = ""
+    for item in items {
+        let over = mx >= menuX && mx <= menuX + 190.0 && my >= y && my < y + 26.0
+        if over {
+            game.rect(menuX + 4.0, y, 182.0, 26.0, "#2f6fd6")
+        }
+        game.text(item, menuX + 14.0, y + 6.0, 14.0, if over { "#ffffff" } else { "#1f2430" })
+        if over && game.mouseButtonPressed(0) {
+            picked = item
+        }
+        y = y + 26.0
+    }
+    if picked != "" {
+        menuOpen = false
+        choose(picked)
+    } else if game.mouseButtonPressed(0) {
+        menuOpen = false
+    }
+}
+
+/// Summary: The moods along the bottom, the one now lit; the last chip switches coats.
+func tray() {
+    game.rect(0.0, H - 92.0, W, 92.0, "#f6f7f9")
+    var x = 8.0
+    for m in moods() {
+        let name: String = m.name
+        let lit = name == mood
+        if lit {
+            game.rect(x, H - 88.0, 52.0, 84.0, "#ffe9b8")
+        }
+        game.image(coat + "-" + name + "-right-0.png", x + 2.0, H - 86.0, 48.0, 48.0)
+        let label: String = m.label
+        game.text(label, x + 26.0 - label.length * 3.0, H - 34.0, 10.0, if lit { "#1f2430" } else { "#6b7280" })
+        x = x + 54.0
+    }
+    // The other coat, as a chip of its own.
+    let other = if coat == "biscuit" { "golden" } else { "biscuit" }
+    game.image(other + "-sit-right-0.png", x + 2.0, H - 86.0, 48.0, 48.0)
+    let chip = if other == "golden" { "Golden" } else { "Biscuit" }
+    game.text(chip, x + 26.0 - chip.length * 3.0, H - 34.0, 10.0, "#6b7280")
+    let mx = game.mouseX()
+    let my = game.mouseY()
+    if game.mouseButtonPressed(0) && mx >= x && mx <= x + 52.0 && my >= H - 88.0 {
+        coat = other
+        wagFor = 0.8
+        said = if coat == "golden" { "A golden pup now." } else { "Biscuit is back." }
+    }
+}
+
+/// Summary: The playground: the desktop, its files and ball, and what the mouse does to them.
+func playground(dt: Float) {
+    let mx = game.mouseX()
+    let my = game.mouseY()
+    let hot = fileAt(mx, my)
+    var i = 0
+    for f in files {
+        drawFile(f, hot == i && !menuOpen)
+        i = i + 1
+    }
+    // The ball: picked up with a left press on it, carried while the button is down.
+    let nearBall = math.abs(mx - ballX) < 18.0 && math.abs(my - ballY) < 18.0
+    if game.mouseButtonPressed(0) && nearBall && !menuOpen {
+        holding = true
+        said = "Got the ball!"
+    }
+    if holding {
+        if game.mouseButton(0) {
+            // It rides in the puppy's mouth: under the nose, out of the pointer's way.
+            ballX = mx + (if facing == "right" { -6.0 } else { 6.0 })
+            ballY = my + 4.0
+        } else {
+            holding = false
+            said = "Dropped it."
+        }
+    }
+    if !holding {
+        drawBall(ballX, ballY)
+    }
+    // Clicks on the desktop, when no menu is in the way.
+    if !menuOpen {
+        if game.mouseButtonPressed(0) && !nearBall && my > 44.0 && my < H - 92.0 {
+            barkFor = 0.5
+            said = if hot >= 0 { "Woof at " + files[hot].name + "!" } else { "Woof!" }
+        }
+        if game.mouseButtonPressed(2) && my > 44.0 && my < H - 92.0 {
+            menuOpen = true
+            menuFile = hot
+            menuX = math.min(mx, W - 196.0)
+            menuY = math.min(my, H - 100.0 - menuItems().length * 26.0)
+        }
+        if game.mouseButtonPressed(1) {
+            rollFor = 1.2
+            said = "Belly rub, please."
+        }
+    }
+    if menuOpen {
+        drawMenu()
+    }
+    // A file being buried goes under when the digging's done.
+    if digging >= 0 && digFor <= 0.1 {
+        files[digging].buried = true
+        said = files[digging].name + " is buried."
+        digging = -1
+    }
+    game.text(said, 16.0, H - 118.0, 14.0, "#6b7280")
+}
+
+/// Summary: Every picture of every mood, in the current coat.
+func spriteSheet() {
+    var row = 0
+    var col = 0
+    for m in moods() {
+        let x = 20.0 + col * 350.0
+        let y = 58.0 + row * 54.0
+        let label: String = m.label
+        game.text(label, x, y + 18.0, 12.0, "#1f2430")
+        let frames: [Int] = m.frames
+        var seen: [Int] = []
+        var k = 0
+        for f in frames {
+            if !seen.contains(f) {
+                seen.push(f)
+                game.image(coat + "-" + m.name + "-right-" + f + ".png", x + 110.0 + k * 52.0, y, 48.0, 48.0)
+                k = k + 1
+            }
+        }
+        row = row + 1
+        if row == 6 {
+            row = 0
+            col = col + 1
+        }
+    }
+}
+
+/// Summary: How it works, in a few lines.
+func mechanism() {
+    let lines = [
+        "The pointer is the puppy. Each frame the game picks a mood",
+        "from the mouse, then hands the system its pictures:",
+        "",
+        "    game.cursor(pictures, hotX, hotY, fps)",
+        "",
+        "pictures  the mood's frames, facing the way the mouse went",
+        "hotX, Y   the nose: the pixel that points",
+        "fps       how fast the pictures take turns",
+        "",
+        "Moods, most pressing first: shake hard, shake, dig, roll,",
+        "carry, bark, tilt, wag, trot, then sit after 2 s and",
+        "sleep after 6 s of stillness. A shake is the mouse turning",
+        "back on itself quickly, 4 times (or 7) in 0.7 s.",
+        "",
+        "Every picture is drawn in code: make_puppy.ely."
+    ]
+    var y = 62.0
+    for l in lines {
+        game.text(l, 24.0, y, 15.0, if l.startsWith("    ") { "#2f6fd6" } else { "#1f2430" })
+        y = y + 21.0
+    }
+}
+
+func main() {
+    game.run("Puppy cursor", W, H, (dt) -> {
+        let now = game.time()
+        let mx = game.mouseX()
+        let my = game.mouseY()
+        let dx = mx - lastX
+        let dy = my - lastY
+        let moving = math.abs(dx) + math.abs(dy) > 0.6
+        // It faces the way it goes (and keeps facing it when it stops).
+        if dx > 1.0 { facing = "right" }
+        if dx < -1.0 { facing = "left" }
+        still = if moving { 0.0 } else { still + dt }
+        watchShake(dx, dt, now)
+        if game.wheel() != 0.0 {
+            wagFor = 0.8
+            said = "Wag wag wag."
+        }
+        lastX = mx
+        lastY = my
+
+        game.clear("#eef0f3")
+        if tab == "Playground" {
+            playground(dt)
+        } else if tab == "Sprite sheet" {
+            spriteSheet()
+        } else {
+            mechanism()
+        }
+        topBar()
+        tray()
+
+        // The cursor: the mood's pictures, the nose as the hot spot.
+        mood = pickMood(moving)
+        let m = moodOf(mood)
+        let hot: [Int] = m.hot
+        let hx = if facing == "right" { hot[0] } else { 63 - hot[0] }
+        game.cursor(pictures(m), hx, hot[1], m.fps)
+
+        barkFor = math.max(0.0, barkFor - dt)
+        tiltFor = math.max(0.0, tiltFor - dt)
+        rollFor = math.max(0.0, rollFor - dt)
+        wagFor = math.max(0.0, wagFor - dt)
+        digFor = math.max(0.0, digFor - dt)
+        shakeFor = math.max(0.0, shakeFor - dt)
+        dizzyFor = math.max(0.0, dizzyFor - dt)
+    })
+}

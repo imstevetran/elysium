@@ -199,6 +199,18 @@ fn a_game_draws_with_its_theme() {
     assert_eq!(px(21, 21), (0xf7, 0xf7, 0xf5), "the Card's corner, rounded");
 }
 
+/// The puppy cursor showcase builds natively and draws its desktop: the
+/// files, the ball and the tray with the current mood lit. (The puppy
+/// itself is the system's cursor, so it isn't in the frame.)
+#[test]
+fn the_puppy_cursor_showcase_draws() {
+    let Some(px) = capture("puppy/puppy", 4, 720, 480) else { return };
+    assert_eq!(px(70, 110), (0xff, 0xff, 0xff), "bone.txt's page");
+    assert_eq!(px(600, 110), (0x7f, 0xb2, 0xe5), "the treats folder");
+    assert_eq!(px(470, 298), (0xc8, 0xe0, 0x3c), "the tennis ball");
+    assert_eq!(px(10, 400), (0xff, 0xe9, 0xb8), "the lit mood in the tray");
+}
+
 /// `game.image` draws a picture from the `assets` folder beside the
 /// program (copied beside the build), scaled with crisp pixels and with
 /// its clear pixels showing what's behind.

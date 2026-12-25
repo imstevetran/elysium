@@ -21,6 +21,7 @@ examples=(
   "sprites|sprites/sprites.ely"
   "starminer|starminer/starminer.ely"
   "fingers|game/fingers.ely"
+  "puppy|puppy/puppy.ely"
   "counter|counter.elyx"
   "todos|todo_app.elyx"
   "gallery|gallery/gallery.elyx"
