@@ -253,6 +253,24 @@ fun familyNamed(name: String?): FontFamily? = name?.takeIf { it.isNotEmpty() }?.
         appAssets?.let { a -> runCatching { FontFamily(android.graphics.Typeface.createFromAsset(a, n.removePrefix("assets/"))) }.getOrNull() }
     } else FontFamily(android.graphics.Typeface.create(n, android.graphics.Typeface.NORMAL))
 }
+/** A variable font file (it has an `fvar` table) at a weight, by its `wght`
+ *  axis; nil for a font of one weight, which Compose makes bolder. */
+fun variedFamily(name: String?, weight: Int): FontFamily? {
+    val n = name?.takeIf { isFontFile(it) } ?: return null
+    val a = appAssets ?: return null
+    return variedFamilies.getOrPut("$n@$weight") {
+        runCatching {
+            val path = n.removePrefix("assets/")
+            val head = a.open(path).use { it.readNBytes(12 + 16 * 64) }
+            val buf = java.nio.ByteBuffer.wrap(head)
+            val tables = buf.getShort(4).toInt() and 0xFFFF
+            val variable = (0 until tables).any { i -> 12 + i * 16 + 4 <= head.size && buf.getInt(12 + i * 16) == 0x66766172 }
+            if (!variable) null
+            else FontFamily(android.graphics.Typeface.Builder(a, path).setFontVariationSettings("'wght' $weight").setWeight(weight.coerceIn(1, 1000)).build())
+        }.getOrNull()
+    }
+}
+val variedFamilies = mutableMapOf<String, FontFamily?>()
 fun isFontFile(n: String): Boolean = n.lowercase().let { it.endsWith(".ttf") || it.endsWith(".otf") }
 val fontFiles = mutableMapOf<String, FontFamily?>()
 var appAssets: android.content.res.AssetManager? = null
@@ -512,7 +530,10 @@ private fun NodeBody(node: Node, screen: Screen) {
                     // weight 100..900 (bold is 700).
                     fontWeight = node.number("weight")?.let { FontWeight(it.toInt().coerceIn(1, 1000)) }
                         ?: if (node.bool("bold") == true) FontWeight.Bold else FontWeight.Normal,
-                    fontFamily = fontFamilyOf(node.text("font")),
+                    // A variable font file draws at its weight by its `wght` axis.
+                    fontFamily = (node.number("weight")?.toInt() ?: if (node.bool("bold") == true) 700 else null)?.let { w ->
+                        variedFamily(when (val f = node.text("font")) { null, "", "body" -> themeOf(systemDark)?.optString("font", ""); "heading" -> themeOf(systemDark)?.optString("headingFont", ""); else -> f }, w)
+                    } ?: fontFamilyOf(node.text("font")),
                     letterSpacing = (node.number("letterSpacing") ?: 0.0).sp,
                     lineHeight = node.number("lineHeight")?.let { (it * size).sp } ?: androidx.compose.ui.unit.TextUnit.Unspecified,
                     textAlign = when (node.text("align")) {

@@ -126,9 +126,16 @@ fn a_font_file_loads_in_the_browser() {
     let src = work.join("src");
     std::fs::create_dir_all(src.join("assets/fonts")).unwrap();
     std::fs::copy(font, src.join("assets/fonts/Chalkduster.ttf")).unwrap();
+    // A variable font (every weight in one file), where macOS has one.
+    let variable = Path::new("/System/Library/Fonts/NewYork.ttf");
+    let has_variable = variable.is_file() && std::fs::copy(variable, src.join("assets/fonts/NewYork.ttf")).is_ok();
     std::fs::write(
         src.join("app.elyx"),
-        "theme { headingFont: \"assets/fonts/Chalkduster.ttf\" }\n\ncomponent App {\n    render {\n        <Column>\n            <Text font=\"heading\">\"Heading\"</Text>\n            <Text font=\"assets/fonts/Chalkduster.ttf\">\"By file\"</Text>\n        </Column>\n    }\n}\n",
+        if has_variable {
+            "theme { headingFont: \"assets/fonts/Chalkduster.ttf\" }\n\ncomponent App {\n    render {\n        <Column>\n            <Text font=\"heading\">\"Heading\"</Text>\n            <Text font=\"assets/fonts/Chalkduster.ttf\">\"By file\"</Text>\n            <Text font=\"assets/fonts/NewYork.ttf\" weight={700}>\"Variable\"</Text>\n        </Column>\n    }\n}\n"
+        } else {
+            "theme { headingFont: \"assets/fonts/Chalkduster.ttf\" }\n\ncomponent App {\n    render {\n        <Column>\n            <Text font=\"heading\">\"Heading\"</Text>\n            <Text font=\"assets/fonts/Chalkduster.ttf\">\"By file\"</Text>\n        </Column>\n    }\n}\n"
+        },
     )
     .unwrap();
     let dir = work.join("page");
@@ -138,11 +145,17 @@ fn a_font_file_loads_in_the_browser() {
     std::fs::write(
         dir.join("app.test.js"),
         r#"export default async (t) => {
+  // The files are fetched, then loaded.
+  for (let i = 0; i < 50 && [...document.fonts].filter((f) => f.status === "loaded").length < document.querySelectorAll("p").length - 1; i++) await new Promise((r) => setTimeout(r, 50));
   await document.fonts.ready;
-  const faces = [...document.fonts].filter((f) => f.family === "Chalkduster" || f.family === '"Chalkduster"');
+  const named = (n) => [...document.fonts].filter((f) => f.family === n || f.family === '"' + n + '"');
+  const faces = named("Chalkduster");
   t.eq(faces.length, 1, "one face for the file, however many views use it");
   t.eq(faces[0] && faces[0].status, "loaded", "the font file loaded");
-  for (const p of document.querySelectorAll("p")) t.eq(getComputedStyle(p).fontFamily.startsWith("Chalkduster"), true, p.textContent + " is in it");
+  t.eq(faces[0] && faces[0].weight, "normal", "a font of one weight is that weight (the browser makes it bolder)");
+  for (const p of document.querySelectorAll("p")) if (p.textContent !== "Variable") t.eq(getComputedStyle(p).fontFamily.startsWith("Chalkduster"), true, p.textContent + " is in it");
+  const vf = named("NewYork");
+  if (document.querySelectorAll("p").length > 2) t.eq(vf[0] && vf[0].weight + " " + vf[0].status, "1 1000 loaded", "a variable font covers every weight");
 };
 "#,
     )

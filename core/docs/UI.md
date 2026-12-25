@@ -188,7 +188,7 @@ theme dark {
 }
 ```
 
-A font can be a file in the program's `assets` folder: `font: "assets/fonts/Geist.ttf"` (the theme's `font` or `headingFont`, or a `Text`'s `font`). The app carries it and loads it as it starts, and its family is its file name. A `.ttf` or `.otf` works on every target; a `.woff2` works on the web only.
+A font can be a file in the program's `assets` folder: `font: "assets/fonts/Geist.ttf"` (the theme's `font` or `headingFont`, or a `Text`'s `font`). The app carries it and loads it as it starts, and its family is its file name. A `.ttf` or `.otf` works on every target; a `.woff2` works on the web only. A variable font (one file with every weight) draws each `weight` from its own weight axis on every target, so `weight={650}` is 650; a font of one weight is made bolder instead.
 
 The built-in views use the roles: a `Button` is `primary` with `onPrimary` (white unless given) on it, the page is `background`, text is `text`, and `radius` rounds buttons and cards. Any colour can name a role instead of a colour (`background="surface"`, `color="muted"`; a role of your own works too), and `<Button variant="danger">` takes its colour from that role (`onDanger` for its text). Each target uses its own way: CSS variables and `prefers-color-scheme` on the web, `ThemeData` on Flutter, the tint, a custom font and dynamic colours in SwiftUI, and `MaterialTheme` on Compose (its `font` is a system family there: `"serif"`, `"monospace"`). See `examples/theme.elyx`.
 

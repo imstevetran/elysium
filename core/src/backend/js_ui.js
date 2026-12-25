@@ -50,10 +50,18 @@ const __ui = (() => {
     // "assets/fonts/Geist.ttf": a font file the page carries, named by its file name.
     if (/\.(ttf|otf|woff2?)$/i.test(s)) {
       const name = s.split("/").pop().replace(/\.[^.]+$/, "");
-      if (!fontFiles.has(s) && typeof FontFace === "function" && typeof document !== "undefined") {
-        const face = new FontFace(name, "url(" + JSON.stringify(s) + ")");
-        document.fonts.add(face);
-        face.load().catch((e) => console.warn("the font " + s + " could not load: " + e));
+      if (!fontFiles.has(s) && typeof FontFace === "function" && typeof document !== "undefined" && typeof fetch === "function") {
+        // A variable font (one file for every weight) is loaded for the
+        // whole range, so weight={650} draws at 650; a font of one weight
+        // is made bolder by the browser.
+        fetch(s)
+          .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status)))
+          .then((bytes) => {
+            const face = new FontFace(name, bytes, variable(new DataView(bytes)) ? { weight: "1 1000" } : {});
+            document.fonts.add(face);
+            return face.load();
+          })
+          .catch((e) => console.warn("the font " + s + " could not load: " + e));
       }
       fontFiles.add(s);
       return JSON.stringify(name);
@@ -61,6 +69,37 @@ const __ui = (() => {
     return JSON.stringify(s);
   }
   const fontFiles = new Set();
+  // Whether a font file has an `fvar` table (it's variable): TrueType and
+  // OpenType, WOFF, and WOFF2's packed table list (fvar is its tag 47).
+  function variable(d) {
+    try {
+      const sig = d.getUint32(0);
+      if (sig === 0x774f4632) {
+        const n = d.getUint16(12);
+        let at = 48;
+        const base128 = () => { let v = 0; for (let i = 0; i < 5; i++) { const b = d.getUint8(at++); v = v * 128 + (b & 127); if (!(b & 128)) break; } return v; };
+        for (let i = 0; i < n; i++) {
+          const flags = d.getUint8(at++);
+          const tag = flags & 63;
+          let name = tag;
+          if (tag === 63) { name = d.getUint32(at); at += 4; }
+          if (tag === 47 || name === 0x66766172) return true;
+          base128();
+          const version = (flags >> 6) & 3;
+          // glyf and loca (tags 10, 11) carry a second length unless left
+          // as they are (3); every other table only when transformed.
+          const transformed = tag === 10 || tag === 11 ? version !== 3 : version !== 0;
+          if (transformed) base128();
+        }
+        return false;
+      }
+      const woff = sig === 0x774f4646;
+      const n = d.getUint16(woff ? 12 : 4);
+      const size = woff ? 20 : 16;
+      for (let i = 0, at = woff ? 44 : 12; i < n; i++, at += size) if (d.getUint32(at) === 0x66766172) return true;
+    } catch (e) {}
+    return false;
+  }
   function theme(light, dark) {
     const block = (t) => {
       if (!t || typeof t !== "object") return "";

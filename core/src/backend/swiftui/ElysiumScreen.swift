@@ -250,6 +250,17 @@ func fontName(_ name: String) -> String {
     return found
 }
 
+/// A variable font at a weight, by its `wght` axis; nil for a font of one weight.
+func varied(_ name: String, size: CGFloat, weight: CGFloat) -> Font? {
+    let wght = 0x77676874
+    let base = CTFontCreateWithName(name as CFString, size, nil)
+    guard let axes = CTFontCopyVariationAxes(base) as? [[String: Any]] else { return nil }
+    let key = kCTFontVariationAxisIdentifierKey as String
+    guard axes.contains(where: { ($0[key] as? Int) == wght }) else { return nil }
+    let desc = CTFontDescriptorCreateCopyWithVariation(CTFontCopyFontDescriptor(base), wght as CFNumber, min(1000, max(1, weight)))
+    return Font(CTFontCreateWithFontDescriptor(desc, size, nil))
+}
+
 /// A picture from the app's `assets` folder, which the build puts in the app.
 func bundled(_ path: String) -> Image? {
     guard let file = Bundle.main.resourceURL?.appendingPathComponent(path).path else { return nil }
@@ -317,6 +328,9 @@ struct NodeView: View {
         let asked = node.text("font")
         let family = (asked == "heading" ? (appTheme.headingFont ?? appTheme.font) : asked == "body" || asked == nil ? appTheme.font : asked).map(fontName)
         var font: Font = family.map { .custom($0, size: size).weight(weight) } ?? .system(size: size, weight: weight)
+        // A variable font draws at its weight by its `wght` axis.
+        let asWeight: CGFloat? = node.number("weight") ?? (node.bool("bold") == true ? 700 : nil)
+        if let f = family, let w = asWeight, let v = varied(f, size: size, weight: w) { font = v }
         if node.bool("tabular") == true { font = font.monospacedDigit() }
         return font
     }

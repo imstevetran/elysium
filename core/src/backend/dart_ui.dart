@@ -1796,6 +1796,9 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
           letterSpacing: spacing,
           height: line,
           fontFeatures: a['tabular'] == true ? const [FontFeature.tabularFigures()] : null,
+          // A variable font draws at its weight by its `wght` axis (a font
+          // of one weight leaves this out and is made bolder).
+          fontVariations: weight != null ? [FontVariation.weight(weight.clamp(1, 1000).toDouble())] : a['bold'] == true ? const [FontVariation.weight(700)] : null,
           color: color,
         ),
       );
