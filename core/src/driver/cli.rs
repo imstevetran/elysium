@@ -59,7 +59,7 @@ pub enum Commands {
     },
     /// Get a library into the project, now: from the Elysium registry, or by porting the npm package of that name when its license allows (then shared for review unless --private)
     Add {
-        /// The package: `name` or `name@version` (an npm name works)
+        /// The package: `name` or `name@version` (an npm name works), `pypi:name` for a Python package, or a package folder
         package: String,
         /// Keep the port in this project: don't share it for review
         #[arg(long)]
@@ -261,8 +261,9 @@ pub enum Commands {
         #[arg(long)]
         force: bool,
     },
-    /// Port a JavaScript package (a folder with package.json) to Elysium
-    /// exactly, with its tests: the result runs with no edits by hand.
+    /// Port a JavaScript package (a folder with package.json) or a Python
+    /// package (pyproject.toml, setup.py or setup.cfg) to Elysium exactly,
+    /// with its tests: the result runs with no edits by hand.
     Port {
         /// The package's folder
         dir: PathBuf,
@@ -281,6 +282,15 @@ pub enum Commands {
         /// Language override (typescript, javascript) — auto-detected from extension by default
         #[arg(long)]
         lang: Option<String>,
+    },
+    /// Port a Python file to Elysium (.ely). A `test_*.py` file's tests
+    /// (pytest) become `spec` blocks.
+    PortPy {
+        /// Path to the .py source file
+        file: PathBuf,
+        /// Output file (default: stdout)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
     },
     /// Scaffold a new package directory in packages/
     Init {

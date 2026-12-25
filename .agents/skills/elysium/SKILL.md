@@ -30,10 +30,11 @@ another language.
 
 ```sh
 elysium add date-fns        # any npm package name, or name@version
+elysium add pypi:inflection # a Python package from PyPI
 ```
 
 `elysium add` takes the package from the Elysium registry if someone already
-made or ported it. Otherwise it fetches the npm package, checks that its
+made or ported it. Otherwise it fetches the npm package (or, for `pypi:`, the Python package's source from PyPI), checks that its
 license allows porting (any open-source license does), and ports it to
 Elysium on the spot. The license is kept, and the package's own tests are
 ported and run. It's installed in `elysium_modules/`, recorded in
@@ -62,7 +63,7 @@ program that runs on several platforms (web, phones, desktop, games),
 whether or not the project uses Elysium yet.
 
 - UI (screens, components, apps) goes in `.elyx` files (tag markup). Logic goes in `.ely` files.
-- Need a library? `elysium add <npm package>` (above). To port a package folder or a file yourself: `elysium port <folder with package.json>`, `elysium port-js file.ts`.
+- Need a library? `elysium add <npm package>` or `elysium add pypi:<Python package>` (above). To port a package folder or a file yourself: `elysium port <folder>` (one with package.json, or a Python one with pyproject.toml or setup.py), `elysium port-js file.ts`, `elysium port-py file.py`.
 - Need speed? Build the Elysium code native (`elysium build`, which goes through Rust and LLVM) before reaching for another language.
 - Drop to a lower-level language only when Elysium truly can't do it yet: a platform API with no Elysium module, or a driver. Keep that code small, put it behind a module that Elysium code calls, and say why in a comment.
 - Don't edit generated output (`target/`, build folders, the `*_xcode` and Android projects the compiler writes). Change the `.ely`/`.elyx` source and build again.
@@ -117,6 +118,7 @@ ELYSIUM_DEVICE=Esp32S3 elysium check app.ely   # refuse a device that can't run 
 elysium build --target rust lib.ely -o mylib/   # a Cargo crate Rust code depends on (typed functions)
 elysium build --release ...            # the build to ship: optimized, obfuscated, no dev tools (every target)
 elysium add date-fns                   # a library: from the registry, or ported from npm on the spot
+elysium add pypi:inflection            # a Python library, ported from PyPI with its pytest tests
 elysium share <name>                   # send a port for review later (when add couldn't)
 elysium publish packages/my-lib         # your own package (@org/name) to the registry, as a pull request
 elysium clean                          # empty the build cache (frees disk space)

@@ -273,6 +273,17 @@ pub struct AddOptions {
 
 /// `elysium add <spec>` from the folder `from`.
 pub fn add(spec: &str, from: &Path, opts: &AddOptions) -> Result<()> {
+    // A Python package: `pypi:name`, or a folder with pyproject.toml or setup.py.
+    if let Some(name) = spec.strip_prefix("pypi:") {
+        return add_python(name, None, from, opts);
+    }
+    {
+        let dir = Path::new(spec);
+        let dir = if dir.is_relative() { from.join(dir) } else { dir.to_path_buf() };
+        if !dir.join("package.json").is_file() && ["pyproject.toml", "setup.py", "setup.cfg"].iter().any(|f| dir.join(f).is_file()) {
+            return add_python(spec, Some(dir), from, opts);
+        }
+    }
     // A package folder on this computer (vendored, or downloaded already).
     let local = Path::new(spec);
     let local = if local.is_relative() { from.join(local) } else { local.to_path_buf() };
@@ -561,4 +572,151 @@ mod tests {
         assert_eq!(module_name("@scope/x"), "x");
         assert_eq!(ident("escape-html"), "escapeHtml");
     }
+}
+
+/// A Python package's license, from PyPI's `license_expression` (an SPDX
+/// expression), its `license`, or its "License ::" classifiers.
+pub fn python_license(info: &serde_json::Value) -> String {
+    if let Some(e) = info["license_expression"].as_str().filter(|e| !e.trim().is_empty()) {
+        return e.trim().to_string();
+    }
+    let classifiers: Vec<&str> = info["classifiers"].as_array().map(|a| a.iter().filter_map(|c| c.as_str()).collect()).unwrap_or_default();
+    let spdx = |text: &str| -> Option<&'static str> {
+        let t = text.to_ascii_lowercase();
+        Some(match () {
+            _ if t.contains("mit") => "MIT",
+            _ if t.contains("apache") => "Apache-2.0",
+            _ if t.contains("bsd") && (t.contains("3") || t.contains("new") || t.contains("revised")) => "BSD-3-Clause",
+            _ if t.contains("bsd") => "BSD-2-Clause",
+            _ if t.contains("isc") => "ISC",
+            _ if t.contains("python software foundation") || t == "psf" || t.contains("psf-2.0") => "PSF-2.0",
+            _ if t.contains("mozilla") || t.contains("mpl") => "MPL-2.0",
+            _ if t.contains("lesser") || t.contains("lgpl") => "LGPL-3.0",
+            _ if t.contains("affero") || t.contains("agpl") => "AGPL-3.0",
+            _ if t.contains("gpl") || t.contains("general public") => "GPL-3.0",
+            _ if t.contains("unlicense") => "Unlicense",
+            _ if t.contains("zlib") => "Zlib",
+            _ if t.contains("public domain") || t.contains("cc0") => "CC0-1.0",
+            _ => return None,
+        })
+    };
+    if let Some(c) = classifiers.iter().find(|c| c.starts_with("License ::")).and_then(|c| spdx(c.rsplit("::").next().unwrap_or(""))) {
+        return c.to_string();
+    }
+    let free = info["license"].as_str().unwrap_or("").trim();
+    // `license` is often the whole license text: its first line names it.
+    match spdx(free.lines().next().unwrap_or("")) {
+        Some(id) => id.to_string(),
+        None => free.lines().next().unwrap_or("").to_string(),
+    }
+}
+
+/// The source of a PyPI package (its sdist, which has its tests), unpacked
+/// in `dir`: the package's folder and PyPI's description of it.
+fn fetch_pypi(name: &str, version: Option<&str>, dir: &Path) -> Result<(PathBuf, serde_json::Value)> {
+    fs::create_dir_all(dir).map_err(|e| CompileError::new(format!("couldn't create {}: {}", dir.display(), e)))?;
+    let url = match version {
+        Some(v) => format!("https://pypi.org/pypi/{}/{}/json", name, v),
+        None => format!("https://pypi.org/pypi/{}/json", name),
+    };
+    let meta = run(Command::new("curl").args(["-fsSL", &url])).map_err(|e| CompileError::new(format!("couldn't find `{}` on PyPI: {}", name, e)))?;
+    let json: serde_json::Value = serde_json::from_str(&meta).map_err(|_| CompileError::new(format!("PyPI has no `{}`", name)))?;
+    let sdist = json["urls"].as_array().and_then(|u| u.iter().find(|f| f["packagetype"] == "sdist")).and_then(|f| f["url"].as_str());
+    let Some(sdist) = sdist else {
+        return Err(CompileError::new(format!("PyPI has no source of `{}` (only built wheels), so its tests can't come with it", name)));
+    };
+    let file = dir.join("package.tar.gz");
+    run(Command::new("curl").args(["-fsSL", "-o"]).arg(&file).arg(sdist)).map_err(|e| CompileError::new(format!("couldn't download {}: {}", sdist, e)))?;
+    if !sdist.ends_with(".tar.gz") && !sdist.ends_with(".tgz") {
+        return Err(CompileError::new(format!("`{}`'s source is a {} file, which elysium add doesn't unpack yet", name, sdist.rsplit('.').next().unwrap_or("?"))));
+    }
+    let into = dir.join("src");
+    fs::create_dir_all(&into).map_err(|e| CompileError::new(e.to_string()))?;
+    run(Command::new("tar").arg("-xzf").arg(&file).arg("-C").arg(&into)).map_err(|e| CompileError::new(format!("couldn't unpack {}: {}", file.display(), e)))?;
+    // The sdist holds one folder, `<name>-<version>`.
+    let top = fs::read_dir(&into).ok().and_then(|r| r.flatten().map(|e| e.path()).find(|p| p.is_dir())).ok_or_else(|| CompileError::new(format!("`{}`'s source is empty", name)))?;
+    Ok((top, json["info"].clone()))
+}
+
+/// `elysium add pypi:<name>` (or a folder with a Python package): port a
+/// Python package, with its tests, into `elysium_modules/<name>`.
+fn add_python(spec: &str, local: Option<PathBuf>, from: &Path, opts: &AddOptions) -> Result<()> {
+    let (name, version) = split_spec(spec);
+    let root = project_root(from);
+    let work = std::env::temp_dir().join(format!("ely-add-py-{}-{}", std::process::id(), module_name(&name).replace(['/', '.'], "-")));
+    let _ = fs::remove_dir_all(&work);
+    let (pkg, info) = match &local {
+        Some(dir) => (dir.clone(), serde_json::Value::Null),
+        None => fetch_pypi(&name, version.as_deref(), &work)?,
+    };
+    let found = crate::epm::port_py::find_package(&pkg)?;
+    let module = found.name.to_lowercase().replace('_', "-");
+    let dest = root.join("elysium_modules").join(&module);
+    if dest.join("elysium.json").exists() && !opts.force {
+        println!("`{}` is already in the project: import \"#/{}\" as {}", module, module, ident(&module));
+        return Ok(());
+    }
+    // The license: PyPI's, else the folder's pyproject.toml / LICENSE file.
+    let license = if info.is_null() {
+        let pyproject = fs::read_to_string(pkg.join("pyproject.toml")).unwrap_or_default();
+        let from_toml = pyproject.lines().find_map(|l| l.trim().strip_prefix("license").map(|v| v.trim_start_matches([' ', '=']).trim().trim_matches(['"', '\'', '{', '}']).trim().to_string()));
+        let text = ["LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING"].iter().find_map(|f| fs::read_to_string(pkg.join(f)).ok()).unwrap_or_default();
+        let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
+        python_license(&serde_json::json!({"license_expression": from_toml.filter(|t| !t.is_empty() && !t.starts_with("file")).unwrap_or_default(), "license": first}))
+    } else {
+        python_license(&info)
+    };
+    let note = match license_use(&license) {
+        LicenseUse::Refused(why) => {
+            let _ = fs::remove_dir_all(&work);
+            return Err(CompileError::new(format!(
+                "`{}` can't be ported: {}. Look for another package that does the same and has an open-source license (MIT, BSD, Apache, ISC…), and `elysium add` that one.",
+                name, why
+            )));
+        }
+        LicenseUse::Copyleft(note) => Some(note),
+        LicenseUse::Permissive => None,
+    };
+    if dest.exists() {
+        let _ = fs::remove_dir_all(&dest);
+    }
+    let files = crate::epm::port_py::port_package(&pkg, &dest)?;
+    for e in fs::read_dir(&pkg).map(|d| d.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+        let n = e.file_name().to_string_lossy().to_ascii_uppercase();
+        if n.starts_with("LICENSE") || n.starts_with("LICENCE") || n.starts_with("COPYING") || n.starts_with("NOTICE") {
+            let _ = fs::copy(e.path(), dest.join(e.file_name()));
+        }
+    }
+    let base = crate::epm::port_py::identifier_for(&found.name);
+    let entry = format!("{}.ely", base);
+    let version = info["version"].as_str().map(str::to_string).or(version).or(found.version.clone()).unwrap_or_else(|| "0.0.0".into());
+    let repository = info["project_urls"].as_object().and_then(|u| u.iter().find(|(k, _)| k.eq_ignore_ascii_case("source") || k.eq_ignore_ascii_case("repository") || k.eq_ignore_ascii_case("homepage"))).and_then(|(_, v)| v.as_str()).unwrap_or("").to_string();
+    let ours = serde_json::json!({
+        "name": module,
+        "version": version,
+        "description": info["summary"].as_str().unwrap_or(""),
+        "entry": entry,
+        "license": license,
+        "portedFrom": { "pypi": found.name, "version": version, "repository": repository },
+    });
+    fs::write(dest.join("elysium.json"), serde_json::to_string_pretty(&ours).unwrap() + "\n")
+        .map_err(|e| CompileError::new(format!("couldn't write {}: {}", dest.display(), e)))?;
+    let _ = fs::remove_dir_all(&work);
+    record_dependency(&root, &module, &version)?;
+    println!("Ported `{}` {} from {} ({}) into {}.", found.name, version, if local.is_some() { "a Python package folder" } else { "PyPI" }, license, dest.display());
+    if let Some(note) = note {
+        println!("  Its license is {}.", note);
+    }
+    println!("Use it with:\n  import \"#/{}\" as {}", module, base);
+    print_api(&dest.join(&entry), &base);
+    check_port(&dest, &files);
+    if opts.private || !shares(&root) || local.is_some() {
+        println!("Kept in this project only.");
+    } else {
+        match crate::epm::share::share(&dest) {
+            Ok(link) => println!("Shared for review, so other projects get it ready-made: {}", link),
+            Err(why) => println!("Not shared yet ({}). It works here; `elysium share {}` sends it for review later.", why, module),
+        }
+    }
+    Ok(())
 }

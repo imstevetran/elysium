@@ -1,0 +1,1847 @@
+/// Summary: Python's meanings, for code ported from Python with `elysium port-py`: truthiness, `str` and `repr`, `len`, indexing with negative numbers and slices, `//` and `%` that round down, dicts (any key, in the order added), Python's string, list and dict methods, classes with methods and bases, exceptions with their classes, and the `re` module. Every value is `Any`, as in Python.
+
+// ---------- what a value is ----------
+
+/// Summary: A field of a value, or nil (for nil itself too).
+func field(v: Any, name: Any) -> Any {
+    if v == nil { nil } else { js.get(v, name) }
+}
+
+/// Summary: A number as a whole number, its fraction dropped.
+func whole(v: Any) -> Int {
+    math.floor(js.trunc(v))
+}
+
+/// Summary: What a value is, as Python names it: "NoneType", "bool", "int", "float", "str", "list", "dict", "set", "function", "type" (a class) or the class's name (an instance).
+func kind(v: Any) -> String {
+    let tag = js.typeTag(v)
+    if tag == "[object Null]" { return "NoneType" }
+    if tag == "[object Boolean]" { return "bool" }
+    if tag == "[object Number]" { return if js.numberIsInteger(v) { "int" } else { "float" } }
+    if tag == "[object String]" { return "str" }
+    if tag == "[object Array]" { return "list" }
+    if tag == "[object Map]" { return "dict" }
+    if tag == "[object Set]" { return "set" }
+    if tag == "[object Function]" { return "function" }
+    if field(v, "__pymethods__") != nil { return "type" }
+    if field(v, "__pymatch__") == true { return "re.Match" }
+    if field(v, "__pyre__") == true { return "re.Pattern" }
+    let cls = field(v, "__class__")
+    if cls != nil { return js.str(field(cls, "__name__")) }
+    "dict"
+}
+
+/// Summary: Whether a value is true in an `if`: not None, False, 0, "", or an empty list, dict or set.
+func truthy(v: Any) throws -> Bool {
+    let k = kind(v)
+    if k == "NoneType" { return false }
+    if k == "bool" { return v == true }
+    if k == "int" || k == "float" { return js.number(v) != 0.0 }
+    if k == "str" { return js.str(v) != "" }
+    if k == "list" || k == "dict" || k == "set" { return len(v) > 0 }
+    let own = classMethod(field(v, "__class__"), "__bool__")
+    if own != nil { return callMethod(own, v, [], nil) == true }
+    let size = classMethod(field(v, "__class__"), "__len__")
+    if size != nil { return js.number(callMethod(size, v, [], nil)) != 0.0 }
+    true
+}
+
+// ---------- text ----------
+
+/// Summary: A float as Python writes it: always with a point (3.0), or in e-notation when it's very big or small.
+func floatText(v: Any) -> String {
+    let n = js.number(v)
+    if js.isNaN(n) { return "nan" }
+    if !js.isFinite(n) { return if n > 0.0 { "inf" } else { "-inf" } }
+    let t = js.str(n)
+    if js.method(t, "includes", ["e"]) == true || js.method(t, "includes", ["."]) == true { return t }
+    t + ".0"
+}
+
+/// Summary: `str(v)`: a value as text, as Python's print shows it.
+func str(v: Any) throws -> String {
+    let k = kind(v)
+    if k == "str" { return js.str(v) }
+    if k == "float" { return floatText(v) }
+    let own = classMethod(field(v, "__class__"), "__str__")
+    if own != nil { return js.str(callMethod(own, v, [], nil)) }
+    if isinstance(v, Exception) { return message(v) }
+    repr(v)
+}
+
+/// Summary: `repr(v)`: a value as Python code would write it ('text' in quotes).
+func repr(v: Any) throws -> String {
+    let k = kind(v)
+    if k == "NoneType" { return "None" }
+    if k == "bool" { return if v == true { "True" } else { "False" } }
+    if k == "int" { return js.str(v) }
+    if k == "float" { return floatText(v) }
+    if k == "str" {
+        let s = js.str(v)
+        if js.method(s, "includes", ["'"]) == true && js.method(s, "includes", ["\""]) != true {
+            return "\"" + s + "\""
+        }
+        return "'" + js.method(js.method(s, "replaceAll", ["\\", "\\\\"]), "replaceAll", ["'", "\\'"]) + "'"
+    }
+    if k == "list" {
+        var parts: [String] = []
+        for x in js.iterate(v) { parts.push(repr(x)) }
+        return "[" + parts.join(", ") + "]"
+    }
+    if k == "dict" {
+        var parts: [String] = []
+        for key in keys(v) { parts.push(repr(key) + ": " + repr(js.method(v, "get", [key]))) }
+        return "{" + parts.join(", ") + "}"
+    }
+    if k == "set" {
+        if len(v) == 0 { return "set()" }
+        var parts: [String] = []
+        for x in js.iterate(v) { parts.push(repr(x)) }
+        return "{" + parts.join(", ") + "}"
+    }
+    if k == "function" { return "<function>" }
+    if k == "type" { return "<class '" + js.str(field(v, "__name__")) + "'>" }
+    let own = classMethod(field(v, "__class__"), "__repr__")
+    if own != nil { return js.str(callMethod(own, v, [], nil)) }
+    if isinstance(v, Exception) {
+        let args = getattr(v, "args")
+        return k + "(" + (if len(args) == 1 { repr(field(args, 0)) } else { js.substring(repr(args), 1, repr(args).length - 1) }) + ")"
+    }
+    "<" + k + " object>"
+}
+
+// ---------- sizes, items and slices ----------
+
+/// Summary: `len(v)`: how many characters, items or keys.
+func len(v: Any) throws -> Int {
+    let k = kind(v)
+    if k == "str" || k == "list" { return whole(field(v, "length")) }
+    if k == "dict" || k == "set" { return whole(field(v, "size")) }
+    let own = classMethod(field(v, "__class__"), "__len__")
+    if own != nil { return whole(callMethod(own, v, [], nil)) }
+    throw error("TypeError", "object of code '" + k + "' has no len()")
+}
+
+/// Summary: A position counted from the end when it's negative, as Python's `xs[-1]`.
+func place(i: Any, size: Int) -> Int {
+    let n = whole(i)
+    if n < 0 { n + size } else { n }
+}
+
+/// Summary: `a[i]`: an item of a list or a character of text (negative counts from the end), or a dict's value.
+func getitem(a: Any, i: Any) throws -> Any {
+    let k = kind(a)
+    if k == "list" || k == "str" {
+        if kind(i) != "int" && kind(i) != "bool" { throw error("TypeError", k + " indices must be integers") }
+        let size = len(a)
+        let n = place(i, size)
+        if n < 0 || n >= size { throw error("IndexError", k + " index out of range") }
+        return field(a, n)
+    }
+    if k == "dict" {
+        if js.method(a, "has", [i]) != true { throw error("KeyError", repr(i)) }
+        return js.method(a, "get", [i])
+    }
+    let own = classMethod(field(a, "__class__"), "__getitem__")
+    if own != nil { return callMethod(own, a, [i], nil) }
+    throw error("TypeError", "'" + k + "' object is not subscriptable")
+}
+
+/// Summary: `a[i] = v`.
+func setitem(a: Any, i: Any, v: Any) throws -> Any {
+    let k = kind(a)
+    if k == "list" {
+        let size = len(a)
+        let n = place(i, size)
+        if n < 0 || n >= size { throw error("IndexError", "list assignment index out of range") }
+        js.set(a, n, v)
+        return nil
+    }
+    if k == "dict" {
+        js.method(a, "set", [i, v])
+        return nil
+    }
+    let own = classMethod(field(a, "__class__"), "__setitem__")
+    if own != nil { return callMethod(own, a, [i, v], nil) }
+    throw error("TypeError", "'" + k + "' object does not support item assignment")
+}
+
+/// Summary: `del a[i]`.
+func delitem(a: Any, i: Any) throws -> Any {
+    let k = kind(a)
+    if k == "list" {
+        let n = place(i, len(a))
+        if n < 0 || n >= len(a) { throw error("IndexError", "list assignment index out of range") }
+        js.method(a, "splice", [n, 1])
+        return nil
+    }
+    if k == "dict" {
+        if js.method(a, "has", [i]) != true { throw error("KeyError", repr(i)) }
+        js.method(a, "delete", [i])
+        return nil
+    }
+    throw error("TypeError", "'" + k + "' object doesn't support item deletion")
+}
+
+/// Summary: Where a slice's end falls, as Python's slices clamp it.
+func sliceEnd(i: Any, size: Int, otherwise: Int, step: Int) throws -> Int {
+    if i == nil { return otherwise }
+    var n = whole(i)
+    if n < 0 { n = n + size }
+    if step > 0 {
+        if n < 0 { 0 } else if n > size { size } else { n }
+    } else {
+        if n < -1 { -1 } else if n >= size { size - 1 } else { n }
+    }
+}
+
+/// Summary: `a[lo:hi:step]` of a list or text.
+func slice(a: Any, lo: Any, hi: Any, step: Any) throws -> Any {
+    let size = len(a)
+    let by = if step == nil { 1 } else { whole(step) }
+    if by == 0 { throw error("ValueError", "slice step cannot be zero") }
+    let start = sliceEnd(lo, size, if by > 0 { 0 } else { size - 1 }, by)
+    let stop = sliceEnd(hi, size, if by > 0 { size } else { -1 }, by)
+    var out: [Any] = []
+    var i = start
+    while (by > 0 && i < stop) || (by < 0 && i > stop) {
+        out.push(field(a, i))
+        i = i + by
+    }
+    if kind(a) == "str" {
+        var text = ""
+        for c in out { text = text + js.str(c) }
+        return text
+    }
+    out
+}
+
+/// Summary: `x in c`: an item of a list or set, a key of a dict, or text inside text.
+func contains(c: Any, x: Any) throws -> Bool {
+    let k = kind(c)
+    if k == "str" { return js.method(c, "includes", [x]) == true }
+    if k == "list" {
+        for item in js.iterate(c) {
+            if eq(item, x) { return true }
+        }
+        return false
+    }
+    if k == "dict" || k == "set" { return js.method(c, "has", [x]) == true }
+    let own = classMethod(field(c, "__class__"), "__contains__")
+    if own != nil { return truthy(callMethod(own, c, [x], nil)) }
+    throw error("TypeError", "argument of code '" + k + "' is not iterable")
+}
+
+/// Summary: What a `for` goes over: a list's items, text's characters, a dict's keys, a set's items.
+func iter(v: Any) throws -> [Any] {
+    let k = kind(v)
+    if k == "list" || k == "str" || k == "set" { return js.iterate(v) }
+    if k == "dict" { return keys(v) }
+    let own = classMethod(field(v, "__class__"), "__iter__")
+    if own != nil { return iter(callMethod(own, v, [], nil)) }
+    throw error("TypeError", "'" + k + "' object is not iterable")
+}
+
+/// Summary: A dict's keys, in the order they were added.
+func keys(d: Any) -> [Any] {
+    js.iterate(js.method(d, "keys", []))
+}
+
+// ---------- numbers ----------
+
+/// Summary: `a == b` as Python means it (1 == 1.0, lists and dicts by their contents).
+func eq(a: Any, b: Any) throws -> Bool {
+    let ka = kind(a)
+    let kb = kind(b)
+    let numbers = ka == "int" || ka == "float" || ka == "bool"
+    if numbers && (kb == "int" || kb == "float" || kb == "bool") { return js.number(a) == js.number(b) }
+    if ka == "dict" && kb == "dict" {
+        if len(a) != len(b) { return false }
+        for key in keys(a) {
+            if js.method(b, "has", [key]) != true || !eq(js.method(a, "get", [key]), js.method(b, "get", [key])) { return false }
+        }
+        return true
+    }
+    if ka == "list" && kb == "list" {
+        if len(a) != len(b) { return false }
+        var i = 0
+        while i < len(a) {
+            if !eq(field(a, i), field(b, i)) { return false }
+            i = i + 1
+        }
+        return true
+    }
+    let own = classMethod(field(a, "__class__"), "__eq__")
+    if own != nil { return truthy(callMethod(own, a, [b], nil)) }
+    a == b
+}
+
+/// Summary: `a < b`: numbers, text (letter by letter) and lists (item by item).
+func lt(a: Any, b: Any) throws -> Bool {
+    let ka = kind(a)
+    if ka == "list" && kind(b) == "list" {
+        var i = 0
+        while i < len(a) && i < len(b) {
+            if !eq(field(a, i), field(b, i)) { return lt(field(a, i), field(b, i)) }
+            i = i + 1
+        }
+        return len(a) < len(b)
+    }
+    if ka == "str" && kind(b) == "str" { return js.compare(a, "<", b) }
+    let own = classMethod(field(a, "__class__"), "__lt__")
+    if own != nil { return truthy(callMethod(own, a, [b], nil)) }
+    if (ka == "int" || ka == "float" || ka == "bool") && (kind(b) == "int" || kind(b) == "float" || kind(b) == "bool") {
+        return js.number(a) < js.number(b)
+    }
+    throw error("TypeError", "'<' not supported between instances of '" + ka + "' and '" + kind(b) + "'")
+}
+
+/// Summary: `a + b`: numbers add, text and lists join.
+func add(a: Any, b: Any) throws -> Any {
+    let ka = kind(a)
+    let kb = kind(b)
+    if ka == "list" && kb == "list" { return js.method(a, "concat", [b]) }
+    if ka == "str" && kb == "str" { return js.str(a) + js.str(b) }
+    if (ka == "int" || ka == "float" || ka == "bool") && (kb == "int" || kb == "float" || kb == "bool") {
+        let x: Any = if ka == "bool" { if a == true { 1 } else { 0 } } else { a }
+        let y: Any = if kb == "bool" { if b == true { 1 } else { 0 } } else { b }
+        return x + y
+    }
+    let own = classMethod(field(a, "__class__"), "__add__")
+    if own != nil { return callMethod(own, a, [b], nil) }
+    throw error("TypeError", "unsupported operand type(s) for +: '" + ka + "' and '" + kb + "'")
+}
+
+/// Summary: `a - b`: numbers subtract; sets take away.
+func sub2(a: Any, b: Any) throws -> Any {
+    if kind(a) == "set" { return setMethod(a, "difference", [b]) }
+    let ka = kind(a)
+    let kb = kind(b)
+    if !(ka == "int" || ka == "float" || ka == "bool") || !(kb == "int" || kb == "float" || kb == "bool") {
+        throw error("TypeError", "unsupported operand type(s) for -: '" + ka + "' and '" + kb + "'")
+    }
+    if ka == "float" || kb == "float" { return js.number(a) - js.number(b) }
+    whole(a) - whole(b)
+}
+
+/// Summary: `a | b`, `a & b`, `a ^ b` of whole numbers, or of sets (union, intersection, symmetric difference), or `a | b` of dicts (merged).
+func bitop(a: Any, op: String, b: Any) throws -> Any {
+    if kind(a) == "set" {
+        if op == "|" { return setMethod(a, "union", [b]) }
+        if op == "&" { return setMethod(a, "intersection", [b]) }
+        return setMethod(setMethod(a, "union", [b]), "difference", [setMethod(a, "intersection", [b])])
+    }
+    if kind(a) == "dict" && op == "|" {
+        let d = dict(a)
+        dictMethod(d, "update", [b])
+        return d
+    }
+    if op == "|" { return bits.or(whole(a), whole(b)) }
+    if op == "&" { return bits.and(whole(a), whole(b)) }
+    if op == "^" { return bits.xor(whole(a), whole(b)) }
+    if op == "<<" { return bits.shiftLeft(whole(a), whole(b)) }
+    bits.shiftRight(whole(a), whole(b))
+}
+
+/// Summary: `a += b`: a list grows in place (and is the same list); anything else is `a + b`.
+func iadd(a: Any, b: Any) throws -> Any {
+    if kind(a) == "list" {
+        for x in iter(b) { js.method(a, "push", [x]) }
+        return a
+    }
+    add(a, b)
+}
+
+/// Summary: `a or b` as Python means it: a when it's true, else b (worked out only then).
+func orElse(a: Any, b: Any) throws -> Any {
+    if truthy(a) { a } else { js.invoke(b, []) }
+}
+
+/// Summary: `a and b` as Python means it: a when it's false, else b (worked out only then).
+func andThen(a: Any, b: Any) throws -> Any {
+    if truthy(a) { js.invoke(b, []) } else { a }
+}
+
+/// Summary: `a * b`: numbers multiply; text or a list times a whole number repeats.
+func mul(a: Any, b: Any) throws -> Any {
+    let ka = kind(a)
+    let kb = kind(b)
+    if ka == "str" && kb == "int" { return js.method(a, "repeat", [if js.number(b) < 0.0 { 0 } else { b }]) }
+    if ka == "int" && kb == "str" { return mul(b, a) }
+    if ka == "list" && kb == "int" {
+        var out: [Any] = []
+        var i = 0
+        while i < (whole(b)) {
+            for x in js.iterate(a) { out.push(x) }
+            i = i + 1
+        }
+        return out
+    }
+    if ka == "int" && kb == "list" { return mul(b, a) }
+    a * b
+}
+
+/// Summary: `a / b`: always a float, and an error dividing by zero.
+func div(a: Any, b: Any) throws -> Float {
+    if js.number(b) == 0.0 { throw error("ZeroDivisionError", "division by zero") }
+    js.number(a) / js.number(b)
+}
+
+/// Summary: `a // b`: divided and rounded down (a whole number for whole numbers).
+func floordiv(a: Any, b: Any) throws -> Any {
+    if js.number(b) == 0.0 { throw error("ZeroDivisionError", "integer division or modulo by zero") }
+    let q = math.floor(js.number(a) / js.number(b))
+    if kind(a) == "int" && kind(b) == "int" { whole(q) } else { q }
+}
+
+/// Summary: `a % b`: the remainder with the sign of b (as Python), or text formatted with %s, %d, %r and %f.
+func mod(a: Any, b: Any) throws -> Any {
+    if kind(a) == "str" { return percent(js.str(a), b) }
+    if js.number(b) == 0.0 { throw error("ZeroDivisionError", "integer division or modulo by zero") }
+    let x = js.number(a)
+    let y = js.number(b)
+    let r = x - y * math.floor(x / y)
+    if kind(a) == "int" && kind(b) == "int" { whole(r) } else { r }
+}
+
+/// Summary: `a ** b`.
+func pow(a: Any, b: Any) throws -> Any {
+    let r = math.pow(js.number(a), js.number(b))
+    if kind(a) == "int" && kind(b) == "int" && js.number(b) >= 0.0 { whole(r) } else { r }
+}
+
+/// Summary: `-a`.
+func neg(a: Any) throws -> Any {
+    if kind(a) == "int" { 0 - (whole(a)) } else { 0.0 - js.number(a) }
+}
+
+/// Summary: `range(start, stop, step)` as a list.
+func range(start: Any, stop: Any, step: Any) throws -> [Any] {
+    let by = if step == nil { 1 } else { whole(step) }
+    if by == 0 { throw error("ValueError", "range() arg 3 must not be zero") }
+    var from = 0
+    var to = 0
+    if stop == nil { to = whole(start) } else {
+        from = whole(start)
+        to = whole(stop)
+    }
+    var out: [Any] = []
+    var i = from
+    while (by > 0 && i < to) || (by < 0 && i > to) {
+        out.push(i)
+        i = i + by
+    }
+    out
+}
+
+/// Summary: `int(v)`: a whole number from a number (towards zero) or from text (in a base).
+func int(v: Any, base: Any) throws -> Any {
+    let k = kind(v)
+    if k == "int" { return v }
+    if k == "bool" { return if v == true { 1 } else { 0 } }
+    if k == "float" { return whole(v) }
+    if k == "str" {
+        let text = string.trim(js.str(js.str(v)))
+        let b = if base == nil { 10 } else { base }
+        let n = js.parseInt(js.method(text, "replaceAll", ["_", ""]), b)
+        if js.isNaN(n) || js.str(js.method(js.method(js.str(js.trunc(n)), "toLowerCase", []), "padStart", [0])) == "" {
+            throw error("ValueError", "invalid literal for int() with base " + js.str(b) + ": " + repr(v))
+        }
+        return whole(n)
+    }
+    throw error("TypeError", "int() argument must be a string or a number, not '" + k + "'")
+}
+
+/// Summary: `float(v)`.
+func float(v: Any) throws -> Float {
+    let k = kind(v)
+    if k == "str" {
+        let t = js.method(string.trim(js.str(js.str(v))), "toLowerCase", [])
+        if t == "inf" || t == "+inf" || t == "infinity" { return 1.0 / 0.0 }
+        if t == "-inf" || t == "-infinity" { return -1.0 / 0.0 }
+        if t == "nan" { return 0.0 / 0.0 }
+        let n = js.number(t)
+        if js.isNaN(n) { throw error("ValueError", "could not convert string to float: " + repr(v)) }
+        return n
+    }
+    js.number(v)
+}
+
+/// Summary: `round(v, digits)`: to the nearest, a tie to the even one.
+func round(v: Any, digits: Any) throws -> Any {
+    let scale = if digits == nil { 1.0 } else { math.pow(10.0, js.number(digits)) }
+    let x = js.number(v) * scale
+    var r = js.trunc(math.floor(x))
+    let rest = x - r
+    if rest > 0.5 || (rest == 0.5 && js.number(mod(r, 2)) == 1.0) { r = r + 1.0 }
+    if digits == nil { whole(r) } else { r / scale }
+}
+
+// ---------- classes and exceptions ----------
+
+/// Summary: A class: its name, its base (or nil) and its methods (a record of functions that take the instance first).
+func klass(name: String, base: Any, methods: Any) -> Any {
+    {"__name__": name, "__base__": base, "__pymethods__": methods}
+}
+
+/// Summary: A class's method by name, looked for in the class and then its bases, or nil.
+func classMethod(cls: Any, name: String) -> Any {
+    var c = cls
+    while c != nil && field(c, "__pymethods__") != nil {
+        let f = field(field(c, "__pymethods__"), name)
+        if f != nil { return f }
+        c = field(c, "__base__")
+    }
+    nil
+}
+
+/// Summary: A class's method called on an instance: the instance goes first (not for a static method; a class method gets the class).
+func callMethod(f: Any, obj: Any, args: [Any], kw: Any) throws -> Any {
+    if field(f, "__pystatic__") != nil { return js.invoke(field(f, "__pystatic__"), [args, kw]) }
+    if field(f, "__pyclassmethod__") != nil {
+        let cls = if kind(obj) == "type" { obj } else { field(obj, "__class__") }
+        var all: [Any] = [cls]
+        for a in args { all.push(a) }
+        return js.invoke(field(f, "__pyclassmethod__"), [all, kw])
+    }
+    var all: [Any] = [obj]
+    for a in args { all.push(a) }
+    js.invoke(f, [all, kw])
+}
+
+/// Summary: A method that's read as a field (`@property`).
+func property(f: Any) -> Any {
+    {"__pyproperty__": f}
+}
+
+/// Summary: A method that takes no instance (`@staticmethod`).
+func staticmethod(f: Any) -> Any {
+    {"__pystatic__": f}
+}
+
+/// Summary: A method that takes the class instead of an instance (`@classmethod`).
+func classmethod(f: Any) -> Any {
+    {"__pyclassmethod__": f}
+}
+
+/// Summary: A new instance of a class, with `__init__` run on it with the arguments.
+func construct(cls: Any, args: [Any], kw: Any) throws -> Any {
+    var obj: Any = {"__class__": cls}
+    let ctor = classMethod(cls, "__init__")
+    if ctor != nil {
+        callMethod(ctor, obj, args, kw)
+    } else if isSubclass(cls, Exception) {
+        js.set(obj, "args", args)
+    }
+    obj
+}
+
+/// Summary: A base class's method called on an instance, for `super().name(...)`; an exception's `__init__` keeps its arguments.
+func invokeIn(cls: Any, name: String, obj: Any, args: [Any], kw: Any) throws -> Any {
+    let f = classMethod(cls, name)
+    if f != nil { return callMethod(f, obj, args, kw) }
+    if name == "__init__" {
+        if isSubclass(cls, Exception) { js.set(obj, "args", args) }
+        return nil
+    }
+    throw error("AttributeError", "'super' object has no attribute '" + name + "'")
+}
+
+/// Summary: `f(args, key=value)` for any callable: a ported function (it takes the arguments and the keywords), or a class (a new instance).
+func call(f: Any, args: [Any], kw: Any) throws -> Any {
+    if kind(f) == "type" { return construct(f, args, kw) }
+    if field(f, "__pybuiltin__") != nil { return callBuiltin(js.str(field(f, "__pybuiltin__")), args, kw) }
+    if kind(f) != "function" { throw error("TypeError", "'" + kind(f) + "' object is not callable") }
+    js.invoke(f, [args, kw])
+}
+
+/// Summary: A call's argument by place, else by name, else its default; an error when it's missing and has none.
+func arg(args: Any, kw: Any, at: Int, name: String, otherwise: Any, hasDefault: Bool) throws -> Any {
+    if at < whole(field(args, "length")) { return field(args, at) }
+    if kw != nil && js.method(kw, "has", [name]) == true { return js.method(kw, "get", [name]) }
+    if hasDefault { return otherwise }
+    throw error("TypeError", "missing required argument: '" + name + "'")
+}
+
+/// Summary: The arguments from a place on, for `*args`.
+func rest(args: Any, from: Int) -> Any {
+    js.slice(args, from, nil)
+}
+
+/// Summary: The keywords not named, for `**kwargs`.
+func restKw(kw: Any, named: [Any]) throws -> Any {
+    let d = dict(nil)
+    if kw == nil { return d }
+    for k in keys(kw) {
+        if js.method(named, "includes", [k]) != true { js.method(d, "set", [k, js.method(kw, "get", [k])]) }
+    }
+    d
+}
+
+/// Summary: Keywords for a call, from [name, value] pairs.
+func kwargs(pairs: [Any]) throws -> Any {
+    dict(pairs)
+}
+
+/// Summary: `obj.name(args)`: an instance's method, or Python's own methods of text, lists, dicts, sets, patterns and matches.
+func method(obj: Any, name: String, args: [Any], kw: Any) throws -> Any {
+    let k = kind(obj)
+    if k == "str" { return strMethod(js.str(obj), name, args, kw) }
+    if k == "list" { return listMethod(obj, name, args, kw) }
+    if k == "dict" { return dictMethod(obj, name, args) }
+    if k == "set" { return setMethod(obj, name, args) }
+    if k == "re.Match" { return matchMethod(obj, name, args) }
+    if k == "re.Pattern" { return patternMethod(obj, name, args, kw) }
+    if k == "type" {
+        let f = classMethod(obj, name)
+        if f != nil {
+            if field(f, "__pystatic__") != nil || field(f, "__pyclassmethod__") != nil { return callMethod(f, obj, args, kw) }
+            return js.invoke(f, [args, kw])
+        }
+    }
+    let own = if field(obj, "__class__") != nil && js.method(js.keys(obj), "includes", [name]) == true { field(obj, name) } else { nil }
+    if own != nil { return call(own, args, kw) }
+    let f = classMethod(field(obj, "__class__"), name)
+    if f == nil { throw error("AttributeError", "'" + k + "' object has no attribute '" + name + "'") }
+    callMethod(f, obj, args, kw)
+}
+
+/// Summary: `obj.name`: an instance's field, a property's value, a method bound to the instance, or a class's attribute.
+func getattr(obj: Any, name: String) throws -> Any {
+    let k = kind(obj)
+    if k == "type" {
+        if name == "__name__" { return field(obj, "__name__") }
+        let f = classMethod(obj, name)
+        if f != nil {
+            if field(f, "__pystatic__") != nil { return field(f, "__pystatic__") }
+            return f
+        }
+    }
+    if name == "args" && isinstance(obj, Exception) && field(obj, "args") == nil { return [] }
+    if k == "re.Match" && (name == "string" || name == "re") { return field(obj, name) }
+    if k == "re.Pattern" && (name == "pattern" || name == "flags") { return field(obj, if name == "flags" { "pyflags" } else { name }) }
+    if field(obj, "__class__") != nil {
+        if js.method(js.keys(obj), "includes", [name]) == true { return field(obj, name) }
+        if name == "__class__" { return field(obj, "__class__") }
+        let f = classMethod(field(obj, "__class__"), name)
+        if f != nil {
+            if field(f, "__pyproperty__") != nil { return callMethod(field(f, "__pyproperty__"), obj, [], nil) }
+            if kind(f) == "function" || field(f, "__pystatic__") != nil || field(f, "__pyclassmethod__") != nil {
+                return (a: Any, kw: Any) -> {
+                    return callMethod(f, obj, js.iterate(a), kw)
+                }
+            }
+            return f
+        }
+    }
+    throw error("AttributeError", "'" + k + "' object has no attribute '" + name + "'")
+}
+
+/// Summary: Whether `obj.name` is there.
+func hasattr(obj: Any, name: String) throws -> Bool {
+    if field(obj, "__class__") == nil && kind(obj) != "type" { return false }
+    js.method(js.keys(obj), "includes", [name]) == true || classMethod(if kind(obj) == "type" { obj } else { field(obj, "__class__") }, name) != nil
+}
+
+/// Summary: `obj.name = v`.
+func setattr(obj: Any, name: String, v: Any) throws -> Any {
+    js.set(obj, name, v)
+    nil
+}
+
+/// Summary: Whether class `c` is `base` or comes from it.
+func isSubclass(c: Any, base: Any) -> Bool {
+    var at = c
+    while at != nil {
+        if at == base { return true }
+        at = field(at, "__base__")
+    }
+    false
+}
+
+/// Summary: `isinstance(v, cls)`: cls a class, one of Python's own types by name ("str", "int"...), or a list of them.
+func isinstance(v: Any, cls: Any) throws -> Bool {
+    if kind(cls) == "list" {
+        for c in js.iterate(cls) {
+            if isinstance(v, c) { return true }
+        }
+        return false
+    }
+    let k = kind(v)
+    if field(cls, "__pybuiltin__") != nil || kind(cls) == "str" {
+        let want = if kind(cls) == "str" { js.str(cls) } else { js.str(field(cls, "__pybuiltin__")) }
+        if want == "tuple" { return k == "list" }
+        if want == "frozenset" { return k == "set" }
+        if want == "object" { return true }
+        if want == "float" { return k == "float" }
+        if want == "int" { return k == "int" || k == "bool" }
+        return k == want
+    }
+    let own = field(v, "__class__")
+    own != nil && isSubclass(own, cls)
+}
+
+/// Summary: An exception of one of Python's own kinds ("ValueError", "KeyError"...) with its message, to throw.
+func error(name: String, message: String) throws -> Any {
+    construct(builtin(name), [message], nil)
+}
+
+let Exception = klass("Exception", nil, {})
+let ArithmeticError = klass("ArithmeticError", Exception, {})
+let LookupError = klass("LookupError", Exception, {})
+
+/// Summary: One of Python's own exception classes by name.
+func builtin(name: String) -> Any {
+    if name == "Exception" { return Exception }
+    if name == "ArithmeticError" { return ArithmeticError }
+    if name == "LookupError" { return LookupError }
+    let found = field(builtins, name)
+    if found != nil { return found }
+    let base = if name == "ZeroDivisionError" || name == "OverflowError" { ArithmeticError } else if name == "KeyError" || name == "IndexError" { LookupError } else { Exception }
+    let made = klass(name, base, {})
+    js.set(builtins, name, made)
+    made
+}
+
+var builtins: Any = {}
+
+/// Summary: An exception's message: its first argument, as `str(e)` shows it.
+func message(e: Any) throws -> String {
+    let args = field(e, "args")
+    if args == nil || len(args) == 0 { return if kind(e) == "str" { js.str(e) } else { "" } }
+    if len(args) == 1 { return str(field(args, 0)) }
+    repr(args)
+}
+
+// ---------- the methods of text, lists, dicts and sets ----------
+
+/// Summary: The characters `strip` takes off: the ones given, or white space.
+func stripSet(args: [Any]) -> String {
+    if args.length == 0 || args[0] == nil { " \t\n\r\u{b}\u{c}" } else { js.str(args[0]) }
+}
+
+/// Summary: Python's methods of text: upper, lower, strip, split, join, replace, startswith, find, format and the rest.
+func strMethod(s: String, name: String, args: [Any], kw: Any) throws -> Any {
+    let a0: Any = if args.length > 0 { args[0] } else { nil }
+    let a1: Any = if args.length > 1 { args[1] } else { nil }
+    if name == "upper" { return js.method(s, "toUpperCase", []) }
+    if name == "lower" || name == "casefold" { return js.method(s, "toLowerCase", []) }
+    if name == "strip" || name == "lstrip" || name == "rstrip" {
+        let set = stripSet(args)
+        var from = 0
+        var to = s.length
+        if name != "rstrip" {
+            while from < to && js.method(set, "includes", [field(s, from)]) == true { from = from + 1 }
+        }
+        if name != "lstrip" {
+            while to > from && js.method(set, "includes", [field(s, to - 1)]) == true { to = to - 1 }
+        }
+        return js.substring(s, from, to)
+    }
+    if name == "split" || name == "rsplit" {
+        let sep = if kw != nil && js.method(kw, "has", ["sep"]) == true { js.method(kw, "get", ["sep"]) } else { a0 }
+        let most = if kw != nil && js.method(kw, "has", ["maxsplit"]) == true { js.method(kw, "get", ["maxsplit"]) } else { a1 }
+        return split(s, sep, most, name == "rsplit")
+    }
+    if name == "splitlines" {
+        var out: [Any] = []
+        for line in js.iterate(js.method(js.method(s, "replaceAll", ["\r\n", "\n"]), "split", ["\n"])) { out.push(line) }
+        if out.length > 0 && js.str(out[out.length - 1]) == "" { js.method(out, "pop", []) }
+        return out
+    }
+    if name == "join" {
+        var parts: [String] = []
+        for x in iter(a0) {
+            if kind(x) != "str" { throw error("TypeError", "sequence item: expected str instance, " + kind(x) + " found") }
+            parts.push(js.str(x))
+        }
+        return parts.join(s)
+    }
+    if name == "replace" {
+        if a1 == nil { throw error("TypeError", "replace expected 2 arguments") }
+        if args.length > 2 {
+            var left = whole(args[2])
+            var out = s
+            var text = ""
+            while left != 0 && js.method(out, "includes", [a0]) == true {
+                let at = whole((js.indexOf(out, a0, nil)))
+                text = text + js.substring(out, 0, at) + js.str(a1)
+                out = js.substring(out, at + len(a0), out.length)
+                left = left - 1
+                if js.str(a0) == "" { break }
+            }
+            return text + out
+        }
+        return js.method(s, "replaceAll", [a0, a1])
+    }
+    if name == "startswith" || name == "endswith" {
+        let wants: [Any] = if kind(a0) == "list" { js.iterate(a0) } else { [a0] }
+        let text = if a1 == nil { s } else { js.substring(s, place(a1, s.length), s.length) }
+        for w in wants {
+            if (if name == "startswith" { string.startsWith(text, js.str(w)) } else { string.endsWith(text, js.str(w)) }) { return true }
+        }
+        return false
+    }
+    if name == "find" || name == "index" {
+        let at = whole((js.indexOf(s, a0, if a1 == nil { 0 } else { a1 })))
+        if at < 0 && name == "index" { throw error("ValueError", "substring not found") }
+        return at
+    }
+    if name == "rfind" || name == "rindex" {
+        let at = whole((js.lastIndexOf(s, a0, nil)))
+        if at < 0 && name == "rindex" { throw error("ValueError", "substring not found") }
+        return at
+    }
+    if name == "count" {
+        if js.str(a0) == "" { return s.length + 1 }
+        return len(js.method(s, "split", [a0])) - 1
+    }
+    if name == "isdigit" || name == "isnumeric" || name == "isdecimal" { return s != "" && js.exec("^[0-9]+$", "u", s) != nil }
+    if name == "isalpha" { return s != "" && js.exec("^\\p{L}+$", "u", s) != nil }
+    if name == "isalnum" { return s != "" && js.exec("^[\\p{L}\\p{N}]+$", "u", s) != nil }
+    if name == "isspace" { return s != "" && js.exec("^\\s+$", "u", s) != nil }
+    if name == "isupper" { return js.exec("\\p{Lu}", "u", s) != nil && js.method(s, "toUpperCase", []) == s }
+    if name == "islower" { return js.exec("\\p{Ll}", "u", s) != nil && js.method(s, "toLowerCase", []) == s }
+    if name == "capitalize" {
+        if s == "" { return s }
+        return js.method(js.substring(s, 0, 1), "toUpperCase", []) + js.method(js.substring(s, 1, s.length), "toLowerCase", [])
+    }
+    if name == "title" {
+        return js.method(js.method(s, "toLowerCase", []), "replace", [js.regex("(^|[^\\p{L}])(\\p{L})", "gu"), (all: Any, before: Any, letter: Any) -> {
+            return js.str(before) + js.method(letter, "toUpperCase", [])
+        }])
+    }
+    if name == "swapcase" {
+        var out = ""
+        for c in js.iterate(s) {
+            let up = js.method(c, "toUpperCase", [])
+            out = out + js.str(if up == c { js.method(c, "toLowerCase", []) } else { up })
+        }
+        return out
+    }
+    if name == "zfill" {
+        let width = whole(a0)
+        if s.length >= width { return s }
+        let sign = if string.startsWith(s, "-") || string.startsWith(s, "+") { js.substring(s, 0, 1) } else { "" }
+        return sign + js.method("", "padStart", [width - s.length, "0"]) + js.substring(s, sign.length, s.length)
+    }
+    if name == "ljust" || name == "rjust" || name == "center" {
+        let width = whole(a0)
+        let fill = if a1 == nil { " " } else { js.str(a1) }
+        if s.length >= width { return s }
+        if name == "ljust" { return js.method(s, "padEnd", [width, fill]) }
+        if name == "rjust" { return js.method(s, "padStart", [width, fill]) }
+        let total = width - s.length
+        let left = total / 2 + (if total % 2 == 1 && width % 2 == 1 { 1 } else { 0 })
+        return js.method(js.method(s, "padStart", [s.length + left, fill]), "padEnd", [width, fill])
+    }
+    if name == "partition" || name == "rpartition" {
+        let at = whole(js.method(s, if name == "partition" { "indexOf" } else { "lastIndexOf" }, [a0]))
+        if at < 0 { return if name == "partition" { [s, "", ""] } else { ["", "", s] } }
+        return [js.substring(s, 0, at), a0, js.substring(s, at + len(a0), s.length)]
+    }
+    if name == "format" { return format(s, args) }
+    if name == "encode" { return s }
+    throw error("AttributeError", "'str' object has no attribute '" + name + "'")
+}
+
+/// Summary: `s.split(sep, maxsplit)`: on white space (runs of it, none at the ends) when sep is None.
+func split(s: String, sep: Any, most: Any, fromRight: Bool) throws -> [Any] {
+    let limit = if most == nil { -1 } else { whole(most) }
+    var out: [Any] = []
+    if sep == nil {
+        let words: [Any] = js.iterate(js.method(string.trim(js.str(s)), "split", [js.regex("\\s+", "")]))
+        if string.trim(js.str(s)) == "" { return [] }
+        if limit < 0 || words.length <= limit + 1 { return words }
+        if fromRight {
+            var head = ""
+            var i = 0
+            while i < words.length - limit {
+                head = head + (if i > 0 { " " } else { "" }) + js.str(words[i])
+                i = i + 1
+            }
+            out.push(head)
+            while i < words.length {
+                out.push(words[i])
+                i = i + 1
+            }
+            return out
+        }
+        var i = 0
+        var rest = js.method(s, "trimStart", [])
+        while i < limit {
+            out.push(words[i])
+            rest = js.method(js.substring(rest, len(words[i]), len(rest)), "trimStart", [])
+            i = i + 1
+        }
+        out.push(rest)
+        return out
+    }
+    if js.str(sep) == "" { throw error("ValueError", "empty separator") }
+    let parts: [Any] = js.iterate(js.method(s, "split", [sep]))
+    if limit < 0 || parts.length <= limit + 1 { return parts }
+    if fromRight {
+        let cut = parts.length - limit
+        var head: [String] = []
+        var i = 0
+        while i < cut {
+            head.push(js.str(parts[i]))
+            i = i + 1
+        }
+        out.push(head.join(js.str(sep)))
+        while i < parts.length {
+            out.push(parts[i])
+            i = i + 1
+        }
+        return out
+    }
+    var i = 0
+    while i < limit {
+        out.push(parts[i])
+        i = i + 1
+    }
+    var tail: [String] = []
+    while i < parts.length {
+        tail.push(js.str(parts[i]))
+        i = i + 1
+    }
+    out.push(tail.join(js.str(sep)))
+    out
+}
+
+/// Summary: A key function's value for sorting, or the item itself.
+func keyOf(item: Any, key: Any) throws -> Any {
+    if key == nil { item } else { call(key, [item], nil) }
+}
+
+/// Summary: `sorted(items, key, reverse)`: a new list, in order, ties kept in the order they came.
+func sorted(items: Any, key: Any, reverse: Any) throws -> [Any] {
+    var out: [Any] = []
+    for x in iter(items) { out.push(x) }
+    // Insertion sort: stable, and compares with Python's `<`.
+    var i = 1
+    while i < out.length {
+        let x = out[i]
+        let kx = keyOf(x, key)
+        var j = i - 1
+        while j >= 0 && (if truthy(reverse) { lt(keyOf(out[j], key), kx) } else { lt(kx, keyOf(out[j], key)) }) {
+            out[j + 1] = out[j]
+            j = j - 1
+        }
+        out[j + 1] = x
+        i = i + 1
+    }
+    out
+}
+
+/// Summary: Python's methods of lists: append, extend, insert, pop, remove, index, count, sort, reverse, copy, clear.
+func listMethod(xs: Any, name: String, args: [Any], kw: Any) throws -> Any {
+    let a0: Any = if args.length > 0 { args[0] } else { nil }
+    if name == "append" {
+        js.method(xs, "push", [a0])
+        return nil
+    }
+    if name == "extend" {
+        for x in iter(a0) { js.method(xs, "push", [x]) }
+        return nil
+    }
+    if name == "insert" {
+        let size = len(xs)
+        var at = place(a0, size)
+        if at < 0 { at = 0 }
+        if at > size { at = size }
+        js.method(xs, "splice", [at, 0, args[1]])
+        return nil
+    }
+    if name == "pop" {
+        if len(xs) == 0 { throw error("IndexError", "pop from empty list") }
+        let at = if a0 == nil { len(xs) - 1 } else { place(a0, len(xs)) }
+        if at < 0 || at >= len(xs) { throw error("IndexError", "pop index out of range") }
+        let item = field(xs, at)
+        js.method(xs, "splice", [at, 1])
+        return item
+    }
+    if name == "remove" || name == "index" {
+        var i = 0
+        while i < len(xs) {
+            if eq(field(xs, i), a0) {
+                if name == "index" { return i }
+                js.method(xs, "splice", [i, 1])
+                return nil
+            }
+            i = i + 1
+        }
+        throw error("ValueError", if name == "index" { repr(a0) + " is not in list" } else { "list.remove(x): x not in list" })
+    }
+    if name == "count" {
+        var n = 0
+        for x in js.iterate(xs) {
+            if eq(x, a0) { n = n + 1 }
+        }
+        return n
+    }
+    if name == "sort" {
+        let key = if kw != nil && js.method(kw, "has", ["key"]) == true { js.method(kw, "get", ["key"]) } else { nil }
+        let reverse = if kw != nil && js.method(kw, "has", ["reverse"]) == true { js.method(kw, "get", ["reverse"]) } else { false }
+        let order = sorted(xs, key, reverse)
+        var i = 0
+        while i < order.length {
+            js.set(xs, i, order[i])
+            i = i + 1
+        }
+        return nil
+    }
+    if name == "reverse" {
+        js.method(xs, "reverse", [])
+        return nil
+    }
+    if name == "copy" { return js.slice(xs, 0, nil) }
+    if name == "clear" {
+        js.method(xs, "splice", [0, len(xs)])
+        return nil
+    }
+    throw error("AttributeError", "'list' object has no attribute '" + name + "'")
+}
+
+/// Summary: A new dict, from a list of [key, value] pairs (or empty for nil).
+func dict(pairs: Any) throws -> Any {
+    let d = js.collection("Map", nil)
+    if pairs == nil { return d }
+    if kind(pairs) == "dict" {
+        for k in keys(pairs) { js.method(d, "set", [k, js.method(pairs, "get", [k])]) }
+        return d
+    }
+    for p in iter(pairs) { js.method(d, "set", [getitem(p, 0), getitem(p, 1)]) }
+    d
+}
+
+/// Summary: Python's methods of dicts: get, keys, values, items, pop, setdefault, update, copy, clear.
+func dictMethod(d: Any, name: String, args: [Any]) throws -> Any {
+    let a0: Any = if args.length > 0 { args[0] } else { nil }
+    let a1: Any = if args.length > 1 { args[1] } else { nil }
+    if name == "get" { return if js.method(d, "has", [a0]) == true { js.method(d, "get", [a0]) } else { a1 } }
+    if name == "keys" { return keys(d) }
+    if name == "values" { return js.iterate(js.method(d, "values", [])) }
+    if name == "items" {
+        var out: [Any] = []
+        for k in keys(d) { out.push([k, js.method(d, "get", [k])]) }
+        return out
+    }
+    if name == "pop" {
+        if js.method(d, "has", [a0]) == true {
+            let v = js.method(d, "get", [a0])
+            js.method(d, "delete", [a0])
+            return v
+        }
+        if args.length > 1 { return a1 }
+        throw error("KeyError", repr(a0))
+    }
+    if name == "setdefault" {
+        if js.method(d, "has", [a0]) != true { js.method(d, "set", [a0, a1]) }
+        return js.method(d, "get", [a0])
+    }
+    if name == "update" {
+        if a0 != nil {
+            if kind(a0) == "dict" {
+                for k in keys(a0) { js.method(d, "set", [k, js.method(a0, "get", [k])]) }
+            } else {
+                for p in iter(a0) { js.method(d, "set", [getitem(p, 0), getitem(p, 1)]) }
+            }
+        }
+        return nil
+    }
+    if name == "copy" { return dict(d) }
+    if name == "clear" {
+        js.method(d, "clear", [])
+        return nil
+    }
+    throw error("AttributeError", "'dict' object has no attribute '" + name + "'")
+}
+
+/// Summary: A new set, of a list's items (or empty for nil).
+func set(items: Any) throws -> Any {
+    let s = js.collection("Set", nil)
+    if items != nil {
+        for x in iter(items) { js.method(s, "add", [x]) }
+    }
+    s
+}
+
+/// Summary: Python's methods of sets: add, remove, discard, union, intersection, difference.
+func setMethod(s: Any, name: String, args: [Any]) throws -> Any {
+    let a0: Any = if args.length > 0 { args[0] } else { nil }
+    if name == "add" {
+        js.method(s, "add", [a0])
+        return nil
+    }
+    if name == "discard" {
+        js.method(s, "delete", [a0])
+        return nil
+    }
+    if name == "remove" {
+        if js.method(s, "has", [a0]) != true { throw error("KeyError", repr(a0)) }
+        js.method(s, "delete", [a0])
+        return nil
+    }
+    if name == "union" {
+        let out = set(s)
+        for x in iter(a0) { js.method(out, "add", [x]) }
+        return out
+    }
+    if name == "intersection" || name == "difference" {
+        let other = set(a0)
+        let out = set(nil)
+        for x in js.iterate(s) {
+            if (js.method(other, "has", [x]) == true) == (name == "intersection") { js.method(out, "add", [x]) }
+        }
+        return out
+    }
+    if name == "copy" { return set(s) }
+    throw error("AttributeError", "'set' object has no attribute '" + name + "'")
+}
+
+// ---------- formatting ----------
+
+/// Summary: A whole number written in a base (2, 8 or 16), in lower-case letters.
+func digits(n: Int, base: Int) -> String {
+    if n == 0 { return "0" }
+    let chars = "0123456789abcdef"
+    var x = n
+    var out = ""
+    while x > 0 {
+        out = js.str(field(chars, x % base)) + out
+        x = x / base
+    }
+    out
+}
+
+/// Summary: A number in e-notation with some digits after the point, as Python writes it (1.50e+03).
+func exponential(x: Float, places: Int) -> String {
+    if x == 0.0 { return js.toFixed(0.0, places) + "e+00" }
+    var e = math.floor(math.log10(x))
+    var m = x / math.pow(10.0, e)
+    if js.number(js.toFixed(m, places)) >= 10.0 {
+        e = e + 1
+        m = m / 10.0
+    }
+    let mark = if e < 0 { "-" } else { "+" }
+    let size = if e < 0 { 0 - e } else { e }
+    js.toFixed(m, places) + "e" + mark + (if size < 10 { "0" } else { "" }) + size
+}
+
+/// Summary: A number rounded to some significant digits, its trailing zeros dropped (Python's "g").
+func significant(x: Float, places: Int) -> String {
+    if x == 0.0 { return "0" }
+    let e = math.floor(math.log10(x))
+    let p = if places < 1 { 1 } else { places }
+    if e < -4 || e >= p {
+        let t = exponential(x, p - 1)
+        let parts = string.split(t, "e")
+        var head = parts[0]
+        if string.contains(head, ".") {
+            while string.endsWith(head, "0") { head = string.substring(head, 0, head.length - 1) }
+            if string.endsWith(head, ".") { head = string.substring(head, 0, head.length - 1) }
+        }
+        return head + "e" + parts[1]
+    }
+    var t = js.toFixed(x, if p - 1 - e < 0 { 0 } else { p - 1 - e })
+    if string.contains(t, ".") {
+        while string.endsWith(t, "0") { t = string.substring(t, 0, t.length - 1) }
+        if string.endsWith(t, ".") { t = string.substring(t, 0, t.length - 1) }
+    }
+    t
+}
+
+/// Summary: A value formatted by a format fmt, as `f"{v:>8.2f}"` and `format(v, fmt)`: fill, align, sign, width, thousands, precision and code (d, f, e, %, s, x, o, b).
+func formatValue(v: Any, fmt: String) throws -> String {
+    let m = js.exec("^(?:(.)?([<>^=]))?([+\\- ])?(0)?([0-9]+)?([,_])?(?:\\.([0-9]+))?([bcdeEfFgGnosxX%])?$", "", fmt)
+    if m == nil { throw error("ValueError", "Invalid format specifier '" + fmt + "'") }
+    let fill = if field(m, 1) == nil { if field(m, 4) != nil { "0" } else { " " } } else { js.str(field(m, 1)) }
+    let align: Any = field(m, 2)
+    let sign: Any = field(m, 3)
+    let width = if field(m, 5) == nil { 0 } else { whole(field(m, 5)) }
+    let group: Any = field(m, 6)
+    let precision: Any = field(m, 7)
+    let code: Any = field(m, 8)
+    let k = kind(v)
+    var text = ""
+    let numeric = k == "int" || k == "float" || k == "bool"
+    if code == "s" || (code == nil && !numeric) {
+        text = str(v)
+        if precision != nil { text = js.substring(text, 0, whole(precision)) }
+    } else {
+        let n = js.number(v)
+        let negative = n < 0.0
+        let x = if negative { 0.0 - n } else { n }
+        if code == "f" || code == "F" || code == "%" {
+            let digits = if precision == nil { 6 } else { precision }
+            text = js.toFixed(if code == "%" { x * 100.0 } else { x }, digits)
+        } else if code == "e" || code == "E" {
+            text = exponential(x, if precision == nil { 6 } else { whole(precision) })
+            if code == "E" { text = js.method(text, "toUpperCase", []) }
+        } else if code == "x" || code == "X" || code == "o" || code == "b" {
+            text = digits(whole(x), if code == "o" { 8 } else if code == "b" { 2 } else { 16 })
+            if code == "X" { text = js.method(text, "toUpperCase", []) }
+        } else if code == "g" || code == "G" || (code == nil && k == "float") {
+            text = if precision == nil { floatText(x) } else { significant(x, whole(precision)) }
+        } else {
+            text = js.str(js.trunc(x))
+        }
+        if group != nil {
+            let parts: [Any] = js.iterate(js.method(text, "split", ["."]))
+            let whole = js.method(js.str(parts[0]), "replace", [js.regex("\\B(?=(\\d{3})+(?!\\d))", "g"), js.str(group)])
+            text = if parts.length > 1 { js.str(whole) + "." + js.str(parts[1]) } else { js.str(whole) }
+        }
+        if code == "%" { text = text + "%" }
+        let mark = if negative { "-" } else if sign == "+" { "+" } else if sign == " " { " " } else { "" }
+        if (align == "=" || (align == nil && field(m, 4) != nil)) && text.length + mark.length < width {
+            return mark + js.method(text, "padStart", [width - mark.length, fill])
+        }
+        text = mark + text
+    }
+    if text.length >= width { return text }
+    let how = if align == nil { if numeric && code != "s" { ">" } else { "<" } } else { js.str(align) }
+    if how == "<" { return js.method(text, "padEnd", [width, fill]) }
+    if how == ">" || how == "=" { return js.method(text, "padStart", [width, fill]) }
+    let left = (width - text.length) / 2
+    js.method(js.method(text, "padStart", [text.length + left, fill]), "padEnd", [width, fill])
+}
+
+/// Summary: `"{} and {name}".format(args)`: each {} filled with the next argument, {0} by place, {:fmt} formatted; {{ and }} stay as braces. Named fields take a dict as the last argument.
+func format(s: String, args: [Any]) throws -> String {
+    var out = ""
+    var next = 0
+    var i = 0
+    while i < s.length {
+        let c = js.str(field(s, i))
+        if c == "{" && js.str(field(s, i + 1)) == "{" {
+            out = out + "{"
+            i = i + 2
+            continue
+        }
+        if c == "}" && js.str(field(s, i + 1)) == "}" {
+            out = out + "}"
+            i = i + 2
+            continue
+        }
+        if c == "{" {
+            let close = whole((js.indexOf(s, "}", i)))
+            let field = js.substring(s, i + 1, close)
+            let colon = whole((js.indexOf(field, ":", nil)))
+            let name = if colon < 0 { field } else { js.substring(field, 0, colon) }
+            let fmt = if colon < 0 { "" } else { js.substring(field, colon + 1, field.length) }
+            var conv = ""
+            var label = name
+            if js.method(name, "includes", ["!"]) == true {
+                let bang = whole((js.indexOf(name, "!", nil)))
+                conv = js.substring(name, bang + 1, name.length)
+                label = js.substring(name, 0, bang)
+            }
+            var v: Any = nil
+            if label == "" {
+                v = args[next]
+                next = next + 1
+            } else if js.exec("^[0-9]+$", "", label) != nil {
+                v = args[whole(label)]
+            } else {
+                v = getitem(args[args.length - 1], label)
+            }
+            if conv == "r" { v = repr(v) } else if conv == "s" { v = str(v) }
+            out = out + formatValue(v, fmt)
+            i = close + 1
+            continue
+        }
+        out = out + c
+        i = i + 1
+    }
+    out
+}
+
+/// Summary: `"%s is %d" % args`: printf-style formatting with %s, %r, %d, %i, %f (with width and precision), %x and %%.
+func percent(s: String, args: Any) throws -> String {
+    let values: [Any] = if kind(args) == "list" { js.iterate(args) } else { [args] }
+    var next = 0
+    var out = ""
+    var i = 0
+    while i < s.length {
+        let c = js.str(field(s, i))
+        if c != "%" {
+            out = out + c
+            i = i + 1
+            continue
+        }
+        let m = js.exec("^%(\\(([^)]*)\\))?([-+ 0#]*)([0-9]*)(?:\\.([0-9]+))?([sdirfFxXeEgGc%])", "", js.substring(s, i, s.length))
+        if m == nil { throw error("ValueError", "incomplete format") }
+        let code = js.str(field(m, 6))
+        if code == "%" {
+            out = out + "%"
+            i = i + js.str(field(m, 0)).length
+            continue
+        }
+        var v: Any = nil
+        if field(m, 2) != nil { v = getitem(args, field(m, 2)) } else {
+            if next >= values.length { throw error("TypeError", "not enough arguments for format string") }
+            v = values[next]
+            next = next + 1
+        }
+        let flags = js.str(field(m, 3))
+        var fmt = ""
+        if js.method(flags, "includes", ["-"]) == true { fmt = "<" } else if js.method(flags, "includes", ["0"]) == true && code != "s" && code != "r" { fmt = "0" }
+        if js.method(flags, "includes", ["+"]) == true { fmt = (if fmt == "<" { "<+" } else { "+" + fmt }) }
+        fmt = fmt + js.str(field(m, 4))
+        if field(m, 5) != nil { fmt = fmt + "." + js.str(field(m, 5)) }
+        let t = if code == "i" || code == "d" { "d" } else if code == "r" { "s" } else { code }
+        let shown: Any = if code == "r" { repr(v) } else if code == "s" { str(v) } else if t == "d" { int(v, nil) } else { v }
+        out = out + formatValue(shown, (if string.startsWith(fmt, "0") && t != "s" { "0" + js.substring(fmt, 1, fmt.length) } else { fmt }) + (if t == "s" { "" } else { t }))
+        i = i + js.str(field(m, 0)).length
+    }
+    if next < values.length && kind(args) == "list" { throw error("TypeError", "not all arguments converted during string formatting") }
+    out
+}
+
+// ---------- re ----------
+
+/// Summary: A Python regular expression made ready for every target: its pattern in JavaScript's dialect, with named groups numbered ((?P<name>...) and (?P=name)), \A and \Z, and its flags (IGNORECASE 2, MULTILINE 8, DOTALL 16) as JavaScript's; a record of source, flags and names (each group's number).
+func compile(p: Any, f: Any) throws -> Any {
+    if kind(p) != "str" {
+        if f == nil { return p }
+        return compile(field(p, "pattern"), whole(field(p, "pyflags")) + whole(f))
+    }
+    let text = js.str(p)
+    let verbose = f != nil && bits.and(whole(f), 64) != 0
+    var out = ""
+    var names: Any = {}
+    var group = 0
+    var inClass = false
+    var i = 0
+    while i < text.length {
+        let c = js.str(field(text, i))
+        if c == "\\" && i + 1 < text.length {
+            let d = js.str(field(text, i + 1))
+            if d == "A" && !inClass { out = out + "^" } else if d == "Z" && !inClass { out = out + "(?![\\s\\S])" } else { out = out + c + d }
+            i = i + 2
+            continue
+        }
+        if verbose && !inClass && (c == " " || c == "\t" || c == "\n" || c == "\r") {
+            i = i + 1
+            continue
+        }
+        if verbose && !inClass && c == "#" {
+            while i < text.length && js.str(field(text, i)) != "\n" { i = i + 1 }
+            continue
+        }
+        if inClass {
+            if c == "]" { inClass = false }
+            out = out + c
+            i = i + 1
+            continue
+        }
+        if c == "[" {
+            inClass = true
+            out = out + c
+            i = i + 1
+            continue
+        }
+        if c == "(" {
+            let rest = js.substring(text, i, text.length)
+            if string.startsWith(rest, "(?P=") {
+                let close = whole(js.indexOf(text, ")", i))
+                out = out + "\\" + js.str(field(names, js.substring(text, i + 4, close)))
+                i = close + 1
+                continue
+            }
+            if string.startsWith(rest, "(?P<") || (string.startsWith(rest, "(?<") && !string.startsWith(rest, "(?<=") && !string.startsWith(rest, "(?<!")) {
+                let open = whole(js.indexOf(text, "<", i))
+                let close = whole(js.indexOf(text, ">", i))
+                group = group + 1
+                js.set(names, js.substring(text, open + 1, close), group)
+                out = out + "("
+                i = close + 1
+                continue
+            }
+            if !string.startsWith(rest, "(?") { group = group + 1 }
+        }
+        out = out + c
+        i = i + 1
+    }
+    let n = if f == nil { 0 } else { whole(f) }
+    var flagText = "u"
+    if bits.and(n, 2) != 0 { flagText = flagText + "i" }
+    if bits.and(n, 8) != 0 { flagText = flagText + "m" }
+    if bits.and(n, 16) != 0 { flagText = flagText + "s" }
+    {"__pyre__": true, "pattern": p, "pyflags": n, "source": out, "flags": flagText, "names": names, "groups": group}
+}
+
+/// Summary: The next match of a compiled pattern in text from a place (or at that place only, when sticky), or nil: a match record with the groups, where it starts and the group names.
+func scan(re: Any, text: String, from: Int, sticky: Bool, wrap: String) -> Any {
+    let state = js.regexState()
+    js.set(state, "lastIndex", from)
+    let source = if wrap == "" { js.str(field(re, "source")) } else { "(?:" + js.str(field(re, "source")) + ")" + wrap }
+    let found = js.execFrom(state, source, js.str(field(re, "flags")) + (if sticky { "y" } else { "g" }), text)
+    if found == nil { return nil }
+    {"__pymatch__": true, "found": found, "start": whole(field(state, "index")), "names": field(re, "names"), "string": text}
+}
+
+/// Summary: Whether a value is a match from `re`.
+func isMatch(v: Any) -> Bool {
+    kind(v) == "dict" && field(v, "__pymatch__") == true
+}
+
+/// Summary: A match's group by number or name (nil when it took no part).
+func group(m: Any, g: Any) throws -> Any {
+    let found = field(m, "found")
+    let n = if kind(g) == "str" { field(field(m, "names"), g) } else { g }
+    if n == nil { throw error("IndexError", "no such group") }
+    field(found, whole(n))
+}
+
+/// Summary: `m.group(n)`, `m.groups()`, `m.start()`, `m.end()`, `m.span()`, `m.groupdict()` of a match.
+func matchMethod(m: Any, name: String, args: [Any]) throws -> Any {
+    let found = field(m, "found")
+    let at = whole(field(m, "start"))
+    let size = js.str(field(found, 0)).length
+    if name == "group" {
+        if args.length == 0 { return field(found, 0) }
+        if args.length == 1 { return group(m, args[0]) }
+        var out: [Any] = []
+        for g in args { out.push(group(m, g)) }
+        return out
+    }
+    if name == "groups" { return js.slice(found, 1, nil) }
+    if name == "start" { return at }
+    if name == "end" { return at + size }
+    if name == "span" { return [at, at + size] }
+    if name == "groupdict" {
+        let d = dict(nil)
+        let names = field(m, "names")
+        for k in js.iterate(js.keys(names)) { js.method(d, "set", [k, field(found, whole(field(names, k)))]) }
+        return d
+    }
+    if name == "expand" { return expand(js.str(args[0]), m) }
+    throw error("AttributeError", "'re.Match' object has no attribute '" + name + "'")
+}
+
+/// Summary: A compiled pattern's methods: search, match, fullmatch, findall, finditer, sub, split.
+func patternMethod(p: Any, name: String, args: [Any], kw: Any) throws -> Any {
+    let a0: Any = if args.length > 0 { args[0] } else { nil }
+    let a1: Any = if args.length > 1 { args[1] } else { nil }
+    let a2: Any = if args.length > 2 { args[2] } else { if kw != nil && js.method(kw, "has", ["count"]) == true { js.method(kw, "get", ["count"]) } else { nil } }
+    if name == "search" { return search(p, a0, nil) }
+    if name == "match" { return rematch(p, a0, nil) }
+    if name == "fullmatch" { return fullmatch(p, a0, nil) }
+    if name == "findall" { return findall(p, a0, nil) }
+    if name == "finditer" { return finditer(p, a0, nil) }
+    if name == "sub" { return sub(p, a0, a1, a2, nil) }
+    if name == "split" { return resplit(p, a0, a1, nil) }
+    throw error("AttributeError", "'re.Pattern' object has no attribute '" + name + "'")
+}
+
+/// Summary: `re.search(p, s, flags)`: the first match anywhere, or None.
+func search(p: Any, s: Any, f: Any) throws -> Any {
+    scan(compile(p, f), js.str(s), 0, false, "")
+}
+
+/// Summary: `re.match(p, s, flags)`: a match at the start, or None.
+func rematch(p: Any, s: Any, f: Any) throws -> Any {
+    scan(compile(p, f), js.str(s), 0, true, "")
+}
+
+/// Summary: `re.fullmatch(p, s, flags)`: a match of all of the text, or None.
+func fullmatch(p: Any, s: Any, f: Any) throws -> Any {
+    scan(compile(p, f), js.str(s), 0, true, "(?![\\s\\S])")
+}
+
+/// Summary: Every match of a pattern in text, one after another (an empty match moves on one character).
+func every(re: Any, text: String, most: Int) -> [Any] {
+    var out: [Any] = []
+    var from = 0
+    while from <= text.length && (most == 0 || out.length < most) {
+        let m = scan(re, text, from, false, "")
+        if m == nil { break }
+        out.push(m)
+        let start = whole(field(m, "start"))
+        let size = js.str(field(field(m, "found"), 0)).length
+        from = if size == 0 { start + 1 } else { start + size }
+    }
+    out
+}
+
+/// Summary: `re.findall(p, s, flags)`: every match's text (or its group, or its groups).
+func findall(p: Any, s: Any, f: Any) throws -> [Any] {
+    let re = compile(p, f)
+    let groups = whole(field(re, "groups"))
+    var out: [Any] = []
+    for m in every(re, js.str(s), 0) {
+        let found = field(m, "found")
+        out.push(if groups == 0 { field(found, 0) } else if groups == 1 { field(found, 1) ?? "" } else { js.map(js.slice(found, 1, nil), (g: Any) -> { return g ?? "" }) })
+    }
+    out
+}
+
+/// Summary: `re.finditer(p, s, flags)`: every match, as match records.
+func finditer(p: Any, s: Any, f: Any) throws -> [Any] {
+    every(compile(p, f), js.str(s), 0)
+}
+
+/// Summary: `re.sub(p, repl, s, count, flags)`: each match replaced by repl (text with \1 and \g<name>, or a function of the match).
+func sub(p: Any, repl: Any, s: Any, count: Any, f: Any) throws -> String {
+    let re = compile(p, f)
+    let text = js.str(s)
+    var out = ""
+    var from = 0
+    for m in every(re, text, if count == nil { 0 } else { whole(count) }) {
+        let start = whole(field(m, "start"))
+        out = out + js.substring(text, from, start)
+        out = out + (if kind(repl) == "str" { expand(js.str(repl), m) } else { js.str(call(repl, [m], nil)) })
+        from = start + js.str(field(field(m, "found"), 0)).length
+    }
+    out + js.substring(text, from, text.length)
+}
+
+/// Summary: A replacement template filled from a match: \1 to \99, \g<1>, \g<name>, and \n, \t, \\.
+func expand(t: String, m: Any) throws -> String {
+    var out = ""
+    var i = 0
+    while i < t.length {
+        let c = js.str(field(t, i))
+        if c != "\\" || i + 1 >= t.length {
+            out = out + c
+            i = i + 1
+            continue
+        }
+        let d = js.str(field(t, i + 1))
+        let num = js.exec("^[0-9]{1,2}", "", js.substring(t, i + 1, t.length))
+        if num != nil {
+            let g = group(m, whole(js.number(field(num, 0))))
+            out = out + (if g == nil { "" } else { js.str(g) })
+            i = i + 1 + js.str(field(num, 0)).length
+        } else if d == "g" {
+            let close = whole(js.indexOf(t, ">", i))
+            let name = js.substring(t, i + 3, close)
+            let g = group(m, if js.exec("^[0-9]+$", "", name) != nil { whole(js.number(name)) } else { name })
+            out = out + (if g == nil { "" } else { js.str(g) })
+            i = close + 1
+        } else {
+            out = out + (if d == "n" { "\n" } else if d == "t" { "\t" } else if d == "\\" { "\\" } else { "\\" + d })
+            i = i + 2
+        }
+    }
+    out
+}
+
+/// Summary: `re.split(p, s, maxsplit, flags)`: the text between matches (and the groups, if the pattern has any).
+func resplit(p: Any, s: Any, most: Any, f: Any) throws -> [Any] {
+    let re = compile(p, f)
+    let text = js.str(s)
+    var out: [Any] = []
+    var from = 0
+    for m in every(re, text, if most == nil { 0 } else { whole(most) }) {
+        let found = field(m, "found")
+        let start = whole(field(m, "start"))
+        let size = js.str(field(found, 0)).length
+        if size == 0 && (start == 0 || start >= text.length) { continue }
+        out.push(js.substring(text, from, start))
+        var g = 1
+        while g < len(found) {
+            out.push(field(found, g))
+            g = g + 1
+        }
+        from = start + size
+    }
+    out.push(js.substring(text, from, text.length))
+    out
+}
+
+/// Summary: `re.escape(s)`: text with every character that means something in a pattern escaped.
+func escape(s: Any) -> String {
+    var out = ""
+    for c in js.iterate(js.str(s)) {
+        let ch = js.str(c)
+        out = out + (if string.contains(".^$*+?{}[]\\|()-/#&~ \t\n", ch) { "\\" + ch } else { ch })
+    }
+    out
+}
+
+// ---------- built-in functions over lists ----------
+
+/// Summary: `enumerate(items, start)`: [index, item] pairs.
+func enumerate(items: Any, start: Any) throws -> [Any] {
+    var out: [Any] = []
+    var i = if start == nil { 0 } else { whole(start) }
+    for x in iter(items) {
+        out.push([i, x])
+        i = i + 1
+    }
+    out
+}
+
+/// Summary: `zip(a, b, ...)`: lists of the items in the same place, as long as the shortest.
+func zip(lists: [Any]) throws -> [Any] {
+    var all: [[Any]] = []
+    for l in lists { all.push(iter(l)) }
+    var out: [Any] = []
+    if all.length == 0 { return out }
+    var i = 0
+    while true {
+        var row: [Any] = []
+        for l in all {
+            if i >= l.length { return out }
+            row.push(l[i])
+        }
+        out.push(row)
+        i = i + 1
+    }
+    out
+}
+
+/// Summary: `min(items)` and `max(items)` (with a key function).
+func extreme(items: Any, key: Any, most: Bool) throws -> Any {
+    let xs = iter(items)
+    if xs.length == 0 { throw error("ValueError", if most { "max() arg is an empty sequence" } else { "min() arg is an empty sequence" }) }
+    var best = xs[0]
+    for x in xs {
+        let better = if most { lt(keyOf(best, key), keyOf(x, key)) } else { lt(keyOf(x, key), keyOf(best, key)) }
+        if better { best = x }
+    }
+    best
+}
+
+/// Summary: `sum(items, start)`.
+func sum(items: Any, start: Any) throws -> Any {
+    var total: Any = if start == nil { 0 } else { start }
+    for x in iter(items) { total = add(total, x) }
+    total
+}
+
+/// Summary: `abs(v)`.
+func abs(v: Any) throws -> Any {
+    if kind(v) == "int" { if js.number(v) < 0.0 { neg(v) } else { v } } else { math.abs(js.number(v)) }
+}
+
+/// Summary: `any(items)`: whether any is true.
+func any(items: Any) throws -> Bool {
+    for x in iter(items) {
+        if truthy(x) { return true }
+    }
+    false
+}
+
+/// Summary: `all(items)`: whether every one is true.
+func all(items: Any) throws -> Bool {
+    for x in iter(items) {
+        if !truthy(x) { return false }
+    }
+    true
+}
+
+/// Summary: `list(items)`: a new list of the items.
+func list(items: Any) throws -> [Any] {
+    if items == nil { return [] }
+    var out: [Any] = []
+    for x in iter(items) { out.push(x) }
+    out
+}
+
+/// Summary: `reversed(items)`: a new list, last first.
+func reversed(items: Any) throws -> [Any] {
+    let out = list(items)
+    js.method(out, "reverse", [])
+    out
+}
+
+/// Summary: `chr(n)`: the character with that code.
+func chr(n: Any) throws -> String {
+    js.fromCharCode([n])
+}
+
+/// Summary: `ord(c)`: the code of a character.
+func ord(c: Any) throws -> Int {
+    whole(js.method(c, "codePointAt", [0]))
+}
+
+/// Summary: `print(values, sep, end)` as Python writes it: each value with str(), sep between, end after.
+func print(values: [Any], sep: Any, end: Any) throws -> Any {
+    var parts: [String] = []
+    for v in values { parts.push(str(v)) }
+    let line = parts.join(if sep == nil { " " } else { js.str(sep) }) + (if end == nil { "\n" } else { js.str(end) })
+    console.write(line)
+    nil
+}
+
+// ---------- what the port calls ----------
+
+/// Summary: One of Python's own types used as a value (`str`, `int`, `list`...): a class for `isinstance`, and a function to call.
+func builtinType(name: String) -> Any {
+    {"__pybuiltin__": name}
+}
+
+/// Summary: A builtin type or function called with arguments: `str(x)`, `int(x, 16)`, `len(x)`.
+func callBuiltin(name: String, args: Any, kw: Any) throws -> Any {
+    let a: [Any] = js.iterate(args)
+    let a0: Any = if a.length > 0 { a[0] } else { nil }
+    let a1: Any = if a.length > 1 { a[1] } else { nil }
+    let key = if kw != nil && js.method(kw, "has", ["key"]) == true { js.method(kw, "get", ["key"]) } else { nil }
+    if name == "str" { return if a.length == 0 { "" } else { str(a0) } }
+    if name == "int" { return if a.length == 0 { 0 } else { int(a0, a1) } }
+    if name == "float" { return if a.length == 0 { 0.0 } else { float(a0) } }
+    if name == "bool" { return a.length > 0 && truthy(a0) }
+    if name == "list" || name == "tuple" { return list(a0) }
+    if name == "dict" { return dict(a0) }
+    if name == "set" || name == "frozenset" { return set(a0) }
+    if name == "len" { return len(a0) }
+    if name == "repr" { return repr(a0) }
+    if name == "abs" { return abs(a0) }
+    if name == "sorted" {
+        let reverse = if kw != nil && js.method(kw, "has", ["reverse"]) == true { js.method(kw, "get", ["reverse"]) } else { false }
+        return sorted(a0, key, reverse)
+    }
+    if name == "reversed" { return reversed(a0) }
+    if name == "sum" { return sum(a0, a1) }
+    if name == "min" || name == "max" { return extreme(if a.length == 1 { a0 } else { a }, key, name == "max") }
+    if name == "chr" { return chr(a0) }
+    if name == "ord" { return ord(a0) }
+    if name == "any" { return any(a0) }
+    if name == "all" { return all(a0) }
+    if name == "callable" { return kind(a0) == "function" || kind(a0) == "type" }
+    throw error("TypeError", "'" + name + "' can't be called here")
+}
+
+/// Summary: A function of `re` or `math` used as a value, called with arguments.
+func callStd(module: String, name: String, args: Any, kw: Any) throws -> Any {
+    let a: [Any] = js.iterate(args)
+    let a0: Any = if a.length > 0 { a[0] } else { nil }
+    let a1: Any = if a.length > 1 { a[1] } else { nil }
+    if module == "math" {
+        if name == "floor" { return floor(a0) }
+        if name == "ceil" { return ceil(a0) }
+        if name == "sqrt" { return sqrt(a0) }
+        if name == "fabs" { return fabs(a0) }
+    }
+    if module == "re" {
+        if name == "escape" { return escape(a0) }
+        if name == "search" { return search(a0, a1, nil) }
+        if name == "match" { return rematch(a0, a1, nil) }
+    }
+    throw error("TypeError", module + "." + name + " can't be called here")
+}
+
+/// Summary: `type(v)`: its class, or its builtin type.
+func typeOf(v: Any) -> Any {
+    let cls = field(v, "__class__")
+    if kind(v) != "dict" && cls != nil { return cls }
+    let k = kind(v)
+    if k == "type" { return builtinType("type") }
+    builtinType(k)
+}
+
+/// Summary: `a is b`: the same thing (None, True and False are each one thing; numbers and text by value).
+func same(a: Any, b: Any) -> Bool {
+    if a == nil || b == nil { return a == nil && b == nil }
+    let ka = kind(a)
+    if ka != kind(b) { return false }
+    if ka == "list" || ka == "dict" || ka == "set" || ka == "type" || field(a, "__class__") != nil {
+        return js.method([a], "includes", [b]) == true
+    }
+    a == b
+}
+
+/// Summary: Lists joined, for `[*a, *b]`.
+func concat(parts: [Any]) throws -> Any {
+    var out: [Any] = []
+    for p in parts {
+        for x in iter(p) { out.push(x) }
+    }
+    out
+}
+
+/// Summary: What `raise x` throws: an instance (a class is made into one).
+func raised(v: Any) throws -> Any {
+    if kind(v) == "type" { return construct(v, [], nil) }
+    if field(v, "__pybuiltin__") != nil { return error(js.str(field(v, "__pybuiltin__")), "") }
+    v
+}
+
+/// Summary: An error unless a list has as many items as names to unpack it into.
+func expectLength(items: Any, n: Int) throws -> Any {
+    let size = len(items)
+    if size > n { throw error("ValueError", "too many values to unpack (expected " + n + ")") }
+    if size < n { throw error("ValueError", "not enough values to unpack (expected " + n + ", got " + size + ")") }
+    nil
+}
+
+/// Summary: A builtin type's method called through the type: `str.lower(s)`, `dict.fromkeys(keys, v)`.
+func typeMethod(type_: String, name: String, args: Any, kw: Any) throws -> Any {
+    let a: [Any] = js.iterate(args)
+    if type_ == "dict" && name == "fromkeys" {
+        let d = dict(nil)
+        for k in iter(a[0]) { js.method(d, "set", [k, if a.length > 1 { a[1] } else { nil }]) }
+        return d
+    }
+    if a.length == 0 { throw error("TypeError", type_ + "." + name + " needs an argument") }
+    method(a[0], name, js.slice(a, 1, nil), kw)
+}
+
+/// Summary: What `pytest.raises(...) as info` gives: the exception as `info.value`, and its class as `info.type`.
+func excinfo(e: Any) -> Any {
+    {"__class__": klass("ExceptionInfo", nil, {}), "value": e, "type": field(e, "__class__")}
+}
+
+/// Summary: `math.floor(x)`: rounded down, a whole number.
+func floor(x: Any) -> Int {
+    math.floor(js.number(x))
+}
+
+/// Summary: `math.ceil(x)`: rounded up, a whole number.
+func ceil(x: Any) -> Int {
+    math.ceil(js.number(x))
+}
+
+/// Summary: `math.sqrt(x)`.
+func sqrt(x: Any) throws -> Float {
+    if js.number(x) < 0.0 { throw error("ValueError", "math domain error") }
+    math.sqrt(js.number(x))
+}
+
+/// Summary: `math.fabs(x)`: the size of x, a float.
+func fabs(x: Any) -> Float {
+    math.abs(js.number(x))
+}
+
+/// Summary: `math.isinf(x)`.
+func isinf(x: Any) -> Bool {
+    !js.isFinite(x) && !js.isNaN(x)
+}
+
+/// Summary: `math.log(x, base)`: the natural logarithm, or in a base.
+func log(x: Any, base: Any) throws -> Float {
+    if js.number(x) <= 0.0 { throw error("ValueError", "math domain error") }
+    if base == nil { math.log(js.number(x)) } else { math.log(js.number(x)) / math.log(js.number(base)) }
+}
+
+/// Summary: `math.log10(x)`.
+func log10(x: Any) throws -> Float {
+    if js.number(x) <= 0.0 { throw error("ValueError", "math domain error") }
+    math.log10(js.number(x))
+}
+
+/// Summary: `math.exp(x)`.
+func exp(x: Any) -> Float {
+    math.exp(js.number(x))
+}
+
+/// Summary: `math.pow(x, y)`: always a float.
+func fpow(x: Any, y: Any) -> Float {
+    math.pow(js.number(x), js.number(y))
+}
+
+/// Summary: `math.gcd(a, b)`: the greatest common divisor.
+func gcd(a: Any, b: Any) -> Int {
+    var x = whole(math.abs(js.number(a)))
+    var y = whole(math.abs(js.number(b)))
+    while y != 0 {
+        let t = x % y
+        x = y
+        y = t
+    }
+    x
+}

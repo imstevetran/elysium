@@ -39,14 +39,25 @@ pub fn own_entry(manifest: &serde_json::Value, owner: &str) -> Result<(String, S
     Ok((key.to_string(), serde_json::to_string_pretty(&entry).unwrap().replace('\n', "\n    ")))
 }
 
-/// The registry entry for a port: `"@npm/<name>": {...}`.
+/// Where a port came from: "pypi" for a Python package, else "npm".
+pub fn source_org(manifest: &serde_json::Value) -> &'static str {
+    if manifest["portedFrom"]["pypi"].is_string() { "pypi" } else { "npm" }
+}
+
+/// The package a port was made from, by its name there.
+fn source_name<'a>(manifest: &'a serde_json::Value, otherwise: &'a str) -> &'a str {
+    manifest["portedFrom"][source_org(manifest)].as_str().unwrap_or(otherwise)
+}
+
+/// The registry entry for a port: `"@npm/<name>": {...}` (`@pypi/` for Python's).
 pub fn registry_entry(manifest: &serde_json::Value, owner: &str) -> (String, String) {
     let name = manifest["name"].as_str().unwrap_or("");
-    let key = format!("@npm/{}", name);
+    let org = source_org(manifest);
+    let key = format!("@{}/{}", org, name);
     let from = &manifest["portedFrom"];
     let entry = serde_json::json!({
         "name": key,
-        "org": "npm",
+        "org": org,
         "owner": owner,
         "description": manifest["description"],
         "license": manifest["license"],
@@ -149,7 +160,7 @@ fn manifest(dir: &Path) -> Result<serde_json::Value, String> {
 fn send(dir: &Path, manifest: &serde_json::Value, own: bool) -> Result<String, String> {
     let full = manifest["name"].as_str().ok_or("it has no name")?.to_string();
     // A port is filed under @npm; one's own under its @org.
-    let (org, name) = if own { full.trim_start_matches('@').split_once('/').map(|(o, n)| (o.to_string(), n.to_string())).unwrap() } else { ("npm".to_string(), full.clone()) };
+    let (org, name) = if own { full.trim_start_matches('@').split_once('/').map(|(o, n)| (o.to_string(), n.to_string())).unwrap() } else { (source_org(manifest).to_string(), full.clone()) };
     let version = manifest["version"].as_str().ok_or("it has no version")?.to_string();
     let dry = std::env::var("ELYSIUM_SHARE_DRY_RUN").is_ok_and(|v| v == "1");
     let login = if dry {
@@ -181,7 +192,7 @@ fn send(dir: &Path, manifest: &serde_json::Value, own: bool) -> Result<String, S
     fs::write(&index_path, insert_entry(&index, &key, &entry, &version)?).map_err(|e| e.to_string())?;
     let from = &manifest["portedFrom"];
     let license = manifest["license"].as_str().unwrap_or("?");
-    let title = if own { format!("{} {} ({})", full, version, license) } else { format!("Port of {} {} ({})", from["npm"].as_str().unwrap_or(&name), version, license) };
+    let title = if own { format!("{} {} ({})", full, version, license) } else { format!("Port of {} {} ({})", source_name(manifest, &name), version, license) };
     git(&["add", "-A"])?;
     git(&["commit", "--quiet", "-m", &title])?;
 
@@ -209,8 +220,9 @@ fn send(dir: &Path, manifest: &serde_json::Value, own: bool) -> Result<String, S
         )
     } else {
         format!(
-            "A port made by `elysium add`, from the npm package `{}` {} ({}).\n\nOnly the ported package is here: its Elysium files, its license, and where it came from. Its own tests were ported with it.",
-            from["npm"].as_str().unwrap_or(&name),
+            "A port made by `elysium add`, from the {} package `{}` {} ({}).\n\nOnly the ported package is here: its Elysium files, its license, and where it came from. Its own tests were ported with it.",
+            if source_org(manifest) == "pypi" { "Python (PyPI)" } else { "npm" },
+            source_name(manifest, &name),
             version,
             from["repository"].as_str().unwrap_or("")
         )

@@ -1,0 +1,5 @@
+[project]
+name = "textkit"
+version = "0.1.0"
+description = "Small text tools, the Python porter's own test package."
+license = "MIT"

@@ -12,10 +12,15 @@ fn has(tool: &str) -> bool {
 /// Port `tests/porter/<name>` and run its tests on each target that's
 /// installed: each ported test file with how many tests it has.
 fn port_and_test(name: &str, files: &[(&str, usize)]) {
+    port_folder_and_test("tests/porter", name, files)
+}
+
+/// The same for a package in `tests/<folder>/<name>` (Python's are in `tests/porter_py`).
+fn port_folder_and_test(folder: &str, name: &str, files: &[(&str, usize)]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = std::env::temp_dir().join(format!("ely-port-{}-{}", name, std::process::id()));
     let elysium = env!("CARGO_BIN_EXE_elysium");
-    let out = Command::new(elysium).arg("port").arg(root.join("tests/porter").join(name)).arg("-o").arg(&work).output().unwrap();
+    let out = Command::new(elysium).arg("port").arg(root.join(folder).join(name)).arg("-o").arg(&work).output().unwrap();
     assert!(out.status.success(), "the port failed:\n{}", String::from_utf8_lossy(&out.stderr));
     for (file, _) in files {
         assert!(work.join(file).is_file(), "{} was ported", file);
@@ -37,6 +42,14 @@ fn port_and_test(name: &str, files: &[(&str, usize)]) {
         }
     }
     let _ = std::fs::remove_dir_all(&work);
+}
+
+/// A Python package (two modules, a class with a base and a property, its
+/// own exception, `re`, comprehensions, f-strings, keyword arguments) and its
+/// pytest tests, parametrized ones too.
+#[test]
+fn a_python_package_passes_its_own_tests() {
+    port_folder_and_test("tests/porter_py", "textkit", &[("textkit_test.ely", 10)]);
 }
 
 #[test]

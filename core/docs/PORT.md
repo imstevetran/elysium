@@ -1,4 +1,4 @@
-# Porting a JavaScript package: `elysium port`
+# Porting a JavaScript or Python package: `elysium port`
 
 `elysium port <package folder>` ports a JavaScript package to Elysium
 exactly, with its tests, so the result runs and passes the package's own
@@ -196,3 +196,59 @@ module's top, `const f = (a) => a + 1`) port as functions.
 Not yet: `export * from` and `export { a } from` (passing on another
 module's names), `class` syntax, and changes inside an `else if` or `for`
 test.
+
+## Python packages
+
+`elysium port <folder>` ports a Python package the same way: a folder with
+`pyproject.toml`, `setup.py` or `setup.cfg`, whose code is in
+`<name>/__init__.py` (and the other files of that folder), `src/<name>/`,
+or `<name>.py`. `elysium add pypi:<name>` fetches the package's source
+from PyPI (the sdist, which has its tests), checks its license the same
+way (PyPI's license expression, its classifiers, or its license text), and
+ports it into `elysium_modules/`. `elysium port-py file.py` ports one file.
+
+Each Python module becomes an Elysium module: the package's own is
+`<name>.ely`, and `<name>/util.py` is `<name>_util.ely`, imported where
+the Python imports it (`from .util import words`). The tests (`tests/test_*.py`,
+written for pytest) become `spec` blocks with a `feat` for each test
+function, or each method of a `Test` class; `assert` is `expect`,
+`@pytest.mark.parametrize` runs the test for each case, and
+`with pytest.raises(E, match=...)` checks the exception's class and message.
+
+As with JavaScript, every value is `Any` and the `py` module gives Python's
+meaning on every target:
+
+| Python | In the port |
+| --- | --- |
+| `if x:`, `and`, `or`, `not` | `py.truthy`: `None`, `False`, `0`, `""` and empty lists, dicts and sets are false; `a or b` gives a or b itself |
+| `+`, `*`, `//`, `%`, `**` | `py.add` (lists and text join), `py.mul` (text and lists repeat), `py.floordiv` and `py.mod` (round down, as Python does), `py.pow` |
+| `xs[-1]`, `xs[1:3]`, `s[::-1]` | `py.getitem` and `py.slice`: negative places count from the end; an `IndexError` past the end |
+| `{k: v}`, `set()` | A dict with any key, kept in the order added; a set |
+| `str()`, `repr()`, f-strings, `.format`, `%` | Python's text: `None`, `True`, `'quoted'` text in lists, `{:>8.2f}`, `%5d` |
+| text, list and dict methods | `split`, `strip`, `join`, `replace`, `startswith`, `title`, `zfill`, `append`, `pop`, `sort(key=, reverse=)`, `get`, `items`, `setdefault`, `update`... |
+| `class C(Base):` | A class with its methods, `super().m()`, `@property`, `@staticmethod`, `@classmethod`, and `__init__`, `__len__`, `__repr__`, `__eq__`, `__lt__`, `__getitem__` and the other dunder methods Python calls itself |
+| `raise`, `try` / `except E as e` / `else` / `finally` | Python's exception classes (`ValueError` and the rest, and the package's own subclasses), matched with `isinstance` |
+| `re` | `search`, `match`, `fullmatch`, `findall`, `finditer`, `sub` (a template or a function), `split`, `compile` and its methods, named groups, `IGNORECASE`, `MULTILINE`, `DOTALL`, `VERBOSE` |
+| builtins | `len`, `range`, `enumerate`, `zip`, `sorted`, `reversed`, `min`, `max`, `sum`, `any`, `all`, `isinstance`, `int`, `float`, `round` (ties to even), `abs`, `chr`, `ord`, `print`... |
+
+A call the port can resolve (a function of the package, a builtin, `re`
+or `math`) is direct, with keyword arguments and defaults put in place. A
+function used as a value (a `key=`, a callback) is a lambda that sorts its
+arguments out itself, so `*args`, `**kwargs`, keywords and defaults work
+there too. Statements a module runs when it loads (filling a table, say)
+run once, before the first of its functions.
+
+What doesn't port yet stops the port with the file and line: generators
+(`yield`), `async`, `with` (other than `pytest.raises`), decorators other
+than those above, `match`, pytest fixtures, and modules of Python's own
+other than `re`, `math`, `string` and `sys` (`typing` and `__future__`
+imports are left out, since they change nothing at run time). Whole numbers
+past 2^53 stop it too: every target keeps them exactly only up to there.
+A float that is a whole number (`1.0`) prints as `1` on the web, where
+JavaScript has one kind of number.
+
+Ported and passing their own tests on every target:
+
+| Package | Tests |
+| --- | --- |
+| `textkit` (the porter's own test package, `tests/porter_py/textkit`) | 10 / 10 (two modules, a class with a base and a property, its own exception, `re`, parametrized tests) |

@@ -23,6 +23,8 @@ semver = "1"
 tar = "0.4"
 flate2 = "1"
 dirs = "5"
+# Python, for `elysium port-py` and porting PyPI packages.
+rustpython-parser = { version = "0.4", default-features = false, features = ["location", "num-bigint"] }
 swc_core = { version = "61", features = ["common", "ecma_ast", "ecma_parser", "ecma_visit", "ecma_minifier", "ecma_codegen", "ecma_transforms"] }
 
 [target.'cfg(unix)'.dependencies]

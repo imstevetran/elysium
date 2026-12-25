@@ -145,12 +145,15 @@ fn main() {
             elysium::epm::review::merge_index(base, ours, theirs).map_err(elysium::error::CompileError::new)
         }
         cli::Commands::PortJs { file, output, lang } => driver::port_js_file(file, output, lang),
+        cli::Commands::PortPy { file, output } => elysium::epm::port_py::port_py_file(file, output.as_deref()),
         cli::Commands::Port { dir, output } => {
             let out = output.clone().unwrap_or_else(|| {
                 let name = dir.canonicalize().ok().and_then(|d| d.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_else(|| "lib".into());
                 dir.with_file_name(format!("{}_ely", name))
             });
-            elysium::epm::port_exact::port_package(dir, &out).map(|files| {
+            let python = !dir.join("package.json").is_file() && ["pyproject.toml", "setup.py", "setup.cfg"].iter().any(|f| dir.join(f).is_file());
+            let ported = if python { elysium::epm::port_py::port_package(dir, &out) } else { elysium::epm::port_exact::port_package(dir, &out) };
+            ported.map(|files| {
                 for f in files {
                     println!("Wrote {}", f.display());
                 }
