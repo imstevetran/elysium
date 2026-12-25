@@ -1735,7 +1735,11 @@ impl<'a> RustEmitter<'a> {
                 }
                 let (i, t) = self.typed_slot(&target.value, field)?;
                 let r = self.by_ref(&target.value);
-                let f = if t == S::Int { "get_slot_i" } else { "get_slot_f" };
+                let f = match t {
+                    S::Int => "get_slot_i",
+                    S::Bool => "get_slot_b",
+                    S::Float => "get_slot_f",
+                };
                 (t, format!("{}({}, {}, {})?", f, r, i, rust_str(field)))
             }
             Expr::MethodCall { object, method, args } => match (&object.value, method.as_str(), args.as_slice()) {

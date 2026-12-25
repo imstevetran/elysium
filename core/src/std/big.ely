@@ -1,0 +1,576 @@
+/// Summary: Big numbers, exact on every target: whole numbers of any size (`big.Integer`) and decimals with as many places as needed (`big.Decimal`), for money, factorials, cryptography's arithmetic and anything past the 2^53 an `Int` holds.
+
+// A whole number is its digits in base 10^7, the lowest first, and its
+// sign: two of them multiplied stay below 2^53, so every step is exact on
+// every target (JavaScript's numbers included).
+let base = 10000000
+let baseDigits = 7
+
+// ---------- digits ----------
+
+/// Summary: Digits with the high zeros taken off.
+func trimmed(xs: [Int]) -> [Int] {
+    var out = xs
+    while out.length > 0 && out[out.length - 1] == 0 {
+        out.pop()
+    }
+    out
+}
+
+/// Summary: -1, 0 or 1: how the size of a compares with the size of b.
+func compareDigits(a: [Int], b: [Int]) -> Int {
+    if a.length != b.length { return if a.length < b.length { -1 } else { 1 } }
+    var i = a.length - 1
+    while i >= 0 {
+        if a[i] != b[i] { return if a[i] < b[i] { -1 } else { 1 } }
+        i = i - 1
+    }
+    0
+}
+
+/// Summary: The digits of a + b.
+func addDigits(a: [Int], b: [Int]) -> [Int] {
+    var out: [Int] = []
+    var carry = 0
+    var i = 0
+    while i < a.length || i < b.length || carry > 0 {
+        let x = (if i < a.length { a[i] } else { 0 }) + (if i < b.length { b[i] } else { 0 }) + carry
+        out.push(x % base)
+        carry = x / base
+        i = i + 1
+    }
+    out
+}
+
+/// Summary: The digits of a - b, for a at least b.
+func subDigits(a: [Int], b: [Int]) -> [Int] {
+    var out: [Int] = []
+    var borrow = 0
+    var i = 0
+    while i < a.length {
+        var x = a[i] - borrow - (if i < b.length { b[i] } else { 0 })
+        if x < 0 {
+            x = x + base
+            borrow = 1
+        } else {
+            borrow = 0
+        }
+        out.push(x)
+        i = i + 1
+    }
+    trimmed(out)
+}
+
+/// Summary: The digits of a × b.
+func mulDigits(a: [Int], b: [Int]) -> [Int] {
+    if a.length == 0 || b.length == 0 { return [] }
+    var out: [Int] = []
+    var k = 0
+    while k < a.length + b.length {
+        out.push(0)
+        k = k + 1
+    }
+    var i = 0
+    while i < a.length {
+        var carry = 0
+        var j = 0
+        let x = a[i]
+        while j < b.length || carry > 0 {
+            let cur = out[i + j] + (if j < b.length { x * b[j] } else { 0 }) + carry
+            out[i + j] = cur % base
+            carry = cur / base
+            j = j + 1
+        }
+        i = i + 1
+    }
+    trimmed(out)
+}
+
+/// Summary: The digits of a × n, for a small n (under the base).
+func mulSmall(a: [Int], n: Int) -> [Int] {
+    if n == 0 { return [] }
+    var out: [Int] = []
+    var carry = 0
+    var i = 0
+    while i < a.length || carry > 0 {
+        let cur = (if i < a.length { a[i] * n } else { 0 }) + carry
+        out.push(cur % base)
+        carry = cur / base
+        i = i + 1
+    }
+    trimmed(out)
+}
+
+/// Summary: The digits of a / b and of what's left, rounded toward zero (b not zero).
+func divDigits(a: [Int], b: [Int]) -> [[Int]] {
+    if compareDigits(a, b) < 0 { return [[], a] }
+    var quotient: [Int] = []
+    var rest: [Int] = []
+    var i = a.length - 1
+    while i >= 0 {
+        // rest = rest × base + a[i]
+        var shifted: [Int] = [a[i]]
+        for d in rest { shifted.push(d) }
+        rest = trimmed(shifted)
+        // The largest q with b × q ≤ rest.
+        var lo = 0
+        var hi = base - 1
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if compareDigits(mulSmall(b, mid), rest) <= 0 { lo = mid } else { hi = mid - 1 }
+        }
+        if lo > 0 { rest = subDigits(rest, mulSmall(b, lo)) }
+        quotient.push(lo)
+        i = i - 1
+    }
+    var q: [Int] = []
+    var k = quotient.length - 1
+    while k >= 0 {
+        q.push(quotient[k])
+        k = k - 1
+    }
+    [trimmed(q), rest]
+}
+
+// ---------- whole numbers ----------
+
+/// Summary: A whole number of any size, exact. Make one with `big.of(n)` or `big.parse("123...")`; `a.plus(b)`, `a.times(b)`, `a.pow(10)`, `a.toString()`.
+class Integer {
+    let negative: Bool
+    let digits: [Int]
+
+    /// Summary: Whether it's 0.
+    func isZero() -> Bool {
+        digits.length == 0
+    }
+
+    /// Summary: -1, 0 or 1, for below, at or above zero.
+    func sign() -> Int {
+        if digits.length == 0 { 0 } else if negative { -1 } else { 1 }
+    }
+
+    /// Summary: It with the other sign.
+    func negate() -> Integer {
+        Integer(!negative && digits.length > 0, digits)
+    }
+
+    /// Summary: Its size, without its sign.
+    func abs() -> Integer {
+        Integer(false, digits)
+    }
+
+    /// Summary: -1, 0 or 1: how it compares with another.
+    func compareTo(other: Integer) -> Int {
+        if negative != other.negative {
+            if digits.length == 0 && other.digits.length == 0 { return 0 }
+            return if negative { -1 } else { 1 }
+        }
+        let c = compareDigits(digits, other.digits)
+        if negative { 0 - c } else { c }
+    }
+
+    /// Summary: Whether it's the same number as another.
+    func equals(other: Integer) -> Bool {
+        compareTo(other) == 0
+    }
+
+    /// Summary: Whether it's less than another.
+    func lessThan(other: Integer) -> Bool {
+        compareTo(other) < 0
+    }
+
+    /// Summary: Whether it's more than another.
+    func greaterThan(other: Integer) -> Bool {
+        compareTo(other) > 0
+    }
+
+    /// Summary: It plus another.
+    func plus(other: Integer) -> Integer {
+        if negative == other.negative { return Integer(negative, addDigits(digits, other.digits)) }
+        let c = compareDigits(digits, other.digits)
+        if c == 0 { return Integer(false, []) }
+        if c > 0 { Integer(negative, subDigits(digits, other.digits)) } else { Integer(other.negative, subDigits(other.digits, digits)) }
+    }
+
+    /// Summary: It minus another.
+    func minus(other: Integer) -> Integer {
+        plus(other.negate())
+    }
+
+    /// Summary: It times another.
+    func times(other: Integer) -> Integer {
+        let d = mulDigits(digits, other.digits)
+        Integer(d.length > 0 && negative != other.negative, d)
+    }
+
+    /// Summary: It divided by another, rounded toward zero (as `Int`'s `/`); an error dividing by zero.
+    func div(other: Integer) throws -> Integer {
+        if other.isZero() { throw "big: division by zero" }
+        let qr = divDigits(digits, other.digits)
+        Integer(qr[0].length > 0 && negative != other.negative, qr[0])
+    }
+
+    /// Summary: What's left after `div`: it has the sign of this number (as `Int`'s `%`).
+    func rem(other: Integer) throws -> Integer {
+        if other.isZero() { throw "big: division by zero" }
+        let qr = divDigits(digits, other.digits)
+        Integer(qr[1].length > 0 && negative, qr[1])
+    }
+
+    /// Summary: It divided by another, rounded down (toward minus infinity, as Python's `//`).
+    func floorDiv(other: Integer) throws -> Integer {
+        let q = div(other)
+        let r = rem(other)
+        if !r.isZero() && negative != other.negative { q.minus(of(1)) } else { q }
+    }
+
+    /// Summary: What's left after `floorDiv`: it has the sign of the divisor (as Python's `%`).
+    func mod(other: Integer) throws -> Integer {
+        let r = rem(other)
+        if !r.isZero() && r.negative != other.negative { r.plus(other) } else { r }
+    }
+
+    /// Summary: It to a power (a whole number, 0 or more).
+    func pow(exponent: Int) throws -> Integer {
+        if exponent < 0 { throw "big: a negative power isn't a whole number" }
+        var result = of(1)
+        var square = Integer(negative, digits)
+        var n = exponent
+        while n > 0 {
+            if n % 2 == 1 { result = result.times(square) }
+            n = n / 2
+            if n > 0 { square = square.times(square) }
+        }
+        result
+    }
+
+    /// Summary: The greatest whole number that divides it and another.
+    func gcd(other: Integer) throws -> Integer {
+        var a = abs()
+        var b = other.abs()
+        while !b.isZero() {
+            let t = a.rem(b)
+            a = b
+            b = t
+        }
+        a
+    }
+
+    /// Summary: The whole part of its square root; an error for a negative number.
+    func sqrt() throws -> Integer {
+        if negative && digits.length > 0 { throw "big: no square root of a negative number" }
+        if digits.length == 0 { return of(0) }
+        // Newton's method from a guess at least the root.
+        var x = of(1).times(of(10).pow(toString().length / 2 + 1))
+        while true {
+            let y = x.plus(div(x)).div(of(2))
+            if !y.lessThan(x) { return x }
+            x = y
+        }
+        x
+    }
+
+    /// Summary: The number in decimal digits, with a "-" when it's negative.
+    func toString() -> String {
+        if digits.length == 0 { return "0" }
+        var out = if negative { "-" } else { "" }
+        out = out + digits[digits.length - 1]
+        var i = digits.length - 2
+        while i >= 0 {
+            out = out + string.padStart("" + digits[i], baseDigits, "0")
+            i = i - 1
+        }
+        out
+    }
+
+    /// Summary: The number in a base from 2 to 36 (lower-case letters past 9).
+    func toBase(radix: Int) throws -> String {
+        if radix < 2 || radix > 36 { throw "big: a base is from 2 to 36" }
+        if digits.length == 0 { return "0" }
+        let letters = "0123456789abcdefghijklmnopqrstuvwxyz"
+        var n = abs()
+        let r = of(radix)
+        var out = ""
+        while !n.isZero() {
+            let d = n.rem(r).toInt() ?? 0
+            out = string.charAt(letters, d) + out
+            n = n.div(r)
+        }
+        if negative { "-" + out } else { out }
+    }
+
+    /// Summary: It as an `Int`, or nil when it's past what an `Int` holds exactly (2^53 - 1).
+    func toInt() -> Int? {
+        if compareDigits(digits, maxIntDigits) > 0 { return nil }
+        var n = 0
+        var i = digits.length - 1
+        while i >= 0 {
+            n = n * base + digits[i]
+            i = i - 1
+        }
+        if negative { 0 - n } else { n }
+    }
+
+    /// Summary: It as a `Float` (rounded when it has more digits than a float keeps).
+    func toFloat() -> Float {
+        var x = 0.0
+        var i = digits.length - 1
+        while i >= 0 {
+            x = x * 10000000.0 + (digits[i] * 1.0)
+            i = i - 1
+        }
+        if negative { 0.0 - x } else { x }
+    }
+}
+
+// 2^53 - 1, the most an Int holds exactly on every target.
+let maxIntDigits: [Int] = [4740991, 719925, 90]
+
+/// Summary: A whole number from an `Int`.
+func of(n: Int) -> Integer {
+    var x = if n < 0 { 0 - n } else { n }
+    var out: [Int] = []
+    while x > 0 {
+        out.push(x % base)
+        x = x / base
+    }
+    Integer(n < 0, out)
+}
+
+/// Summary: A whole number from its decimal digits ("-123", "1_000_000"), or nil when the text isn't one.
+func parse(text: String) -> Integer? {
+    var s = string.replaceAll(string.trim(text), "_", "")
+    var negative = false
+    if string.startsWith(s, "-") || string.startsWith(s, "+") {
+        negative = string.startsWith(s, "-")
+        s = string.substring(s, 1)
+    }
+    if s == "" { return nil }
+    var k = 0
+    while k < s.length {
+        if !string.contains("0123456789", string.charAt(s, k)) { return nil }
+        k = k + 1
+    }
+    var out: [Int] = []
+    var end = s.length
+    while end > 0 {
+        let start = if end - baseDigits < 0 { 0 } else { end - baseDigits }
+        out.push(string.toInt(string.substring(s, start, end)) ?? 0)
+        end = start
+    }
+    let d = trimmed(out)
+    Integer(negative && d.length > 0, d)
+}
+
+/// Summary: A whole number from digits in a base from 2 to 36 ("ff" in 16, "1010" in 2), or nil when the text isn't one.
+func parseBase(text: String, radix: Int) -> Integer? {
+    if radix < 2 || radix > 36 { return nil }
+    var s = string.toLower(string.replaceAll(string.trim(text), "_", ""))
+    var negative = false
+    if string.startsWith(s, "-") {
+        negative = true
+        s = string.substring(s, 1)
+    }
+    if s == "" { return nil }
+    let letters = "0123456789abcdefghijklmnopqrstuvwxyz"
+    var n = of(0)
+    let r = of(radix)
+    var k = 0
+    while k < s.length {
+        let d = string.indexOf(letters, string.charAt(s, k))
+        if d < 0 || d >= radix { return nil }
+        n = n.times(r).plus(of(d))
+        k = k + 1
+    }
+    if negative { n.negate() } else { n }
+}
+
+/// Summary: n! (1 × 2 × ... × n), exact.
+func factorial(n: Int) -> Integer {
+    var out = of(1)
+    var i = 2
+    while i <= n {
+        out = out.times(of(i))
+        i = i + 1
+    }
+    out
+}
+
+// ---------- decimals ----------
+
+/// Summary: A decimal number with an exact number of places: money, rates, anything a Float rounds. Make one with `big.decimal("19.99")`; `a.plus(b)`, `a.times(b)`, `a.div(b, 2, "halfEven")`, `a.round(2, "halfUp")`, `a.toString()`.
+class Decimal {
+    let unscaled: Integer
+    let scale: Int
+
+    /// Summary: It with at least this many places (the same number, more zeros after the point).
+    func withScale(places: Int) -> Decimal {
+        if places <= scale { return Decimal(unscaled, scale) }
+        Decimal(unscaled.times(ten(places - scale)), places)
+    }
+
+    /// Summary: It plus another.
+    func plus(other: Decimal) -> Decimal {
+        let s = if scale > other.scale { scale } else { other.scale }
+        Decimal(withScale(s).unscaled.plus(other.withScale(s).unscaled), s)
+    }
+
+    /// Summary: It minus another.
+    func minus(other: Decimal) -> Decimal {
+        plus(other.negate())
+    }
+
+    /// Summary: It times another (its places are both's together).
+    func times(other: Decimal) -> Decimal {
+        Decimal(unscaled.times(other.unscaled), scale + other.scale)
+    }
+
+    /// Summary: It divided by another, to `places` places, rounded by `mode` ("halfEven", "halfUp", "halfDown", "up", "down", "ceiling" or "floor"); an error dividing by zero.
+    func div(other: Decimal, places: Int, mode: String) throws -> Decimal {
+        if other.unscaled.isZero() { throw "big: division by zero" }
+        // a / b to `places` places = a.u × 10^k / b.u, k = places + b.scale - a.scale.
+        let k = places + other.scale - scale
+        let top = if k >= 0 { unscaled.times(ten(k)) } else { unscaled }
+        let bottom = if k >= 0 { other.unscaled } else { other.unscaled.times(ten(0 - k)) }
+        Decimal(rounded(top, bottom, mode), places)
+    }
+
+    /// Summary: It rounded to `places` places by `mode` (see `div`).
+    func round(places: Int, mode: String) throws -> Decimal {
+        if places >= scale { return withScale(places) }
+        Decimal(rounded(unscaled, ten(scale - places), mode), places)
+    }
+
+    /// Summary: It with the other sign.
+    func negate() -> Decimal {
+        Decimal(unscaled.negate(), scale)
+    }
+
+    /// Summary: Its size, without its sign.
+    func abs() -> Decimal {
+        Decimal(unscaled.abs(), scale)
+    }
+
+    /// Summary: -1, 0 or 1, for below, at or above zero.
+    func sign() -> Int {
+        unscaled.sign()
+    }
+
+    /// Summary: -1, 0 or 1: how it compares with another (1.0 and 1.00 are the same).
+    func compareTo(other: Decimal) -> Int {
+        let s = if scale > other.scale { scale } else { other.scale }
+        withScale(s).unscaled.compareTo(other.withScale(s).unscaled)
+    }
+
+    /// Summary: Whether it's the same number as another (1.0 and 1.00 are).
+    func equals(other: Decimal) -> Bool {
+        compareTo(other) == 0
+    }
+
+    /// Summary: Whether it's less than another.
+    func lessThan(other: Decimal) -> Bool {
+        compareTo(other) < 0
+    }
+
+    /// Summary: Whether it's more than another.
+    func greaterThan(other: Decimal) -> Bool {
+        compareTo(other) > 0
+    }
+
+    /// Summary: The number with all its places ("19.90", "-0.005").
+    func toString() -> String {
+        let digits = unscaled.abs().toString()
+        let sign = if unscaled.negative { "-" } else { "" }
+        if scale <= 0 { return sign + digits + string.repeat("0", 0 - scale) }
+        let padded = string.padStart(digits, scale + 1, "0")
+        let cut = padded.length - scale
+        sign + string.substring(padded, 0, cut) + "." + string.substring(padded, cut)
+    }
+
+    /// Summary: It as a `Float` (rounded when a float can't hold it exactly).
+    func toFloat() -> Float {
+        string.toFloat(toString()) ?? 0.0
+    }
+
+    /// Summary: Its whole part, toward zero.
+    func toInteger() throws -> Integer {
+        if scale <= 0 { return unscaled.times(ten(0 - scale)) }
+        unscaled.div(ten(scale))
+    }
+}
+
+/// Summary: 10 to a power, as a whole number.
+func ten(n: Int) -> Integer {
+    var out = of(1)
+    var i = 0
+    let ten7 = of(base)
+    while i + baseDigits <= n {
+        out = out.times(ten7)
+        i = i + baseDigits
+    }
+    while i < n {
+        out = out.times(of(10))
+        i = i + 1
+    }
+    out
+}
+
+/// Summary: top / bottom rounded to a whole number by a rounding mode.
+func rounded(top: Integer, bottom: Integer, mode: String) throws -> Integer {
+    let q = top.div(bottom)
+    let r = top.rem(bottom)
+    if r.isZero() { return q }
+    let negative = top.negative != bottom.negative
+    let away = if negative { q.minus(of(1)) } else { q.plus(of(1)) }
+    // How the part left compares with a half: twice it against the divisor.
+    let half = r.abs().times(of(2)).compareTo(bottom.abs())
+    if mode == "down" { return q }
+    if mode == "up" { return away }
+    if mode == "floor" { return if negative { away } else { q } }
+    if mode == "ceiling" { return if negative { q } else { away } }
+    if half > 0 { return away }
+    if half < 0 { return q }
+    if mode == "halfUp" { return away }
+    if mode == "halfDown" { return q }
+    if mode == "halfEven" {
+        let lastDigit = if q.digits.length == 0 { 0 } else { q.digits[0] % 2 }
+        return if lastDigit == 0 { q } else { away }
+    }
+    throw "big: there's no rounding mode \"" + mode + "\" (halfEven, halfUp, halfDown, up, down, ceiling, floor)"
+}
+
+/// Summary: A decimal from its text ("19.99", "-0.5", "1e-3", "1_000.25"), or nil when the text isn't one.
+func decimal(text: String) -> Decimal? {
+    var s = string.replaceAll(string.trim(text), "_", "")
+    var exponent = 0
+    let e = string.indexOf(string.toLower(s), "e")
+    if e >= 0 {
+        let power = string.toInt(string.substring(s, e + 1))
+        if power == nil { return nil }
+        exponent = power ?? 0
+        s = string.substring(s, 0, e)
+    }
+    let point = string.indexOf(s, ".")
+    var places = 0
+    if point >= 0 {
+        places = s.length - point - 1
+        s = string.substring(s, 0, point) + string.substring(s, point + 1)
+    }
+    if s == "" || s == "-" || s == "+" { return nil }
+    let whole = parse(s)
+    if whole == nil { return nil }
+    let n = whole ?? of(0)
+    let scale = places - exponent
+    if scale < 0 { return Decimal(n.times(ten(0 - scale)), 0) }
+    Decimal(n, scale)
+}
+
+/// Summary: A decimal from a whole number.
+func fromInteger(n: Integer) -> Decimal {
+    Decimal(n, 0)
+}
+
+/// Summary: A decimal from an `Int`.
+func decimalOf(n: Int) -> Decimal {
+    Decimal(of(n), 0)
+}

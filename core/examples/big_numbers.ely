@@ -1,0 +1,39 @@
+// Big numbers, exact on every target: whole numbers of any size and
+// decimals with as many places as needed (money that adds up to the cent).
+
+func main() throws {
+    // Whole numbers past what an Int holds (2^53).
+    let a = big.parse("123456789012345678901234567890") ?? big.of(0)
+    let b = big.of(987654321)
+    print(a.plus(b).toString())
+    print(a.minus(b).toString())
+    print(a.times(b).toString())
+    print(a.div(b).toString() + " remainder " + a.rem(b).toString())
+    print("2^200 = " + big.of(2).pow(200).toString())
+    print("30! = " + big.factorial(30).toString())
+    print(big.of(-7).div(big.of(2)).toString() + " " + big.of(-7).rem(big.of(2)).toString() + " (toward zero)")
+    print(big.of(-7).floorDiv(big.of(2)).toString() + " " + big.of(-7).mod(big.of(2)).toString() + " (rounded down)")
+    print("gcd " + big.of(462).gcd(big.of(1071)).toString())
+    print("sqrt " + (big.parse("152415787532388367504942236884722755800955129") ?? big.of(0)).sqrt().toString())
+    print("hex " + big.of(2).pow(64).toBase(16) + ", back " + (big.parseBase("ffffffffffffffff", 16) ?? big.of(0)).toString())
+    print(a.compareTo(b) + " " + b.lessThan(a) + " " + big.of(5).equals(big.of(5)))
+    print(big.of(9007199254740991).toInt() ?? -1)
+    print(a.toInt() ?? -1)
+
+    // Decimals: 0.1 + 0.2 is 0.3, and money rounds the way you say.
+    let tenth = big.decimal("0.1") ?? big.decimalOf(0)
+    let fifth = big.decimal("0.2") ?? big.decimalOf(0)
+    print(tenth.plus(fifth).toString() + " (a Float gives " + (0.1 + 0.2) + ")")
+    let price = big.decimal("19.99") ?? big.decimalOf(0)
+    let total = price.times(big.decimalOf(3))
+    print("3 x 19.99 = " + total.toString())
+    let tax = total.times(big.decimal("0.0825") ?? big.decimalOf(0)).round(2, "halfUp")
+    print("tax " + tax.toString() + ", with tax " + total.plus(tax).toString())
+    let third = big.decimalOf(10).div(big.decimalOf(3), 10, "halfEven")
+    print("10 / 3 = " + third.toString())
+    print("2.5 -> " + (big.decimal("2.5") ?? tenth).round(0, "halfEven").toString() + ", 3.5 -> " + (big.decimal("3.5") ?? tenth).round(0, "halfEven").toString())
+    print("-2.5 halfUp -> " + (big.decimal("-2.5") ?? tenth).round(0, "halfUp").toString() + ", floor -> " + (big.decimal("-2.1") ?? tenth).round(0, "floor").toString())
+    print((big.decimal("1.50") ?? tenth).equals(big.decimal("1.5") ?? tenth))
+    print((big.decimal("1.2e3") ?? tenth).toString() + " " + (big.decimal("-5e-3") ?? tenth).toString())
+    print(big.decimal("12.x") == nil)
+}

@@ -857,6 +857,14 @@ pub fn get_slot_i(t: &V, i: usize, f: &str) -> Result<i64, Ctl> {
     }
 }
 
+/// A field the class declares `Bool`, read as a plain bool.
+pub fn get_slot_b(t: &V, i: usize, f: &str) -> Result<bool, Ctl> {
+    match get_slot_r(t, i, f)? {
+        V::Bool(b) => Ok(b),
+        other => Err(Ctl::Panic(format!("`{}` must be a Bool, not {}", f, show_in(&other, true)))),
+    }
+}
+
 /// `t.f = v` where the field's place is known (see `get_slot_r`).
 pub fn set_slot_r(t: &V, i: usize, f: &str, v: V) -> R {
     if let V::Obj(o) = t {
