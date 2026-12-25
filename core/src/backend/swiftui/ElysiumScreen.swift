@@ -3,6 +3,7 @@
 // and sends what the user does back. The same file serves every app.
 
 import SwiftUI
+import CoreText
 #if os(iOS)
 import UIKit
 #endif
@@ -225,6 +226,23 @@ func plainColor(_ v: String) -> Color? {
     return Color(red: Double((n >> 16) & 255) / 255, green: Double((n >> 8) & 255) / 255, blue: Double(n & 255) / 255)
 }
 
+/// A font's name for `.custom`: a family as it is, or a file the app carries
+/// ("assets/fonts/Geist.ttf"), registered once and named by its PostScript name.
+nonisolated(unsafe) var fontFiles: [String: String] = [:]
+func fontName(_ name: String) -> String {
+    let lower = name.lowercased()
+    guard lower.hasSuffix(".ttf") || lower.hasSuffix(".otf") else { return name }
+    if let known = fontFiles[name] { return known }
+    var found = name
+    if let url = Bundle.main.resourceURL?.appendingPathComponent(name),
+       let data = CGDataProvider(url: url as CFURL), let font = CGFont(data) {
+        CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        found = (font.postScriptName as String?) ?? name
+    }
+    fontFiles[name] = found
+    return found
+}
+
 /// A picture from the app's `assets` folder, which the build puts in the app.
 func bundled(_ path: String) -> Image? {
     guard let file = Bundle.main.resourceURL?.appendingPathComponent(path).path else { return nil }
@@ -290,7 +308,7 @@ struct NodeView: View {
             return all[max(0, min(8, Int((w / 100).rounded()) - 1))]
         }()
         let asked = node.text("font")
-        let family = asked == "heading" ? (appTheme.headingFont ?? appTheme.font) : asked == "body" || asked == nil ? appTheme.font : asked
+        let family = (asked == "heading" ? (appTheme.headingFont ?? appTheme.font) : asked == "body" || asked == nil ? appTheme.font : asked).map(fontName)
         var font: Font = family.map { .custom($0, size: size).weight(weight) } ?? .system(size: size, weight: weight)
         if node.bool("tabular") == true { font = font.monospacedDigit() }
         return font

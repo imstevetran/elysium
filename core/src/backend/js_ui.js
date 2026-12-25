@@ -44,7 +44,23 @@ const __ui = (() => {
   };
   // A family's name in CSS: quoted, except the generic ones (serif, system-ui...).
   const generic = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji"]);
-  function family(f) { const s = String(f).trim(); return generic.has(s) ? s : JSON.stringify(s); }
+  function family(f) {
+    const s = String(f).trim();
+    if (generic.has(s)) return s;
+    // "assets/fonts/Geist.ttf": a font file the page carries, named by its file name.
+    if (/\.(ttf|otf|woff2?)$/i.test(s)) {
+      const name = s.split("/").pop().replace(/\.[^.]+$/, "");
+      if (!fontFiles.has(s) && typeof FontFace === "function" && typeof document !== "undefined") {
+        const face = new FontFace(name, "url(" + JSON.stringify(s) + ")");
+        document.fonts.add(face);
+        face.load().catch((e) => console.warn("the font " + s + " could not load: " + e));
+      }
+      fontFiles.add(s);
+      return JSON.stringify(name);
+    }
+    return JSON.stringify(s);
+  }
+  const fontFiles = new Set();
   function theme(light, dark) {
     const block = (t) => {
       if (!t || typeof t !== "object") return "";

@@ -110,6 +110,49 @@ fn example_apps_work_in_the_browser() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// A font file in the program's assets (here one macOS has, so the test
+/// carries no font): the theme's headingFont and a Text's font load it, by
+/// its file name, in Chrome. Skipped without Chrome, Node or that font.
+#[test]
+fn a_font_file_loads_in_the_browser() {
+    let font = Path::new("/System/Library/Fonts/Supplemental/Chalkduster.ttf");
+    let Some(chrome) = chrome() else { return };
+    if !font.is_file() || Command::new("node").arg("--version").output().is_err() {
+        eprintln!("no Chalkduster.ttf or node here; skipping the font file test");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-font-file-{}", std::process::id()));
+    let src = work.join("src");
+    std::fs::create_dir_all(src.join("assets/fonts")).unwrap();
+    std::fs::copy(font, src.join("assets/fonts/Chalkduster.ttf")).unwrap();
+    std::fs::write(
+        src.join("app.elyx"),
+        "theme { headingFont: \"assets/fonts/Chalkduster.ttf\" }\n\ncomponent App {\n    render {\n        <Column>\n            <Text font=\"heading\">\"Heading\"</Text>\n            <Text font=\"assets/fonts/Chalkduster.ttf\">\"By file\"</Text>\n        </Column>\n    }\n}\n",
+    )
+    .unwrap();
+    let dir = work.join("page");
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["build", "--target", "web"]).arg(src.join("app.elyx")).arg("-o").arg(&dir).output().unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    std::fs::copy(root.join("tests/web/harness.html"), dir.join("test.html")).unwrap();
+    std::fs::write(
+        dir.join("app.test.js"),
+        r#"export default async (t) => {
+  await document.fonts.ready;
+  const faces = [...document.fonts].filter((f) => f.family === "Chalkduster" || f.family === '"Chalkduster"');
+  t.eq(faces.length, 1, "one face for the file, however many views use it");
+  t.eq(faces[0] && faces[0].status, "loaded", "the font file loaded");
+  for (const p of document.querySelectorAll("p")) t.eq(getComputedStyle(p).fontFamily.startsWith("Chalkduster"), true, p.textContent + " is in it");
+};
+"#,
+    )
+    .unwrap();
+    let port = serve(dir.clone());
+    let out = Command::new("node").arg(root.join("tests/web/drive.mjs")).arg(&chrome).arg(format!("http://127.0.0.1:{}/test.html", port)).arg(work.join("profile")).output().unwrap();
+    let _ = std::fs::remove_dir_all(&work);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "PASS");
+}
+
 /// `--target webgpu`: a game built with the native game runtime in
 /// WebAssembly draws with WebGPU in Chrome: shapes, a picture from its
 /// assets (with its transparent pixels), and a background task's answer

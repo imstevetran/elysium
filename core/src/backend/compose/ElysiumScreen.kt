@@ -216,8 +216,15 @@ fun role(name: String, dark: Boolean = systemDark): Color? =
 /** The theme's corners, and its font (a system family: "serif", "monospace"). */
 fun themeRadius(): Double? = themeOf(false)?.optDouble("radius")?.takeIf { !it.isNaN() }
 fun themeFont(): FontFamily? = familyNamed(themeOf(systemDark)?.optString("font", ""))
-fun familyNamed(name: String?): FontFamily? = name?.takeIf { it.isNotEmpty() }
-    ?.let { FontFamily(android.graphics.Typeface.create(it, android.graphics.Typeface.NORMAL)) }
+fun familyNamed(name: String?): FontFamily? = name?.takeIf { it.isNotEmpty() }?.let { n ->
+    // "assets/fonts/Geist.ttf": a font file the app carries.
+    if (isFontFile(n)) fontFiles.getOrPut(n) {
+        appAssets?.let { a -> runCatching { FontFamily(android.graphics.Typeface.createFromAsset(a, n.removePrefix("assets/"))) }.getOrNull() }
+    } else FontFamily(android.graphics.Typeface.create(n, android.graphics.Typeface.NORMAL))
+}
+fun isFontFile(n: String): Boolean = n.lowercase().let { it.endsWith(".ttf") || it.endsWith(".otf") }
+val fontFiles = mutableMapOf<String, FontFamily?>()
+var appAssets: android.content.res.AssetManager? = null
 /** font="heading" or "body": the theme's fonts; any other name is a family. */
 fun fontFamilyOf(asked: String?): FontFamily? = when (asked) {
     null, "", "body" -> themeFont()
@@ -658,6 +665,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // storage keeps its file in the app's own folder.
         android.system.Os.setenv("ELYSIUM_DATA_DIR", filesDir.path, true)
+        // Font files in the app's assets folder.
+        appAssets = assets
         enableEdgeToEdge()
         setContent {
             val dark = isSystemInDarkTheme()

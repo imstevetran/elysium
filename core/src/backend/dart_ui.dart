@@ -12,7 +12,7 @@ import 'dart:convert' as cv;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/services.dart' show KeyDownEvent, KeyRepeatEvent, KeyUpEvent, MethodChannel, MissingPluginException, PhysicalKeyboardKey, rootBundle;
+import 'package:flutter/services.dart' show KeyDownEvent, KeyRepeatEvent, KeyUpEvent, MethodChannel, MissingPluginException, PhysicalKeyboardKey, rootBundle, FontLoader;
 import 'package:material_ui/material_ui.dart';
 
 import 'elysium_rt.dart' as ely;
@@ -1200,9 +1200,23 @@ String? _fontFamily(dynamic f) {
     final v = (d == null ? null : d[k]) ?? _themeLight?[k];
     return v is String ? v : null;
   }
-  if (f == 'heading') return theme('headingFont') ?? theme('font');
-  if (f == 'body') return theme('font');
-  return f;
+  if (f == 'heading') return _family(theme('headingFont') ?? theme('font'));
+  if (f == 'body') return _family(theme('font'));
+  return _family(f);
+}
+
+/// A family as it is, or a font file the app carries ("assets/fonts/Geist.ttf"),
+/// loaded once and named by its file name. Text redraws once it's loaded.
+final Map<String, String> _fontFiles = {};
+String? _family(String? f) {
+  if (f == null) return null;
+  final lower = f.toLowerCase();
+  if (!lower.endsWith('.ttf') && !lower.endsWith('.otf')) return f;
+  return _fontFiles.putIfAbsent(f, () {
+    final name = f.split('/').last.split('.').first;
+    (FontLoader(name)..addFont(rootBundle.load(f))).load().catchError((Object e) => debugPrint('the font $f could not load: $e'));
+    return name;
+  });
 }
 
 bool get _isDark => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
@@ -1234,7 +1248,7 @@ ThemeData _themeData(Map<String, dynamic>? t, Brightness b) {
   return ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
-    fontFamily: t['font'] is String ? t['font'] as String : null,
+    fontFamily: t['font'] is String ? _family(t['font'] as String) : null,
     scaffoldBackgroundColor: c('background'),
     filledButtonTheme: shape == null ? null : FilledButtonThemeData(style: FilledButton.styleFrom(shape: shape)),
     cardTheme: shape == null ? null : CardThemeData(shape: shape, color: c('surface')),
