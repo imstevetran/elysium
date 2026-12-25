@@ -1,0 +1,20 @@
+// Glass that bends what's behind it: a material's "transmission" (0 to 1)
+// shows what's behind the surface along the ray bent into it, as glass
+// bends light, tinted by its colour, with its shine on top. Here a glass
+// ball and a glass block stand in front of a striped wall: the stripes
+// bend and turn over inside them. Natively and on WebGPU.
+
+func main() {
+    game.material("stripes", {"picture": "stripes.png", "repeat": 1.0})
+    game.material("glass", {"color": "#e8f4ff", "transmission": 1.0, "roughness": 0.05})
+    game.material("green glass", {"color": "#9fe0b0", "transmission": 0.9, "roughness": 0.1})
+    game.run("Refraction", 640, 400, (dt) -> {
+        game.clear("#1a1c24")
+        game.camera(0.0, 1.4, 4.5, 0.0, 1.1, 0.0)
+        game.light(0.4, 1.0, 0.6)
+        game.plane(0.0, 0.0, 0.0, 8.0, 8.0, "#8a8478")
+        game.box(0.0, 1.5, -1.2, 6.0, 3.0, 0.2, "stripes")
+        game.sphere(-0.9, 1.1, 0.4, 0.6, "glass")
+        game.box(1.0, 1.0, 0.4, 0.9, 1.4, 0.9, "green glass")
+    })
+}

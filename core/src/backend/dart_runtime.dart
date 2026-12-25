@@ -2839,6 +2839,9 @@ class Scene3D {
         double num_(String k, double d) => f[k] is num ? (f[k] as num).toDouble() : d;
         final c = f['color'] is String ? [...rgba(f['color'])] : picture != null ? [1.0, 1.0, 1.0, 1.0] : [0.8, 0.8, 0.8, 1.0];
         c[3] *= num_('opacity', 1).clamp(0.0, 1.0);
+        // "transmission" (glass that bends what's behind it, natively and on
+        // WebGPU) is see-through here, unbent.
+        c[3] *= 1.0 - 0.6 * num_('transmission', 0).clamp(0.0, 1.0);
         // "emissive": a strength (its own colour glows that much), or the colour it glows.
         final glow = f['emissive'] is String
             ? [for (var k = 0; k < 3; k++) c[k] > 0.02 ? math_.min(4.0, rgba(f['emissive'])[k] / c[k]) : rgba(f['emissive'])[k]]

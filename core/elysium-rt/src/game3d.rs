@@ -104,6 +104,9 @@ struct Scene {
     /// Volumetric fog's thickness (game.volumetric): how much of the light
     /// a metre of air takes in; 0 when it's off.
     volumetric: f32,
+    /// A material bends what's behind it (game.material's "transmission"):
+    /// the 3D goes through the picture of high range, which glass reads.
+    transmission: bool,
     /// Soft corners (`game.occlusion`): how strongly creases darken, and
     /// how far (in metres) a surface hides the light from another.
     occlusion: (f32, f32),
@@ -252,7 +255,7 @@ pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
         u[18] = if srgb { 1.0 } else { 0.0 };
         // Drawn into a picture of high range (bloom, a tonemap): light isn't
         // cut at full, so what's brighter than white can glow.
-        u[19] = if s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 || s.bounce.0 > 0.0 { 1.0 } else { 0.0 };
+        u[19] = if s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 || s.bounce.0 > 0.0 || s.transmission { 1.0 } else { 0.0 };
         for (k, (d, strength, c)) in s.lights.iter().take(8).enumerate() {
             let at = 20 + k * 8;
             u[at..at + 3].copy_from_slice(d);
@@ -368,8 +371,14 @@ pub fn post() -> ([f32; 4], bool) {
         let s = s.borrow();
         // Bounced light is gathered from the picture of high range too.
         // Smooth edges are made as the picture goes on the screen too.
-        ([s.bloom, s.tonemap as f32, s.exposure, if s.antialias { 1.0 } else { 0.0 }], s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 || s.bounce.0 > 0.0 || s.antialias || s.grade.is_some())
+        ([s.bloom, s.tonemap as f32, s.exposure, if s.antialias { 1.0 } else { 0.0 }], s.bloom > 0.0 || s.tonemap > 0 || s.exposure != 0.0 || s.bounce.0 > 0.0 || s.antialias || s.grade.is_some() || s.transmission)
     })
+}
+
+/// Whether a material bends what's behind it (so glass reads the picture
+/// drawn so far).
+pub fn transmission() -> bool {
+    SCENE.with(|s| s.borrow().transmission)
 }
 
 /// Whether 3D pictures are read smoothly (game.filtering("smooth")).
@@ -740,6 +749,7 @@ thread_local! {
         shadow_area: None,
         cascades: Vec::new(),
         volumetric: 0.0,
+        transmission: false,
         fog: None,
         occlusion: (0.0, 0.5),
         bounce: (0.0, 2.0),
@@ -1649,7 +1659,18 @@ fn material(a: &[V]) -> R {
         }
         _ => [0.0; 3],
     };
-    let m = Material { color: c, picture, repeat: num("repeat", 0.0).max(0.0), roughness: num("roughness", 0.5).clamp(0.0, 1.0), metalness: num("metalness", 0.0).clamp(0.0, 1.0), normal, relief: num("relief", 1.0).clamp(0.0, 4.0), emissive };
+    // Glass that bends what's behind it ("transmission", 0 to 1): carried
+    // as a metalness below 0 (glass isn't metal), see-through so it's drawn
+    // after what it shows.
+    let transmission = num("transmission", 0.0).clamp(0.0, 1.0);
+    let metalness = if transmission > 0.0 {
+        c[3] = c[3].min(0.998);
+        SCENE.with(|s| s.borrow_mut().transmission = true);
+        -transmission
+    } else {
+        num("metalness", 0.0).clamp(0.0, 1.0)
+    };
+    let m = Material { color: c, picture, repeat: num("repeat", 0.0).max(0.0), roughness: num("roughness", 0.5).clamp(0.0, 1.0), metalness, normal, relief: num("relief", 1.0).clamp(0.0, 4.0), emissive };
     SCENE.with(|s| {
         let mut s = s.borrow_mut();
         s.materials.insert(name, m);

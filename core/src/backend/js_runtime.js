@@ -3214,7 +3214,9 @@ const __ely = (() => {
         const picture = typeof f.picture === "string" && f.picture ? f.picture : null;
         const rgba = typeof f.color === "string" ? rgb(f.color) : picture ? [255, 255, 255, 255] : [204, 204, 204, 255];
         const clamp = (x, d) => Math.min(1, Math.max(0, x == null ? d : Number(x)));
-        rgba[3] = Math.round(rgba[3] * clamp(f.opacity, 1));
+        // "transmission" (glass that bends what's behind it, natively and on
+        // WebGPU) is see-through here, unbent.
+        rgba[3] = Math.round(rgba[3] * clamp(f.opacity, 1) * (1 - 0.6 * clamp(f.transmission, 0)));
         // "emissive": a strength (its own colour glows that much), or the colour it glows.
         const emissive = typeof f.emissive === "string" ? rgb(f.emissive).slice(0, 3).map((v, k) => (rgba[k] > 5 ? Math.min(4, v / rgba[k]) : v / 255)) : [0, 1, 2].map(() => Math.max(0, num(f.emissive, 0)));
         materials.set(String(name), { rgba, picture, repeat: Math.max(0, num(f.repeat, 0)), roughness: clamp(f.roughness, 0.5), metalness: clamp(f.metalness, 0), emissive });

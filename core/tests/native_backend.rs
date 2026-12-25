@@ -780,3 +780,20 @@ fn an_added_light_casts_shadows_on_a_wall() {
     let lit = l(px(450, 195));
     assert!(shade + 150 < lit, "the ball's shadow on the wall: {} against {}", shade, lit);
 }
+
+/// Glass with transmission shows what's behind it, bent: the stripes show
+/// through the ball (dark and light inside it), but not where they are on
+/// the wall straight behind (more than a quarter of a row differs).
+#[test]
+fn glass_bends_what_is_behind_it() {
+    let Some(px) = capture("game3d/refraction", 2, 640, 400) else { return };
+    let l = |x: usize, y: usize| {
+        let c = px(x, y);
+        (c.0 as i32 + c.1 as i32 + c.2 as i32) / 3
+    };
+    let ball: Vec<i32> = (205..280).map(|x| l(x, 200)).collect();
+    let wall: Vec<i32> = (205..280).map(|x| l(x, 110)).collect();
+    assert!(ball.iter().any(|&v| v < 70) && ball.iter().any(|&v| v > 130), "the stripes through the glass: {:?}", ball);
+    let moved = ball.iter().zip(&wall).filter(|(a, b)| (**a > 110) != (**b > 110)).count();
+    assert!(moved > 18, "bent: {} of 75 differ", moved);
+}
