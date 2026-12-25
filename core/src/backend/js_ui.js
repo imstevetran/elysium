@@ -639,6 +639,8 @@ const __ui = (() => {
     .ely-scrollview { overflow: auto; }
     .ely-row { display: flex; align-items: center; width: 100%; box-sizing: border-box; }
     .ely-row > .ely-wide { flex: 1; }
+    /* A Row in a Row is as wide as what it holds, so a group can sit at one end. */
+    .ely-row > .ely-row { width: auto; }
     .ely-screen-body > .ely-row, .ely-screen-body > .ely-wide { align-self: stretch; }
     .ely-text { margin: 0; }
     .ely-button { font: inherit; border: 0; border-radius: var(--ely-radius, 20px); padding: 10px 24px; background: var(--ely-primary, #4f5b92); color: var(--ely-on-primary, #fff); cursor: pointer; }
