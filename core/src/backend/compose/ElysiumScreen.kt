@@ -136,6 +136,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.graphics.asAndroidPath
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -907,21 +908,32 @@ class MainActivity : ComponentActivity() {
  * bounds) gives, scaled to fit its width and height, its line scaled too. */
 @Composable
 fun SvgView(node: Node, m: Modifier, text: Color) {
-    val d = node.text("path") ?: ""
-    val path = remember(d) {
-        runCatching { androidx.compose.ui.graphics.vector.PathParser().parsePathString(d).toPath() }.getOrElse { androidx.compose.ui.graphics.Path() }
-    }
-    val line = color(node.text("stroke"))
-    val sw = (node.number("strokeWidth") ?: 1.0).toFloat()
-    val fill = when {
-        node.text("fill") == "none" -> null
-        node.text("fill") != null -> color(node.text("fill"))
-        line == null -> color(node.text("color")) ?: text
-        else -> null
+    // Its own path, or each of `paths` (a record of a path and how it's
+    // drawn: stroke, strokeWidth, fill, dash), in order.
+    val records: List<JSONObject> = node.args.optJSONArray("paths")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: listOf(node.args)
+    val own = color(node.text("color")) ?: text
+    val layers = remember(records.toString(), own) {
+        records.map { r ->
+            fun str(k: String): String? = if (r.has(k) && !r.isNull(k)) r.get(k).toString() else null
+            val d = str("path") ?: ""
+            val line = color(str("stroke"))
+            val fill = when {
+                str("fill") == "none" -> null
+                str("fill") != null -> color(str("fill"))
+                line == null -> own
+                else -> null
+            }
+            val dash = (str("dash") ?: "").trim().split(Regex("[\\s,]+")).mapNotNull { it.toFloatOrNull() }.filter { it >= 0f }
+            SvgLayer(
+                runCatching { androidx.compose.ui.graphics.vector.PathParser().parsePathString(d).toPath() }.getOrElse { androidx.compose.ui.graphics.Path() },
+                fill, line, (r.opt("strokeWidth") as? Number)?.toFloat() ?: 1f,
+                if (dash.isEmpty() || dash.all { it == 0f }) null else (if (dash.size % 2 == 1) dash + dash else dash).toFloatArray(),
+            )
+        }
     }
     val given = node.text("viewBox")?.trim()?.split(Regex("[\\s,]+"))?.mapNotNull { it.toFloatOrNull() }
     val box = if (given != null && given.size == 4) androidx.compose.ui.geometry.Rect(given[0], given[1], given[0] + given[2], given[1] + given[3])
-    else path.getBounds().inflate(if (line == null) 0f else sw / 2)
+    else layers.map { drawnBounds(it.path).inflate(if (it.line == null) 0f else it.width / 2) }.reduceOrNull { a, b -> androidx.compose.ui.geometry.Rect(minOf(a.left, b.left), minOf(a.top, b.top), maxOf(a.right, b.right), maxOf(a.bottom, b.bottom)) } ?: androidx.compose.ui.geometry.Rect.Zero
     val ratio = if (box.height > 0f) box.width / box.height else 1f
     val w = node.number("width")?.toFloat()
     val h = node.number("height")?.toFloat()
@@ -932,9 +944,38 @@ fun SvgView(node: Node, m: Modifier, text: Color) {
         val k = minOf(size.width / box.width, size.height / box.height)
         translate((size.width - box.width * k) / 2 - box.left * k, (size.height - box.height * k) / 2 - box.top * k) {
             scale(k, k, pivot = androidx.compose.ui.geometry.Offset.Zero) {
-                fill?.let { drawPath(path, it) }
-                line?.let { drawPath(path, it, style = androidx.compose.ui.graphics.drawscope.Stroke(width = sw, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)) }
+                for (l in layers) {
+                    l.fill?.let { drawPath(l.path, it) }
+                    l.line?.let {
+                        drawPath(l.path, it, style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = l.width,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                            join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                            pathEffect = l.dash?.let { d -> androidx.compose.ui.graphics.PathEffect.dashPathEffect(d, 0f) },
+                        ))
+                    }
+                }
             }
         }
     }
 }
+
+/** The box round what a path draws (getBounds also takes in a curve's
+ *  control points), measured along it every half unit or so. */
+fun drawnBounds(path: androidx.compose.ui.graphics.Path): androidx.compose.ui.geometry.Rect {
+    val m = android.graphics.PathMeasure(path.asAndroidPath(), false)
+    var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+    val at = FloatArray(2)
+    do {
+        val n = (m.length * 2).toInt().coerceIn(1, 4000)
+        for (i in 0..n) {
+            if (m.getPosTan(m.length * i / n, at, null)) {
+                x0 = minOf(x0, at[0]); y0 = minOf(y0, at[1]); x1 = maxOf(x1, at[0]); y1 = maxOf(y1, at[1])
+            }
+        }
+    } while (m.nextContour())
+    return if (x0 <= x1) androidx.compose.ui.geometry.Rect(x0, y0, x1, y1) else path.getBounds()
+}
+
+/** One path of an Svg and how it's drawn (dash: on, off, ... as in SVG). */
+class SvgLayer(val path: androidx.compose.ui.graphics.Path, val fill: Color?, val line: Color?, val width: Float, val dash: FloatArray?)

@@ -1,5 +1,6 @@
 // Vector drawing: a logo's roof drawn as a line, an icon filled in its own
-// 24 by 24 room, and a progress ring whose arc is worked out from the state.
+// 24 by 24 room, a progress ring whose arc is worked out from the state, and
+// a route of several paths: a dashed line between two dots.
 
 /// Summary: An SVG arc from the top of a circle round to `fraction` of it.
 func ring(fraction: Float) -> String {
@@ -21,6 +22,14 @@ component Vector {
                 <Svg path="M20 4a16 16 0 1 1 0 32a16 16 0 1 1 0-32" viewBox="0 0 40 40" stroke="#dfe5ee" strokeWidth={4} width={48} height={48} />
                 <Svg path={ring(done)} viewBox="0 0 40 40" stroke="#1f3a5f" strokeWidth={4} width={48} height={48} />
             </Stack>
+            <Svg
+                paths={[
+                    {"path": "M4 30C20 4 44 4 60 30", "stroke": "#1f3a5f", "strokeWidth": 2, "dash": "6 4"},
+                    {"path": "M4 26a4 4 0 1 1 0 8a4 4 0 1 1 0-8", "fill": "#e9a23b"},
+                    {"path": "M60 26a4 4 0 1 1 0 8a4 4 0 1 1 0-8", "fill": "#1f3a5f"},
+                ]}
+                width={96}
+            />
             <Button label="More" onClick={done = if done >= 0.95 { 0.1 } else { done + 0.1 }} />
         </Row>
     }

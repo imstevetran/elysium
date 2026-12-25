@@ -455,17 +455,32 @@ const __ui = (() => {
   const SVG = "http://www.w3.org/2000/svg";
   // An Svg: its path, line and fill, in the room its viewBox (or the path's
   // own bounds) gives, scaled to fit its width and height.
+  // An Svg's layers: its own path, or each of `paths` (a record of a path and
+  // how it's drawn: stroke, strokeWidth, fill, dash), in order.
+  function svgLayers(a) {
+    const one = (r) => ({ path: typeof r.path === "string" ? r.path : "", stroke: r.stroke, strokeWidth: r.strokeWidth, fill: r.fill, dash: r.dash });
+    return Array.isArray(a.paths) ? a.paths.filter((r) => r && typeof r === "object").map(one) : [one(a)];
+  }
   function drawSvg(d, a, s) {
-    const p = d.firstChild;
-    const attr = (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
-    attr(p, "d", typeof a.path === "string" ? a.path : "");
-    const line = a.stroke != null ? color(a.stroke) : null;
-    const sw = typeof a.strokeWidth === "number" ? a.strokeWidth : 1;
-    attr(p, "stroke", line || "none");
-    attr(p, "stroke-width", String(sw));
-    attr(p, "stroke-linecap", "round");
-    attr(p, "stroke-linejoin", "round");
-    attr(p, "fill", a.fill === "none" ? "none" : a.fill != null ? color(a.fill) : line ? "none" : "currentColor");
+    const attr = (el, k, v) => { if (v == null) { if (el.hasAttribute(k)) el.removeAttribute(k); } else if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
+    const layers = svgLayers(a);
+    while (d.childNodes.length < layers.length) d.appendChild(document.createElementNS(SVG, "path"));
+    while (d.childNodes.length > Math.max(1, layers.length)) d.lastChild.remove();
+    const reach = [];
+    layers.forEach((l, i) => {
+      const p = d.childNodes[i];
+      attr(p, "d", l.path);
+      const line = l.stroke != null ? color(l.stroke) : null;
+      const sw = typeof l.strokeWidth === "number" ? l.strokeWidth : 1;
+      reach[i] = line ? sw / 2 : 0;
+      attr(p, "stroke", line || "none");
+      attr(p, "stroke-width", String(sw));
+      attr(p, "stroke-linecap", "round");
+      attr(p, "stroke-linejoin", "round");
+      attr(p, "stroke-dasharray", typeof l.dash === "string" && l.dash.trim() ? l.dash.trim() : null);
+      attr(p, "fill", l.fill === "none" ? "none" : l.fill != null ? color(l.fill) : line ? "none" : "currentColor");
+    });
+    if (!layers.length) attr(d.firstChild, "d", "");
     const fit = (box) => {
       d._box = box;
       attr(d, "viewBox", box.join(" "));
@@ -476,14 +491,19 @@ const __ui = (() => {
     };
     const given = typeof a.viewBox === "string" ? a.viewBox.trim().split(/[\s,]+/).map(Number) : null;
     if (given && given.length === 4 && given.every((n) => Number.isFinite(n))) fit(given);
-    // The path's own bounds, with room for half its line, once it's on the page
-    // (the last ones meanwhile, so it doesn't jump).
+    // The paths' own bounds, each with room for half its line, once they're
+    // on the page (the last ones meanwhile, so it doesn't jump).
     else {
       if (d._box) fit(d._box);
       queueMicrotask(() => {
-      if (!p.isConnected) return;
-      const b = p.getBBox(), m = line ? sw / 2 : 0;
-      fit([b.x - m, b.y - m, b.width + 2 * m, b.height + 2 * m]);
+        if (!d.isConnected) return;
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        layers.forEach((_, i) => {
+          const b = d.childNodes[i].getBBox(), m = reach[i];
+          x0 = Math.min(x0, b.x - m); y0 = Math.min(y0, b.y - m);
+          x1 = Math.max(x1, b.x + b.width + m); y1 = Math.max(y1, b.y + b.height + m);
+        });
+        if (Number.isFinite(x0)) fit([x0, y0, x1 - x0, y1 - y0]);
       });
     }
   }

@@ -446,10 +446,7 @@ struct NodeView: View {
             )
         case "Svg":
             SvgView(
-                d: node.text("path") ?? "",
-                stroke: color(node.text("stroke")),
-                fill: svgFill,
-                lineWidth: node.number("strokeWidth") ?? 1,
+                layers: svgLayers,
                 viewBox: node.text("viewBox"),
                 width: node.number("width"),
                 height: node.number("height")
@@ -518,11 +515,20 @@ struct NodeView: View {
     }
 
     /// An Svg's fill: its own, none, or (with no line either) the text colour.
-    private var svgFill: Color? {
-        if node.text("fill") == "none" { return nil }
-        if let own = color(node.text("fill")) { return own }
-        if node.text("stroke") != nil { return nil }
-        return color(node.text("color")) ?? role("text") ?? .primary
+    /// An Svg's layers: its own path, or each of `paths` (a record of a path
+    /// and how it's drawn: stroke, strokeWidth, fill, dash), in order.
+    private var svgLayers: [SvgLayer] {
+        let text: Color = color(node.text("color")) ?? role("text") ?? .primary
+        func layer(_ r: [String: Value]) -> SvgLayer {
+            let line = color(r["stroke"]?.text)
+            let fill: Color? = r["fill"]?.text == "none" ? nil : color(r["fill"]?.text) ?? (line == nil ? text : nil)
+            let dash: [CGFloat] = (r["dash"]?.text ?? "").split(whereSeparator: { $0 == " " || $0 == "," }).compactMap { Double($0) }.map { CGFloat($0) }
+            return SvgLayer(d: r["path"]?.text ?? "", stroke: line, fill: fill, lineWidth: r["strokeWidth"]?.number.map { CGFloat($0) } ?? 1, dash: dash)
+        }
+        if case .list(let rs) = node.args["paths"] ?? .null {
+            return rs.compactMap { if case .record(let r) = $0 { return layer(r) } else { return nil } }
+        }
+        return [layer(node.args)]
     }
 
     /// A Text sits at its `align` in a frame wider than it; other views in the middle.
@@ -786,26 +792,34 @@ extension View {
     }
 }
 
-/// An Svg view: its path drawn in the room its viewBox (or the path's own
-/// bounds) gives, scaled to fit its width and height, its line scaled too.
-struct SvgView: View {
+/// One path of an Svg and how it's drawn (dash: on, off, ... as in SVG).
+struct SvgLayer {
     let d: String
     let stroke: Color?
     let fill: Color?
     let lineWidth: CGFloat
+    let dash: [CGFloat]
+}
+
+/// An Svg view: its paths drawn in the room its viewBox (or the paths' own
+/// bounds) gives, scaled to fit its width and height, their lines scaled too.
+struct SvgView: View {
+    let layers: [SvgLayer]
     let viewBox: String?
     let width: CGFloat?
     let height: CGFloat?
-
-    private var path: CGPath { svgPath(d) }
 
     private var box: CGRect {
         let parts: [Double] = (viewBox ?? "").split(whereSeparator: { $0 == " " || $0 == "," }).compactMap { Double($0) }
         if parts.count == 4 {
             return CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
         }
-        let margin: CGFloat = stroke == nil ? 0 : lineWidth / 2
-        return path.boundingBoxOfPath.insetBy(dx: -margin, dy: -margin)
+        var all = CGRect.null
+        for l in layers {
+            let margin: CGFloat = l.stroke == nil ? 0 : l.lineWidth / 2
+            all = all.union(svgPath(l.d).boundingBoxOfPath.insetBy(dx: -margin, dy: -margin))
+        }
+        return all.isNull ? .zero : all
     }
 
     private var size: CGSize {
@@ -820,13 +834,29 @@ struct SvgView: View {
         let b = box
         let s = size
         let k: CGFloat = b.width > 0 && b.height > 0 ? min(s.width / b.width, s.height / b.height) : 1
-        let shape = SvgShape(drawn: Path(path), box: b)
-        let style = StrokeStyle(lineWidth: lineWidth * k, lineCap: .round, lineJoin: .round)
         ZStack {
-            if let f = fill { shape.fill(f) }
-            if let l = stroke { shape.stroke(l, style: style) }
+            ForEach(layers.indices, id: \.self) { i in
+                SvgLayerView(layer: layers[i], box: b, scale: k)
+            }
         }
         .frame(width: s.width, height: s.height)
+    }
+}
+
+/// One layer: filled, then its line (dashed if it has a dash pattern).
+struct SvgLayerView: View {
+    let layer: SvgLayer
+    let box: CGRect
+    let scale: CGFloat
+
+    var body: some View {
+        let shape = SvgShape(drawn: Path(svgPath(layer.d)), box: box)
+        let dash: [CGFloat] = layer.dash.map { $0 * scale }
+        let style = StrokeStyle(lineWidth: layer.lineWidth * scale, lineCap: .round, lineJoin: .round, dash: dash)
+        ZStack {
+            if let f = layer.fill { shape.fill(f) }
+            if let l = layer.stroke { shape.stroke(l, style: style) }
+        }
     }
 }
 

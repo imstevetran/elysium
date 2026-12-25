@@ -351,6 +351,17 @@ fn props_left_out_take_their_defaults() {
 }
 
 #[test]
+fn an_svg_draws_several_paths() {
+    let s = Screen::start("vector.elyx");
+    let svgs: Vec<&Value> = s.tree["children"].as_array().unwrap().iter().filter(|v| v["type"] == "Svg").collect();
+    // The roof, the star and the route (the ring's two are in a Stack).
+    let paths = &svgs[2]["args"]["paths"];
+    assert_eq!(paths.as_array().map(|p| p.len()), Some(3));
+    assert_eq!(paths[0]["dash"], "6 4");
+    assert_eq!(paths[1]["fill"], "#e9a23b");
+}
+
+#[test]
 fn time_travel_steps_through_changes() {
     let mut s = Screen::start("../tests/screens/keyed.elyx");
     s.event("Button", "Like Bo", "onClick", "null");

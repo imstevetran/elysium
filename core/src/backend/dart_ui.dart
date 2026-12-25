@@ -5,7 +5,7 @@
 // ignore_for_file: non_constant_identifier_names
 library;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, listEquals;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'dart:convert' as cv;
@@ -1209,31 +1209,61 @@ void theme(dynamic light, dynamic dark) {
 
 /// An Svg view: its path drawn in the room its viewBox (or the path's own
 /// bounds) gives, scaled to fit its width and height.
+/// One path of an Svg and how it's drawn.
+class _Layer {
+  final Path path;
+  final Color? fill, line;
+  final double width;
+  final List<double> dash;
+  const _Layer(this.path, this.fill, this.line, this.width, this.dash);
+
+  @override
+  bool operator ==(Object o) => o is _Layer && o.path == path && o.fill == fill && o.line == line && o.width == width && listEquals(o.dash, dash);
+  @override
+  int get hashCode => Object.hash(path, fill, line, width, Object.hashAll(dash));
+}
+
+/// dash="6 4": on, off, on, off... (an odd list repeats, as in SVG).
+List<double> _dashes(dynamic v) {
+  if (v is! String) return const [];
+  final n = v.trim().split(RegExp(r'[\s,]+')).map(double.tryParse).whereType<double>().where((x) => x >= 0).toList();
+  if (n.isEmpty || n.every((x) => x == 0)) return const [];
+  return n.length.isOdd ? [...n, ...n] : n;
+}
+
 Widget _svg(Map<String, dynamic> a, Color text) {
-  final path = _svgPath('${a['path'] ?? ''}');
-  final line = a['stroke'] == null ? null : _color(a['stroke']);
-  final sw = _num(a['strokeWidth']) ?? 1.0;
-  final fill = a['fill'] == 'none' ? null : a['fill'] != null ? _color(a['fill']) : line == null ? text : null;
+  // Its own path, or each of `paths` (a record of a path and how it's drawn).
+  final records = a['paths'] is List ? [for (final r in a['paths'] as List) if (r is Map) r] : [a];
+  final layers = [
+    for (final r in records)
+      () {
+        final line = r['stroke'] == null ? null : _color(r['stroke']);
+        final fill = r['fill'] == 'none' ? null : r['fill'] != null ? _color(r['fill']) : line == null ? text : null;
+        return _Layer(_svgPath('${r['path'] ?? ''}'), fill, line, _num(r['strokeWidth']) ?? 1.0, _dashes(r['dash']));
+      }()
+  ];
   final given = a['viewBox'] is String ? (a['viewBox'] as String).trim().split(RegExp(r'[\s,]+')).map(double.tryParse).toList() : const <double?>[];
   Rect box;
   if (given.length == 4 && given.every((n) => n != null)) {
     box = Rect.fromLTWH(given[0]!, given[1]!, given[2]!, given[3]!);
   } else {
-    final m = line == null ? 0.0 : sw / 2;
-    box = path.getBounds().inflate(m);
+    // The paths' own bounds, with room for half each one's line.
+    box = Rect.zero;
+    for (final (i, l) in layers.indexed) {
+      final b = _drawnBounds(l.path).inflate(l.line == null ? 0.0 : l.width / 2);
+      box = i == 0 ? b : box.expandToInclude(b);
+    }
   }
   final ratio = box.height > 0 ? box.width / box.height : 1.0;
   final w = _num(a['width']), h = _num(a['height']);
   final size = Size(w ?? (h != null ? h * ratio : box.width), h ?? (w != null ? w / ratio : box.height));
-  return CustomPaint(size: size, painter: _SvgPainter(path, box, fill, line, sw));
+  return CustomPaint(size: size, painter: _SvgPainter(layers, box));
 }
 
 class _SvgPainter extends CustomPainter {
-  final Path path;
+  final List<_Layer> layers;
   final Rect box;
-  final Color? fill, line;
-  final double width;
-  _SvgPainter(this.path, this.box, this.fill, this.line, this.width);
+  _SvgPainter(this.layers, this.box);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1242,15 +1272,49 @@ class _SvgPainter extends CustomPainter {
     canvas.save();
     canvas.translate((size.width - box.width * k) / 2 - box.left * k, (size.height - box.height * k) / 2 - box.top * k);
     canvas.scale(k);
-    if (fill != null) canvas.drawPath(path, Paint()..color = fill!..style = PaintingStyle.fill..isAntiAlias = true);
-    if (line != null) {
-      canvas.drawPath(path, Paint()..color = line!..style = PaintingStyle.stroke..strokeWidth = width..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round..isAntiAlias = true);
+    for (final l in layers) {
+      if (l.fill != null) canvas.drawPath(l.path, Paint()..color = l.fill!..style = PaintingStyle.fill..isAntiAlias = true);
+      if (l.line != null) {
+        final pen = Paint()..color = l.line!..style = PaintingStyle.stroke..strokeWidth = l.width..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round..isAntiAlias = true;
+        canvas.drawPath(l.dash.isEmpty ? l.path : _dashed(l.path, l.dash), pen);
+      }
     }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_SvgPainter old) => old.path != path || old.box != box || old.fill != fill || old.line != line || old.width != width;
+  bool shouldRepaint(_SvgPainter old) => old.box != box || !listEquals(old.layers, layers);
+}
+
+/// The box round what a path draws (getBounds also takes in a curve's
+/// control points), measured along it every half unit or so.
+Rect _drawnBounds(Path path) {
+  Rect? box;
+  for (final m in path.computeMetrics()) {
+    final n = (m.length * 2).clamp(1, 4000).ceil();
+    for (var i = 0; i <= n; i++) {
+      final p = m.getTangentForOffset(m.length * i / n)?.position;
+      if (p == null) continue;
+      final dot = Rect.fromLTWH(p.dx, p.dy, 0, 0);
+      box = box == null ? dot : box.expandToInclude(dot);
+    }
+  }
+  return box ?? path.getBounds();
+}
+
+/// The pieces of `path` that a dash pattern draws, along each of its lines.
+Path _dashed(Path path, List<double> dash) {
+  final out = Path();
+  for (final m in path.computeMetrics()) {
+    var at = 0.0, i = 0;
+    while (at < m.length) {
+      final step = dash[i % dash.length];
+      if (i.isEven && step > 0) out.addPath(m.extractPath(at, math.min(at + step, m.length)), Offset.zero);
+      at += step;
+      i++;
+    }
+  }
+  return out;
 }
 
 /// SVG path data ("M24 96 L120 20 Z": every command, absolute and relative,

@@ -15,6 +15,8 @@ pub enum ArgType {
     Float,
     /// Something shown as text: a string, number or `Bool`.
     Shown,
+    /// A list (an Svg's `paths`: records of a path and how it's drawn).
+    List,
 }
 
 impl ArgType {
@@ -25,6 +27,7 @@ impl ArgType {
             ArgType::Num => "a number",
             ArgType::Float => "a Float",
             ArgType::Shown => "a String, number or Bool",
+            ArgType::List => "a list",
         }
     }
     fn state_type(self) -> Type {
@@ -33,6 +36,7 @@ impl ArgType {
             ArgType::Bool => Type::Bool,
             ArgType::Float | ArgType::Num => Type::Float,
             ArgType::Shown => Type::String,
+            ArgType::List => Type::Array(Box::new(Type::Unknown)),
         }
     }
 }
@@ -164,6 +168,11 @@ pub const VIEWS: &[ViewSpec] = &[
             ("strokeWidth", ArgType::Num, false),
             ("fill", ArgType::String, false),
             ("viewBox", ArgType::String, false),
+            // dash="6 4": a dashed line (on, off, ...), as SVG's stroke-dasharray.
+            ("dash", ArgType::String, false),
+            // Several paths, each drawn its own way: [{"path": "M...", "stroke":
+            // "#1f3a5f", "strokeWidth": 2, "dash": "4 3"}, {"path": "...", "fill": "primary"}].
+            ("paths", ArgType::List, false),
         ],
         events: &[],
         children: false,
@@ -301,6 +310,7 @@ impl TypeChecker {
             (Type::Int | Type::Float, ArgType::Num) => true,
             (Type::Float | Type::Int, ArgType::Float) => true,
             (Type::String | Type::Int | Type::Float | Type::Bool, ArgType::Shown) => true,
+            (Type::Array(_), ArgType::List) => true,
             _ => false,
         }
     }
