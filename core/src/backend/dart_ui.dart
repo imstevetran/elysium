@@ -1303,8 +1303,8 @@ Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
       : null;
   if (pad != null || bg != null || glide || decorated) {
     w = glide
-        ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, padding: EdgeInsets.all(pad ?? 0), decoration: deco ?? BoxDecoration(color: bg ?? const Color(0x00000000)), child: w)
-        : Container(padding: pad == null ? null : EdgeInsets.all(pad), color: decorated ? null : bg, decoration: deco, child: w);
+        ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, padding: EdgeInsets.all(pad ?? 0), decoration: deco ?? BoxDecoration(color: bg ?? const Color(0x00000000)), clipBehavior: radius != null ? Clip.antiAlias : Clip.none, child: w)
+        : Container(padding: pad == null ? null : EdgeInsets.all(pad), color: decorated ? null : bg, decoration: deco, clipBehavior: radius != null && deco != null ? Clip.antiAlias : Clip.none, child: w);
   }
   final width = _num(a['width']), height = _num(a['height']);
   if (width != null || height != null) {
@@ -1593,7 +1593,7 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
     case 'Card':
       final click = on['onClick'];
       final body = Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children));
-      w = Card(child: click == null ? body : InkWell(onTap: () => click(), child: body));
+      w = Card(clipBehavior: Clip.antiAlias, child: click == null ? body : InkWell(onTap: () => click(), child: body));
     case 'Screen':
       // The screen's rows, with a list's rows among them, are built as they
       // scroll into view.

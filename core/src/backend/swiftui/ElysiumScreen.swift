@@ -431,12 +431,22 @@ struct Decor: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // Rounded corners clip what's inside (a picture, a game).
+            .clipShape(Corners(radius: radius))
             .background(
                 RoundedRectangle(cornerRadius: radius)
                     .fill(fill ?? .clear)
                     .shadow(color: .black.opacity(lift > 0 ? 0.08 + lift * 0.03 : 0), radius: lift * 1.5, y: lift)
             )
             .overlay(RoundedRectangle(cornerRadius: radius).stroke(line?.1 ?? .clear, lineWidth: line?.0 ?? 0))
+    }
+}
+
+/// The view's rounded corners to clip to, or (no radius) nothing clipped.
+struct Corners: Shape {
+    let radius: CGFloat
+    func path(in rect: CGRect) -> Path {
+        radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect.insetBy(dx: -100_000, dy: -100_000))
     }
 }
 

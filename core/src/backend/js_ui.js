@@ -177,6 +177,8 @@ const __ui = (() => {
     s.height = px(a.height) || "";
     s.cursor = cursorCss(a.cursor);
     s.borderRadius = px(a.radius) || "";
+    // Rounded corners clip what's inside (a picture, a <Game>), as a phone's do.
+    s.overflow = a.radius != null && a.radius !== 0 ? "hidden" : "";
     s.border = borderCss(a.border);
     s.boxShadow = shadowCss(a.shadow);
     // animate={true}: its size, padding and colours glide when they change.
@@ -655,7 +657,7 @@ const __ui = (() => {
     .ely-textfield { font: inherit; padding: 14px 16px; border: 1px solid var(--ely-border, #77767a); border-radius: var(--ely-radius, 4px); min-width: 0; }
     .ely-checkbox, .ely-switch { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
     .ely-game { display: block; width: 100%; height: 300px; min-width: 0; touch-action: none; outline: none; }
-    .ely-card { border-radius: var(--ely-radius, 12px); padding: 12px; background: var(--ely-surface, #f3f0f7); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+    .ely-card { overflow: hidden; border-radius: var(--ely-radius, 12px); padding: 12px; background: var(--ely-surface, #f3f0f7); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
     .ely-stack { display: grid; position: relative; justify-items: start; align-items: start; }
     .ely-stack > * { grid-area: 1 / 1; }
     /* Pinned: as big as it needs (a Row too), unless it gives a width or both its sides. */

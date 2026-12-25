@@ -35,6 +35,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clip
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -328,6 +329,8 @@ private fun NodeBody(node: Node, screen: Screen) {
         bg?.let { m = m.background(it, shape) }
     }
     borderOf(node.text("border"))?.let { (w, c) -> m = m.border(w.dp, c, shape) }
+    // Rounded corners clip what's inside (a picture, a game).
+    if ((node.number("radius") ?: 0.0) > 0) m = m.clip(shape)
     node.number("padding")?.let { m = m.padding(it.dp) }
     // The mouse pointer over it (a mouse on a tablet or a Chromebook).
     pointerIcon(node.text("cursor"))?.let { m = m.pointerHoverIcon(it) }
