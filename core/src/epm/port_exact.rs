@@ -1378,6 +1378,7 @@ impl Scan {
             }
             Expr::Seq(q) => q.exprs.iter().for_each(|e| self.expr(e)),
             Expr::Tpl(t) => t.exprs.iter().for_each(|e| self.expr(e)),
+            Expr::TaggedTpl(t) => t.tpl.exprs.iter().for_each(|e| self.expr(e)),
             Expr::Bin(b) => {
                 self.expr(&b.left);
                 self.expr(&b.right);
@@ -2424,6 +2425,23 @@ impl Porter {
                 (format!("if {} {{ {} }} else {{ {} }}", test, a, b), if ka == kb { ka } else { Kind::Any })
             }
             Expr::Call(c) => self.call(c),
+            // String.raw`\d+${x}`: the text as written (backslashes kept), and the values.
+            Expr::TaggedTpl(t)
+                if matches!(&*t.tag, Expr::Member(m) if matches!(&*m.obj, Expr::Ident(o) if &*o.sym == "String") && matches!(&m.prop, MemberProp::Ident(p) if &*p.sym == "raw")) =>
+            {
+                let mut parts = Vec::new();
+                for (i, q) in t.tpl.quasis.iter().enumerate() {
+                    let text = q.raw.to_string();
+                    if !text.is_empty() || (parts.is_empty() && t.tpl.exprs.is_empty()) {
+                        parts.push(quote(&text));
+                    }
+                    if let Some(e) = t.tpl.exprs.get(i) {
+                        let (v, _) = self.expr(e);
+                        parts.push(format!("js.str({})", v));
+                    }
+                }
+                (if parts.len() == 1 { parts.remove(0) } else { format!("({})", parts.join(" + ")) }, Kind::Str)
+            }
             // `${a} and ${b}`: each value as JavaScript writes it (String(x)), joined.
             Expr::Tpl(t) => {
                 let mut parts = Vec::new();

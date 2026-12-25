@@ -1113,6 +1113,11 @@ const __ely = (() => {
       // A value's prototype: a port never changes one, so an empty record.
       if (jsStr(k) === "__proto__") return {};
       if ((o instanceof Set || o instanceof Map) && jsStr(k) === "size") return o.size;
+      // A regular expression's `source`, `flags`, `global`, `lastIndex`...
+      if (o instanceof RegExp) {
+        const v = o[jsStr(k)];
+        return v === undefined || typeof v === "function" ? null : v;
+      }
       if (typeof o === "string" || Array.isArray(o)) {
         const v = o[typeof k === "number" ? k : jsStr(k)];
         return v === undefined ? null : v;
@@ -1287,7 +1292,7 @@ const __ely = (() => {
       if (Array.isArray(r) && (n === "match" || n === "exec" || n === "split")) return Array.from(r, nil);
       return r === undefined ? null : r === null && n !== "match" && n !== "exec" ? { __js: "null" } : r;
     },
-    regex: (pattern, flags) => new RegExp(jsStr(pattern), jsStr(flags)),
+    regex: (pattern, flags) => new RegExp(jsStr(pattern), flags === null || flags === undefined ? "" : jsStr(flags)),
     // `{...a, b: 1}`: the parts' keys in order (nothing from undefined or null).
     merge: (parts) => {
       const out = {};

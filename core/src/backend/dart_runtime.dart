@@ -1385,7 +1385,7 @@ final Map<String, Map<String, Fn>> modules = {
       if (f == null) return items;
       return <dynamic>[for (var i = 0; i < items.length; i++) _jsInvoke(f, [items[i], i.toDouble()])];
     },
-    'regex': (a) => <String, dynamic>{'__re': true, 'source': _jsStr(_arg(a, 0)), 'flags': _jsStr(_arg(a, 1)), 'lastIndex': 0.0, 'index': 0.0},
+    'regex': (a) => <String, dynamic>{'__re': true, 'source': _jsStr(_arg(a, 0)), 'flags': _arg(a, 1) == null ? '' : _jsStr(_arg(a, 1)), 'lastIndex': 0.0, 'index': 0.0},
     'method': (a) => _jsMethod(_arg(a, 0), _jsStr(_arg(a, 1)), (_arg(a, 2) as List?) ?? const []),
     'lastIndexOf': (a) => _jsLastIndexOf(_arg(a, 0), _arg(a, 1), _arg(a, 2)),
     'extname': (a) {
@@ -1534,7 +1534,7 @@ final Map<String, Map<String, Fn>> modules = {
                               ? 'Function'
                               : v is _JsCollection
                                   ? (v.isSet ? 'Set' : 'Map')
-                                  : v is RegExp
+                                  : v is Map && v['__re'] == true
                                       ? 'RegExp'
                                       : 'Object';
       return '[object $t]';
@@ -4255,6 +4255,12 @@ dynamic _jsGet(dynamic o, dynamic k) {
     final i = _jsIndex(k);
     if (i != null) return i < o.length ? o[i] : null;
     return _jsStr(k) == 'length' ? o.length.toDouble() : null;
+  }
+  if (o is Map && o['__re'] == true) {
+    // A regular expression's flags as JavaScript names them.
+    const names = {'global': 'g', 'ignoreCase': 'i', 'multiline': 'm', 'sticky': 'y', 'unicode': 'u', 'dotAll': 's'};
+    final f = names[_jsStr(k)];
+    if (f != null) return _jsStr(o['flags']).contains(f);
   }
   if (o is Map) return o[_jsStr(k)];
   return null;

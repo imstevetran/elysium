@@ -1,0 +1,14 @@
+// A port's regular expression kept as a value (`const re = new RegExp(p)`):
+// its methods, its flags and its type, the same on every target.
+func main() {
+    let re = js.regex("[0-9]+", "g")
+    print(js.truthy(js.method(re, "test", ["a1"])))
+    print(js.method("a1b22", "replace", [re, "#"]))
+    print(js.method("a1b22", "match", [re]))
+    print(js.method("a1b22c", "split", [js.regex("[0-9]+", "")]))
+    print(js.get(re, "source") + " " + js.get(re, "flags"))
+    print(js.str(js.get(re, "global")) + " " + js.str(js.get(re, "ignoreCase")))
+    let plain = js.regex("ab", nil)
+    print(js.str(js.get(plain, "global")) + " " + js.str(js.get(plain, "ignoreCase")) + " [" + js.get(plain, "flags") + "]")
+    print(js.typeTag(re))
+}

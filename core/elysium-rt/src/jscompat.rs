@@ -86,7 +86,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             other => return Some(panic(format!("push needs a list, got {}", type_of(&other)))),
         },
         "indexOf" => V::Float(index_of(&v(0), &v(1), &v(2))),
-        "regex" => regex_value(&to_str(&v(0)), &to_str(&v(1))),
+        "regex" => regex_value(&to_str(&v(0)), &if matches!(v(1), V::Nil) { String::new() } else { to_str(&v(1)).to_string() }),
         // `{...a, b: 1}`: the parts' keys in order (nothing from undefined or null).
         "merge" => {
             let out = rec(vec![]);
@@ -304,6 +304,7 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
                 V::Str(_) => "String",
                 V::List(_) => "Array",
                 V::Fun(_) => "Function",
+                ref r @ V::Rec(_) if regex_parts(r).is_some() => "RegExp",
                 ref r @ V::Rec(_) if collection_of(r).is_some() => {
                     if collection_of(r).is_some_and(|(set, _)| set) { "Set" } else { "Map" }
                 }
@@ -617,6 +618,19 @@ fn utf16(v: &V) -> std::rc::Rc<Vec<u16>> {
 }
 
 pub fn get(obj: &V, key: &V) -> R {
+    // A regular expression's flags as JavaScript names them.
+    if let Some((_, flags)) = regex_parts(obj) {
+        let flag = |c: char| Ok(V::Bool(flags.contains(c)));
+        match &*to_str(key) {
+            "global" => return flag('g'),
+            "ignoreCase" => return flag('i'),
+            "multiline" => return flag('m'),
+            "sticky" => return flag('y'),
+            "unicode" => return flag('u'),
+            "dotAll" => return flag('s'),
+            _ => {}
+        }
+    }
     if let Some((is_set, items)) = collection_of(obj) {
         return Ok(if to_str(key) == "size" { V::Float((items.borrow().len() / if is_set { 1 } else { 2 }) as f64) } else { V::Nil });
     }

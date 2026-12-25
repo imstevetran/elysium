@@ -1,0 +1,8 @@
+true
+a#b#
+["1", "22"]
+["a", "b", "c"]
+[0-9]+ g
+true false
+false false []
+[object RegExp]
