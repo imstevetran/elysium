@@ -205,6 +205,33 @@ fn a_rebuilt_page_names_its_files_by_their_content() {
 }
 
 #[test]
+fn the_first_draw_loads_the_fonts_it_uses() {
+    let font = Path::new("/System/Library/Fonts/NewYork.ttf");
+    if !font.exists() || Command::new("node").arg("--version").output().is_err() {
+        return;
+    }
+    let work = std::env::temp_dir().join(format!("ely-fonts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(work.join("assets/fonts")).unwrap();
+    std::fs::copy(font, work.join("assets/fonts/NewYork.ttf")).unwrap();
+    std::fs::copy("/System/Library/Fonts/Supplemental/Chalkduster.ttf", work.join("assets/fonts/Chalkduster.ttf")).ok();
+    std::fs::write(
+        work.join("app.elyx"),
+        "theme { font: \"assets/fonts/NewYork.ttf\" }\n\ncomponent App {\n    render {\n        <Text weight={650}>\"Acme\"</Text>\n    }\n}\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["build", "--target", "web"]).arg(work.join("app.elyx")).arg("-o").arg(work.join("site")).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let html = std::fs::read_to_string(work.join("site/index.html")).unwrap();
+    assert!(html.contains("Acme"), "the first draw is in the page: {}", html);
+    assert!(html.contains("<link rel=\"preload\" href=\"assets/fonts/NewYork.ttf?v="), "the theme's font is preloaded: {}", html);
+    assert!(html.contains("font-family:\"NewYork\";src:url(\"assets/fonts/NewYork.ttf?v="), "and declared: {}", html);
+    assert!(html.contains("font-weight:1 1000"), "a variable font for every weight: {}", html);
+    assert!(!html.contains("Chalkduster.ttf"), "a font the draw doesn't use isn't loaded");
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
 fn a_page_shows_its_first_draw_before_its_code() {
     let Some(chrome) = chrome() else { return };
     if Command::new("node").arg("--version").output().is_err() {

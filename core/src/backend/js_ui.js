@@ -50,7 +50,9 @@ const __ui = (() => {
     // "assets/fonts/Geist.ttf": a font file the page carries, named by its file name.
     if (/\.(ttf|otf|woff2?)$/i.test(s)) {
       const name = s.split("/").pop().replace(/\.[^.]+$/, "");
-      if (!fontFiles.has(s) && typeof FontFace === "function" && typeof document !== "undefined" && typeof fetch === "function") {
+      // (A family the page's first draw already declares is loading with the page.)
+      const declared = typeof document !== "undefined" && document.fonts && typeof document.fonts[Symbol.iterator] === "function" && [...document.fonts].some((f) => f.family.replace(/^"|"$/g, "") === name);
+      if (!fontFiles.has(s) && !declared && typeof FontFace === "function" && typeof document !== "undefined" && typeof fetch === "function") {
         // A variable font (one file for every weight) is loaded for the
         // whole range, so weight={650} draws at 650; a font of one weight
         // is made bolder by the browser.

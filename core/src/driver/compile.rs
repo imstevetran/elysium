@@ -687,6 +687,93 @@ pub(crate) fn content_hash(bytes: &[u8]) -> String {
     format!("{:010x}", h & 0xff_ffff_ffff)
 }
 
+/// A preload and an @font-face for each font file of `assets` whose family
+/// (its file name) the page's first draw uses.
+fn first_draw_fonts(file: &Path, drawn: &str) -> String {
+    let Some(from) = assets_of(file) else { return String::new() };
+    let mut out = String::new();
+    for (path, v) in asset_versions(file) {
+        let p = Path::new(&path);
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let (mime, format) = match ext.as_str() {
+            "woff2" => ("font/woff2", "woff2"),
+            "woff" => ("font/woff", "woff"),
+            "ttf" => ("font/ttf", "truetype"),
+            "otf" => ("font/otf", "opentype"),
+            _ => continue,
+        };
+        let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        if name.is_empty() || !(drawn.contains(&format!("\"{}\"", name)) || drawn.contains(&format!("&quot;{}&quot;", name))) {
+            continue;
+        }
+        let url = format!("{}?v={}", path, v);
+        let bytes = fs::read(from.join(path.trim_start_matches("assets/"))).unwrap_or_default();
+        let weight = if font_is_variable(&bytes) { "font-weight:1 1000;" } else { "" };
+        out.push_str(&format!(
+            "<link rel=\"preload\" href=\"{}\" as=\"font\" type=\"{}\" crossorigin><style data-ely-font>@font-face{{font-family:\"{}\";src:url(\"{}\") format(\"{}\");{}font-display:block}}</style>",
+            escape_html(&url), mime, name.replace('"', ""), url, format, weight
+        ));
+    }
+    out
+}
+
+/// Whether a font file (TrueType, OpenType, WOFF or WOFF2) has every weight
+/// in it: an `fvar` table.
+pub(crate) fn font_is_variable(b: &[u8]) -> bool {
+    let u16at = |i: usize| b.get(i..i + 2).map(|s| u16::from_be_bytes([s[0], s[1]]) as usize);
+    let tag = |i: usize| b.get(i..i + 4) == Some(b"fvar".as_slice());
+    match b.get(0..4) {
+        Some(b"wOFF") => {
+            let n = u16at(12).unwrap_or(0);
+            (0..n).any(|k| tag(44 + k * 20))
+        }
+        Some(b"wOF2") => {
+            let n = u16at(12).unwrap_or(0);
+            let mut i = 48;
+            // UIntBase128: up to five bytes, seven bits each.
+            let base128 = |i: &mut usize| -> Option<u32> {
+                let mut v: u32 = 0;
+                for _ in 0..5 {
+                    let byte = *b.get(*i)?;
+                    *i += 1;
+                    v = (v << 7) | (byte & 0x7f) as u32;
+                    if byte & 0x80 == 0 {
+                        return Some(v);
+                    }
+                }
+                None
+            };
+            for _ in 0..n {
+                let Some(&flags) = b.get(i) else { return false };
+                i += 1;
+                let known = (flags & 63) as usize;
+                if known == 63 {
+                    if tag(i) {
+                        return true;
+                    }
+                    i += 4;
+                } else if known == 47 {
+                    return true;
+                }
+                if base128(&mut i).is_none() {
+                    return false;
+                }
+                let version = flags >> 6;
+                let transformed = if known == 10 || known == 11 { version != 3 } else { version != 0 };
+                if transformed && base128(&mut i).is_none() {
+                    return false;
+                }
+            }
+            false
+        }
+        Some(_) => {
+            let n = u16at(4).unwrap_or(0);
+            (0..n).any(|k| tag(12 + k * 16))
+        }
+        None => false,
+    }
+}
+
 /// Each asset's path ("assets/fonts/Geist.ttf") and its content's hash.
 fn asset_versions(file: &Path) -> Vec<(String, String)> {
     fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, String)>) {
@@ -1686,10 +1773,13 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
         Some(d) => {
             // The UI runtime's own style goes when the app draws (it adds its
             // own); a named one (the theme's) the app finds and keeps.
-            let css: String = d.head.iter().map(|(id, css)| {
+            let mut css: String = d.head.iter().map(|(id, css)| {
                 let css = css.replace("</", "<\\/");
                 if id.is_empty() { format!("<style data-ely-pre>{}</style>", css) } else { format!("<style id=\"{}\">{}</style>", escape_html(id), css) }
             }).collect();
+            // The font files the first draw uses load with the page, so its
+            // text doesn't move when they come.
+            css.push_str(&first_draw_fonts(file, &format!("{}{}", css, d.html)));
             let div = format!("<div id=\"app\" class=\"{}\">{}</div>", escape_html(&d.cls), d.html);
             // A screen other than the first one's address: its own draw is
             // different, so the launch screen shows instead until the code has loaded.
