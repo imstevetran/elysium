@@ -1674,6 +1674,11 @@ pub fn run_js(file: &PathBuf, env: &str, test: bool) -> error::Result<()> {
 pub fn run_js_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32> {
     let out = std::env::temp_dir().join(format!("elysium-run-{}.js", std::process::id()));
     build_js_mapped(file, Some(out.clone()), env, test, true)?;
+    if !test {
+        if let Some(warning) = Command::new("node").arg("--version").output().ok().and_then(|o| node_advisory(String::from_utf8_lossy(&o.stdout).trim())) {
+            eprintln!("{}", warning);
+        }
+    }
     // Errors then name the .ely lines (through the source map).
     let status = Command::new("node")
         .arg("--enable-source-maps")
@@ -1685,9 +1690,52 @@ pub fn run_js_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32
     Ok(status.code().unwrap_or(1))
 }
 
+/// A warning for a Node.js with a known critical hole, from `node --version`:
+/// Node 26 before 26.15.1 (and 27 alphas before 27.0.0-alpha.0.4.0) have
+/// CVE-2026-143945, a use-after-free in `JSON.parse` that one request can
+/// reach, so a server run on them can be crashed or taken over.
+pub(crate) fn node_advisory(version: &str) -> Option<String> {
+    let v = version.trim().trim_start_matches('v');
+    let (main, pre) = v.split_once('-').map_or((v, None), |(m, p)| (m, Some(p)));
+    let n: Vec<u64> = main.split('.').map(|x| x.parse().unwrap_or(0)).collect();
+    let (major, minor, patch) = (n.first().copied()?, n.get(1).copied().unwrap_or(0), n.get(2).copied().unwrap_or(0));
+    let affected = match (major, pre) {
+        (26, _) => (minor, patch) < (15, 1),
+        (27, Some(p)) if p.starts_with("alpha") => {
+            let a: Vec<u64> = p.trim_start_matches("alpha").trim_start_matches('.').split('.').map(|x| x.parse().unwrap_or(0)).collect();
+            a < vec![0, 4, 0]
+        }
+        _ => false,
+    };
+    affected.then(|| {
+        format!(
+            "warning: Node.js {} has CVE-2026-143945, a critical hole in JSON.parse that one request can reach. Update Node.js to 26.15.1 or later before running a server on it.",
+            version.trim()
+        )
+    })
+}
+
 /// The path of a program on the PATH, if it's there.
 /// Where `program` is on PATH (`program.exe` on Windows), if it is.
 pub(crate) fn which(program: &str) -> Option<PathBuf> {
     let names = if cfg!(windows) { vec![format!("{program}.exe"), program.to_string()] } else { vec![program.to_string()] };
     std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file()))
+}
+
+#[cfg(test)]
+mod node_tests {
+    use super::node_advisory;
+
+    #[test]
+    fn a_node_with_the_json_parse_hole_is_named() {
+        assert!(node_advisory("v26.12.1").is_some());
+        assert!(node_advisory("v26.15.0").is_some());
+        assert!(node_advisory("v27.0.0-alpha.0.3.0").is_some());
+        assert!(node_advisory("v26.15.1").is_none());
+        assert!(node_advisory("v26.16.0").is_none());
+        assert!(node_advisory("v27.0.0-alpha.0.4.0").is_none());
+        assert!(node_advisory("v22.23.1").is_none());
+        assert!(node_advisory("v24.1.0").is_none());
+        assert!(node_advisory("").is_none());
+    }
 }
