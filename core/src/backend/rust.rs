@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 pub const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js", "math", "env", "http",
     "worker", "webworker", "exception", "process", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "screen", "parent", "server",
-    "gpio", "wifi", "i2c", "mqtt", "spi", "bits", "tcp", "sqlite", "timer",
+    "gpio", "wifi", "i2c", "mqtt", "spi", "bits", "tcp", "sqlite", "timer", "nav",
  "storage",
 ];
 
@@ -35,6 +35,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("src/mqtt.rs", include_str!("../../elysium-rt/src/mqtt.rs")),
     ("src/tcp.rs", include_str!("../../elysium-rt/src/tcp.rs")),
     ("src/timer.rs", include_str!("../../elysium-rt/src/timer.rs")),
+    ("src/nav.rs", include_str!("../../elysium-rt/src/nav.rs")),
     ("src/sqlite.rs", include_str!("../../elysium-rt/src/sqlite.rs")),
     ("src/spi.rs", include_str!("../../elysium-rt/src/spi.rs")),
     ("src/game_window.rs", include_str!("../../elysium-rt/src/game_window.rs")),

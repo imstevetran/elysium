@@ -1774,6 +1774,60 @@ const __ely = (() => {
   };
   const setRedraw = (f) => { uiRedraw = f; };
 
+  // nav: which screen an app shows, as a path, with a history to go back
+  // through. On a page it's the address's hash ("#/house/3"), so a screen can
+  // be linked to, reloaded and gone back from on any static host; elsewhere
+  // (Node) a list.
+  const navPage = typeof window !== "undefined" && typeof history !== "undefined" && typeof location !== "undefined";
+  const navStack = ["/"];
+  const navTidy = (p) => {
+    let t = String(p == null ? "" : p).trim();
+    if (t.startsWith("#")) t = t.slice(1);
+    if (!t.startsWith("/")) t = "/" + t;
+    return t.length > 1 ? t.replace(/\/+$/, "") : t;
+  };
+  const navDepth = () => (navPage && history.state && typeof history.state.elyDepth === "number" ? history.state.elyDepth : 0);
+  if (navPage) window.addEventListener("popstate", () => { if (uiRedraw) uiRedraw(); });
+  const nav = {
+    path: () => (navPage ? navTidy(decodeURI(location.hash || "#/")) : navStack[navStack.length - 1]),
+    go: (p) => {
+      // A web address opens in the browser.
+      if (/^[a-z][a-z0-9+.-]*:/i.test(String(p))) {
+        if (navPage) window.open(String(p), "_blank", "noopener");
+        return null;
+      }
+      const to = navTidy(p);
+      if (to === nav.path()) return null;
+      if (navPage) {
+        history.pushState({ elyDepth: navDepth() + 1 }, "", "#" + to);
+        // A new screen starts at its top.
+        window.scrollTo(0, 0);
+      } else navStack.push(to);
+      if (uiRedraw) uiRedraw();
+      return null;
+    },
+    replace: (p) => {
+      const to = navTidy(p);
+      if (navPage) history.replaceState({ elyDepth: navDepth() }, "", "#" + to);
+      else navStack[navStack.length - 1] = to;
+      if (uiRedraw) uiRedraw();
+      return null;
+    },
+    back: () => {
+      if (navPage) {
+        if (navDepth() === 0) return false;
+        history.back();
+        return true;
+      }
+      if (navStack.length < 2) return false;
+      navStack.pop();
+      if (uiRedraw) uiRedraw();
+      return true;
+    },
+    canGoBack: () => (navPage ? navDepth() > 0 : navStack.length > 1),
+    match: (pattern) => serverRoute(String(pattern), nav.path()),
+  };
+
   // i2c: a sensor's bus. Real buses are the native target's (a Raspberry Pi)
   // or the Arduino target's; here ELYSIUM_GPIO=sim writes each transfer as
   // the other targets do (elysium-rt/src/i2c.rs) and reads give zeros.
@@ -4118,7 +4172,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, process: processMod, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen, storage,
-    transport, http, server, gpio, wifi, i2c, mqtt, tcp, sqlite, timer, setRedraw, spi, bits, worker, webworker: worker, game, parent,
+    transport, http, server, gpio, wifi, i2c, mqtt, tcp, sqlite, timer, nav, setRedraw, spi, bits, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();

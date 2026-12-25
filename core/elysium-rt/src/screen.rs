@@ -434,8 +434,10 @@ fn answer(f: impl FnOnce() -> Result<String, Ctl>) -> String {
     let printed = json_quote(&out.borrow());
     match result {
         Ok(Ok(tree)) => match tree.split_once('\u{0}') {
-            Some((tree, history)) => format!("{{\"tree\":{},\"out\":{},\"history\":{}}}", tree, printed, history),
-            None => format!("{{\"tree\":{},\"out\":{}}}", tree, printed),
+            // `back`: whether there's a screen to go back to (`nav`), so the
+            // phone's back gesture leaves the app only from the first one.
+            Some((tree, history)) => format!("{{\"tree\":{},\"out\":{},\"history\":{},\"back\":{}}}", tree, printed, history, crate::nav::can_go_back()),
+            None => format!("{{\"tree\":{},\"out\":{},\"back\":{}}}", tree, printed, crate::nav::can_go_back()),
         },
         Ok(Err(c)) => format!("{{\"error\":{},\"out\":{}}}", json_quote(&message(c)), printed),
         Err(_) => format!("{{\"error\":\"the app crashed (a runtime bug)\",\"out\":{}}}", printed),
@@ -479,6 +481,15 @@ pub fn event(id: usize, event: &str, value: &str) -> String {
         // {"top": 59, ...}, "keyboard": 0, "fold": {"state": "half", ...}}`.
         if event == "$size" {
             set_shape(value);
+            let screen = SCREEN.with(|s| s.borrow_mut().take());
+            let Some(mut screen) = screen else { return panic("the screen hasn't started") };
+            let tree = screen.render();
+            SCREEN.with(|s| *s.borrow_mut() = Some(screen));
+            return tree;
+        }
+        // The phone's back gesture: back through `nav`'s screens.
+        if event == "$navBack" {
+            crate::nav::call("back", &[])?;
             let screen = SCREEN.with(|s| s.borrow_mut().take());
             let Some(mut screen) = screen else { return panic("the screen hasn't started") };
             let tree = screen.render();

@@ -44,6 +44,9 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -180,8 +183,15 @@ class Screen {
 
     fun sendText(node: Node, event: String, text: String) = send(node, event, JSONObject.quote(text))
 
+    /// Whether `nav` has a screen to go back to (the back gesture goes there).
+    var canGoBack by mutableStateOf(false)
+
+    /// The back gesture, while there's a screen to go back to.
+    fun back() = take(Core.event(0, "\$navBack", "null"))
+
     private fun take(json: String) {
         val answer = JSONObject(json)
+        canGoBack = answer.optBoolean("back", false)
         answer.optJSONObject("theme")?.let { appTheme = it }
         answer.optString("out").takeIf { it.isNotEmpty() }?.let { Log.i("elysium", it) }
         if (answer.has("tree")) {
@@ -396,6 +406,22 @@ private fun NodeBody(node: Node, screen: Screen) {
                     style = if (node.bool("tabular") == true) LocalTextStyle.current.copy(fontFeatureSettings = "tnum") else LocalTextStyle.current,
                 )
             }
+            // A link: to a screen (its onClick runs nav.go), or a web
+            // address, which the system opens.
+            "Link" -> {
+                val to = node.text("to") ?: ""
+                val uri = LocalUriHandler.current
+                Text(
+                    node.shown,
+                    modifier = m.clickable {
+                        if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(to)) uri.openUri(to) else screen.send(node, "onClick")
+                    },
+                    color = role("primary") ?: MaterialTheme.colorScheme.primary,
+                    textDecoration = TextDecoration.Underline,
+                    fontSize = (node.number("size") ?: 16.0).sp,
+                    fontWeight = if (node.bool("bold") == true) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
             "Button" -> Button(
                 onClick = { screen.send(node, "onClick") },
                 modifier = m,
@@ -585,6 +611,9 @@ private fun alongColumn(node: Node, gap: Double): Arrangement.Vertical = when (n
 fun ScreenRoot() {
     val screen = remember { Screen() }
     LaunchedEffect(Unit) { screen.start() }
+    // The back gesture goes back through `nav`'s screens; from the first, it
+    // leaves the app.
+    BackHandler(enabled = screen.canGoBack) { screen.back() }
     // The window resized, the phone turned or folded, the keyboard came up:
     // the components draw again.
     val shape = windowShape()

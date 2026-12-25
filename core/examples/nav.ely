@@ -1,0 +1,20 @@
+// nav off the web: which screen an app shows, and its history.
+
+func main() {
+    print(nav.path())
+    nav.go("/house/3")
+    nav.go("settings/")
+    print(nav.path())
+    print(nav.canGoBack())
+    print(nav.match("/house/:id") == nil)
+    print(nav.back())
+    print(nav.path())
+    let house = nav.match("/house/:id")
+    if house != nil {
+        print("house " + house.id)
+    }
+    nav.replace("/")
+    print(nav.path() + " " + nav.canGoBack())
+    print(nav.back())
+    print(nav.path())
+}

@@ -89,7 +89,7 @@ const __ui = (() => {
   const TAG = {
     Text: "p", Button: "button", TextField: "input", Checkbox: "label", Switch: "label", Slider: "input",
     Image: "img", Spacer: "div", Column: "div", Row: "div", Grid: "div", Stack: "div", ScrollView: "div", ListView: "div",
-    Card: "div", Screen: "div", Game: "canvas",
+    Card: "div", Screen: "div", Game: "canvas", Link: "a",
   };
 
   // A record of what is on screen: its vnode, DOM node, children, and the
@@ -174,6 +174,15 @@ const __ui = (() => {
       case "Card":
         d.addEventListener("click", () => rec.v.on.onClick && rec.v.on.onClick());
         break;
+      // A link to a screen goes there here; a web address, or a click that
+      // asks for a new tab, is the browser's.
+      case "Link":
+        d.addEventListener("click", (e) => {
+          if (external(rec.v.a.to) || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          e.preventDefault();
+          if (rec.v.on.onClick) rec.v.on.onClick();
+        });
+        break;
       case "TextField":
         d.type = "text";
         d.addEventListener("input", () => fire(rec, "onChange", d.value));
@@ -235,6 +244,16 @@ const __ui = (() => {
       case "Svg":
         drawSvg(d, a, s);
         break;
+      case "Link": {
+        set(d, "textContent", v.values.map(text).join(""));
+        const to = typeof a.to === "string" ? a.to : "";
+        const href = external(to) ? to : "#" + (to.startsWith("/") ? to : "/" + to);
+        if (d.getAttribute("href") !== href) d.setAttribute("href", href);
+        if (external(to)) { d.target = "_blank"; d.rel = "noopener"; } else { d.removeAttribute("target"); d.removeAttribute("rel"); }
+        s.fontSize = px(a.size) || "";
+        s.fontWeight = a.bold === true ? "bold" : "";
+        break;
+      }
       case "Text":
         set(d, "textContent", v.values.map(text).join(""));
         s.fontSize = px(a.size) || "";
@@ -300,6 +319,9 @@ const __ui = (() => {
       case "Screen":
         set(d.firstChild, "textContent", a.title == null ? "" : text(a.title));
         d.firstChild.hidden = a.title == null;
+        // A screen's title names the browser's tab too (an inner screen's,
+        // drawn after its parent, wins).
+        if (a.title != null && document.title !== text(a.title)) document.title = text(a.title);
         break;
     }
     // Only containers hold views; the rest keep the text set above.
@@ -310,6 +332,8 @@ const __ui = (() => {
     if (d[key] !== value) d[key] = value;
   }
 
+  // A web address ("https://...", "mailto:..."), not a screen of the app.
+  function external(to) { return typeof to === "string" && /^[a-z][a-z0-9+.-]*:/i.test(to); }
   function same(a, b) {
     return a.t === b.t && (a.t === "comp" ? a.cls === b.cls : a.name === b.name && headingOf(a) === headingOf(b));
   }
@@ -733,6 +757,7 @@ const __ui = (() => {
     .ely-screen-body > .ely-row, .ely-screen-body > .ely-wide { align-self: stretch; }
     .ely-text { margin: 0; font-size: inherit; font-weight: inherit; }
     .ely-svg { display: block; flex-shrink: 0; overflow: visible; }
+    .ely-link { color: var(--ely-primary, #4f5b92); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
     .ely-button { font: inherit; border: 0; border-radius: var(--ely-radius, 20px); padding: 10px 24px; background: var(--ely-primary, #4f5b92); color: var(--ely-on-primary, #fff); cursor: pointer; }
     .ely-button:disabled { opacity: .38; cursor: default; }
     .ely-button, .ely-card { transition: filter .12s; }

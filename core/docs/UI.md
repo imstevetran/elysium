@@ -226,6 +226,27 @@ component App {
 }
 ```
 
+**Screens with an address.** `nav.path()` says which screen the app shows (`"/"` at first), `<Link to="/house/3">"Oak Lane"</Link>` goes to one when it's clicked (or `nav.go("/house/3")` from a handler), and `nav.back()` comes back (`nav.canGoBack()` says whether there's anywhere to go back to). `nav.match("/house/:id")` reads a path's parts (`{id: "3"}`, or nil when it isn't that screen), as `server.route` does for a server. `nav.replace(path)` changes the screen without adding to the history (after signing in, say). The app draws again after each change, so the render picks the screen:
+
+```elysium
+component App {
+    render {
+        <Column spacing={8}>
+            <Link to="/settings">"Settings"</Link>
+            if nav.path() == "/settings" {
+                <Text>"Settings"</Text>
+            } else if nav.match("/house/:id") != nil {
+                <Text>{"House " + nav.match("/house/:id").id}</Text>
+            } else {
+                <Link to="/house/3">"House 3"</Link>
+            }
+        </Column>
+    }
+}
+```
+
+On the web the path is in the page's address (`index.html#/house/3`), so a screen can be bookmarked, shared and reloaded, the browser's back and forward buttons move through the screens, and a new screen starts at the top of the page; a click that asks for a new tab opens one. Flutter and Android's back gesture goes back through the screens too, and leaves the app from the first. A `to` that is a web address (`"https://..."`, `"mailto:..."`) opens in the browser (a new tab on the web). A page starts titled with the project's name (`name` in elysium.json), and a `<Screen title={...}>` names the browser's tab as it shows, so each screen can name its own. See `examples/screens.elyx`.
+
 A browser slows a background tab's timers but doesn't stop them, as it stops animation frames, so time a splash with a timer, not a `<Game>`'s frames. A web page also shows a launch screen while its code loads: the theme's background (its dark one in dark mode) with the app's name in its primary colour, or a picture: `"ui": {"browser": {"launch": "logo.png"}}` in elysium.json. It fades out once the app has drawn.
 
 ```elysium
@@ -294,6 +315,7 @@ See `examples/styles.elyx` and `examples/styles/app.scss`.
 | ------------ | --------------------------- | ----------------------------- |
 | `Svg`        | A vector drawing            | `path` (SVG path data), `stroke`, `strokeWidth`, `fill`, `viewBox` |
 | `Text`       | Simple text label           | its text, `size`, `bold`, `weight`, `font`, `letterSpacing`, `lineHeight`, `align`, `tabular`, `heading`, `color` |
+| `Link`       | Text that goes to a screen or a web address | `to` (`"/house/3"` or `"https://..."`), `size`, `bold` |
 | `Button`     | Clickable button            | `label`, `onClick`, `variant` (a theme role) |
 | `TextField`  | Text input                  | `value` (two‑way), `onChange` |
 | `Image`      | Image display               | `src`, `width`, `height`      |

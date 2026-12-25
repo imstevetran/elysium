@@ -1078,6 +1078,7 @@ Every view also takes `padding`, `width`, `height` (numbers), `color` and
 | ------------ | --------------------------------------------- | ----------------------- | ----------- |
 | `Svg`        | `path` (SVG path data); `stroke`, `strokeWidth`, `fill`, `viewBox` | | no |
 | `Text`       | values to show; `size`, `bold`, `weight`, `font`, `letterSpacing`, `lineHeight`, `align`, `tabular`, `heading` |                         | no          |
+| `Link`       | values to show; `to` (a screen's path or a web address), `size`, `bold` | `onClick` (default: `nav.go(to)`) | no |
 | `Button`     | `label` (or one value); `enabled`, `variant`  | `onClick`               | no          |
 | `TextField`  | `value` (bindable String), `placeholder`      | `onChange`, `onSubmit`  | no          |
 | `Checkbox`   | `checked` (bindable Bool), `label`            | `onChange`              | no          |

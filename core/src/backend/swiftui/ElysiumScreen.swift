@@ -332,6 +332,21 @@ struct NodeView: View {
                 .multilineTextAlignment(node.text("align") == "center" ? .center : node.text("align") == "end" ? .trailing : .leading)
                 // The theme's text colour, where the view gives none of its own.
                 .modifier(Tint(color: node.text("color") == nil ? role("text") : nil))
+        // A link: to a screen (its onClick runs nav.go), or a web address,
+        // which the system opens.
+        case "Link":
+            if let to = node.text("to"), to.range(of: "^[a-zA-Z][a-zA-Z0-9+.-]*:", options: .regularExpression) != nil, let url = URL(string: to) {
+                SwiftUI.Link(node.shown, destination: url)
+                    .font(.system(size: node.number("size") ?? 17, weight: node.bool("bold") == true ? .bold : .regular))
+                    .tint(role("primary"))
+            } else {
+                Text(node.shown)
+                    .font(.system(size: node.number("size") ?? 17, weight: node.bool("bold") == true ? .bold : .regular))
+                    .underline()
+                    .foregroundStyle(role("primary") ?? .accentColor)
+                    .onTapGesture { screen.send(node, "onClick") }
+                    .accessibilityAddTraits(.isLink)
+            }
         case "Button":
             Button(node.text("label") ?? node.values.first ?? "") { screen.send(node, "onClick") }
                 .buttonStyle(.borderedProminent)

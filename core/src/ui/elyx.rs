@@ -256,6 +256,21 @@ pub fn to_view(node: &ElyxNode) -> Result<ViewNode> {
                     }
                 }
             }
+            // A Link goes to its screen when it's clicked: `nav.go(to)`.
+            if tag == "Link" && !v.args.iter().any(|a| a.name.as_deref() == Some("to")) {
+                return Err(CompileError::new("A `Link` needs the screen it goes to: `<Link to=\"/settings\">\"Settings\"</Link>` (or a web address)"));
+            }
+            if tag == "Link" && !v.handlers.iter().any(|h| h.event == "onClick") {
+                if let Some(to) = v.args.iter().find(|a| a.name.as_deref() == Some("to")).map(|a| a.value.clone()) {
+                    let mut stmts = Parser::new("nav.go(0)").parse_all_statements()?;
+                    if let Some(Stmt::Expr(e)) = stmts.first_mut().map(|s| &mut s.value) {
+                        if let Expr::MethodCall { args, .. } = &mut e.value {
+                            args[0].value = to;
+                        }
+                    }
+                    v.handlers.push(ViewHandler { event: "onClick".into(), param: None, body: Block { statements: stmts } });
+                }
+            }
             let holds_views = crate::type_checker::views::view_spec(tag).map_or(true, |s| s.children);
             for c in children {
                 match c {
@@ -887,6 +902,24 @@ mod tests {
             ElyxNode::Element { children, .. } => assert_eq!(children.len(), 1, "{:?}", children),
             other => panic!("expected an element, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn a_link_goes_to_its_screen_when_clicked() {
+        let v = to_view(&parse_xml("<Link to=\"/house/3\">Oak Lane</Link>", 0).unwrap()).unwrap();
+        let on = v.handlers.iter().find(|h| h.event == "onClick").expect("an onClick");
+        match &on.body.statements[0].value {
+            Stmt::Expr(e) => match &e.value {
+                Expr::MethodCall { method, args, .. } => {
+                    assert_eq!(method, "go");
+                    assert!(matches!(&args[0].value, Expr::Literal(_)), "{:?}", args[0].value);
+                }
+                other => panic!("expected nav.go, got {:?}", other),
+            },
+            other => panic!("expected a call, got {:?}", other),
+        }
+        let missing = to_view(&parse_xml("<Link>Home</Link>", 0).unwrap()).unwrap_err();
+        assert!(missing.message.contains("needs the screen it goes to"), "{}", missing.message);
     }
 
     #[test]

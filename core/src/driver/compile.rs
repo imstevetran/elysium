@@ -1607,12 +1607,12 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
     }
     write_file(&dir.join("app.js"), &code)?;
     copy_assets(file, dir)?;
-    // The project's name when this file is its entry; else the file's.
-    let this = file.canonicalize().ok();
+    // The project's name (for its entry and any other page of it); a file
+    // outside a project, its own name. A `Screen`'s title then names the tab.
     let title = project
         .as_ref()
-        .filter(|(root, m)| m.entry.as_ref().and_then(|e| root.join(e).canonicalize().ok()) == this)
         .map(|(_, m)| m.name.clone())
+        .filter(|n| !n.is_empty())
         .unwrap_or_else(|| file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
     let picture = project.as_ref().and_then(|(root, m)| m.ui.browser.launch.as_ref().map(|p| root.join(p)));
     if let Some(p) = &picture {

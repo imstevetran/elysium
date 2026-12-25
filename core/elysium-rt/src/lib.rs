@@ -22,6 +22,7 @@ pub mod i2c;
 pub mod mqtt;
 pub mod tcp;
 pub mod timer;
+pub mod nav;
 pub mod sqlite;
 pub mod spi;
 pub mod game_ui;

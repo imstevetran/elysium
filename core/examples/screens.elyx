@@ -1,0 +1,32 @@
+// Screens with their own address: each Link goes to a path, nav.path() and
+// nav.match() say which screen to show, and the browser's back button (or
+// nav.back()) goes back. On the web the path is in the address, so a screen
+// can be linked to and reloaded, and the Screen's title names the tab.
+
+component Screens {
+    state houses = ["Maple Street", "Oak Lane", "Elm Court"]
+
+    render {
+        <Screen title={if nav.path() == "/about" { "About" } else { "Houses" }}>
+            <Column spacing={12} padding={16}>
+                <Row spacing={12}>
+                    <Link to="/">"Houses"</Link>
+                    <Link to="/about">"About"</Link>
+                    <Link to="https://elysiumlang.github.io">"Elysium"</Link>
+                </Row>
+                if nav.path() == "/about" {
+                    <Text size={22} bold={true}>"About"</Text>
+                    <Text>"Three houses to look at."</Text>
+                } else if nav.match("/house/:id") != nil {
+                    <Text size={22} bold={true}>{houses[nav.match("/house/:id").id.toInt()]}</Text>
+                    <Button label="Back" enabled={nav.canGoBack()} onClick={nav.back()} />
+                } else {
+                    <Text size={22} bold={true}>"Houses"</Text>
+                    for i in 0..houses.length {
+                        <Link to={"/house/" + i}>{houses[i]}</Link>
+                    }
+                }
+            </Column>
+        </Screen>
+    }
+}

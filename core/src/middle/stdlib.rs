@@ -36,7 +36,7 @@ pub enum StdType {
 pub const COMPLETE_MODULES: &[&str] = &[
     "console", "fs", "string", "regex", "datetime", "math", "json", "set", "dict", "env", "exception",
     "worker", "game", "js", "parent", "process", "http", "transport", "server", "gpio", "i2c", "spi",
-    "mqtt", "wifi", "bits", "auth", "screen", "storage", "tcp", "sqlite", "timer",
+    "mqtt", "wifi", "bits", "auth", "screen", "storage", "tcp", "sqlite", "timer", "nav",
 ];
 
 const TABLE: &[(&str, &str, &str)] = &[
@@ -410,6 +410,13 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("timer", "after", "(Int, Any) -> Int"),
     ("timer", "every", "(Int, Any) -> Int"),
     ("timer", "cancel", "(Int) -> Nil"),
+    // Which screen an app shows, as a path, with a history to go back through.
+    ("nav", "path", "() -> String"),
+    ("nav", "go", "(String) -> Nil"),
+    ("nav", "replace", "(String) -> Nil"),
+    ("nav", "back", "() -> Bool"),
+    ("nav", "canGoBack", "() -> Bool"),
+    ("nav", "match", "(String) -> Any"),
     ("sqlite", "open", "(String) -> Int?"),
     ("sqlite", "exec", "(Int, String) -> Bool"),
     ("sqlite", "run", "(Int, String, [Any]) -> Any"),

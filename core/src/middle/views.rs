@@ -130,6 +130,16 @@ pub const VIEWS: &[ViewSpec] = &[
     ViewSpec { name: "Checkbox", positional: None, named: &[("checked", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
     ViewSpec { name: "Switch", positional: None, named: &[("on", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
     ViewSpec { name: "Slider", positional: None, named: &[("value", ArgType::Float, true), ("min", ArgType::Num, false), ("max", ArgType::Num, false)], events: &[("onChange", Some(ArgType::Float))], children: false },
+    // A link: its text, and the screen it goes to (to="/house/3", which
+    // `nav.path()` then gives) or a web address ("https://...", opened in
+    // the browser). Clicking it runs `nav.go(to)`.
+    ViewSpec {
+        name: "Link",
+        positional: Some((ArgType::Shown, true)),
+        named: &[("to", ArgType::String, false), ("size", ArgType::Num, false), ("bold", ArgType::Bool, false)],
+        events: &[("onClick", None)],
+        children: false,
+    },
     ViewSpec { name: "Image", positional: Some((ArgType::String, false)), named: &[("src", ArgType::String, false)], events: &[], children: false },
     // A vector drawing: SVG path data ("M24 96 120 20 216 96"), drawn with a
     // line (stroke, strokeWidth) and filled (fill, or the text colour when it

@@ -1096,6 +1096,7 @@ class _ElysiumAppState extends State<ElysiumApp> with WidgetsBindingObserver {
         if (s.mounted) s.$apply(() {});
       }
       if (mounted) setState(() {});
+      _redrawn.value++;
     };
   }
 
@@ -1139,13 +1140,29 @@ class _ElysiumAppState extends State<ElysiumApp> with WidgetsBindingObserver {
             ]),
       theme: _themeData(_themeLight, Brightness.light),
       darkTheme: _themeDark == null ? null : _themeData({...?_themeLight, ..._themeDark!}, Brightness.dark),
-      // A root `Screen` brings its own scaffold; anything else gets one.
-      home: home is _ScreenMarker ? home : Scaffold(body: SafeArea(child: home)),
+      // A root `Screen` brings its own scaffold; anything else gets one. The
+      // system's back button goes back through `nav`, and leaves the app
+      // from its first screen.
+      // (The home route's page is built once: a redraw rebuilds the PopScope.)
+      home: ValueListenableBuilder<int>(
+        valueListenable: _redrawn,
+        builder: (_, _, child) => PopScope(
+          canPop: ely.navStack.length < 2,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) ely.call('nav', 'back', const []);
+          },
+          child: child!,
+        ),
+        child: home is _ScreenMarker ? home : Scaffold(body: SafeArea(child: home)),
+      ),
     );
   }
 }
 
 mixin _ScreenMarker on Widget {}
+
+/// Counts the redraws a timer or `nav` asks for.
+final ValueNotifier<int> _redrawn = ValueNotifier(0);
 
 double? _num(dynamic v) => v is num ? v.toDouble() : null;
 
@@ -1638,6 +1655,26 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
           height: line,
           fontFeatures: a['tabular'] == true ? const [FontFeature.tabularFigures()] : null,
           color: color,
+        ),
+      );
+    case 'Link':
+      final tap = on['onClick'];
+      w = Semantics(
+        link: true,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: tap == null ? null : () => tap(),
+            child: Text(
+              values.map((v) => ely.show(v)).join(),
+              style: TextStyle(
+                color: color ?? _role('primary') ?? const Color(0xFF4F5B92),
+                decoration: TextDecoration.underline,
+                fontSize: _num(a['size']),
+                fontWeight: a['bold'] == true ? FontWeight.bold : null,
+              ),
+            ),
+          ),
         ),
       );
     case 'Button':

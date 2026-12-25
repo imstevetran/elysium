@@ -1812,6 +1812,7 @@ final Map<String, Map<String, Fn>> modules = {
   'mqtt': _mqtt,
   'tcp': _tcp,
   'timer': _timer,
+  'nav': _nav,
   'sqlite': _sqliteMod,
   'spi': _spi,
   'bits': _bits,
@@ -5194,6 +5195,60 @@ void _timerRun(dynamic f) {
   }
   uiRedraw?.call();
 }
+/// Open a web address in the browser: the computer's own opener on a desktop.
+void Function(String) openUrl = (url) {
+  try {
+    if (io.Platform.isMacOS) {
+      io.Process.run('open', [url]);
+    } else if (io.Platform.isLinux) {
+      io.Process.run('xdg-open', [url]);
+    } else if (io.Platform.isWindows) {
+      io.Process.run('cmd', ['/c', 'start', '', url]);
+    } else {
+      errWriter('a web address can\'t be opened on this device yet: $url\n');
+    }
+  } catch (e) {
+    errWriter('couldn\'t open $url: $e\n');
+  }
+};
+
+/// nav: which screen an app shows, as a path, with a history to go back
+/// through (the system's back button goes back through it too).
+final List<String> navStack = ['/'];
+String _navTidy(dynamic p) {
+  var t = '${p ?? ''}'.trim();
+  if (!t.startsWith('/')) t = '/$t';
+  return t.length > 1 ? t.replaceAll(RegExp(r'/+$'), '') : t;
+}
+
+final Map<String, dynamic Function(List<dynamic>)> _nav = {
+  'path': (a) => navStack.last,
+  'go': (a) {
+    // A web address opens in the browser.
+    if (RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:').hasMatch('${a[0]}')) {
+      openUrl('${a[0]}');
+      return null;
+    }
+    final to = _navTidy(a[0]);
+    if (navStack.last != to) navStack.add(to);
+    uiRedraw?.call();
+    return null;
+  },
+  'replace': (a) {
+    navStack[navStack.length - 1] = _navTidy(a[0]);
+    uiRedraw?.call();
+    return null;
+  },
+  'back': (a) {
+    if (navStack.length < 2) return false;
+    navStack.removeLast();
+    uiRedraw?.call();
+    return true;
+  },
+  'canGoBack': (a) => navStack.length > 1,
+  'match': (a) => _serverRoute('${a[0]}', navStack.last),
+};
+
 final Map<String, dynamic Function(List<dynamic>)> _timer = {
   'after': (a) {
     final id = _timerNext++;

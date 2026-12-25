@@ -1,0 +1,105 @@
+//! `nav`: which screen an app shows, as a path ("/", "/house/3"), with a
+//! history to go back through. A web page keeps it in its address (the
+//! JavaScript runtime); here (a desktop, a phone's native UI, a test) it's
+//! a list in memory.
+
+use crate::value::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+thread_local! {
+    static STACK: RefCell<Vec<String>> = RefCell::new(vec!["/".to_string()]);
+}
+
+/// "house/3" or "/house/3/" → "/house/3"; a full address stays as it is.
+fn tidy(p: &str) -> String {
+    let p = p.trim();
+    if p.is_empty() {
+        return "/".into();
+    }
+    let p = if p.starts_with('/') { p.to_string() } else { format!("/{}", p) };
+    if p.len() > 1 { p.trim_end_matches('/').to_string() } else { p }
+}
+
+fn text(v: Option<&V>) -> String {
+    match v {
+        Some(V::Str(t)) => t.to_string(),
+        Some(other) => show(other),
+        None => String::new(),
+    }
+}
+
+/// A web address ("https://...", "mailto:..."), not a screen of the app.
+fn external(t: &str) -> bool {
+    let mut cs = t.chars();
+    cs.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && t.find(':').is_some_and(|i| t[..i].chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)))
+}
+
+/// Opens a web address in the computer's browser. (A phone's native UI opens
+/// its links itself.)
+fn open_url(url: &str) {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd").args(["/c", "start", "", url]).spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    let _ = url;
+}
+
+/// Whether there's a screen to go back to.
+pub fn can_go_back() -> bool {
+    STACK.with(|s| s.borrow().len() > 1)
+}
+
+/// The path shown now.
+pub fn path() -> String {
+    STACK.with(|s| s.borrow().last().cloned().unwrap_or_else(|| "/".into()))
+}
+
+pub fn call(name: &str, a: &[V]) -> R {
+    Ok(match name {
+        "path" => s(&path()),
+        "go" => {
+            let to = text(a.first());
+            if external(&to) {
+                open_url(&to);
+                return Ok(V::Nil);
+            }
+            let p = tidy(&to);
+            STACK.with(|s| {
+                let mut s = s.borrow_mut();
+                if s.last() != Some(&p) {
+                    s.push(p);
+                }
+            });
+            V::Nil
+        }
+        "replace" => {
+            let p = tidy(&text(a.first()));
+            STACK.with(|s| {
+                let mut s = s.borrow_mut();
+                s.pop();
+                s.push(p);
+            });
+            V::Nil
+        }
+        "back" => V::Bool(STACK.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.len() > 1 {
+                s.pop();
+                true
+            } else {
+                false
+            }
+        })),
+        "canGoBack" => V::Bool(STACK.with(|s| s.borrow().len() > 1)),
+        "match" => match crate::server::route(&text(a.first()), &path()) {
+            Some(params) => V::Rec(Rc::new(RefCell::new(params.into_iter().map(|(k, v)| (Rc::from(k.as_str()), s(&v))).collect()))),
+            None => V::Nil,
+        },
+        other => return panic(format!("nav has no `{}`", other)),
+    })
+}
