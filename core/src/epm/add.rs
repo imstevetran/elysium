@@ -163,6 +163,61 @@ fn fetch_npm(name: &str, version: Option<&str>, dir: &Path) -> Result<PathBuf> {
     Ok(dir.join("package"))
 }
 
+/// `owner/repo` of a GitHub repository URL as package.json gives it.
+fn github_repo(manifest: &serde_json::Value) -> Option<(String, String, String)> {
+    let (url, directory) = match &manifest["repository"] {
+        serde_json::Value::String(s) => (s.clone(), String::new()),
+        v => (v["url"].as_str()?.to_string(), v["directory"].as_str().unwrap_or("").to_string()),
+    };
+    let path = if let Some(rest) = url.strip_prefix("github:") {
+        rest.to_string()
+    } else if let Some(i) = url.find("github.com") {
+        url[i + "github.com".len()..].trim_start_matches([':', '/']).to_string()
+    } else if !url.contains(':') && url.matches('/').count() == 1 {
+        url.clone()
+    } else {
+        return None;
+    };
+    let path = path.trim_end_matches('/').trim_end_matches(".git");
+    let mut parts = path.split('/');
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    (ok(owner) && ok(repo)).then(|| (owner.to_string(), repo.to_string(), directory))
+}
+
+/// Copy the tests of the package's repository, at this version's tag, into
+/// the unpacked package. Says where they came from, or None.
+fn repo_tests(pkg: &Path, manifest: &serde_json::Value, work: &Path) -> Option<String> {
+    let (owner, repo, directory) = github_repo(manifest)?;
+    let version = manifest["version"].as_str()?;
+    let name = manifest["name"].as_str().unwrap_or("");
+    let file = work.join("repo.tgz");
+    let tag = [format!("v{}", version), version.to_string(), format!("{}@{}", name, version)].into_iter().find(|tag| {
+        let url = format!("https://codeload.github.com/{}/{}/tar.gz/refs/tags/{}", owner, repo, tag);
+        run(Command::new("curl").args(["-fsSL", "--max-time", "60", "-o"]).arg(&file).arg(&url)).is_ok()
+    })?;
+    let unpacked = work.join("repo");
+    fs::create_dir_all(&unpacked).ok()?;
+    run(Command::new("tar").arg("-xzf").arg(&file).arg("-C").arg(&unpacked)).ok()?;
+    let top = fs::read_dir(&unpacked).ok()?.flatten().find(|e| e.path().is_dir())?.path();
+    let source = if directory.is_empty() { top } else { top.join(&directory) };
+    let mut copied = false;
+    for folder in ["test", "tests", "__tests__"] {
+        let from = source.join(folder);
+        if from.is_dir() && !pkg.join(folder).exists() {
+            copied |= run(Command::new("cp").arg("-R").arg(&from).arg(pkg.join(folder))).is_ok();
+        }
+    }
+    for e in fs::read_dir(&source).ok()?.flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        let test = matches!(n.as_str(), "test.js" | "tests.js" | "test.mjs") || ((n.contains(".test.") || n.contains(".spec.")) && (n.ends_with(".js") || n.ends_with(".mjs")));
+        if test && e.path().is_file() && !pkg.join(&n).exists() {
+            copied |= fs::copy(e.path(), pkg.join(&n)).is_ok();
+        }
+    }
+    copied.then(|| format!("github.com/{}/{} at {}", owner, repo, tag))
+}
+
 /// Options for `add`.
 #[derive(Default)]
 pub struct AddOptions {
@@ -214,6 +269,12 @@ pub fn add(spec: &str, from: &Path, opts: &AddOptions) -> Result<()> {
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .ok_or_else(|| CompileError::new(format!("`{}` has no readable package.json", npm)))?;
+    // npm packages often leave their tests out: they come from the
+    // package's repository, at the tag of this version, when it has one.
+    let tests_from = match local.is_none() && crate::epm::port_exact::test_files(&pkg, &manifest).is_empty() {
+        true => repo_tests(&pkg, &manifest, &work),
+        false => None,
+    };
     let license = match &manifest["license"] {
         serde_json::Value::String(s) => s.clone(),
         serde_json::Value::Object(o) => o.get("type").and_then(|t| t.as_str()).unwrap_or("").to_string(),
@@ -266,6 +327,9 @@ pub fn add(spec: &str, from: &Path, opts: &AddOptions) -> Result<()> {
     record_dependency(&root, &module, &version)?;
 
     println!("Ported `{}` {} from npm ({}) into {}.", npm, version, license, dest.display());
+    if let Some(from) = tests_from {
+        println!("  Its tests came from {}.", from);
+    }
     if let Some(note) = note {
         println!("  Its license is {}.", note);
     }
@@ -338,7 +402,7 @@ fn print_api(entry: &Path, alias: &str) {
 fn check_port(dest: &Path, files: &[PathBuf]) {
     let tests: Vec<&PathBuf> = files.iter().filter(|f| f.to_string_lossy().ends_with("_test.ely")).collect();
     if tests.is_empty() {
-        println!("  It came without tests (npm packages often leave them out), so none were run.");
+        println!("  No tests of its own were ported (npm packages often leave them out, or they use what the porter can't read yet), so none were run.");
         return;
     }
     let target = if run(Command::new("node").arg("--version")).is_ok() { "js" } else { "native" };
@@ -347,6 +411,13 @@ fn check_port(dest: &Path, files: &[PathBuf]) {
     for t in &tests {
         let out = Command::new(&me).args(["test", "--target", target]).arg(t).current_dir(dest).output();
         let text = out.map(|o| String::from_utf8_lossy(&o.stdout).to_string() + String::from_utf8_lossy(&o.stderr).as_ref()).unwrap_or_default();
+        // A test file that doesn't build counts as failing: say so.
+        if !text.contains(" passed, ") {
+            let why = text.lines().find(|l| l.trim_start().starts_with("Error")).unwrap_or("it didn't run").trim().to_string();
+            println!("  The ported tests in {} didn't run: {}", t.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), why);
+            failed += 1;
+            continue;
+        }
         for line in text.lines() {
             if let Some((p, rest)) = line.split_once(" passed, ") {
                 passed += p.trim().parse::<usize>().unwrap_or(0);

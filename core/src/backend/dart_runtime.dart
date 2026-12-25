@@ -442,9 +442,9 @@ final Map<String, dynamic Function(String, List)> stringMethods = {
   'contains': (s, a) => s.contains(a[0]),
   'includes': (s, a) => s.contains(a[0]),
   'toUpper': (s, a) => s.toUpperCase(),
-  'toLower': (s, a) => s.toLowerCase(),
+  'toLower': (s, a) => _lower(s),
   'toUpperCase': (s, a) => s.toUpperCase(),
-  'toLowerCase': (s, a) => s.toLowerCase(),
+  'toLowerCase': (s, a) => _lower(s),
   'trim': (s, a) => s.trim(),
   'trimStart': (s, a) => s.trimLeft(),
   'trimEnd': (s, a) => s.trimRight(),
@@ -1328,6 +1328,41 @@ final Map<String, Map<String, Fn>> modules = {
       return xs.length.toDouble();
     },
     'indexOf': (a) => _jsIndexOf(_arg(a, 0), _arg(a, 1), _arg(a, 2)),
+    'merge': (a) {
+      final out = <String, dynamic>{};
+      for (final p in (_arg(a, 0) as List?) ?? const []) {
+        if (p == null || _isJsNull(p)) continue;
+        if (p is Map) {
+          p.forEach((k, v) {
+            if (k != '__class') out['$k'] = v;
+          });
+        } else if (p is List) {
+          for (var i = 0; i < p.length; i++) {
+            out['$i'] = p[i];
+          }
+        } else if (p is String) {
+          for (var i = 0; i < p.length; i++) {
+            out['$i'] = p[i];
+          }
+        }
+      }
+      return out;
+    },
+    'hasKey': (a) {
+      final o = _arg(a, 0);
+      final k = _jsStr(_arg(a, 1));
+      if (o is Map && !_isJsNull(o)) return k != '__class' && o.containsKey(k);
+      if (o is List) return k == 'length' || (int.tryParse(k) != null && '${int.parse(k)}' == k && int.parse(k) >= 0 && int.parse(k) < o.length);
+      throw Exception("TypeError: Cannot use 'in' operator to search for '$k' in ${_jsStr(o)}");
+    },
+    'iterate': (a) {
+      final v = _arg(a, 0);
+      if (v is List) return <dynamic>[...v];
+      if (v is String) return <dynamic>[for (final r in v.runes) String.fromCharCode(r)];
+      throw Exception('TypeError: ${_jsStr(v)} is not iterable');
+    },
+    'regex': (a) => <String, dynamic>{'__re': true, 'source': _jsStr(_arg(a, 0)), 'flags': _jsStr(_arg(a, 1)), 'lastIndex': 0.0, 'index': 0.0},
+    'method': (a) => _jsMethod(_arg(a, 0), _jsStr(_arg(a, 1)), (_arg(a, 2) as List?) ?? const []),
     'lastIndexOf': (a) => _jsLastIndexOf(_arg(a, 0), _arg(a, 1), _arg(a, 2)),
     'extname': (a) {
       final s = _jsStr(_arg(a, 0)).replaceAll(RegExp(r'/+$'), '');
@@ -1409,7 +1444,7 @@ final Map<String, Map<String, Fn>> modules = {
     'round': (a) => (_jsNum(_arg(a, 0)) + 0.5).floorToDouble(),
     'exec': (a) {
       final flags = _jsStr(_arg(a, 1));
-      final re = RegExp(_jsStr(_arg(a, 0)), caseSensitive: !flags.contains('i'), multiLine: flags.contains('m'), dotAll: flags.contains('s'));
+      final re = RegExp(_jsStr(_arg(a, 0)), caseSensitive: !flags.contains('i'), multiLine: flags.contains('m'), dotAll: flags.contains('s'), unicode: flags.contains('u') || flags.contains('v'));
       final m = re.firstMatch(_jsStr(_arg(a, 2)));
       if (m == null) return null;
       return <dynamic>[for (var i = 0; i <= m.groupCount; i++) m.group(i)];
@@ -1420,7 +1455,7 @@ final Map<String, Map<String, Fn>> modules = {
       final state = _arg(a, 0) as Map;
       final flags = _jsStr(_arg(a, 2));
       final text = _jsStr(_arg(a, 3));
-      final re = RegExp(_jsStr(_arg(a, 1)), caseSensitive: !flags.contains('i'), multiLine: flags.contains('m'), dotAll: flags.contains('s'));
+      final re = RegExp(_jsStr(_arg(a, 1)), caseSensitive: !flags.contains('i'), multiLine: flags.contains('m'), dotAll: flags.contains('s'), unicode: flags.contains('u') || flags.contains('v'));
       final last = _jsInt(state['lastIndex']);
       RegExpMatch? m;
       if (last >= 0 && last <= text.length) {
@@ -1473,7 +1508,7 @@ final Map<String, Map<String, Fn>> modules = {
     },
     'search': (a) {
       final f = _jsStr(_arg(a, 2));
-      final re = RegExp(_jsStr(_arg(a, 1)), caseSensitive: !f.contains('i'), multiLine: f.contains('m'), dotAll: f.contains('s'));
+      final re = RegExp(_jsStr(_arg(a, 1)), caseSensitive: !f.contains('i'), multiLine: f.contains('m'), dotAll: f.contains('s'), unicode: f.contains('u') || f.contains('v'));
       return (re.firstMatch(_jsStr(_arg(a, 0)))?.start ?? -1).toDouble();
     },
     'map': (a) {
@@ -3946,6 +3981,13 @@ double _jsNum(dynamic v) {
     if (t.isEmpty) return 0.0;
     if (t == 'Infinity' || t == '+Infinity') return double.infinity;
     if (t == '-Infinity') return double.negativeInfinity;
+    // `0xff`, `0o17`, `0b101` (no sign, as JavaScript reads them).
+    final radix = RegExp(r'^0([xXoObB])(.+)$').firstMatch(t);
+    if (radix != null) {
+      final base = 'xX'.contains(radix[1]!) ? 16 : 'oO'.contains(radix[1]!) ? 8 : 2;
+      final n = BigInt.tryParse(radix[2]!, radix: base);
+      return n == null || radix[2]!.startsWith('-') || radix[2]!.startsWith('+') ? double.nan : n.toDouble();
+    }
     if (RegExp(r'[a-df-zA-DF-Z]').hasMatch(t)) return double.nan;
     return double.tryParse(t) ?? double.nan;
   }
@@ -3967,7 +4009,7 @@ double _jsParseFloat(String text) {
 
 /// `text.replace(/pattern/flags, replacement)` with JavaScript's `$1`, `$&`, `$$`.
 String _jsReplace(String text, String pattern, String flags, String replacement) {
-  final re = RegExp(pattern, caseSensitive: !flags.contains('i'), multiLine: flags.contains('m'), dotAll: flags.contains('s'));
+  final re = RegExp(pattern, caseSensitive: !flags.contains('i'), multiLine: flags.contains('m'), dotAll: flags.contains('s'), unicode: flags.contains('u') || flags.contains('v'));
   String expand(RegExpMatch m) {
     final out = StringBuffer();
     var i = 0;
@@ -4059,6 +4101,10 @@ int? _jsIndex(dynamic k) {
 dynamic _jsGet(dynamic o, dynamic k) {
   if (o == null) throw Exception("Cannot read properties of undefined (reading '${_jsStr(k)}')");
   if (_isJsNull(o)) throw Exception("Cannot read properties of null (reading '${_jsStr(k)}')");
+  // A value's prototype: a port never changes one, so an empty record.
+  if (_jsStr(k) == '__proto__') return <String, dynamic>{};
+  // `x.constructor` of a value that isn't a record: a function, as in JavaScript.
+  if (_jsStr(k) == 'constructor' && o is! Map) return () => null;
   if (o is List) {
     final i = _jsIndex(k);
     if (i != null) return i < o.length ? o[i] : null;
@@ -4135,6 +4181,239 @@ List _jsSort(List xs, dynamic f) {
   return xs;
 }
 
+/// A locale (or the first of a list) whose dotted and dotless i differ: Turkish, Azerbaijani.
+bool _turkic(dynamic locale) {
+  final first = locale is List ? (locale.isEmpty ? null : locale[0]) : locale;
+  if (first == null) return false;
+  final lang = _jsStr(first).toLowerCase().split(RegExp(r'[-_]')).first;
+  return lang == 'tr' || lang == 'az';
+}
+
+/// Text in lower case, with Unicode's final sigma (ΟΔΟΣ → οδος), as
+/// JavaScript and the other targets do.
+String _lower(String s) {
+  // Dart leaves ϴ (capital theta symbol) as it is; Unicode lowers it to θ.
+  // İ lowers to i and a combining dot, as Unicode (and JavaScript) has it.
+  final low = s.replaceAll('İ', 'i\u0307').toLowerCase().replaceAll('ϴ', 'θ');
+  if (!s.contains('Σ')) return low;
+  final letter = RegExp(r'\p{L}', unicode: true);
+  final mark = RegExp(r'[\p{Mn}\p{Me}\p{Cf}\p{Lm}\p{Sk}]', unicode: true);
+  final chars = low.runes.map(String.fromCharCode).toList();
+  final orig = s.runes.map(String.fromCharCode).toList();
+  if (chars.length != orig.length) return low;
+  for (var i = 0; i < orig.length; i++) {
+    if (orig[i] != 'Σ') continue;
+    var j = i - 1;
+    while (j >= 0 && mark.hasMatch(orig[j])) {
+      j--;
+    }
+    var k = i + 1;
+    while (k < orig.length && mark.hasMatch(orig[k])) {
+      k++;
+    }
+    if (j >= 0 && letter.hasMatch(orig[j]) && !(k < orig.length && letter.hasMatch(orig[k]))) chars[i] = 'ς';
+  }
+  return chars.join();
+}
+
+/// A built-in method of text or a list, as JavaScript has it.
+RegExp _jsRegExp(String pattern, String flags) =>
+    RegExp(pattern, caseSensitive: !flags.contains('i'), multiLine: flags.contains('m'), dotAll: flags.contains('s'), unicode: flags.contains('u') || flags.contains('v'));
+
+/// A regular expression kept as a value: its pattern and flags.
+(String, String)? _jsRegexParts(dynamic v) =>
+    v is Map && v['__re'] == true ? (_jsStr(v['source']), _jsStr(v['flags'])) : null;
+
+/// `text.replace(re, with)`: with text (`$1` and the rest) or a function.
+String _jsReplaceWith(String text, String pattern, String flags, dynamic by) {
+  if (by is! Function) return _jsReplace(text, pattern, flags, _jsStr(by));
+  final re = _jsRegExp(pattern, flags);
+  String call(RegExpMatch m) => _jsStr(_jsInvoke(by, <dynamic>[for (var i = 0; i <= m.groupCount; i++) m.group(i), m.start.toDouble(), text]));
+  if (flags.contains('g')) return text.replaceAllMapped(re, (m) => call(m as RegExpMatch));
+  final m = re.firstMatch(text);
+  return m == null ? text : text.substring(0, m.start) + call(m) + text.substring(m.end);
+}
+
+List _jsSplitRegex(String text, RegExp re, dynamic limit) {
+  final max = limit == null ? 1 << 53 : _jsInt(limit);
+  if (text.isEmpty) return re.hasMatch(text) ? [] : [''];
+  final out = <dynamic>[];
+  var p = 0, q = 0;
+  while (q < text.length) {
+    final m = re.allMatches(text, q).cast<RegExpMatch?>().firstWhere((_) => true, orElse: () => null);
+    if (m == null) break;
+    if (m.end == m.start && m.start >= text.length) break;
+    if (m.end == m.start && m.start == p) {
+      q = m.start + 1;
+      continue;
+    }
+    out.add(text.substring(p, m.start));
+    for (var i = 1; i <= m.groupCount; i++) {
+      out.add(m.group(i));
+    }
+    p = m.end;
+    q = m.end == m.start ? m.end + 1 : m.end;
+  }
+  out.add(text.substring(p));
+  return out.length > max ? out.sublist(0, max) : out;
+}
+
+dynamic _jsMethod(dynamic t, String name, List a) {
+  final v = (int i) => i < a.length ? a[i] : null;
+  final own = _jsRegexParts(t);
+  if (own != null) {
+    final (pattern, flags) = own;
+    final text = _jsStr(v(0));
+    dynamic found;
+    if (flags.contains('g') || flags.contains('y')) {
+      found = modules['js']!['execFrom']!(<dynamic>[t, pattern, flags, text]);
+    } else {
+      final m = _jsRegExp(pattern, flags).firstMatch(text);
+      found = m == null ? null : <dynamic>[for (var i = 0; i <= m.groupCount; i++) m.group(i)];
+    }
+    if (name == 'exec') return found;
+    if (name == 'test') return found != null;
+    throw Exception('TypeError: $name is not a function');
+  }
+  if (t is String && const ['replace', 'replaceAll', 'match', 'search', 'split'].contains(name)) {
+    final parts = _jsRegexParts(v(0));
+    if (parts == null && v(0) == null && name == 'split') return <dynamic>[t];
+    final (pattern, flags) = parts ??
+        (name == 'match' || name == 'search'
+            ? (_jsStr(v(0)), '')
+            : (RegExp.escape(_jsStr(v(0))), name == 'replaceAll' ? 'g' : ''));
+    final re = _jsRegExp(pattern, flags);
+    switch (name) {
+      case 'replace':
+      case 'replaceAll':
+        return _jsReplaceWith(t, pattern, flags, v(1));
+      case 'search':
+        return (re.firstMatch(t)?.start ?? -1).toDouble();
+      case 'match':
+        if (flags.contains('g')) {
+          final all = <dynamic>[for (final m in re.allMatches(t)) m.group(0)];
+          return all.isEmpty ? null : all;
+        }
+        final m = re.firstMatch(t);
+        return m == null ? null : <dynamic>[for (var i = 0; i <= m.groupCount; i++) m.group(i)];
+      default:
+        return _jsSplitRegex(t, re, v(1));
+    }
+  }
+  int place(dynamic x, int len, int d) {
+    if (x == null) return d;
+    final i = _jsInt(x);
+    return i < 0 ? (len + i).clamp(0, len) : i.clamp(0, len);
+  }
+  if (t is List) {
+    final len = t.length;
+    switch (name) {
+      case 'includes': return _jsIndexOf(t, v(0), v(1)) >= 0;
+      case 'at': {
+        var i = _jsInt(v(0));
+        if (i < 0) i += len;
+        return i < 0 || i >= len ? null : t[i];
+      }
+      case 'concat': {
+        final out = [...t];
+        for (final x in a) {
+          if (x is List) { out.addAll(x); } else { out.add(x); }
+        }
+        return out;
+      }
+      case 'flat': {
+        final out = [];
+        for (final x in t) {
+          if (x is List) { out.addAll(x); } else { out.add(x); }
+        }
+        return out;
+      }
+      case 'reverse': {
+        final r = t.reversed.toList();
+        for (var i = 0; i < len; i++) { t[i] = r[i]; }
+        return t;
+      }
+      case 'toReversed': return t.reversed.toList();
+      case 'pop': return len == 0 ? null : t.removeLast();
+      case 'shift': return len == 0 ? null : t.removeAt(0);
+      case 'push': t.addAll(a); return t.length.toDouble();
+      case 'unshift': t.insertAll(0, a); return t.length.toDouble();
+      case 'fill': {
+        final from = place(v(1), len, 0), to = place(v(2), len, len);
+        for (var i = from; i < to; i++) { t[i] = v(0); }
+        return t;
+      }
+      case 'splice': {
+        final start = place(v(0), len, 0);
+        final count = a.length < 2 ? len - start : _jsInt(v(1)).clamp(0, len - start);
+        final removed = t.sublist(start, start + count);
+        t.replaceRange(start, start + count, a.skip(2));
+        return removed;
+      }
+    }
+    throw Exception('TypeError: $name is not a function');
+  }
+  if (t is! String) throw Exception('TypeError: $name is not a function');
+  String pad(bool start) {
+    final want = _jsInt(v(0));
+    final fill = v(1) == null ? ' ' : _jsStr(v(1));
+    if (want <= t.length || fill.isEmpty) return t;
+    final buf = StringBuffer();
+    while (buf.length < want - t.length) { buf.write(fill); }
+    final extra = buf.toString().substring(0, want - t.length);
+    return start ? extra + t : t + extra;
+  }
+  bool space(int c) => c == 0xFEFF || ' \t\n\r\v\f\u00a0\u1680\u2028\u2029\u202f\u205f\u3000'.codeUnits.contains(c) || (c >= 0x2000 && c <= 0x200a);
+  switch (name) {
+    case 'includes': return _jsIndexOf(t, v(0), v(1)) >= 0;
+    case 'charAt': {
+      final i = v(0) == null ? 0 : _jsInt(v(0));
+      return i < 0 || i >= t.length ? '' : t[i];
+    }
+    case 'at': {
+      var i = _jsInt(v(0));
+      if (i < 0) i += t.length;
+      return i < 0 || i >= t.length ? null : t[i];
+    }
+    case 'codePointAt': {
+      final i = v(0) == null ? 0 : _jsInt(v(0));
+      if (i < 0 || i >= t.length) return null;
+      final hi = t.codeUnitAt(i), lo = i + 1 < t.length ? t.codeUnitAt(i + 1) : 0;
+      return (hi >= 0xD800 && hi < 0xDC00 && lo >= 0xDC00 && lo < 0xE000 ? 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00) : hi).toDouble();
+    }
+    case 'padStart': return pad(true);
+    case 'padEnd': return pad(false);
+    case 'repeat': {
+      final n = _jsNum(v(0));
+      if (n < 0 || n.isInfinite) throw Exception('RangeError: Invalid count value');
+      return t * n.toInt();
+    }
+    case 'trimStart':
+    case 'trimLeft': {
+      var i = 0;
+      while (i < t.length && space(t.codeUnitAt(i))) { i++; }
+      return t.substring(i);
+    }
+    case 'trimEnd':
+    case 'trimRight': {
+      var i = t.length;
+      while (i > 0 && space(t.codeUnitAt(i - 1))) { i--; }
+      return t.substring(0, i);
+    }
+    case 'concat': return a.fold<String>(t, (acc, x) => acc + _jsStr(x));
+    case 'toLowerCase': return _lower(t);
+    case 'toUpperCase': return t.toUpperCase();
+    case 'toLocaleLowerCase': return _turkic(a.isEmpty ? null : a[0]) ? _lower(t.replaceAll('İ', 'i').replaceAll('I', 'ı')) : _lower(t);
+    case 'toLocaleUpperCase': return _turkic(a.isEmpty ? null : a[0]) ? t.replaceAll('i', 'İ').toUpperCase() : t.toUpperCase();
+    case 'localeCompare': {
+      final o = _jsStr(v(0));
+      final c = t.compareTo(o);
+      return (c < 0 ? -1 : c > 0 ? 1 : 0).toDouble();
+    }
+  }
+  throw Exception('TypeError: $name is not a function');
+}
+
 double _jsIndexOf(dynamic t, dynamic x, dynamic from) {
   final f = from == null ? 0 : _jsInt(from);
   if (t is List) {
@@ -4166,6 +4445,16 @@ dynamic _jsInvoke(dynamic f, List<dynamic> args) {
     n = 4;
   } else if (f is dynamic Function(dynamic, dynamic, dynamic, dynamic, dynamic)) {
     n = 5;
+  } else if (f is dynamic Function(dynamic, dynamic, dynamic, dynamic, dynamic, dynamic)) {
+    n = 6;
+  } else if (f is dynamic Function(dynamic, dynamic, dynamic, dynamic, dynamic, dynamic, dynamic)) {
+    n = 7;
+  } else if (f is dynamic Function(dynamic, dynamic, dynamic, dynamic, dynamic, dynamic, dynamic, dynamic)) {
+    n = 8;
+  } else if (f is dynamic Function(dynamic, dynamic, dynamic, dynamic, dynamic, dynamic, dynamic, dynamic, dynamic)) {
+    n = 9;
+  } else if (f is dynamic Function(dynamic, dynamic, dynamic, dynamic, dynamic, dynamic, dynamic, dynamic, dynamic, dynamic)) {
+    n = 10;
   } else {
     return Function.apply(f, args);
   }

@@ -1,0 +1,48 @@
+// What a port from JavaScript leans on: text's and lists' built-in methods
+// and regular expressions kept as values, with JavaScript's meaning on every
+// target (`js.method`, `js.regex`). Printed through `js.str`, as a port prints.
+
+func show(x: Any) {
+    print(js.str(x))
+}
+
+func main() {
+    let t: Any = "héllo"
+    show(js.method(t, "padStart", [8, "*"]))
+    show(js.method(t, "padEnd", [7]) + "|")
+    show(js.method(t, "charAt", [1]))
+    show(js.method(t, "at", [-1]))
+    show(js.method(t, "repeat", [2]))
+    show(js.method("  x  ", "trimStart", []) + "|")
+    show(js.method("  x  ", "trimEnd", []) + "|")
+    show(js.method(t, "includes", ["ll"]))
+    show(js.method(t, "codePointAt", [1]))
+
+    let xs: Any = [1, 2, 3, 4]
+    show(js.method(xs, "splice", [1, 2, "a"]))
+    show(xs)
+    show(js.method(xs, "pop", []))
+    show(js.method(xs, "unshift", [0]))
+    show(js.method(xs, "reverse", []))
+    show(js.method(xs, "concat", [[9], 8]))
+    show(js.method([[1], [2, 3]], "flat", []))
+    show(js.method(xs, "includes", [1]))
+
+    let re: Any = js.regex("(a)(x)?", "g")
+    show(js.method("banana", "replace", [re, "<$1>"]))
+    show(js.method("banana", "replace", [js.regex("an", ""), (m: Any, at: Any) -> { return js.str(m) + js.str(at) }]))
+    show(js.method("a.b.c", "replaceAll", [".", "-"]))
+    show(js.method("a.b.c", "replace", [".", "$&$&"]))
+    show(js.method("one, two,three", "split", [js.regex(",\\s*", "")]))
+    show(js.method("a1b2c", "split", [js.regex("(\\d)", "")]))
+    show(js.method("abc", "split", [js.regex("", "")]))
+    show(js.method("banana", "match", [js.regex("an", "g")]))
+    show(js.method("banana", "match", [js.regex("q", "g")]) == nil)
+    show(js.method("banana", "search", ["n"]))
+    show(js.method(js.regex("^b", "i"), "test", ["Banana"]))
+    let g: Any = js.regex("a", "g")
+    show(js.method(g, "exec", ["banana"]))
+    show(js.method(g, "test", ["banana"]))
+    show(js.get(g, "lastIndex"))
+    show(js.method("CamelCaseWord", "replace", [js.regex("([a-z])([A-Z])", "g"), (m: Any, a: Any, b: Any) -> { return js.str(a) + "_" + js.str(b) }]))
+}

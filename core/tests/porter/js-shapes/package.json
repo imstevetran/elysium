@@ -1,0 +1,8 @@
+{
+  "name": "js-shapes",
+  "version": "1.0.0",
+  "description": "A test fixture for elysium port: how packages are wrapped (UMD, object exports), loops, options objects, regular expressions as values, and built-in methods.",
+  "main": "index.js",
+  "license": "MIT",
+  "scripts": { "test": "mocha" }
+}

@@ -86,6 +86,69 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             other => return Some(panic(format!("push needs a list, got {}", type_of(&other)))),
         },
         "indexOf" => V::Float(index_of(&v(0), &v(1), &v(2))),
+        "regex" => regex_value(&to_str(&v(0)), &to_str(&v(1))),
+        // `{...a, b: 1}`: the parts' keys in order (nothing from undefined or null).
+        "merge" => {
+            let out = rec(vec![]);
+            let parts = match v(0) {
+                V::List(xs) => xs.borrow().clone(),
+                _ => vec![],
+            };
+            for p in parts {
+                match &p {
+                    V::Rec(r) => {
+                        if is_null(&p) {
+                            continue;
+                        }
+                        let fields: Vec<(Str, V)> = r.borrow().iter().filter(|(k, _)| &**k != "__class").map(|(k, v)| (k.clone(), v.clone())).collect();
+                        for (k, v) in fields {
+                            if let Err(e) = set(&out, &V::Str(k), v) {
+                                return Some(Err(e));
+                            }
+                        }
+                    }
+                    V::List(items) => {
+                        let items: Vec<V> = items.borrow().clone();
+                        for (i, v) in items.into_iter().enumerate() {
+                            if let Err(e) = set(&out, &string(i.to_string()), v) {
+                                return Some(Err(e));
+                            }
+                        }
+                    }
+                    V::Str(t) => {
+                        for (i, c) in t.encode_utf16().collect::<Vec<u16>>().chunks(1).enumerate() {
+                            if let Err(e) = set(&out, &string(i.to_string()), string(String::from_utf16_lossy(c))) {
+                                return Some(Err(e));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            out
+        }
+        // `key in object`, `object.hasOwnProperty(key)`.
+        "hasKey" => {
+            let k = to_str(&v(1));
+            match v(0) {
+                V::Rec(r) => V::Bool(k != "__class" && r.borrow().iter().any(|(n, _)| **n == *k)),
+                V::List(items) => V::Bool(k == "length" || k.parse::<usize>().is_ok_and(|i| i < items.borrow().len() && i.to_string() == k)),
+                other => return Some(panic(format!("TypeError: Cannot use 'in' operator to search for '{}' in {}", k, to_str(&other)))),
+            }
+        }
+        // What `for ... of` goes through: a list's items, text's characters.
+        "iterate" => match v(0) {
+            V::List(items) => list(items.borrow().clone()),
+            V::Str(t) => list(t.chars().map(|c| string(c.to_string())).collect()),
+            other => return Some(panic(format!("TypeError: {} is not iterable", to_str(&other)))),
+        },
+        "method" => {
+            let args = match v(2) {
+                V::List(xs) => xs.borrow().clone(),
+                _ => vec![],
+            };
+            return Some(method(&v(0), &to_str(&v(1)), &args));
+        }
         "lastIndexOf" => V::Float(last_index_of(&v(0), &v(1), &v(2))),
         "extname" => V::Str(extname(&to_str(&v(0))).into()),
         "substr" => {
@@ -269,6 +332,11 @@ pub fn number(v: &V) -> f64 {
                 "" => 0.0,
                 "Infinity" | "+Infinity" => f64::INFINITY,
                 "-Infinity" => f64::NEG_INFINITY,
+                // `0xff`, `0o17`, `0b101` (no sign, as JavaScript reads them).
+                _ if t.len() > 2 && matches!(&t[..2], "0x" | "0X" | "0o" | "0O" | "0b" | "0B") => {
+                    let radix = match &t[1..2] { "x" | "X" => 16, "o" | "O" => 8, _ => 2 };
+                    u128::from_str_radix(&t[2..], radix).map(|n| n as f64).unwrap_or(f64::NAN)
+                }
                 // Rust also reads `inf` and `nan`, which JavaScript doesn't.
                 _ if t.contains(|c: char| c.is_alphabetic() && c != 'e' && c != 'E') => f64::NAN,
                 _ => t.parse().unwrap_or(f64::NAN),
@@ -435,7 +503,29 @@ fn index(key: &V) -> Option<usize> {
 }
 
 /// `obj[key]`: nil where JavaScript has `undefined`.
+/// A locale (or the first of a list) whose dotted and dotless i differ: Turkish, Azerbaijani.
+fn turkic(locale: &V) -> bool {
+    let first = match locale {
+        V::List(items) => items.borrow().first().cloned().unwrap_or(V::Nil),
+        other => other.clone(),
+    };
+    if matches!(first, V::Nil) {
+        return false;
+    }
+    let tag = to_str(&first).to_lowercase();
+    let lang = tag.split(['-', '_']).next().unwrap_or("");
+    lang == "tr" || lang == "az"
+}
+
 pub fn get(obj: &V, key: &V) -> R {
+    // A value's prototype: a port never changes one, so an empty record.
+    if !matches!(obj, V::Nil) && !is_null(obj) && to_str(key) == "__proto__" {
+        return Ok(crate::value::rec(vec![]));
+    }
+    // `x.constructor` of a value that isn't a record: a function, as in JavaScript.
+    if !matches!(obj, V::Nil | V::Rec(_)) && !is_null(obj) && to_str(key) == "constructor" {
+        return Ok(crate::value::fun(|_| Ok(V::Nil)));
+    }
     Ok(match obj {
         V::List(items) => match index(key) {
             Some(i) => items.borrow().get(i).cloned().unwrap_or(V::Nil),
@@ -593,6 +683,296 @@ fn last_index_of(target: &V, x: &V, from: &V) -> f64 {
             (0..=start).rev().find(|&i| hay[i..i + needle.len()] == needle[..]).map_or(-1.0, |i| i as f64)
         }
     }
+}
+
+/// A built-in method of text or a list, as JavaScript has it. Text is
+/// counted in UTF-16 units, as JavaScript counts it.
+fn method(t: &V, name: &str, a: &[V]) -> R {
+    let v = |i: usize| a.get(i).cloned().unwrap_or(V::Nil);
+    // A regular expression's own methods.
+    if let Some((pattern, flags)) = regex_parts(t) {
+        let text = to_str(&v(0));
+        let found = if flags.contains('g') || flags.contains('y') { exec_from(t, &pattern, &flags, &text)? } else { exec(&pattern, &flags, &text)? };
+        return Ok(match name {
+            "exec" => found,
+            "test" => V::Bool(!matches!(found, V::Nil)),
+            _ => return panic(format!("TypeError: {} is not a function", name)),
+        });
+    }
+    if matches!(t, V::Str(_)) && matches!(name, "replace" | "replaceAll" | "match" | "search" | "split") {
+        let text = to_str(t);
+        // The pattern: a regular expression, or text (as itself to replace or
+        // split by; as a pattern to match or search).
+        let (pattern, flags) = match regex_parts(&v(0)) {
+            Some(p) => p,
+            None if matches!(name, "match" | "search") => (to_str(&v(0)), String::new()),
+            None if matches!(v(0), V::Nil) && name == "split" => return Ok(list(vec![string(text)])),
+            None => (escape_regex(&to_str(&v(0))), if name == "replaceAll" { "g".into() } else { String::new() }),
+        };
+        return match name {
+            "replace" | "replaceAll" => replace_with(&text, &pattern, &flags, &v(1)),
+            "search" => {
+                let r = regex(&pattern, &flags)?;
+                Ok(V::Float(match r.find(&text) {
+                    Ok(Some(m)) => text[..m.start()].encode_utf16().count() as f64,
+                    _ => -1.0,
+                }))
+            }
+            "match" if flags.contains('g') => {
+                let r = regex(&pattern, &flags)?;
+                let mut all = Vec::new();
+                let mut at = 0;
+                while at <= text.len() {
+                    let Ok(Some(m)) = r.find_from_pos(&text, at) else { break };
+                    all.push(s(m.as_str()));
+                    at = if m.end() == m.start() { m.end() + text[m.end()..].chars().next().map_or(1, |c| c.len_utf8()) } else { m.end() };
+                }
+                Ok(if all.is_empty() { V::Nil } else { list(all) })
+            }
+            "match" => exec(&pattern, &flags, &text),
+            _ => split_regex(&text, &pattern, &flags, &v(1)),
+        };
+    }
+    let given = |i: usize| a.get(i).is_some_and(|x| !matches!(x, V::Nil));
+    // A position from the start, or from the end when negative, kept in 0..=len.
+    let place = |x: &V, len: usize, d: usize| -> usize {
+        if matches!(x, V::Nil) {
+            return d;
+        }
+        let i = integer(x);
+        (if i < 0.0 { (len as f64 + i).max(0.0) } else { i.min(len as f64) }) as usize
+    };
+    if let V::List(items) = t {
+        let len = items.borrow().len();
+        return Ok(match name {
+            "includes" => V::Bool(index_of(t, &v(0), &v(1)) >= 0.0),
+            "at" => {
+                let i = integer(&v(0));
+                let i = if i < 0.0 { len as f64 + i } else { i };
+                if i < 0.0 || i >= len as f64 { V::Nil } else { items.borrow()[i as usize].clone() }
+            }
+            "concat" => {
+                let mut out = items.borrow().clone();
+                for x in a {
+                    match x {
+                        V::List(more) => out.extend(more.borrow().iter().cloned()),
+                        other => out.push(other.clone()),
+                    }
+                }
+                list(out)
+            }
+            "flat" => {
+                let mut out = Vec::new();
+                for x in items.borrow().iter() {
+                    match x {
+                        V::List(more) => out.extend(more.borrow().iter().cloned()),
+                        other => out.push(other.clone()),
+                    }
+                }
+                list(out)
+            }
+            "reverse" => {
+                items.borrow_mut().reverse();
+                t.clone()
+            }
+            "toReversed" => list(items.borrow().iter().rev().cloned().collect()),
+            "pop" => items.borrow_mut().pop().unwrap_or(V::Nil),
+            "shift" => {
+                if len == 0 { V::Nil } else { items.borrow_mut().remove(0) }
+            }
+            "push" => {
+                let mut b = items.borrow_mut();
+                b.extend(a.iter().cloned());
+                V::Float(b.len() as f64)
+            }
+            "unshift" => {
+                let mut b = items.borrow_mut();
+                for (i, x) in a.iter().enumerate() {
+                    b.insert(i, x.clone());
+                }
+                V::Float(b.len() as f64)
+            }
+            "fill" => {
+                let (from, to) = (place(&v(1), len, 0), place(&v(2), len, len));
+                let mut b = items.borrow_mut();
+                for i in from..to.max(from) {
+                    b[i] = v(0);
+                }
+                drop(b);
+                t.clone()
+            }
+            "splice" => {
+                let start = place(&v(0), len, 0);
+                let count = if a.len() < 2 { len - start } else { (integer(&v(1)).max(0.0) as usize).min(len - start) };
+                let mut b = items.borrow_mut();
+                let removed: Vec<V> = b.splice(start..start + count, a.iter().skip(2).cloned()).collect();
+                list(removed)
+            }
+            _ => return panic(format!("TypeError: {} is not a function", name)),
+        });
+    }
+    let V::Str(_) = t else { return panic(format!("TypeError: {} is not a function", name)) };
+    let text = to_str(t);
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let from_units = |u: &[u16]| String::from_utf16_lossy(u);
+    let pad = |start: bool| -> V {
+        let want = integer(&v(0)).max(0.0) as usize;
+        let fill: Vec<u16> = if given(1) { to_str(&v(1)).encode_utf16().collect() } else { vec![32] };
+        if want <= units.len() || fill.is_empty() {
+            return string(text.clone());
+        }
+        let extra: Vec<u16> = fill.iter().cycle().take(want - units.len()).cloned().collect();
+        let all = if start { [extra, units.clone()].concat() } else { [units.clone(), extra].concat() };
+        string(from_units(&all))
+    };
+    let space = |c: char| c.is_whitespace() || c == '\u{feff}';
+    Ok(match name {
+        "includes" => V::Bool(index_of(t, &v(0), &v(1)) >= 0.0),
+        "charAt" => {
+            let i = if given(0) { integer(&v(0)) } else { 0.0 };
+            if i < 0.0 || i >= units.len() as f64 { s("") } else { string(from_units(&units[i as usize..i as usize + 1])) }
+        }
+        "at" => {
+            let i = integer(&v(0));
+            let i = if i < 0.0 { units.len() as f64 + i } else { i };
+            if i < 0.0 || i >= units.len() as f64 { V::Nil } else { string(from_units(&units[i as usize..i as usize + 1])) }
+        }
+        "codePointAt" => {
+            let i = if given(0) { integer(&v(0)) } else { 0.0 };
+            if i < 0.0 || i >= units.len() as f64 {
+                V::Nil
+            } else {
+                let i = i as usize;
+                let (hi, lo) = (units[i] as u32, units.get(i + 1).copied().unwrap_or(0) as u32);
+                V::Float(if (0xD800..0xDC00).contains(&hi) && (0xDC00..0xE000).contains(&lo) { 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00) } else { hi } as f64)
+            }
+        }
+        "padStart" => pad(true),
+        "padEnd" => pad(false),
+        "repeat" => {
+            let n = integer(&v(0));
+            if n < 0.0 || n.is_infinite() {
+                return panic("RangeError: Invalid count value");
+            }
+            string(text.repeat(n as usize))
+        }
+        "trimStart" | "trimLeft" => string(text.trim_start_matches(space).to_string()),
+        "trimEnd" | "trimRight" => string(text.trim_end_matches(space).to_string()),
+        "concat" => string(a.iter().fold(text.clone(), |acc, x| acc + &to_str(x))),
+        "toLowerCase" => string(text.to_lowercase()),
+        "toUpperCase" => string(text.to_uppercase()),
+        "toLocaleLowerCase" if turkic(&v(0)) => string(text.replace('İ', "i").replace('I', "ı").to_lowercase()),
+        "toLocaleUpperCase" if turkic(&v(0)) => string(text.replace('i', "İ").to_uppercase()),
+        "toLocaleLowerCase" => string(text.to_lowercase()),
+        "toLocaleUpperCase" => string(text.to_uppercase()),
+        "localeCompare" => {
+            let other = to_str(&v(0));
+            V::Float(match text.cmp(&other) {
+                std::cmp::Ordering::Less => -1.0,
+                std::cmp::Ordering::Equal => 0.0,
+                std::cmp::Ordering::Greater => 1.0,
+            })
+        }
+        _ => return panic(format!("TypeError: {} is not a function", name)),
+    })
+}
+
+/// A regular expression as a value: a record with its pattern and flags,
+/// and `lastIndex` for one with `g` or `y`.
+fn regex_value(pattern: &str, flags: &str) -> V {
+    rec(vec![("__re", V::Bool(true)), ("source", s(pattern)), ("flags", s(flags)), ("lastIndex", V::Float(0.0)), ("index", V::Float(0.0))])
+}
+
+fn regex_parts(v: &V) -> Option<(String, String)> {
+    let V::Rec(r) = v else { return None };
+    let r = r.borrow();
+    let field = |k: &str| r.iter().find(|(n, _)| &**n == k).map(|(_, v)| v.clone());
+    if !matches!(field("__re"), Some(V::Bool(true))) {
+        return None;
+    }
+    Some((to_str(&field("source")?), to_str(&field("flags")?)))
+}
+
+/// Text as a pattern that matches only itself.
+fn escape_regex(t: &str) -> String {
+    let mut out = String::new();
+    for c in t.chars() {
+        if "\\.+*?()|[]{}^$".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `text.replace(pattern, replacement)`, the replacement text (with `$1`
+/// and the rest) or a function given the match, its groups, where it starts
+/// (in UTF-16 units) and the whole text.
+fn replace_with(text: &str, pattern: &str, flags: &str, with: &V) -> R {
+    let r = regex(pattern, flags)?;
+    let mut out = String::new();
+    let mut last = 0;
+    let mut at = 0;
+    while at <= text.len() {
+        let c = match r.captures_from_pos(text, at) {
+            Ok(Some(c)) => c,
+            Ok(None) => break,
+            Err(e) => return panic(format!("the regular expression /{}/ failed: {}", pattern, e)),
+        };
+        let m = c.get(0).expect("a match has group 0");
+        out.push_str(&text[last..m.start()]);
+        match with {
+            V::Fun(_) => {
+                let mut args: Vec<V> = c.iter().map(|g| g.map(|m| s(m.as_str())).unwrap_or(V::Nil)).collect();
+                args.push(V::Float(text[..m.start()].encode_utf16().count() as f64));
+                args.push(s(text));
+                out.push_str(&to_str(&crate::value::call(with, args)?));
+            }
+            other => expand(&to_str(other), &c, text, m.start(), m.end(), &mut out),
+        }
+        last = m.end();
+        if !flags.contains('g') {
+            break;
+        }
+        at = if m.end() == m.start() { m.end() + text[m.end()..].chars().next().map_or(1, |ch| ch.len_utf8()) } else { m.end() };
+    }
+    out.push_str(&text[last.min(text.len())..]);
+    Ok(string(out))
+}
+
+/// `text.split(pattern, limit)` by a regular expression: its groups go in too.
+fn split_regex(text: &str, pattern: &str, flags: &str, limit: &V) -> R {
+    let r = regex(pattern, flags)?;
+    let limit = if matches!(limit, V::Nil) { usize::MAX } else { integer(limit).max(0.0) as usize };
+    let groups = |c: &fancy_regex::Captures<'_, str>| -> Vec<V> { c.iter().skip(1).map(|g| g.map(|m| s(m.as_str())).unwrap_or(V::Nil)).collect() };
+    if text.is_empty() {
+        return Ok(list(match r.captures(text) {
+            Ok(Some(_)) => vec![],
+            _ => vec![s("")],
+        }));
+    }
+    let next = |b: usize| b + text[b..].chars().next().map_or(1, |c| c.len_utf8());
+    let mut out = Vec::new();
+    let (mut p, mut q) = (0, 0);
+    while q < text.len() {
+        let Ok(Some(c)) = r.captures_from_pos(text, q) else { break };
+        let m = c.get(0).expect("a match has group 0");
+        let (start, end) = (m.start(), m.end());
+        if end == start && start >= text.len() {
+            break;
+        }
+        if end == start && start == p {
+            q = next(start);
+            continue;
+        }
+        out.push(s(&text[p..start]));
+        out.extend(groups(&c));
+        p = end;
+        q = if end == start { next(end) } else { end };
+    }
+    out.push(s(&text[p..]));
+    out.truncate(limit);
+    Ok(list(out))
 }
 
 fn index_of(target: &V, x: &V, from: &V) -> f64 {

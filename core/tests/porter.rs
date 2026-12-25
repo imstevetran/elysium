@@ -118,3 +118,48 @@ fn template_strings() {
 fn an_es_module_package_passes_its_own_tests() {
     port_and_test("esm-words", &[("esmWords_test.ely", 2)]);
 }
+
+/// How packages are shipped and written: a UMD wrapper with an object of
+/// functions, `for ... of` and `for ... in`, an options object with
+/// defaults, regular expressions kept in a list or built with `new RegExp`,
+/// a replacement function, `in`, `**`, `~` and text's built-in methods.
+#[test]
+fn package_shapes_and_loops_pass_their_tests() {
+    port_and_test("js-shapes", &[("jsShapes_test.ely", 13)]);
+}
+
+// Real npm packages with their own upstream tests (camelcase and decamelize from
+// their GitHub tags, minimist's from its npm package): what the porter can't read
+// yet is left out test by test; the rest must pass on every target.
+#[test]
+fn camelcase_passes_its_own_tests() {
+    port_and_test("camelcase", &[("camelcase_test.ely", 23)]);
+}
+
+#[test]
+fn decamelize_passes_its_own_tests() {
+    port_and_test("decamelize", &[("decamelize_test.ely", 19)]);
+}
+
+#[test]
+fn minimist_passes_its_own_tests() {
+    port_and_test(
+        "minimist",
+        &[
+            ("minimist_allBool_test.ely", 2),
+            ("minimist_bool_test.ely", 10),
+            ("minimist_dash_test.ely", 4),
+            ("minimist_defaultBool_test.ely", 3),
+            ("minimist_dotted_test.ely", 3),
+            ("minimist_kvShort_test.ely", 4),
+            ("minimist_long_test.ely", 1),
+            ("minimist_num_test.ely", 2),
+            ("minimist_parseModified_test.ely", 1),
+            ("minimist_parse_test.ely", 13),
+            ("minimist_proto_test.ely", 6),
+            ("minimist_short_test.ely", 4),
+            ("minimist_stopEarly_test.ely", 1),
+            ("minimist_whitespace_test.ely", 1),
+        ],
+    );
+}

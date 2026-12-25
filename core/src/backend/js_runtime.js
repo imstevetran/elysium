@@ -1106,6 +1106,8 @@ const __ely = (() => {
     get: (o, k) => {
       if (o === null || o === undefined) throw new Error("Cannot read properties of undefined (reading '" + jsStr(k) + "')");
       if (isJsNull(o)) throw new Error("Cannot read properties of null (reading '" + jsStr(k) + "')");
+      // A value's prototype: a port never changes one, so an empty record.
+      if (jsStr(k) === "__proto__") return {};
       if (typeof o === "string" || Array.isArray(o)) {
         const v = o[typeof k === "number" ? k : jsStr(k)];
         return v === undefined ? null : v;
@@ -1245,6 +1247,41 @@ const __ely = (() => {
     map: (xs, f) => xs.map((x, i) => f(x, i, xs)),
     charCodeAt: (text, i) => jsStr(text).charCodeAt(jsNum(i)),
     substring: (text, a, b) => jsStr(text).substring(jsNum(a), b === null || b === undefined ? undefined : jsNum(b)),
+    // A built-in method of text or a list, as JavaScript has it (`includes`, `padStart`, `splice`...).
+    method: (t, name, args) => {
+      const n = jsStr(name);
+      if (n === "localeCompare") { const [a, b] = [jsStr(t), jsStr(args[0])]; return a < b ? -1 : a > b ? 1 : 0; }
+      const f = typeof t === "string" || Array.isArray(t) || t instanceof RegExp ? t[n] : undefined;
+      if (typeof f !== "function") throw new Error("TypeError: " + n + " is not a function");
+      // Groups that took no part are nil; a replacement function gets them so too.
+      const nil = (x) => (x === undefined ? null : x);
+      // nil is JavaScript's undefined (a missing argument), js.nullValue() its null.
+      const given = args.map((a) => (a === null ? undefined : isJsNull(a) ? null : typeof a === "function" ? (...xs) => a(...xs.map(nil)) : a));
+      const r = f.apply(t, given);
+      if (Array.isArray(r) && (n === "match" || n === "exec" || n === "split")) return Array.from(r, nil);
+      return r === undefined ? null : r === null && n !== "match" && n !== "exec" ? { __js: "null" } : r;
+    },
+    regex: (pattern, flags) => new RegExp(jsStr(pattern), jsStr(flags)),
+    // `{...a, b: 1}`: the parts' keys in order (nothing from undefined or null).
+    merge: (parts) => {
+      const out = {};
+      for (const p of parts) {
+        if (p === null || p === undefined || isJsNull(p)) continue;
+        if (typeof p === "string") { [...p].forEach((c, i) => { out[i] = c; }); continue; }
+        if (typeof p === "object") Object.assign(out, p);
+      }
+      return out;
+    },
+    // `key in object`, `object.hasOwnProperty(key)`.
+    hasKey: (o, k) => {
+      if (o === null || o === undefined || isJsNull(o) || typeof o !== "object") throw new Error("TypeError: Cannot use 'in' operator to search for '" + jsStr(k) + "' in " + jsStr(o));
+      return Object.prototype.hasOwnProperty.call(o, jsStr(k));
+    },
+    // What `for ... of` goes through: a list's items, text's characters.
+    iterate: (v) => {
+      if (Array.isArray(v) || typeof v === "string") return [...v];
+      throw new Error("TypeError: " + jsStr(v) + " is not iterable");
+    },
     search: (text, pattern, flags) => jsStr(text).search(new RegExp(jsStr(pattern), jsStr(flags).replace(/[gy]/g, ""))),
   };
   const jsreflect = {
