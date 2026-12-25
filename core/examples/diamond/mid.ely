@@ -1,0 +1,7 @@
+import "./base.ely"
+
+/// Summary: Bumps the shared counter twice.
+func midBump() {
+    bump()
+    bump()
+}

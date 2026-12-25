@@ -69,7 +69,7 @@ pub fn with_std_modules(file: &PathBuf, source: &str, program: ast::Program) -> 
     if used.is_empty() {
         return Ok((program, std::collections::HashSet::new()));
     }
-    let mut state = Loading { items: Vec::new(), aliases: std::collections::HashSet::new(), init_count: 0, loaded: std::collections::HashMap::new(), stack: Vec::new() };
+    let mut state = Loading { items: Vec::new(), aliases: std::collections::HashSet::new(), init_count: 0, loaded: std::collections::HashMap::new(), plain: std::collections::HashSet::new(), stack: Vec::new() };
     let span = program.items.first().map(|i| i.span.clone()).unwrap_or_else(|| crate::error::SourceSpan::new(0, 0));
     for name in used {
         let path = format!("std/{}", name);
@@ -87,7 +87,7 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
     let root_program = elyx::parse_file(file, &source)?;
 
     // Resolve imports by loading referenced files
-    let mut state = Loading { items: Vec::new(), aliases: std::collections::HashSet::new(), init_count: 0, loaded: std::collections::HashMap::new(), stack: Vec::new() };
+    let mut state = Loading { items: Vec::new(), aliases: std::collections::HashSet::new(), init_count: 0, loaded: std::collections::HashMap::new(), plain: std::collections::HashSet::new(), stack: Vec::new() };
     // The standard modules it uses come first, as an import would.
     for name in std_modules_used(&source) {
         let path = format!("std/{}", name);
@@ -127,6 +127,10 @@ struct Loading {
     init_count: usize,
     /// Each file loaded, by its alias: loaded once, however many import it.
     loaded: std::collections::HashMap<Option<String>, PathBuf>,
+    /// Each file imported without an alias: loaded once too, however many
+    /// paths reach it (A imports B and C, and both import D: one D, one copy
+    /// of its variables).
+    plain: std::collections::HashSet<PathBuf>,
     stack: Vec<PathBuf>,
 }
 
@@ -167,6 +171,9 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                         None => {}
                     }
                 }
+                if alias.is_none() && state.plain.contains(&resolved) {
+                    return Ok(());
+                }
                 if state.stack.contains(&resolved) {
                     return Err(error::CompileError::new(format!("{} imports itself through other files", resolved.display())));
                 }
@@ -188,6 +195,8 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                 state.stack.pop();
                 if alias.is_some() {
                     state.loaded.insert(alias.clone(), resolved.clone());
+                } else {
+                    state.plain.insert(resolved.clone());
                 }
                 let module_aliases = &mut state.aliases;
                 let all_items = &mut state.items;

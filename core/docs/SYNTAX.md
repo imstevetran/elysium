@@ -327,6 +327,9 @@ class Disc: shapes.Shape { ... }
 func widest(boxes: [shapes.Box]) -> shapes.Box { ... }
 ```
 
+A file imported from several places (by the program and by a file it
+imports) is loaded once: its variables are one set, shared by all of them.
+
 ### 6.3 Record Literals (Dictionary-like Values)
 
 Inline key-value records can be created with `{ key: value }` syntax (desugared to `json.buildObject`):

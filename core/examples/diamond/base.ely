@@ -1,0 +1,7 @@
+/// Summary: How many times anything has bumped it.
+var counter = 0
+
+/// Summary: One more.
+func bump() {
+    counter = counter + 1
+}

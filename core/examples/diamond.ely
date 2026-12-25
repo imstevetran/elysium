@@ -1,0 +1,10 @@
+// A file reached along two paths (this file imports base and mid, and mid
+// imports base too) is loaded once: one `bump`, one `counter`.
+import "./diamond/base.ely"
+import "./diamond/mid.ely"
+
+func main() {
+    midBump()
+    bump()
+    print(counter)
+}
