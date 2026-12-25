@@ -407,6 +407,9 @@ fun plainColor(v: String): Color? {
 
 /** Inside a view that scrolls already: a ScrollView doesn't scroll again. */
 private val Scrolling = compositionLocalOf { false }
+// The way a view with `grow` grows: "row" or "column" (its parent gave it
+// that share), "both" (the app's outermost view fills the screen), or null.
+private val Growing = compositionLocalOf<String?> { null }
 
 /** border="1 #e4e4e7": its width, then its colour (a colour alone: 1 wide). */
 private fun borderOf(b: String?): Pair<Double, Color>? {
@@ -433,9 +436,16 @@ private fun Kids(node: Node, screen: Screen) {
 /** A view, coming in as transition="fade" | "slide" | "scale" says when it appears. */
 @Composable
 fun NodeView(node: Node, screen: Screen) {
+    // Read here, once: the views inside it don't grow with it.
+    val grows = Growing.current
+    CompositionLocalProvider(Growing provides null) { Shown(node, screen, grows) }
+}
+
+@Composable
+private fun Shown(node: Node, screen: Screen, grows: String?) {
     val how = node.text("transition")
     if (how != "fade" && how != "slide" && how != "scale") {
-        NodeBody(node, screen)
+        NodeBody(node, screen, grows)
         return
     }
     val shown = remember { MutableTransitionState(false).apply { targetState = true } }
@@ -444,13 +454,20 @@ fun NodeView(node: Node, screen: Screen) {
         "scale" -> fadeIn(tween(250)) + scaleIn(spring(dampingRatio = 0.7f), initialScale = 0.85f)
         else -> fadeIn(tween(250))
     }
-    AnimatedVisibility(visibleState = shown, enter = enter) { NodeBody(node, screen) }
+    AnimatedVisibility(visibleState = shown, enter = enter) { NodeBody(node, screen, grows) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun NodeBody(node: Node, screen: Screen) {
+private fun NodeBody(node: Node, screen: Screen, grows: String?) {
     var m: Modifier = Modifier
+    // A growing view fills the share it was given, so what it centres is
+    // centred in all of it.
+    when (grows) {
+        "row" -> m = m.fillMaxWidth()
+        "column" -> m = m.fillMaxHeight()
+        "both" -> m = m.fillMaxSize()
+    }
     // animate={true}: its size, padding and colours glide when they change.
     val glide = node.bool("animate") == true
     if (glide) m = m.animateContentSize()
@@ -666,7 +683,7 @@ private fun NodeBody(node: Node, screen: Screen) {
                         key(child.key) {
                             val g = child.number("grow") ?: if (child.type == "TextField" || child.type == "Slider") 1.0 else 0.0
                             val cm = (if (g > 0) Modifier.weight(g.toFloat()) else Modifier).then(if (stretch) Modifier.fillMaxHeight() else Modifier)
-                            if (cm == Modifier) NodeView(child, screen) else Box(cm) { NodeView(child, screen) }
+                            if (cm == Modifier) NodeView(child, screen) else Box(cm) { CompositionLocalProvider(Growing provides (if (g > 0) "row" else null)) { NodeView(child, screen) } }
                         }
                     }
                 }
@@ -758,7 +775,7 @@ private fun NodeBody(node: Node, screen: Screen) {
                         key(child.key) {
                             val g = child.number("grow") ?: 0.0
                             val cm = (if (g > 0) Modifier.weight(g.toFloat()) else Modifier).then(if (stretch) Modifier.fillMaxWidth() else Modifier)
-                            if (cm == Modifier) NodeView(child, screen) else Box(cm) { NodeView(child, screen) }
+                            if (cm == Modifier) NodeView(child, screen) else Box(cm) { CompositionLocalProvider(Growing provides (if (g > 0) "column" else null)) { NodeView(child, screen) } }
                         }
                     }
                 }
@@ -806,7 +823,9 @@ fun ScreenRoot() {
         Column(Modifier.weight(1f)) {
             screen.tree?.let { tree ->
                 val m = if (tree.type == "Screen") Modifier else Modifier.safeDrawingPadding().padding(16.dp)
-                Box(m) { NodeView(tree, screen) }
+                // The outermost view with `grow` fills the screen.
+                val grows = (tree.number("grow") ?: 0.0) > 0
+                Box(if (grows) m.fillMaxSize() else m) { CompositionLocalProvider(Growing provides (if (grows) "both" else null)) { NodeView(tree, screen) } }
             }
             screen.error?.let { Text(it, color = Color.Red, modifier = Modifier.safeDrawingPadding().padding(16.dp)) }
         }

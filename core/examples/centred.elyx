@@ -1,0 +1,11 @@
+// A splash centred in the window: the outermost view grows to fill it, so
+// nothing needs the window's size (and the page's first draw is the splash).
+
+component App {
+    render {
+        <Column grow={1} justify="center" align="center" spacing={8}>
+            <Text size={32} weight={700}>"Acme"</Text>
+            <Text>"Check your house before you build it"</Text>
+        </Column>
+    }
+}

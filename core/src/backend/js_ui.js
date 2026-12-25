@@ -950,7 +950,7 @@ const __ui = (() => {
     /* A view's width and height hold its padding and border, as on every other target. */
     .ely-app, .ely-app * { box-sizing: border-box; }
     body:has(> .ely-app), body.ely-app { margin: 0; }
-    #app.ely-app { min-height: 100vh; min-height: 100dvh; box-sizing: border-box; }
+    #app.ely-app { min-height: 100vh; min-height: 100dvh; box-sizing: border-box; display: flex; flex-direction: column; }
     .ely-app { font: 16px/1.4 var(--ely-font, system-ui, -apple-system, "Segoe UI", sans-serif); color: var(--ely-text, #1c1b1f); background: var(--ely-background, transparent); }
     .ely-screen > h1 { font-size: 22px; font-weight: 400; margin: 0; padding: 16px; }
     .ely-screen-body, .ely-column, .ely-listview, .ely-scrollview { display: flex; flex-direction: column; align-items: flex-start; }

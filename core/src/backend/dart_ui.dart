@@ -1153,7 +1153,7 @@ class _ElysiumAppState extends State<ElysiumApp> with WidgetsBindingObserver {
           },
           child: child!,
         ),
-        child: home is _ScreenMarker ? home : Scaffold(body: SafeArea(child: home)),
+        child: home is _ScreenMarker ? home : Scaffold(body: SafeArea(child: _RootBody(home))),
       ),
     );
   }
@@ -1782,7 +1782,20 @@ class _Grow extends StatelessWidget {
   final Widget child;
   const _Grow(this.flex, this.child);
   @override
-  Widget build(BuildContext context) => child;
+  Widget build(BuildContext context) {
+    // A Row or a Column makes its growing children Expanded. The app's
+    // outermost view (only components between it and the screen, nothing
+    // that lays out) fills the screen instead.
+    var atRoot = false;
+    context.visitAncestorElements((e) {
+      if (e.widget is _RootBody) {
+        atRoot = true;
+        return false;
+      }
+      return e.widget is! RenderObjectWidget;
+    });
+    return atRoot ? SizedBox.expand(child: child) : child;
+  }
 }
 
 /// A child of a Stack pinned this far from its edges.
@@ -1790,6 +1803,14 @@ class _Pinned extends StatelessWidget {
   final double? top, left, right, bottom;
   final Widget child;
   const _Pinned(this.top, this.left, this.right, this.bottom, this.child);
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+/// Where the app's outermost view goes.
+class _RootBody extends StatelessWidget {
+  final Widget child;
+  const _RootBody(this.child);
   @override
   Widget build(BuildContext context) => child;
 }
