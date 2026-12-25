@@ -14,6 +14,7 @@ struct Screen {
     output: BufReader<ChildStdout>,
     tree: Value,
     history: Value,
+    theme: Value,
     exe: std::path::PathBuf,
 }
 
@@ -36,7 +37,7 @@ impl Screen {
         let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
-        let mut s = Screen { child, input, output, tree: Value::Null, history: Value::Null, exe };
+        let mut s = Screen { child, input, output, tree: Value::Null, history: Value::Null, theme: Value::Null, exe };
         s.send("start");
         s
     }
@@ -49,6 +50,9 @@ impl Screen {
         assert!(v.get("error").is_none(), "`{}` failed: {}", line, v["error"]);
         self.tree = v["tree"].clone();
         self.history = v["history"].clone();
+        if !v["theme"].is_null() {
+            self.theme = v["theme"].clone();
+        }
     }
 
     /// A time travel step: `$back`, `$forward`, `$goto`.
@@ -175,6 +179,20 @@ fn shop_uses_its_core_module() {
 
 /// The SwiftUI host compiles against an app's core and drives it (on this
 /// Mac; the iOS Simulator build is the same host for another SDK).
+/// `theme { ... }` and `theme dark { ... }` come with the first tree, for
+/// the host to style its views; a colour that names a role stays the
+/// role's name, and the host looks it up.
+#[test]
+fn a_theme_comes_with_the_first_tree() {
+    let mut s = Screen::start("theme.elyx");
+    assert_eq!(s.theme["light"]["primary"], "#1f3a5f");
+    assert_eq!(s.theme["light"]["radius"], 6.0);
+    assert_eq!(s.theme["dark"]["primary"], "#93c5fd");
+    assert_eq!(s.find("Button", "Delete")["args"]["variant"], "danger");
+    s.event("Button", "Save", "onClick", "null");
+    assert!(s.words().contains(&"Saved 1 times".to_string()), "{:?}", s.words());
+}
+
 #[test]
 fn swiftui_host_draws_and_answers() {
     if !cfg!(target_os = "macos") || Command::new("xcrun").args(["--find", "swiftc"]).output().map_or(true, |o| !o.status.success()) {

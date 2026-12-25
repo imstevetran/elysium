@@ -437,8 +437,28 @@ fn answer(f: impl FnOnce() -> Result<String, Ctl>) -> String {
     }
 }
 
-/// The program's top level runs, then the root component shows.
+thread_local! {
+    /// `theme { ... }` and `theme dark { ... }`: sent with the first tree.
+    static THEME: RefCell<(V, V)> = const { RefCell::new((V::Nil, V::Nil)) };
+}
+
+/// The app's theme (its colours by role, font and corners), for the host.
+pub fn set_theme(light: V, dark: V) {
+    THEME.with(|t| *t.borrow_mut() = (light, dark));
+}
+
+/// The program's top level runs, then the root component shows. The
+/// answer carries the theme: `"theme": {"light": {...}, "dark": {...}}`.
 pub fn start(init: fn() -> R, root: &'static str, time_travel: bool) -> String {
+    let first = start_tree(init, root, time_travel);
+    let (light, dark) = THEME.with(|t| t.borrow().clone());
+    if matches!((&light, &dark), (V::Nil, V::Nil)) || !first.starts_with('{') {
+        return first;
+    }
+    format!("{{\"theme\":{{\"light\":{},\"dark\":{}}},{}", wire_stringify(&light), wire_stringify(&dark), &first[1..])
+}
+
+fn start_tree(init: fn() -> R, root: &'static str, time_travel: bool) -> String {
     answer(|| {
         finish(init())?;
         let history = if time_travel { Some(History::default()) } else { None };

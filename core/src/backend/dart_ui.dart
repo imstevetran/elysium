@@ -1062,6 +1062,15 @@ class _ElysiumAppState extends State<ElysiumApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  // Dark mode turned on or off: role colours change.
+  @override
+  void didChangePlatformBrightness() {
+    for (final s in _mounted.toList()) {
+      if (s.mounted) s.$apply(() {});
+    }
+    setState(() {});
+  }
+
   @override
   void didChangeMetrics() {
     for (final s in _mounted.toList()) {
@@ -1085,7 +1094,8 @@ class _ElysiumAppState extends State<ElysiumApp> with WidgetsBindingObserver {
                 ]),
               ),
             ]),
-      theme: ThemeData(colorSchemeSeed: const Color(0xFF3366FF), useMaterial3: true),
+      theme: _themeData(_themeLight, Brightness.light),
+      darkTheme: _themeDark == null ? null : _themeData({...?_themeLight, ..._themeDark!}, Brightness.dark),
       // A root `Screen` brings its own scaffold; anything else gets one.
       home: home is _ScreenMarker ? home : Scaffold(body: SafeArea(child: home)),
     );
@@ -1111,8 +1121,57 @@ Color _gameColor(dynamic v) {
   return Color.fromARGB(hex.length >= 8 ? byte(6) : 255, byte(0), byte(2), byte(4));
 }
 
+// `theme { primary: "#1F3A5F" }` and `theme dark { ... }`: the app's colours
+// by role, its font and its corners.
+Map<String, dynamic>? _themeLight, _themeDark;
+
+/// Sets the app's theme (before it starts).
+void theme(dynamic light, dynamic dark) {
+  _themeLight = light is Map ? Map<String, dynamic>.from(light) : null;
+  _themeDark = dark is Map ? Map<String, dynamic>.from(dark) : null;
+}
+
+bool get _isDark => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
+
+/// A role's colour in the theme the system is in (dark falls back to light).
+Color? _role(String name) {
+  final dark = _isDark ? _themeDark : null;
+  final v = (dark == null ? null : dark[name]) ?? _themeLight?[name];
+  return v is String ? _color(v) : null;
+}
+
+/// Material's theme from an Elysium one: its roles over a scheme from its
+/// primary colour.
+ThemeData _themeData(Map<String, dynamic>? t, Brightness b) {
+  if (t == null) return ThemeData(colorSchemeSeed: const Color(0xFF3366FF), useMaterial3: true, brightness: b);
+  Color? c(String k) => t[k] is String ? _color(t[k]) : null;
+  var scheme = ColorScheme.fromSeed(seedColor: c('primary') ?? const Color(0xFF3366FF), brightness: b);
+  scheme = scheme.copyWith(
+    primary: c('primary'),
+    onPrimary: c('onPrimary'),
+    secondary: c('secondary'),
+    error: c('danger'),
+    surface: c('surface') ?? c('background'),
+    onSurface: c('text'),
+    outline: c('border'),
+  );
+  final radius = _num(t['radius']);
+  final shape = radius == null ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
+  return ThemeData(
+    colorScheme: scheme,
+    useMaterial3: true,
+    fontFamily: t['font'] is String ? t['font'] as String : null,
+    scaffoldBackgroundColor: c('background'),
+    filledButtonTheme: shape == null ? null : FilledButtonThemeData(style: FilledButton.styleFrom(shape: shape)),
+    cardTheme: shape == null ? null : CardThemeData(shape: shape, color: c('surface')),
+  );
+}
+
 Color? _color(dynamic v) {
   if (v is! String) return null;
+  if (_themeLight != null || _themeDark != null) {
+    if ((_themeLight?.containsKey(v) ?? false) || (_themeDark?.containsKey(v) ?? false)) return _role(v);
+  }
   const names = {
     'red': Colors.red, 'green': Colors.green, 'blue': Colors.blue, 'black': Colors.black, 'white': Colors.white,
     'grey': Colors.grey, 'gray': Colors.grey, 'orange': Colors.orange, 'yellow': Colors.yellow,
@@ -1226,7 +1285,7 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
 }
 
 Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widget> children, Map<String, Function> on) {
-  final color = _color(a['color']);
+  var color = _color(a['color']);
   final spacing = _num(a['spacing']) ?? 0;
   dynamic first() => values.isNotEmpty ? values.first : null;
   void Function(dynamic)? changed(String event) {
@@ -1254,7 +1313,13 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       // Its background is the button's own colour, so Flutter lightens it
       // under the pointer and darkens it while pressed.
       // So are its corners, its line and its shadow.
-      final fill = _color(a['background']);
+      // variant="danger": the theme's role for its colour, and `onDanger`
+      // (or white) for its text.
+      final variant = a['variant'] is String ? a['variant'] as String : null;
+      final fill = _color(a['background']) ?? (variant == null ? null : _role(variant));
+      if (variant != null && color == null && fill != null) {
+        color = _role('on${variant[0].toUpperCase()}${variant.substring(1)}') ?? Colors.white;
+      }
       final radius = _num(a['radius']);
       final line = _border(a['border'])?.top;
       final lift = _num(a['shadow']);

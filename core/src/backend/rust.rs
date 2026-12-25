@@ -151,11 +151,19 @@ pub fn type_text(t: &TypeExpr) -> String {
 pub fn emit_screen(program: &Program, tc: Option<&TypeChecker>, root: &str, time_travel: bool) -> String {
     let mut code = emit_program(program, tc, RustMode::Lib);
     let root = rust_str(root);
+    // `theme { ... }`: set before the first tree, which carries it to the host.
+    let (light, dark) = super::themes(program);
+    let call = |has: bool, n: &str| if has { format!("f_{}()?", n) } else { "V::Nil".into() };
+    code.push_str(&format!(
+        "\nfn __init_ui() -> R {{\n    let r = __init()?;\n    elysium_rt::screen::set_theme({}, {});\n    Ok(r)\n}}\n",
+        call(light, "theme_light"),
+        call(dark, "theme_dark")
+    ));
     code.push_str(&format!(
         r#"
 #[no_mangle]
 pub extern "C" fn ely_ui_start() -> *mut std::os::raw::c_char {{
-    elysium_rt::screen::to_c(elysium_rt::screen::start(__init, {root}, {time_travel}))
+    elysium_rt::screen::to_c(elysium_rt::screen::start(__init_ui, {root}, {time_travel}))
 }}
 
 #[no_mangle]
@@ -171,7 +179,7 @@ pub unsafe extern "C" fn ely_ui_free(text: *mut std::os::raw::c_char) {{
 
 #[allow(dead_code)]
 pub fn __drive() {{
-    elysium_rt::screen::drive(__init, {root})
+    elysium_rt::screen::drive(__init_ui, {root})
 }}
 
 // The Compose host's calls (dev.elysium.screen.Core), through JNI.
@@ -187,7 +195,7 @@ mod __android {{
 
     #[no_mangle]
     pub extern "system" fn Java_dev_elysium_screen_Core_start(mut env: JNIEnv, _: JClass) -> jstring {{
-        let tree = elysium_rt::screen::start(super::__init, {root}, {time_travel});
+        let tree = elysium_rt::screen::start(super::__init_ui, {root}, {time_travel});
         give(&mut env, tree)
     }}
 

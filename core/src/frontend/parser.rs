@@ -46,6 +46,13 @@ impl Parser {
                 items.push(self.parse_profile_def()?);
                 continue;
             }
+            // `theme { primary: "#1F3A5F" }` and `theme dark { ... }`.
+            if matches!(self.tok_at(0), Some(Token::Identifier(n)) if n == "theme")
+                && (matches!(self.tok_at(1), Some(Token::LBrace)) || (matches!(self.tok_at(1), Some(Token::Identifier(_))) && matches!(self.tok_at(2), Some(Token::LBrace))))
+            {
+                items.push(self.parse_theme_def()?);
+                continue;
+            }
             // Check for modifiers (private, lazy) before items and statements
             let is_mod = self.peek_is(&Token::Private) || self.peek_is(&Token::Lazy);
 
@@ -2952,6 +2959,64 @@ impl Parser {
         let (_, end) = self.last_span();
         let span = crate::error::SourceSpan::new(start, end - start);
         Ok(Node::new(Item::Profile(crate::frontend::ast::ProfileDef { name, base, kinds, doc_comment: None, span: span.clone() }), span))
+    }
+
+    /// `theme { primary: "#1F3A5F", background: "#F6F1E7", font: "Inter", radius: 8 }`
+    /// (and `theme dark { ... }`): the app's colours by role, its font and
+    /// its corners. It's a private function `theme_light` (or `theme_dark`)
+    /// that gives the record; each target's UI starts with it.
+    fn parse_theme_def(&mut self) -> Result<Node<Item>> {
+        use crate::frontend::ast::{Block, Function, TypeExpr};
+        let start = self.advance_span_start(); // "theme"
+        let name = if matches!(self.tok_at(0), Some(Token::Identifier(_))) { self.expect_identifier()? } else { "light".to_string() };
+        if name != "light" && name != "dark" {
+            return Err(self.error("a theme is `theme { ... }` or `theme dark { ... }`"));
+        }
+        self.expect(&Token::LBrace)?;
+        let mut fields = Vec::new();
+        while !matches!(self.tok_at(0), Some(Token::RBrace) | None) {
+            let key = match self.tok_at(0) {
+                Some(Token::StringLiteral(s)) => {
+                    let s = s.clone();
+                    self.advance();
+                    s
+                }
+                _ => self.expect_member_name()?,
+            };
+            self.expect(&Token::Colon)?;
+            let from = self.tokens.get(self.pos).map(|t| t.0).unwrap_or(0);
+            let value = self.parse_expr()?;
+            let (_, to) = self.last_span();
+            fields.push((key, Node::new(value, crate::error::SourceSpan::new(from, to.saturating_sub(from)))));
+            if matches!(self.tok_at(0), Some(Token::Comma)) {
+                self.advance();
+            }
+        }
+        self.expect(&Token::RBrace)?;
+        let (_, end) = self.last_span();
+        let span = crate::error::SourceSpan::new(start, end - start);
+        let record = Node::new(Expr::Record(fields), span.clone());
+        let body = Block { statements: vec![Node::new(Stmt::Return(Some(Box::new(record))), span.clone())] };
+        let f = Function {
+            name: format!("theme_{}", name),
+            params: vec![],
+            return_type: Some(TypeExpr::Named("Any".into())),
+            body,
+            is_async: false,
+            is_private: true,
+            is_lazy: false,
+            is_getter: false,
+            is_setter: false,
+            schedule_expr: None,
+            doc_comment: Some(format!("The app's {} theme.", name)),
+            bc_reason: None,
+            stub_envs: None,
+            type_params: vec![],
+            is_throws: false,
+            platform: Default::default(),
+            needs: vec![],
+        };
+        Ok(Node::new(Item::Function(f), span))
     }
 
     // ==================== TOKEN HELPERS ====================

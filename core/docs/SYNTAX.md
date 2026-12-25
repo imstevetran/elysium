@@ -1066,7 +1066,7 @@ Every view also takes `padding`, `width`, `height` (numbers), `color` and
 | View         | Takes                                         | Events                  | Holds views |
 | ------------ | --------------------------------------------- | ----------------------- | ----------- |
 | `Text`       | values to show; `size`, `bold`                |                         | no          |
-| `Button`     | `label` (or one value); `enabled`             | `onClick`               | no          |
+| `Button`     | `label` (or one value); `enabled`, `variant`  | `onClick`               | no          |
 | `TextField`  | `value` (bindable String), `placeholder`      | `onChange`, `onSubmit`  | no          |
 | `Checkbox`   | `checked` (bindable Bool), `label`            | `onChange`              | no          |
 | `Switch`     | `on` (bindable Bool), `label`                 | `onChange`              | no          |
@@ -1086,6 +1086,32 @@ A misspelled view, value or event is an error with a suggestion
 
 Inside a `Row`, a `TextField`, `Checkbox`, `Switch` or `Slider` takes the
 row's free width.
+
+A `theme` at the top of a file names the app's colours by role, its font
+and its corners; `theme dark` gives the ones that change in dark mode.
+A colour can then be a role's name (`background="surface"`), and a
+`Button`'s `variant` is the role it takes its colour from:
+
+```elysium no-run
+theme {
+    primary: "#1f3a5f"
+    danger: "#b42318"
+    background: "#f6f1e7"
+    text: "#1c1917"
+    font: "Georgia"
+    radius: 6
+}
+
+theme dark {
+    primary: "#93c5fd"
+    background: "#0c0a09"
+    text: "#f5f5f4"
+}
+```
+
+Built-in views use `primary` (and `onPrimary`), `background`, `surface`,
+`text`, `border`, `danger` and `secondary` where they fit; other roles
+are the app's own.
 
 ### 12.6 Callbacks between components
 

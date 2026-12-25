@@ -1,0 +1,40 @@
+// A theme: the app's colours by role, its font and its corners, once for
+// the whole app. Built-in views use them (a Button is `primary`), any colour
+// can name a role (background="surface"), and `variant` picks a button's.
+// `theme dark` is used when the system is in dark mode.
+
+theme {
+    primary: "#1f3a5f"
+    danger: "#b42318"
+    background: "#f6f1e7"
+    surface: "#ffffff"
+    text: "#1c1917"
+    muted: "#78716c"
+    font: "Georgia"
+    radius: 6
+}
+
+theme dark {
+    primary: "#93c5fd"
+    onPrimary: "#0b1220"
+    background: "#0c0a09"
+    surface: "#1c1917"
+    text: "#f5f5f4"
+}
+
+component Settings {
+    state saved = 0
+
+    render {
+        <Column spacing={12} padding={24}>
+            <Column spacing={6} padding={16} background="surface" radius={8}>
+                <Text size={18} bold={true}>"Account"</Text>
+                <Text color="muted">"Saved " + saved + " times"</Text>
+            </Column>
+            <Row spacing={8}>
+                <Button label="Save" onClick={saved = saved + 1} />
+                <Button label="Delete" variant="danger" onClick={saved = 0} />
+            </Row>
+        </Column>
+    }
+}

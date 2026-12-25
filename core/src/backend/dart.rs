@@ -648,6 +648,11 @@ impl<'a> DartEmitter<'a> {
                 ));
                 self.line("void main() {");
                 self.line("  $ely.places($placeFiles, $placeRuns);");
+                let (light, dark) = super::themes(program);
+                if light || dark {
+                    let call = |has: bool, n: &str| if has { format!("{}()", mangle(n)) } else { "null".into() };
+                    self.line(&format!("  $ui.theme({}, {});", call(light, "theme_light"), call(dark, "theme_dark")));
+                }
                 match root {
                     Some(r) => self.line(&format!("  $ui.start({}, () => {}());", start, mangle(&r))),
                     None => self.line(&format!("  $ui.start({}, null);", start)),

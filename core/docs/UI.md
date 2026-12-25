@@ -160,6 +160,29 @@ component Warning {
 }
 ```
 
+**A theme.** A `theme` block at the top of a file gives the app's colours by role, its font and its corners, once for the whole app. `theme dark { ... }` gives the ones that change in dark mode (the rest come from the first), and the app follows the system as it switches.
+
+```elysium no-run
+theme {
+    primary: "#1f3a5f"
+    danger: "#b42318"
+    background: "#f6f1e7"
+    surface: "#ffffff"
+    text: "#1c1917"
+    font: "Georgia"
+    radius: 6
+}
+
+theme dark {
+    primary: "#93c5fd"
+    onPrimary: "#0b1220"
+    background: "#0c0a09"
+    text: "#f5f5f4"
+}
+```
+
+The built-in views use the roles: a `Button` is `primary` with `onPrimary` (white unless given) on it, the page is `background`, text is `text`, and `radius` rounds buttons and cards. Any colour can name a role instead of a colour (`background="surface"`, `color="muted"`; a role of your own works too), and `<Button variant="danger">` takes its colour from that role (`onDanger` for its text). Each target uses its own way: CSS variables and `prefers-color-scheme` on the web, `ThemeData` on Flutter, the tint, a custom font and dynamic colours in SwiftUI, and `MaterialTheme` on Compose (its `font` is a system family there: `"serif"`, `"monospace"`). See `examples/theme.elyx`.
+
 **The mouse pointer.** A `Button`, or a `Card` with an `onClick`, shows the pointing hand by itself. It lightens under the mouse and darkens while pressed, coloured ones included. `cursor="..."` on any view sets its own pointer: a CSS name (`"pointer"`, `"grab"`, `"grabbing"`, `"text"`, `"crosshair"`, `"move"`, `"none"`...) or a picture beside the page (`cursor="hand.png 4 2"`, with its hot spot after the name).
 
 | Where | What it shows |
@@ -227,7 +250,7 @@ component App {
 | View         | Description                 | Common Attributes             |
 | ------------ | --------------------------- | ----------------------------- |
 | `Text`       | Simple text label           | its text, `size`, `bold`, `color` |
-| `Button`     | Clickable button            | `label`, `onClick`            |
+| `Button`     | Clickable button            | `label`, `onClick`, `variant` (a theme role) |
 | `TextField`  | Text input                  | `value` (two‑way), `onChange` |
 | `Image`      | Image display               | `src`, `width`, `height`      |
 | `Column`     | Vertical stack layout       | children views                |

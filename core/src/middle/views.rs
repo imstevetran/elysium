@@ -75,7 +75,7 @@ pub const COMMON: &[(&str, ArgType, bool)] = &[
 
 pub const VIEWS: &[ViewSpec] = &[
     ViewSpec { name: "Text", positional: Some((ArgType::Shown, true)), named: &[("size", ArgType::Num, false), ("bold", ArgType::Bool, false)], events: &[], children: false },
-    ViewSpec { name: "Button", positional: Some((ArgType::String, false)), named: &[("label", ArgType::String, false), ("enabled", ArgType::Bool, false)], events: &[("onClick", None)], children: false },
+    ViewSpec { name: "Button", positional: Some((ArgType::String, false)), named: &[("label", ArgType::String, false), ("enabled", ArgType::Bool, false), ("variant", ArgType::String, false)], events: &[("onClick", None)], children: false },
     ViewSpec { name: "TextField", positional: None, named: &[("value", ArgType::String, true), ("placeholder", ArgType::String, false)], events: &[("onChange", Some(ArgType::String)), ("onSubmit", Some(ArgType::String))], children: false },
     ViewSpec { name: "Checkbox", positional: None, named: &[("checked", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
     ViewSpec { name: "Switch", positional: None, named: &[("on", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },

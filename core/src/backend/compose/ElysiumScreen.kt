@@ -64,6 +64,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -164,6 +166,7 @@ class Screen {
 
     private fun take(json: String) {
         val answer = JSONObject(json)
+        answer.optJSONObject("theme")?.let { appTheme = it }
         answer.optString("out").takeIf { it.isNotEmpty() }?.let { Log.i("elysium", it) }
         if (answer.has("tree")) {
             tree = Node(answer.getJSONObject("tree"))
@@ -181,8 +184,59 @@ private val named = mapOf(
     "transparent" to Color.Transparent,
 )
 
+/** `theme { ... }` and `theme dark { ... }`, from the core's first answer. */
+var appTheme by mutableStateOf<JSONObject?>(null)
+
+/** Whether the system is in dark mode (set as the app draws). */
+var systemDark by mutableStateOf(false)
+
+/** The theme's values for light or dark (dark falls back to light). */
+private fun themeOf(dark: Boolean): JSONObject? {
+    val t = appTheme ?: return null
+    val light = t.optJSONObject("light")
+    val d = t.optJSONObject("dark")
+    if (!dark || d == null) return light
+    val both = JSONObject(light?.toString() ?: "{}")
+    d.keys().forEach { both.put(it, d.get(it)) }
+    return both
+}
+
+/** A role's colour (`primary`, `danger`, ...) in the theme the system is in. */
+fun role(name: String, dark: Boolean = systemDark): Color? =
+    themeOf(dark)?.optString(name, "")?.takeIf { it.isNotEmpty() }?.let { plainColor(it) }
+
+/** The theme's corners, and its font (a system family: "serif", "monospace"). */
+fun themeRadius(): Double? = themeOf(false)?.optDouble("radius")?.takeIf { !it.isNaN() }
+fun themeFont(): FontFamily? = themeOf(systemDark)?.optString("font", "")?.takeIf { it.isNotEmpty() }
+    ?.let { FontFamily(android.graphics.Typeface.create(it, android.graphics.Typeface.NORMAL)) }
+
+/** Material's colours with the theme's roles over them. */
+fun schemeOf(dark: Boolean): ColorScheme {
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    val c = { k: String -> role(k, dark) }
+    return base.copy(
+        primary = c("primary") ?: base.primary,
+        onPrimary = c("onPrimary") ?: base.onPrimary,
+        secondary = c("secondary") ?: base.secondary,
+        error = c("danger") ?: base.error,
+        background = c("background") ?: base.background,
+        surface = c("background") ?: base.surface,
+        surfaceVariant = c("surface") ?: base.surfaceVariant,
+        onBackground = c("text") ?: base.onBackground,
+        onSurface = c("text") ?: base.onSurface,
+        outline = c("border") ?: base.outline,
+    )
+}
+
 fun color(v: String?): Color? {
     if (v == null) return null
+    val t = appTheme
+    if (t != null && (t.optJSONObject("light")?.has(v) == true || t.optJSONObject("dark")?.has(v) == true)) return role(v)
+    return plainColor(v)
+}
+
+/** A colour's name or its hex code (`#1F3A5F`). */
+fun plainColor(v: String): Color? {
     named[v.lowercase()]?.let { return it }
     var hex = v.removePrefix("#")
     if (hex.length == 3) hex = hex.map { "$it$it" }.joinToString("")
@@ -264,11 +318,18 @@ private fun NodeBody(node: Node, screen: Screen) {
                 modifier = m,
                 fontSize = (node.number("size") ?: 16.0).sp,
                 fontWeight = if (node.bool("bold") == true) FontWeight.Bold else FontWeight.Normal,
+                fontFamily = themeFont(),
             )
             "Button" -> Button(
                 onClick = { screen.send(node, "onClick") },
                 modifier = m,
                 enabled = node.bool("enabled") != false && "onClick" in node.events,
+                shape = themeRadius()?.let { RoundedCornerShape(it.dp) } ?: ButtonDefaults.shape,
+                // variant="danger": the theme's role for its colour, `onDanger` (or white) on it.
+                colors = node.text("variant")?.let { v -> role(v) }?.let { fill ->
+                    val v = node.text("variant")!!
+                    ButtonDefaults.buttonColors(containerColor = fill, contentColor = role("on" + v.replaceFirstChar { it.uppercase() }) ?: Color.White)
+                } ?: ButtonDefaults.buttonColors(),
             ) { Text(node.text("label") ?: node.values.firstOrNull() ?: "") }
             "TextField" -> OutlinedTextField(
                 value = node.text("value") ?: "",
@@ -478,7 +539,9 @@ class MainActivity : ComponentActivity() {
         android.system.Os.setenv("ELYSIUM_DATA_DIR", filesDir.path, true)
         enableEdgeToEdge()
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+            val dark = isSystemInDarkTheme()
+            systemDark = dark
+            MaterialTheme(colorScheme = schemeOf(dark)) {
                 Surface(Modifier.fillMaxSize()) { ScreenRoot() }
             }
         }

@@ -19,7 +19,29 @@ const __ui = (() => {
     gray: "#9e9e9e", orange: "#fb8c00", yellow: "#fdd835", purple: "#8e24aa", pink: "#d81b60",
     teal: "#00897b", transparent: "transparent",
   };
-  const color = (v) => (typeof v === "string" ? named[v.toLowerCase()] || v : null);
+  // `theme { primary: "#1F3A5F" }`: its roles, each a CSS variable, so a
+  // colour can be given by role (`background="primary"`) and dark mode
+  // follows the system.
+  const roles = new Set();
+  const roleVar = (name) => "--ely-" + name.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+  const color = (v) => (typeof v !== "string" ? null : roles.has(v) ? "var(" + roleVar(v) + ")" : named[v.toLowerCase()] || v);
+  function theme(light, dark) {
+    const block = (t) => {
+      if (!t || typeof t !== "object") return "";
+      let out = "";
+      for (const [k, v] of Object.entries(t)) {
+        if (k === "font") out += "--ely-font: " + JSON.stringify(String(v)) + ", system-ui, -apple-system, \"Segoe UI\", sans-serif;";
+        else if (k === "radius") out += "--ely-radius: " + (typeof v === "number" ? v + "px" : String(v)) + ";";
+        else if (typeof v === "string") { roles.add(k); out += roleVar(k) + ": " + (named[v.toLowerCase()] || v) + ";"; }
+      }
+      return out;
+    };
+    let css = ":root {" + block(light) + "}";
+    if (dark) css += "@media (prefers-color-scheme: dark) { :root {" + block(dark) + "} }";
+    let el = document.getElementById("ely-theme");
+    if (!el) { el = document.createElement("style"); el.id = "ely-theme"; document.head.appendChild(el); }
+    el.textContent = css;
+  }
   const px = (v) => (typeof v === "number" ? v + "px" : null);
   const text = (v) => (typeof v === "string" ? v : __ely.show(v));
   const first = (v) => (v.values.length ? v.values[0] : null);
@@ -146,6 +168,12 @@ const __ui = (() => {
         break;
       case "Button":
         set(d, "textContent", text(a.label ?? first(v) ?? ""));
+        // variant="danger": the theme's role for its colour (white text on it,
+        // or the theme's `onDanger`).
+        if (typeof a.variant === "string" && a.background == null) {
+          s.background = "var(" + roleVar(a.variant) + ")";
+          if (a.color == null) s.color = "var(" + roleVar("on-" + a.variant) + ", #fff)";
+        }
         d.disabled = a.enabled === false || !v.on.onClick;
         break;
       case "Card":
@@ -558,7 +586,7 @@ const __ui = (() => {
   // </debug>
 
   const STYLE = `
-    .ely-app { font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1c1b1f; }
+    .ely-app { font: 16px/1.4 var(--ely-font, system-ui, -apple-system, "Segoe UI", sans-serif); color: var(--ely-text, #1c1b1f); background: var(--ely-background, transparent); }
     .ely-screen > h1 { font-size: 22px; font-weight: 400; margin: 0; padding: 16px; }
     .ely-screen-body, .ely-column, .ely-listview, .ely-scrollview { display: flex; flex-direction: column; align-items: flex-start; }
     .ely-screen-body { padding: 0 16px 16px; gap: 4px; }
@@ -568,7 +596,7 @@ const __ui = (() => {
     .ely-row > .ely-wide { flex: 1; }
     .ely-screen-body > .ely-row, .ely-screen-body > .ely-wide { align-self: stretch; }
     .ely-text { margin: 0; }
-    .ely-button { font: inherit; border: 0; border-radius: 20px; padding: 10px 24px; background: #4f5b92; color: #fff; cursor: pointer; }
+    .ely-button { font: inherit; border: 0; border-radius: var(--ely-radius, 20px); padding: 10px 24px; background: var(--ely-primary, #4f5b92); color: var(--ely-on-primary, #fff); cursor: pointer; }
     .ely-button:disabled { opacity: .38; cursor: default; }
     .ely-button, .ely-card { transition: filter .12s; }
     .ely-button:not(:disabled):hover, .ely-card.ely-clickable:hover { filter: brightness(1.1); }
@@ -581,9 +609,9 @@ const __ui = (() => {
     @keyframes ely-slide { from { opacity: 0; transform: translateY(16px); } }
     @keyframes ely-scale { from { opacity: 0; transform: scale(.85); } }
     @media (prefers-reduced-motion: reduce) { .ely-in-fade, .ely-in-slide, .ely-in-scale { animation: none; } }
-    .ely-textfield { font: inherit; padding: 14px 16px; border: 1px solid #77767a; border-radius: 4px; min-width: 0; }
+    .ely-textfield { font: inherit; padding: 14px 16px; border: 1px solid var(--ely-border, #77767a); border-radius: var(--ely-radius, 4px); min-width: 0; }
     .ely-checkbox, .ely-switch { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
-    .ely-card { border-radius: 12px; padding: 12px; background: #f3f0f7; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+    .ely-card { border-radius: var(--ely-radius, 12px); padding: 12px; background: var(--ely-surface, #f3f0f7); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
     .ely-stack { display: grid; }
     .ely-stack > * { grid-area: 1 / 1; }
     .ely-timebar { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); display: flex; align-items: center;
@@ -647,6 +675,6 @@ const __ui = (() => {
     globalThis.elysium = { history, inspector };
   }
 
-  return { Component, view, comp, change, mount, history, copy, lazy };
+  return { Component, view, comp, change, mount, history, copy, lazy, theme };
 })();
 // ==== end of Elysium UI runtime ====

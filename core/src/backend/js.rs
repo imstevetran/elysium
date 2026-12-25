@@ -662,6 +662,12 @@ impl<'a> JsEmitter<'a> {
                     self.line(&format!("await $core_{}.load();", m));
                 }
                 let root = root_component(program);
+                // `theme { ... }`: the page's colours, font and corners, before it draws.
+                let (light, dark) = super::themes(program);
+                if root.is_some() && (light || dark) {
+                    let call = |has: bool, n: &str| if has { format!("{}()", mangle(n)) } else { "null".into() };
+                    self.line(&format!("__ui.theme({}, {});", call(light, "theme_light"), call(dark, "theme_dark")));
+                }
                 if self.time_travel {
                     self.line("__ui.history.enabled = true;");
                     if root.is_some() {

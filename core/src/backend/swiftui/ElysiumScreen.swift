@@ -57,10 +57,50 @@ struct Node: Decodable, Identifiable {
 }
 
 private struct Answer: Decodable {
+    let theme: ThemeSet?
     let tree: Node?
     let error: String?
     let out: String?
     let history: History?
+}
+
+/// One of a theme's values: a colour or a font's name, or a number (its corners).
+struct ThemeValue: Decodable {
+    let text: String?
+    let number: Double?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        text = try? c.decode(String.self)
+        number = try? c.decode(Double.self)
+    }
+}
+
+/// `theme { primary: "#1F3A5F" }` and `theme dark { ... }`: the app's
+/// colours by role, its font and its corners.
+struct ThemeSet: Decodable {
+    let light: [String: ThemeValue]?
+    let dark: [String: ThemeValue]?
+
+    func has(_ role: String) -> Bool { light?[role] != nil || dark?[role] != nil }
+    var font: String? { dark?["font"]?.text ?? light?["font"]?.text }
+    var radius: Double? { light?["radius"]?.number ?? dark?["radius"]?.number }
+}
+
+nonisolated(unsafe) var appTheme = ThemeSet(light: nil, dark: nil)
+
+/// A role's colour, in the light or dark theme as the system is.
+func role(_ name: String) -> Color? {
+    let light = appTheme.light?[name]?.text.flatMap(plainColor)
+    let dark = appTheme.dark?[name]?.text.flatMap(plainColor) ?? light
+    guard let light, let dark else { return dark }
+    #if os(iOS)
+    let l = UIColor(light), d = UIColor(dark)
+    return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? d : l })
+    #else
+    let l = NSColor(light), d = NSColor(dark)
+    return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? d : l })
+    #endif
 }
 
 /// Time travel (a development build): which recorded change is showing.
@@ -151,6 +191,7 @@ final class Screen: ObservableObject {
             return
         }
         if let out = answer.out, !out.isEmpty { print(out, terminator: "") }
+        if let t = answer.theme { appTheme = t }
         if let tree = answer.tree { self.tree = tree; error = nil }
         history = answer.history
         if let e = answer.error { error = e }
@@ -164,6 +205,12 @@ private let named: [String: Color] = [
 
 func color(_ v: String?) -> Color? {
     guard let v else { return nil }
+    if appTheme.has(v) { return role(v) }
+    return plainColor(v)
+}
+
+/// A colour's name or its hex code (`#1F3A5F`), as a Color.
+func plainColor(_ v: String) -> Color? {
     if let c = named[v.lowercased()] { return c }
     var hex = v.hasPrefix("#") ? String(v.dropFirst()) : v
     if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
@@ -209,10 +256,16 @@ struct NodeView: View {
         switch node.type {
         case "Text":
             Text(node.shown)
-                .font(.system(size: node.number("size") ?? 17, weight: node.bool("bold") == true ? .bold : .regular))
+                .font(appTheme.font.map { .custom($0, size: node.number("size") ?? 17).weight(node.bool("bold") == true ? .bold : .regular) }
+                    ?? .system(size: node.number("size") ?? 17, weight: node.bool("bold") == true ? .bold : .regular))
+                // The theme's text colour, where the view gives none of its own.
+                .modifier(Tint(color: node.text("color") == nil ? role("text") : nil))
         case "Button":
             Button(node.text("label") ?? node.values.first ?? "") { screen.send(node, "onClick") }
                 .buttonStyle(.borderedProminent)
+                // variant="danger": the theme's role for its colour.
+                .tint(node.text("variant").flatMap(role) ?? role("primary"))
+                .buttonBorderShape(appTheme.radius.map { .roundedRectangle(radius: $0) } ?? .automatic)
                 .disabled(node.bool("enabled") == false || !node.events.contains("onClick"))
         case "TextField":
             TextField(
@@ -425,6 +478,7 @@ struct ScreenRoot: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background { if let c = role("background") { c.ignoresSafeArea() } }
         // The window resized, the phone turned or folded, the keyboard came
         // up: the components draw again.
         .background(GeometryReader { g in
