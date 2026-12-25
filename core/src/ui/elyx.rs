@@ -472,6 +472,17 @@ impl<'a> XmlParser<'a> {
         let mut children = Vec::new();
         loop {
             self.skip_whitespace();
+            // A comment between views is a comment, not text on the page.
+            let rest = &self.source[self.pos..];
+            if rest.starts_with("//") {
+                self.pos += rest.find('\n').unwrap_or(rest.len());
+                continue;
+            }
+            if rest.starts_with("/*") {
+                let end = rest[2..].find("*/").ok_or_else(|| CompileError::new("a `/*` comment in markup isn't closed with `*/`"))?;
+                self.pos += 2 + end + 2;
+                continue;
+            }
             match self.peek_char() {
                 None | Some('}') => break,
                 Some('<') if self.source[self.pos..].starts_with("</") => break,
@@ -866,6 +877,15 @@ mod tests {
                 }
             }
             _ => panic!("expected Element"),
+        }
+    }
+
+    #[test]
+    fn comments_between_views_are_not_text() {
+        let source = "<Column>\n  // a title\n  <Text>Hi</Text>\n  /* more */\n</Column>";
+        match parse_xml(source, 0).unwrap() {
+            ElyxNode::Element { children, .. } => assert_eq!(children.len(), 1, "{:?}", children),
+            other => panic!("expected an element, got {:?}", other),
         }
     }
 
