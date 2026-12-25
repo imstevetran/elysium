@@ -4162,10 +4162,25 @@ impl TypeChecker {
                     self.errors.push(CompileError::new(msg));
                     return Type::Error;
                 }
-                if let Some(t) = self.check_value_method(&obj_ty, method, args) {
-                    return t;
-                }
-                if let Some(t) = self.check_plain_method(&obj_ty, method, args) {
+                let tried = self.errors.len();
+                let found = match self.check_value_method(&obj_ty, method, args) {
+                    Some(t) => Some(t),
+                    None => self.check_plain_method(&obj_ty, method, args),
+                };
+                if let Some(t) = found {
+                    // `screen.width()` where a state or variable `screen` hides the module.
+                    if let Expr::Identifier(name) = &object.value {
+                        let module_has = super::stdlib::signature(name, method).is_some()
+                            || crate::driver::imports::STD_MODULES.iter().any(|(m, _)| m == name);
+                        if self.errors.len() > tried && module_has && self.lookup(name).is_some() {
+                            self.errors.truncate(tried);
+                            self.errors.push(CompileError::new(format!(
+                                "`{name}` here is your own `{name}` ({}), which hides the `{name}` module, so `{name}.{method}()` isn't the module's. Give yours another name (for example `{name}Name` or `current{}`)",
+                                self.type_display(&obj_ty),
+                                name[..1].to_uppercase() + &name[1..]
+                            )));
+                        }
+                    }
                     return t;
                 }
                 if let Type::Named(c, _) = self.shallow(&obj_ty) {
@@ -4473,6 +4488,14 @@ mod tests {
     fn assert_ok(src: &str) {
         let result = check_src(src);
         assert!(result.is_ok(), "expected Ok, got {:?}", result);
+    }
+
+    #[test]
+    fn a_variable_that_hides_a_module_is_named_in_the_error() {
+        let e = check_src("func main() {\n    let screen = \"home\"\n    print(screen.width())\n}\n").unwrap_err();
+        assert!(e.message.contains("hides the `screen` module"), "{}", e.message);
+        // Its own methods still work.
+        assert_ok("func main() {\n    let screen = \"home\"\n    print(screen.length)\n}\n");
     }
 
     // ----- Spec items are ignored -----
