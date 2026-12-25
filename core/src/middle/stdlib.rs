@@ -105,6 +105,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("string", "hexEncode", "(String) -> String"),
     ("string", "hexDecode", "(String) -> String?"),
     ("string", "uuid", "() -> String"),
+    ("string", "toBytes", "(String) -> [Int]"),
+    ("string", "fromBytes", "([Int]) -> String?"),
     ("string", "pbkdf2", "(String, String, Int=) -> String"),
     // regex: the pattern comes first
     ("regex", "test", "(String, String) -> Bool"),

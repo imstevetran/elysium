@@ -1193,6 +1193,14 @@ final Map<String, Map<String, Fn>> modules = {
     },
     'pbkdf2': (a) => _hex(pbkdf2(bytesOf(a[0]), bytesOf(a[1]), _arg(a, 2) ?? 100000, 32)),
     'uuid': (a) => uuid(),
+    'toBytes': (a) => <dynamic>[...bytesOf(a[0])],
+    'fromBytes': (a) {
+      try {
+        return cv.utf8.decode([for (final x in a[0] as List) (x as num).toInt() & 255]);
+      } catch (_) {
+        return null;
+      }
+    },
   },
   'regex': {
     'test': (a) => RegExp(a[0]).hasMatch('${a[1]}'),

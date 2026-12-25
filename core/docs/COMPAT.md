@@ -2,7 +2,7 @@
 
 <!-- Written by `elysium compat --markdown`; a test keeps it current. -->
 
-One source runs on every platform, and the standard modules work on each as far as the platform allows. ✅ works, 🟡 works with a limit (below), — isn't there. `elysium compat app.ely` says which platforms a program runs on, and which call stops it on the others; `elysium compat <package folder>` does the same for a package. The modules written in Elysium itself (`input`, `ease`, `image`, `py`, `big`) are compiled with the program, so they run wherever it does.
+One source runs on every platform, and the standard modules work on each as far as the platform allows. ✅ works, 🟡 works with a limit (below), — isn't there. `elysium compat app.ely` says which platforms a program runs on, and which call stops it on the others; `elysium compat <package folder>` does the same for a package. The modules written in Elysium itself (`input`, `ease`, `image`, `py`, `big`, `compress`) are compiled with the program, so they run wherever it does.
 
 | Module | Web page | WebGPU page | Node | Desktop | Raspberry Pi | iOS app | Android app | Flutter | ESP32 |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |

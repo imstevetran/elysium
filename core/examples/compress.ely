@@ -1,0 +1,32 @@
+// Compression that gives the same bytes on every target: gzip, zlib and
+// raw DEFLATE, with their checksums. Bytes are [Int], each 0 to 255.
+
+func main() {
+    let text = "Elysium compresses the same on every target. " + string.repeat("To be, or not to be: that is the question. ", 20)
+    let bytes = string.toBytes(text)
+    let packed = compress.gzip(bytes)
+    print(bytes.length + " bytes, gzipped " + packed.length)
+    print(compress.gunzipText(packed) == text)
+    let z = compress.zlib(bytes)
+    print("zlib " + z.length + ", back: " + (string.fromBytes(compress.unzlib(z) ?? []) == text))
+    let raw = compress.deflate(bytes)
+    print("deflate " + raw.length + ", back: " + ((compress.inflate(raw) ?? []).length == bytes.length))
+
+    // What other programs made (here Python's zlib and gzip) comes back too:
+    // a fixed-code block, a stored one, and one with codes of its own.
+    print(string.fromBytes(compress.unzlib([120, 218, 203, 72, 205, 201, 201, 87, 200, 64, 39, 1, 104, 3, 8, 177]) ?? []) ?? "?")
+    print(string.fromBytes(compress.unzlib([120, 1, 1, 12, 0, 243, 255, 115, 116, 111, 114, 101, 100, 32, 98, 121, 116, 101, 115, 31, 207, 4, 217]) ?? []) ?? "?")
+    print(compress.gunzipText([31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 181, 139, 217, 9, 128, 48, 16, 68, 91, 153, 10, 130, 247, 81, 64, 42, 208, 6, 130, 44, 26, 200, 69, 54, 10, 233, 222, 164, 5, 65, 152, 143, 55, 151, 52, 153, 245, 109, 113, 120, 27, 34, 49, 19, 35, 93, 4, 86, 150, 224, 29, 232, 161, 152, 145, 84, 60, 41, 9, 200, 223, 198, 123, 105, 162, 210, 14, 69, 91, 168, 192, 73, 101, 134, 45, 104, 114, 77, 235, 55, 152, 98, 5, 154, 182, 235, 135, 113, 154, 151, 245, 243, 239, 5, 128, 17, 95, 75, 247, 0, 0, 0]) ?? "?")
+
+    // Damaged or foreign data gives nil.
+    var broken = compress.gzip(bytes)
+    broken[20] = (broken[20] + 1) % 256
+    print(compress.gunzip(broken) == nil)
+    print(compress.unzlib([1, 2, 3, 4, 5, 6]) == nil)
+
+    print(compress.crc32(string.toBytes("The quick brown fox jumps over the lazy dog")))
+    print(compress.adler32(string.toBytes("Wikipedia")))
+    print(string.toBytes("héllo ✓"))
+    print(string.fromBytes([104, 195, 169]) ?? "?")
+    print(string.fromBytes([255, 254]) == nil)
+}

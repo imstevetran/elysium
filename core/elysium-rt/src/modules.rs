@@ -313,6 +313,22 @@ fn string_mod(name: &str, a: &[V]) -> Option<R> {
             Ok(string(pbkdf2_hex(&bytes_of(&first), &bytes_of(&arg(a, 1)), rounds)))
         }
         "uuid" => Ok(string(uuid())),
+        // Text as its UTF-8 bytes, and back (nil for bytes that aren't UTF-8).
+        "toBytes" => Ok(list(bytes_of(&first).into_iter().map(|b| V::Int(b as i64)).collect())),
+        "fromBytes" => {
+            let bytes: Vec<u8> = match &first {
+                V::List(l) => l.borrow().iter().map(|v| match v {
+                    V::Int(i) => *i as u8,
+                    V::Float(f) => *f as i64 as u8,
+                    _ => 0,
+                }).collect(),
+                _ => Vec::new(),
+            };
+            Ok(match String::from_utf8(bytes) {
+                Ok(t) => string(t),
+                Err(_) => V::Nil,
+            })
+        }
         // Every string method, with the string first: string.trim(s).
         _ => return string_method(&show(&first), name, &a[1.min(a.len())..]),
     })

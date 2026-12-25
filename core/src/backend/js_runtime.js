@@ -1489,8 +1489,10 @@ const __ely = (() => {
     base64urlEncode: (s) => toB64(bytesOf(s)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
     base64urlDecode: (s) => { const b = fromB64(s); return b ? fromBytes(b) : null; },
     pbkdf2: (password, salt, iterations) => { needNode("hashing"); crypto = crypto || nodeRequire("crypto"); return crypto.pbkdf2Sync(String(password), String(salt), iterations ?? 100000, 32, "sha256").toString("hex"); },
+    toBytes: (s) => Array.from(bytesOf(s)),
+    fromBytes: (xs) => { try { return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(xs, (x) => x & 255)); } catch { return null; } },
     uuid: () => (globalThis.crypto && globalThis.crypto.randomUUID ? globalThis.crypto.randomUUID() : (nodeRequire ? nodeRequire("crypto").randomUUID() : panic("no random source"))) });
-  for (const k of ["sha256", "md5", "base64Encode", "base64Decode", "base64urlEncode", "base64urlDecode", "hexEncode", "hexDecode", "hmac", "uuid"]) stringMethods[k] = string[k];
+  for (const k of ["sha256", "md5", "base64Encode", "base64Decode", "base64urlEncode", "base64urlDecode", "hexEncode", "hexDecode", "hmac", "uuid", "toBytes", "fromBytes"]) stringMethods[k] = string[k];
 
   // HTTP, made synchronous like the native target by running the request in a
   // child Node process. A failed request gives "" and a note on stderr.

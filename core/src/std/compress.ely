@@ -1,0 +1,842 @@
+/// Summary: Compression, the same bytes on every target: gzip, zlib and raw DEFLATE (RFC 1950–1952), with their checksums (CRC-32, Adler-32). Bytes are `[Int]`, each 0 to 255 (`fs.readBytes`, `string.toBytes`).
+
+// ---------- bytes and bits ----------
+
+// 2^n for n from 0 to 31.
+let powers: [Int] = makePowers()
+
+private func makePowers() -> [Int] {
+    var out: [Int] = []
+    var p = 1
+    var i = 0
+    while i < 32 {
+        out.push(p)
+        p = p * 2
+        i = i + 1
+    }
+    out
+}
+
+// a xor b for two 4-bit numbers, as 16 × a + b.
+let nibbleXor: [Int] = makeNibbleXor()
+
+private func makeNibbleXor() -> [Int] {
+    var out: [Int] = []
+    var a = 0
+    while a < 16 {
+        var b = 0
+        while b < 16 {
+            var r = 0
+            var bit = 1
+            while bit < 16 {
+                let x = (a / bit) % 2
+                let y = (b / bit) % 2
+                if x != y { r = r + bit }
+                bit = bit * 2
+            }
+            out.push(r)
+            b = b + 1
+        }
+        a = a + 1
+    }
+    out
+}
+
+/// Summary: a xor b for two bytes.
+private func xor8(a: Int, b: Int) -> Int {
+    nibbleXor[(a / 16) * 16 + b / 16] * 16 + nibbleXor[(a % 16) * 16 + b % 16]
+}
+
+/// Summary: a xor b for two 32-bit numbers (0 to 2^32 - 1).
+private func xor32(a: Int, b: Int) -> Int {
+    var r = 0
+    var x = a
+    var y = b
+    var place = 1
+    var i = 0
+    while i < 4 {
+        r = r + xor8(x % 256, y % 256) * place
+        x = x / 256
+        y = y / 256
+        place = place * 256
+        i = i + 1
+    }
+    r
+}
+
+let crcTable: [Int] = makeCrcTable()
+
+private func makeCrcTable() -> [Int] {
+    var out: [Int] = []
+    var n = 0
+    while n < 256 {
+        var c = n
+        var k = 0
+        while k < 8 {
+            if c % 2 == 1 { c = xor32(3988292384, c / 2) } else { c = c / 2 }
+            k = k + 1
+        }
+        out.push(c)
+        n = n + 1
+    }
+    out
+}
+
+/// Summary: The CRC-32 of some bytes (as gzip and PNG use it).
+func crc32(bytes: [Int]) -> Int {
+    var c = 4294967295
+    for b in bytes {
+        c = xor32(crcTable[xor8(c % 256, b % 256)], c / 256)
+    }
+    xor32(c, 4294967295)
+}
+
+/// Summary: The Adler-32 checksum of some bytes (as zlib uses it).
+func adler32(bytes: [Int]) -> Int {
+    var a = 1
+    var b = 0
+    for x in bytes {
+        a = (a + x % 256) % 65521
+        b = (b + a) % 65521
+    }
+    b * 65536 + a
+}
+
+// Writes bits, the lowest first, as DEFLATE packs them.
+class BitWriter {
+    var out: [Int]
+    var acc: Int
+    var count: Int
+
+    /// Summary: Write the lowest `n` bits of `value`.
+    func put(value: Int, n: Int) {
+        acc = acc + value * powers[count]
+        count = count + n
+        while count >= 8 {
+            out.push(acc % 256)
+            acc = acc / 256
+            count = count - 8
+        }
+    }
+
+    /// Summary: Write the bits left, padded to a whole byte.
+    func flush() {
+        if count > 0 {
+            out.push(acc % 256)
+        }
+        acc = 0
+        count = 0
+    }
+}
+
+// Reads bits, the lowest first.
+class BitReader {
+    let data: [Int]
+    var pos: Int
+    var acc: Int
+    var count: Int
+    var failed: Bool
+
+    /// Summary: The next `n` bits as a number (0 past the end, and `failed` set).
+    func get(n: Int) -> Int {
+        while count < n {
+            if pos >= data.length {
+                failed = true
+                return 0
+            }
+            acc = acc + (data[pos] % 256) * powers[count]
+            pos = pos + 1
+            count = count + 8
+        }
+        let v = acc % powers[n]
+        acc = acc / powers[n]
+        count = count - n
+        v
+    }
+
+    /// Summary: Skip to the next whole byte.
+    func align() {
+        acc = 0
+        count = 0
+    }
+}
+
+// ---------- Huffman codes ----------
+
+let lengthBase: [Int] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+let lengthExtra: [Int] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+let distBase: [Int] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+let distExtra: [Int] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+// The order the code-length code's lengths are written in.
+let codeOrder: [Int] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+private func zeros(n: Int) -> [Int] {
+    var out: [Int] = []
+    var i = 0
+    while i < n {
+        out.push(0)
+        i = i + 1
+    }
+    out
+}
+
+/// Summary: The bits of `code` (`len` of them) in the other order.
+private func reverse(code: Int, len: Int) -> Int {
+    var r = 0
+    var c = code
+    var i = 0
+    while i < len {
+        r = r * 2 + c % 2
+        c = c / 2
+        i = i + 1
+    }
+    r
+}
+
+/// Summary: The canonical codes for code lengths, bits reversed for writing.
+private func codesFor(lengths: [Int]) -> [Int] {
+    var count = zeros(16)
+    for l in lengths { if l > 0 { count[l] = count[l] + 1 } }
+    var next = zeros(16)
+    var code = 0
+    var bits = 1
+    while bits < 16 {
+        code = (code + count[bits - 1]) * 2
+        next[bits] = code
+        bits = bits + 1
+    }
+    var out: [Int] = []
+    for l in lengths {
+        if l > 0 {
+            out.push(reverse(next[l], l))
+            next[l] = next[l] + 1
+        } else {
+            out.push(0)
+        }
+    }
+    out
+}
+
+/// Summary: Code lengths, at most `limit` long, for symbols seen `freq` times (a complete code: two symbols at least get one).
+private func lengthsFor(freqIn: [Int], limit: Int) -> [Int] {
+    var freq: [Int] = []
+    for f in freqIn { freq.push(f) }
+    // A complete code needs two symbols.
+    var used = 0
+    for f in freq { if f > 0 { used = used + 1 } }
+    var k = 0
+    while used < 2 && k < freq.length {
+        if freq[k] == 0 {
+            freq[k] = 1
+            used = used + 1
+        }
+        k = k + 1
+    }
+    // Huffman's tree: nodes are leaves (the symbols seen) then joins.
+    var weight: [Int] = []
+    var parent: [Int] = []
+    var leafOf: [Int] = []
+    var i = 0
+    while i < freq.length {
+        if freq[i] > 0 {
+            weight.push(freq[i])
+            parent.push(-1)
+            leafOf.push(i)
+        }
+        i = i + 1
+    }
+    let leaves = weight.length
+    // Leaves by weight (insertion sort is fine for 286 symbols at most).
+    var order: [Int] = []
+    i = 0
+    while i < leaves {
+        var j = order.length
+        order.push(i)
+        while j > 0 && weight[order[j - 1]] > weight[i] {
+            order[j] = order[j - 1]
+            j = j - 1
+        }
+        order[j] = i
+        i = i + 1
+    }
+    // Two queues: the leaves in order, and the joins (made in order).
+    var a = 0
+    var joins: [Int] = []
+    var b = 0
+    while (leaves - a) + (joins.length - b) > 1 {
+        var pick: [Int] = []
+        while pick.length < 2 {
+            let takeLeaf = a < leaves && (b >= joins.length || weight[order[a]] <= weight[joins[b]])
+            if takeLeaf {
+                pick.push(order[a])
+                a = a + 1
+            } else {
+                pick.push(joins[b])
+                b = b + 1
+            }
+        }
+        let n = weight.length
+        weight.push(weight[pick[0]] + weight[pick[1]])
+        parent.push(-1)
+        parent[pick[0]] = n
+        parent[pick[1]] = n
+        joins.push(n)
+    }
+    // Each leaf's depth.
+    var depth = zeros(leaves)
+    i = 0
+    while i < leaves {
+        var d = 0
+        var p = parent[i]
+        while p >= 0 {
+            d = d + 1
+            p = parent[p]
+        }
+        depth[i] = d
+        i = i + 1
+    }
+    // Too deep: cut to the limit, then even the code out (its Kraft sum
+    // exactly 2^limit), lengthening the rarest symbols and shortening the
+    // most common.
+    let full = powers[limit]
+    var kraft = 0
+    i = 0
+    while i < leaves {
+        if depth[i] > limit { depth[i] = limit }
+        if depth[i] < 1 { depth[i] = 1 }
+        kraft = kraft + powers[limit - depth[i]]
+        i = i + 1
+    }
+    while kraft > full {
+        // The rarest leaf that can still get longer.
+        var best = -1
+        var o = 0
+        while o < leaves {
+            let leaf = order[o]
+            if depth[leaf] < limit && best < 0 { best = leaf }
+            o = o + 1
+        }
+        kraft = kraft - powers[limit - depth[best] - 1]
+        depth[best] = depth[best] + 1
+    }
+    while kraft < full {
+        // The most common leaf whose shortening fits what's missing.
+        var best = -1
+        var o = leaves - 1
+        while o >= 0 {
+            let leaf = order[o]
+            if best < 0 && depth[leaf] > 1 && powers[limit - depth[leaf]] <= full - kraft { best = leaf }
+            o = o - 1
+        }
+        if best < 0 { return failSafe(freq) }
+        kraft = kraft + powers[limit - depth[best]]
+        depth[best] = depth[best] - 1
+    }
+    var out = zeros(freq.length)
+    i = 0
+    while i < leaves {
+        out[leafOf[i]] = depth[i]
+        i = i + 1
+    }
+    out
+}
+
+/// Summary: Equal lengths for every symbol seen, when evening out can't work (it always can; this keeps the code valid).
+private func failSafe(freq: [Int]) -> [Int] {
+    var out = zeros(freq.length)
+    var used = 0
+    for f in freq { if f > 0 { used = used + 1 } }
+    var bits = 1
+    while powers[bits] < used { bits = bits + 1 }
+    var i = 0
+    while i < freq.length {
+        if freq[i] > 0 { out[i] = bits }
+        i = i + 1
+    }
+    out
+}
+
+// ---------- compressing ----------
+
+/// Summary: The length symbol (257 to 285) for a match length.
+private func lengthCode(len: Int) -> Int {
+    var i = 28
+    while lengthBase[i] > len { i = i - 1 }
+    i
+}
+
+/// Summary: The distance symbol (0 to 29) for a distance.
+private func distCode(dist: Int) -> Int {
+    var i = 29
+    while distBase[i] > dist { i = i - 1 }
+    i
+}
+
+/// Summary: Raw DEFLATE (RFC 1951) of some bytes.
+func deflate(bytes: [Int]) -> [Int] {
+    let w = BitWriter([], 0, 0)
+    let n = bytes.length
+    // Matches: each byte's place in a chain of earlier places with the same
+    // three bytes.
+    let windowSize = 32768
+    var head = zeros(65536)
+    var i = 0
+    while i < 65536 {
+        head[i] = -1
+        i = i + 1
+    }
+    var prev = zeros(windowSize)
+    var lit: [Int] = []
+    var dists: [Int] = []
+    var pos = 0
+    while pos < n {
+        var bestLen = 0
+        var bestDist = 0
+        if pos + 2 < n {
+            let h = ((bytes[pos] % 256) * 256 + bytes[pos + 1] % 256 + (bytes[pos + 2] % 256) * 97) % 65536
+            var cand = head[h]
+            var tries = 0
+            let maxLen = if n - pos < 258 { n - pos } else { 258 }
+            while cand >= 0 && pos - cand <= windowSize && tries < 48 {
+                if bytes[cand + bestLen] == bytes[pos + bestLen] {
+                    var l = 0
+                    while l < maxLen && bytes[cand + l] == bytes[pos + l] { l = l + 1 }
+                    if l > bestLen {
+                        bestLen = l
+                        bestDist = pos - cand
+                        if l == maxLen { tries = 48 }
+                    }
+                }
+                let next = prev[cand % windowSize]
+                cand = if next < cand { next } else { -1 }
+                tries = tries + 1
+            }
+            prev[pos % windowSize] = head[h]
+            head[h] = pos
+        }
+        if bestLen >= 3 {
+            lit.push(256 + bestLen)
+            dists.push(bestDist)
+            // The places the match covers join their chains too.
+            var k = 1
+            while k < bestLen {
+                let p = pos + k
+                if p + 2 < n {
+                    let h = ((bytes[p] % 256) * 256 + bytes[p + 1] % 256 + (bytes[p + 2] % 256) * 97) % 65536
+                    prev[p % windowSize] = head[h]
+                    head[h] = p
+                }
+                k = k + 1
+            }
+            pos = pos + bestLen
+        } else {
+            lit.push(bytes[pos] % 256)
+            dists.push(0)
+            pos = pos + 1
+        }
+    }
+    // Blocks of up to 16384 symbols, each with codes of its own.
+    let blockSize = 16384
+    var start = 0
+    while true {
+        let end = if start + blockSize < lit.length { start + blockSize } else { lit.length }
+        writeBlock(w, lit, dists, start, end, end == lit.length)
+        if end == lit.length { break }
+        start = end
+    }
+    w.flush()
+    w.out
+}
+
+/// Summary: One block with codes made for it.
+private func writeBlock(w: BitWriter, lit: [Int], dists: [Int], start: Int, end: Int, last: Bool) {
+    var litFreq = zeros(286)
+    var distFreq = zeros(30)
+    var i = start
+    while i < end {
+        let s = lit[i]
+        if s < 256 {
+            litFreq[s] = litFreq[s] + 1
+        } else {
+            litFreq[lengthCode(s - 256) + 257] = litFreq[lengthCode(s - 256) + 257] + 1
+            distFreq[distCode(dists[i])] = distFreq[distCode(dists[i])] + 1
+        }
+        i = i + 1
+    }
+    litFreq[256] = 1
+    let litLens = lengthsFor(litFreq, 15)
+    let distLens = lengthsFor(distFreq, 15)
+    var hlit = 286
+    while hlit > 257 && litLens[hlit - 1] == 0 { hlit = hlit - 1 }
+    var hdist = 30
+    while hdist > 1 && distLens[hdist - 1] == 0 { hdist = hdist - 1 }
+    // The lengths, run-length coded with 16 (repeat), 17 and 18 (zeros).
+    var all: [Int] = []
+    i = 0
+    while i < hlit {
+        all.push(litLens[i])
+        i = i + 1
+    }
+    i = 0
+    while i < hdist {
+        all.push(distLens[i])
+        i = i + 1
+    }
+    var runSym: [Int] = []
+    var runExtra: [Int] = []
+    i = 0
+    while i < all.length {
+        let l = all[i]
+        var run = 1
+        while i + run < all.length && all[i + run] == l { run = run + 1 }
+        if l == 0 && run >= 3 {
+            let take = if run > 138 { 138 } else { run }
+            if take >= 11 {
+                runSym.push(18)
+                runExtra.push(take - 11)
+            } else {
+                runSym.push(17)
+                runExtra.push(take - 3)
+            }
+            i = i + take
+        } else if l != 0 && run >= 4 {
+            runSym.push(l)
+            runExtra.push(0)
+            let take = if run - 1 > 6 { 6 } else { run - 1 }
+            runSym.push(16)
+            runExtra.push(take - 3)
+            i = i + 1 + take
+        } else {
+            runSym.push(l)
+            runExtra.push(0)
+            i = i + 1
+        }
+    }
+    var codeFreq = zeros(19)
+    for s in runSym { codeFreq[s] = codeFreq[s] + 1 }
+    let codeLens = lengthsFor(codeFreq, 7)
+    var hclen = 19
+    while hclen > 4 && codeLens[codeOrder[hclen - 1]] == 0 { hclen = hclen - 1 }
+    w.put(if last { 1 } else { 0 }, 1)
+    w.put(2, 2)
+    w.put(hlit - 257, 5)
+    w.put(hdist - 1, 5)
+    w.put(hclen - 4, 4)
+    i = 0
+    while i < hclen {
+        w.put(codeLens[codeOrder[i]], 3)
+        i = i + 1
+    }
+    let codeCodes = codesFor(codeLens)
+    i = 0
+    while i < runSym.length {
+        let s = runSym[i]
+        w.put(codeCodes[s], codeLens[s])
+        if s == 16 { w.put(runExtra[i], 2) }
+        if s == 17 { w.put(runExtra[i], 3) }
+        if s == 18 { w.put(runExtra[i], 7) }
+        i = i + 1
+    }
+    let litCodes = codesFor(litLens)
+    let distCodes = codesFor(distLens)
+    i = start
+    while i < end {
+        let s = lit[i]
+        if s < 256 {
+            w.put(litCodes[s], litLens[s])
+        } else {
+            let len = s - 256
+            let lc = lengthCode(len)
+            w.put(litCodes[lc + 257], litLens[lc + 257])
+            if lengthExtra[lc] > 0 { w.put(len - lengthBase[lc], lengthExtra[lc]) }
+            let d = dists[i]
+            let dc = distCode(d)
+            w.put(distCodes[dc], distLens[dc])
+            if distExtra[dc] > 0 { w.put(d - distBase[dc], distExtra[dc]) }
+        }
+        i = i + 1
+    }
+    w.put(litCodes[256], litLens[256])
+}
+
+// ---------- decompressing ----------
+
+// A code for reading: how many codes each length has, and the symbols in
+// code order.
+class Decoder {
+    let count: [Int]
+    let symbols: [Int]
+}
+
+private func decoderFor(lengths: [Int]) -> Decoder {
+    var count = zeros(16)
+    for l in lengths { count[l] = count[l] + 1 }
+    count[0] = 0
+    var offs = zeros(16)
+    var i = 1
+    while i < 15 {
+        offs[i + 1] = offs[i] + count[i]
+        i = i + 1
+    }
+    var symbols = zeros(lengths.length)
+    i = 0
+    while i < lengths.length {
+        if lengths[i] != 0 {
+            symbols[offs[lengths[i]]] = i
+            offs[lengths[i]] = offs[lengths[i]] + 1
+        }
+        i = i + 1
+    }
+    Decoder(count, symbols)
+}
+
+/// Summary: The next symbol of a code, or -1 when the bits aren't one.
+private func decode(r: BitReader, d: Decoder) -> Int {
+    var code = 0
+    var first = 0
+    var index = 0
+    var len = 1
+    while len <= 15 {
+        code = code + r.get(1)
+        let c = d.count[len]
+        if code - c < first { return d.symbols[index + (code - first)] }
+        index = index + c
+        first = (first + c) * 2
+        code = code * 2
+        len = len + 1
+    }
+    -1
+}
+
+/// Summary: The bytes a raw DEFLATE stream holds, or nil when it's broken.
+func inflate(bytes: [Int]) -> [Int]? {
+    let r = BitReader(bytes, 0, 0, 0, false)
+    inflateFrom(r)
+}
+
+/// Summary: Inflate from a reader (leaving it after the last block).
+private func inflateFrom(r: BitReader) -> [Int]? {
+    var out: [Int] = []
+    var fixedLit: Decoder? = nil
+    var fixedDist: Decoder? = nil
+    var last = 0
+    while last == 0 {
+        last = r.get(1)
+        let kind = r.get(2)
+        if r.failed { return nil }
+        if kind == 0 {
+            r.align()
+            if r.pos + 4 > r.data.length { return nil }
+            let len = r.data[r.pos] + r.data[r.pos + 1] * 256
+            let nlen = r.data[r.pos + 2] + r.data[r.pos + 3] * 256
+            if len + nlen != 65535 { return nil }
+            r.pos = r.pos + 4
+            if r.pos + len > r.data.length { return nil }
+            var k = 0
+            while k < len {
+                out.push(r.data[r.pos + k])
+                k = k + 1
+            }
+            r.pos = r.pos + len
+        } else if kind == 1 || kind == 2 {
+            var lit: Decoder? = nil
+            var dist: Decoder? = nil
+            if kind == 1 {
+                if fixedLit == nil {
+                    var l: [Int] = []
+                    var s = 0
+                    while s < 288 {
+                        l.push(if s < 144 { 8 } else if s < 256 { 9 } else if s < 280 { 7 } else { 8 })
+                        s = s + 1
+                    }
+                    fixedLit = decoderFor(l)
+                    var dl: [Int] = []
+                    s = 0
+                    while s < 30 {
+                        dl.push(5)
+                        s = s + 1
+                    }
+                    fixedDist = decoderFor(dl)
+                }
+                lit = fixedLit
+                dist = fixedDist
+            } else {
+                let hlit = r.get(5) + 257
+                let hdist = r.get(5) + 1
+                let hclen = r.get(4) + 4
+                var codeLens = zeros(19)
+                var k = 0
+                while k < hclen {
+                    codeLens[codeOrder[k]] = r.get(3)
+                    k = k + 1
+                }
+                let cd = decoderFor(codeLens)
+                var lens: [Int] = []
+                while lens.length < hlit + hdist {
+                    let sym = decode(r, cd)
+                    if sym < 0 || r.failed { return nil }
+                    if sym < 16 {
+                        lens.push(sym)
+                    } else {
+                        var times = 0
+                        var value = 0
+                        if sym == 16 {
+                            if lens.length == 0 { return nil }
+                            value = lens[lens.length - 1]
+                            times = 3 + r.get(2)
+                        } else if sym == 17 {
+                            times = 3 + r.get(3)
+                        } else {
+                            times = 11 + r.get(7)
+                        }
+                        if lens.length + times > hlit + hdist { return nil }
+                        var t = 0
+                        while t < times {
+                            lens.push(value)
+                            t = t + 1
+                        }
+                    }
+                }
+                var litLens: [Int] = []
+                var distLens: [Int] = []
+                k = 0
+                while k < hlit + hdist {
+                    if k < hlit { litLens.push(lens[k]) } else { distLens.push(lens[k]) }
+                    k = k + 1
+                }
+                lit = decoderFor(litLens)
+                dist = decoderFor(distLens)
+            }
+            let ld = lit ?? decoderFor([8])
+            let dd = dist ?? decoderFor([5])
+            while true {
+                let sym = decode(r, ld)
+                if sym < 0 || r.failed { return nil }
+                if sym < 256 {
+                    out.push(sym)
+                } else if sym == 256 {
+                    break
+                } else {
+                    let lc = sym - 257
+                    if lc >= 29 { return nil }
+                    let len = lengthBase[lc] + r.get(lengthExtra[lc])
+                    let dc = decode(r, dd)
+                    if dc < 0 || dc >= 30 { return nil }
+                    let d = distBase[dc] + r.get(distExtra[dc])
+                    if d > out.length || r.failed { return nil }
+                    var k = 0
+                    let from = out.length - d
+                    while k < len {
+                        out.push(out[from + k])
+                        k = k + 1
+                    }
+                }
+            }
+        } else {
+            return nil
+        }
+    }
+    out
+}
+
+// ---------- gzip and zlib ----------
+
+/// Summary: A number as `n` bytes, the lowest first.
+private func littleEndian(v: Int, n: Int) -> [Int] {
+    var out: [Int] = []
+    var x = v
+    var i = 0
+    while i < n {
+        out.push(x % 256)
+        x = x / 256
+        i = i + 1
+    }
+    out
+}
+
+/// Summary: Some bytes in gzip's format (a `.gz` file, HTTP's `Content-Encoding: gzip`).
+func gzip(bytes: [Int]) -> [Int] {
+    var out: [Int] = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255]
+    for b in deflate(bytes) { out.push(b) }
+    for b in littleEndian(crc32(bytes), 4) { out.push(b) }
+    for b in littleEndian(bytes.length % 4294967296, 4) { out.push(b) }
+    out
+}
+
+/// Summary: The bytes in gzip data (all its members, one after another), or nil when it isn't gzip or is damaged.
+func gunzip(bytes: [Int]) -> [Int]? {
+    var out: [Int] = []
+    var pos = 0
+    while pos < bytes.length {
+        if pos + 18 > bytes.length || bytes[pos] != 31 || bytes[pos + 1] != 139 || bytes[pos + 2] != 8 { return nil }
+        let flags = bytes[pos + 3]
+        var p = pos + 10
+        if (flags / 4) % 2 == 1 {
+            if p + 2 > bytes.length { return nil }
+            p = p + 2 + bytes[p] + bytes[p + 1] * 256
+        }
+        if (flags / 8) % 2 == 1 {
+            while p < bytes.length && bytes[p] != 0 { p = p + 1 }
+            p = p + 1
+        }
+        if (flags / 16) % 2 == 1 {
+            while p < bytes.length && bytes[p] != 0 { p = p + 1 }
+            p = p + 1
+        }
+        if (flags / 2) % 2 == 1 { p = p + 2 }
+        if p >= bytes.length { return nil }
+        let r = BitReader(bytes, p, 0, 0, false)
+        let member = inflateFrom(r)
+        if member == nil { return nil }
+        let data = member ?? []
+        let end = r.pos
+        if end + 8 > bytes.length { return nil }
+        let crc = bytes[end] + bytes[end + 1] * 256 + bytes[end + 2] * 65536 + bytes[end + 3] * 16777216
+        let size = bytes[end + 4] + bytes[end + 5] * 256 + bytes[end + 6] * 65536 + bytes[end + 7] * 16777216
+        if crc != crc32(data) || size != data.length % 4294967296 { return nil }
+        for b in data { out.push(b) }
+        pos = end + 8
+    }
+    out
+}
+
+/// Summary: Some bytes in zlib's format (RFC 1950: what PNG and HTTP's `deflate` use).
+func zlib(bytes: [Int]) -> [Int] {
+    var out: [Int] = [120, 156]
+    for b in deflate(bytes) { out.push(b) }
+    let a = adler32(bytes)
+    out.push((a / 16777216) % 256)
+    out.push((a / 65536) % 256)
+    out.push((a / 256) % 256)
+    out.push(a % 256)
+    out
+}
+
+/// Summary: The bytes in zlib data, or nil when it isn't zlib or is damaged.
+func unzlib(bytes: [Int]) -> [Int]? {
+    if bytes.length < 6 { return nil }
+    let cmf = bytes[0]
+    let flg = bytes[1]
+    if cmf % 16 != 8 || (cmf * 256 + flg) % 31 != 0 || (flg / 32) % 2 == 1 { return nil }
+    let r = BitReader(bytes, 2, 0, 0, false)
+    let data = inflateFrom(r)
+    if data == nil { return nil }
+    let out = data ?? []
+    let end = r.pos
+    if end + 4 > bytes.length { return nil }
+    let sum = bytes[end] * 16777216 + bytes[end + 1] * 65536 + bytes[end + 2] * 256 + bytes[end + 3]
+    if sum != adler32(out) { return nil }
+    out
+}
+
+/// Summary: Text gzipped (its UTF-8 bytes).
+func gzipText(text: String) -> [Int] {
+    gzip(string.toBytes(text))
+}
+
+/// Summary: The text in gzip data, or nil when it isn't gzip or isn't UTF-8 text.
+func gunzipText(bytes: [Int]) -> String? {
+    let data = gunzip(bytes)
+    if data == nil { return nil }
+    string.fromBytes(data ?? [])
+}
