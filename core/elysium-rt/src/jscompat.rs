@@ -137,7 +137,46 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             }
         }
         // What `for ... of` goes through: a list's items, text's characters.
+        "collection" => collection(&to_str(&v(0)), &v(1)),
+        "arrayFrom" => {
+            let x = v(0);
+            let items: Vec<V> = match &x {
+                V::List(xs) => xs.borrow().clone(),
+                V::Str(t) => t.chars().map(|c| string(c.to_string())).collect(),
+                c if collection_of(c).is_some() => match call("iterate", std::slice::from_ref(c)) {
+                    Some(Ok(V::List(xs))) => xs.borrow().clone(),
+                    _ => vec![],
+                },
+                V::Rec(_) => {
+                    let n = match get(&x, &string("length".into())) {
+                        Ok(V::Float(f)) if f.is_finite() && f > 0.0 => f as usize,
+                        Ok(V::Int(i)) if i > 0 => i as usize,
+                        _ => 0,
+                    };
+                    (0..n).map(|i| get(&x, &V::Float(i as f64)).unwrap_or(V::Nil)).collect()
+                }
+                _ => vec![],
+            };
+            match v(1) {
+                V::Nil => list(items),
+                f => {
+                    let mut out = Vec::new();
+                    for (i, item) in items.into_iter().enumerate() {
+                        match crate::value::call(&f, vec![item, V::Float(i as f64)]) {
+                            Ok(r) => out.push(r),
+                            Err(e) => return Some(Err(e)),
+                        }
+                    }
+                    list(out)
+                }
+            }
+        }
         "iterate" => match v(0) {
+            ref c if collection_of(c).is_some() => {
+                let (is_set, items) = collection_of(c).expect("checked");
+                let items = items.borrow();
+                list(if is_set { items.clone() } else { items.chunks(2).map(|p| list(p.to_vec())).collect() })
+            }
             V::List(items) => list(items.borrow().clone()),
             V::Str(t) => list(t.chars().map(|c| string(c.to_string())).collect()),
             other => return Some(panic(format!("TypeError: {} is not iterable", to_str(&other)))),
@@ -518,6 +557,9 @@ fn turkic(locale: &V) -> bool {
 }
 
 pub fn get(obj: &V, key: &V) -> R {
+    if let Some((is_set, items)) = collection_of(obj) {
+        return Ok(if to_str(key) == "size" { V::Float((items.borrow().len() / if is_set { 1 } else { 2 }) as f64) } else { V::Nil });
+    }
     // A value's prototype: a port never changes one, so an empty record.
     if !matches!(obj, V::Nil) && !is_null(obj) && to_str(key) == "__proto__" {
         return Ok(crate::value::rec(vec![]));
@@ -687,7 +729,120 @@ fn last_index_of(target: &V, x: &V, from: &V) -> f64 {
 
 /// A built-in method of text or a list, as JavaScript has it. Text is
 /// counted in UTF-16 units, as JavaScript counts it.
+/// A port's `new Set()` or `new Map()`: a record whose one hidden field holds
+/// a set's values, or a map's keys and values one after the other, in the
+/// order they came.
+fn collection(kind: &str, init: &V) -> V {
+    let is_set = kind == "set";
+    let mut items: Vec<V> = Vec::new();
+    let from = match init {
+        V::Nil => vec![],
+        c if collection_of(c).is_some() => match crate::jscompat::call("iterate", std::slice::from_ref(c)) {
+            Some(Ok(V::List(xs))) => xs.borrow().clone(),
+            _ => vec![],
+        },
+        V::List(xs) => xs.borrow().clone(),
+        V::Str(t) => t.chars().map(|c| string(c.to_string())).collect(),
+        _ => vec![],
+    };
+    for x in from {
+        if is_set {
+            if !items.iter().any(|y| same_value(y, &x)) {
+                items.push(x);
+            }
+        } else {
+            let (k, val) = match &x {
+                V::List(p) => (p.borrow().first().cloned().unwrap_or(V::Nil), p.borrow().get(1).cloned().unwrap_or(V::Nil)),
+                _ => (V::Nil, V::Nil),
+            };
+            match items.chunks(2).position(|p| same_value(&p[0], &k)) {
+                Some(i) => items[i * 2 + 1] = val,
+                None => items.extend([k, val]),
+            }
+        }
+    }
+    rec(vec![(if is_set { "\u{0}set" } else { "\u{0}map" }, list(items))])
+}
+
+/// A set (true) or a map, and its items, if `v` is one.
+fn collection_of(v: &V) -> Option<(bool, std::rc::Rc<std::cell::RefCell<Vec<V>>>)> {
+    let V::Rec(r) = v else { return None };
+    let r = r.borrow();
+    if r.len() != 1 {
+        return None;
+    }
+    let (k, x) = &r[0];
+    match (&**k, x) {
+        ("\u{0}set", V::List(items)) => Some((true, items.clone())),
+        ("\u{0}map", V::List(items)) => Some((false, items.clone())),
+        _ => None,
+    }
+}
+
+/// JavaScript's SameValueZero: lists and records by identity, the rest by value.
+fn same_value(a: &V, b: &V) -> bool {
+    match (a, b) {
+        (V::List(x), V::List(y)) => std::rc::Rc::ptr_eq(x, y),
+        (V::Rec(x), V::Rec(y)) => std::rc::Rc::ptr_eq(x, y),
+        (V::Int(x), V::Float(y)) | (V::Float(y), V::Int(x)) => *x as f64 == *y,
+        (V::Float(x), V::Float(y)) => x == y || (x.is_nan() && y.is_nan()),
+        _ => eq(a, b),
+    }
+}
+
+fn collection_method(t: &V, is_set: bool, items: &std::rc::Rc<std::cell::RefCell<Vec<V>>>, name: &str, a: &[V]) -> R {
+    let v = |i: usize| a.get(i).cloned().unwrap_or(V::Nil);
+    let step = if is_set { 1 } else { 2 };
+    let find = |k: &V| items.borrow().iter().step_by(step).position(|x| same_value(x, k));
+    Ok(match name {
+        "has" => V::Bool(find(&v(0)).is_some()),
+        "add" if is_set => {
+            if find(&v(0)).is_none() {
+                items.borrow_mut().push(v(0));
+            }
+            t.clone()
+        }
+        "set" if !is_set => {
+            match find(&v(0)) {
+                Some(i) => items.borrow_mut()[i * 2 + 1] = v(1),
+                None => items.borrow_mut().extend([v(0), v(1)]),
+            }
+            t.clone()
+        }
+        "get" => match find(&v(0)) {
+            Some(i) if !is_set => items.borrow()[i * 2 + 1].clone(),
+            _ => V::Nil,
+        },
+        "delete" => match find(&v(0)) {
+            Some(i) => {
+                items.borrow_mut().drain(i * step..i * step + step);
+                V::Bool(true)
+            }
+            None => V::Bool(false),
+        },
+        "clear" => {
+            items.borrow_mut().clear();
+            V::Nil
+        }
+        "keys" => list(items.borrow().iter().step_by(step).cloned().collect()),
+        "values" => list(if is_set { items.borrow().clone() } else { items.borrow().iter().skip(1).step_by(2).cloned().collect() }),
+        "entries" => list(if is_set { items.borrow().iter().map(|x| list(vec![x.clone(), x.clone()])).collect() } else { items.borrow().chunks(2).map(|p| list(p.to_vec())).collect() }),
+        "forEach" => {
+            let all = items.borrow().clone();
+            for p in all.chunks(step) {
+                let (k, x) = (p[0].clone(), p.get(1).cloned().unwrap_or_else(|| p[0].clone()));
+                crate::value::call(&v(0), vec![x, k, t.clone()])?;
+            }
+            V::Nil
+        }
+        _ => return panic(format!("TypeError: {} is not a function", name)),
+    })
+}
+
 fn method(t: &V, name: &str, a: &[V]) -> R {
+    if let Some((is_set, items)) = collection_of(t) {
+        return collection_method(t, is_set, &items, name, a);
+    }
     let v = |i: usize| a.get(i).cloned().unwrap_or(V::Nil);
     // A regular expression's own methods.
     if let Some((pattern, flags)) = regex_parts(t) {

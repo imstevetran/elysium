@@ -1112,6 +1112,7 @@ const __ely = (() => {
       if (isJsNull(o)) throw new Error("Cannot read properties of null (reading '" + jsStr(k) + "')");
       // A value's prototype: a port never changes one, so an empty record.
       if (jsStr(k) === "__proto__") return {};
+      if ((o instanceof Set || o instanceof Map) && jsStr(k) === "size") return o.size;
       if (typeof o === "string" || Array.isArray(o)) {
         const v = o[typeof k === "number" ? k : jsStr(k)];
         return v === undefined ? null : v;
@@ -1255,6 +1256,15 @@ const __ely = (() => {
     method: (t, name, args) => {
       const n = jsStr(name);
       if (n === "localeCompare") { const [a, b] = [jsStr(t), jsStr(args[0])]; return a < b ? -1 : a > b ? 1 : 0; }
+      // A port's `new Set()` and `new Map()`: JavaScript's own.
+      if (t instanceof Set || t instanceof Map) {
+        const f = t[n];
+        if (typeof f !== "function") throw new Error("TypeError: " + n + " is not a function");
+        const given = args.map((a) => (a === null ? undefined : typeof a === "function" ? (...xs) => a(...xs.map((x) => (x === undefined ? null : x))) : a));
+        const r = f.apply(t, given);
+        if (n === "keys" || n === "values" || n === "entries") return Array.from(r);
+        return r === undefined ? null : r === t ? t : r;
+      }
       const f = typeof t === "string" || Array.isArray(t) || t instanceof RegExp ? t[n] : undefined;
       if (typeof f !== "function") throw new Error("TypeError: " + n + " is not a function");
       // Groups that took no part are nil; a replacement function gets them so too.
@@ -1283,8 +1293,20 @@ const __ely = (() => {
     },
     // What `for ... of` goes through: a list's items, text's characters.
     iterate: (v) => {
-      if (Array.isArray(v) || typeof v === "string") return [...v];
+      if (Array.isArray(v) || typeof v === "string" || v instanceof Set || v instanceof Map) return [...v];
       throw new Error("TypeError: " + jsStr(v) + " is not iterable");
+    },
+    // `Array.from(x, f)`: a list, a text's characters, a collection's
+    // items, or `length` places of an array-like record; through f if given.
+    arrayFrom: (x, f) => {
+      const items = x !== null && typeof x === "object" && !Array.isArray(x) && !(x instanceof Set || x instanceof Map)
+        ? Array.from({ length: Number(x.length) || 0 }, (_, i) => (x[i] === undefined ? null : x[i]))
+        : [...x];
+      return f === null || f === undefined ? items : items.map((v, i) => { const r = f(v, i); return r === undefined ? null : r; });
+    },
+    collection: (kind, items) => {
+      const init = items === null || items === undefined ? undefined : items instanceof Set || items instanceof Map ? items : [...items];
+      return kind === "set" ? new Set(init) : new Map(init);
     },
     search: (text, pattern, flags) => jsStr(text).search(new RegExp(jsStr(pattern), jsStr(flags).replace(/[gy]/g, ""))),
   };

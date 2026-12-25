@@ -1359,7 +1359,24 @@ final Map<String, Map<String, Fn>> modules = {
       final v = _arg(a, 0);
       if (v is List) return <dynamic>[...v];
       if (v is String) return <dynamic>[for (final r in v.runes) String.fromCharCode(r)];
+      if (v is _JsCollection) return _jsCollectionList(v);
       throw Exception('TypeError: ${_jsStr(v)} is not iterable');
+    },
+    'collection': (a) => _jsCollection(_jsStr(_arg(a, 0)), _arg(a, 1)),
+    'arrayFrom': (a) {
+      final x = _arg(a, 0);
+      final f = _arg(a, 1);
+      final List<dynamic> items = x is List
+          ? <dynamic>[...x]
+          : x is String
+              ? <dynamic>[for (final r in x.runes) String.fromCharCode(r)]
+              : x is _JsCollection
+                  ? _jsCollectionList(x)
+                  : x is Map
+                      ? List<dynamic>.generate(_jsNum(x['length']).isNaN ? 0 : _jsNum(x['length']).toInt(), (i) => x['$i'] ?? x[i.toDouble()])
+                      : <dynamic>[];
+      if (f == null) return items;
+      return <dynamic>[for (var i = 0; i < items.length; i++) _jsInvoke(f, [items[i], i.toDouble()])];
     },
     'regex': (a) => <String, dynamic>{'__re': true, 'source': _jsStr(_arg(a, 0)), 'flags': _jsStr(_arg(a, 1)), 'lastIndex': 0.0, 'index': 0.0},
     'method': (a) => _jsMethod(_arg(a, 0), _jsStr(_arg(a, 1)), (_arg(a, 2) as List?) ?? const []),
@@ -4102,7 +4119,67 @@ int? _jsIndex(dynamic k) {
   return n.toInt();
 }
 
+/// A port's `new Set()` or `new Map()` (Dart's own Map is a record here):
+/// keys in the order they came, a set's values being its keys.
+class _JsCollection {
+  final bool isSet;
+  final Map<dynamic, dynamic> items = <dynamic, dynamic>{};
+  _JsCollection(this.isSet);
+}
+
+dynamic _jsCollection(String kind, dynamic init) {
+  final c = _JsCollection(kind == 'set');
+  final from = init is _JsCollection ? _jsCollectionList(init) : init is List ? init : init is String ? [for (final r in init.runes) String.fromCharCode(r)] : const [];
+  for (final x in from) {
+    if (c.isSet) {
+      c.items[x] = x;
+    } else {
+      c.items[_jsGet(x, 0.0)] = _jsGet(x, 1.0);
+    }
+  }
+  return c;
+}
+
+List<dynamic> _jsCollectionList(_JsCollection c) =>
+    c.isSet ? <dynamic>[...c.items.keys] : <dynamic>[for (final e in c.items.entries) <dynamic>[e.key, e.value]];
+
+dynamic _jsCollectionMethod(_JsCollection c, String name, List a) {
+  final v = (int i) => i < a.length ? a[i] : null;
+  switch (name) {
+    case 'has':
+      return c.items.containsKey(v(0));
+    case 'add':
+      if (c.isSet) c.items[v(0)] = v(0);
+      return c;
+    case 'set':
+      if (!c.isSet) c.items[v(0)] = v(1);
+      return c;
+    case 'get':
+      return c.isSet ? null : c.items[v(0)];
+    case 'delete':
+      final had = c.items.containsKey(v(0));
+      c.items.remove(v(0));
+      return had;
+    case 'clear':
+      c.items.clear();
+      return null;
+    case 'keys':
+      return <dynamic>[...c.items.keys];
+    case 'values':
+      return <dynamic>[...c.items.values];
+    case 'entries':
+      return <dynamic>[for (final e in c.items.entries) <dynamic>[e.key, e.value]];
+    case 'forEach':
+      for (final e in [...c.items.entries]) {
+        _jsInvoke(v(0), [e.value, e.key, c]);
+      }
+      return null;
+  }
+  throw Exception('TypeError: $name is not a function');
+}
+
 dynamic _jsGet(dynamic o, dynamic k) {
+  if (o is _JsCollection) return _jsStr(k) == 'size' ? o.items.length.toDouble() : null;
   if (o == null) throw Exception("Cannot read properties of undefined (reading '${_jsStr(k)}')");
   if (_isJsNull(o)) throw Exception("Cannot read properties of null (reading '${_jsStr(k)}')");
   // A value's prototype: a port never changes one, so an empty record.
@@ -4263,6 +4340,7 @@ List _jsSplitRegex(String text, RegExp re, dynamic limit) {
 }
 
 dynamic _jsMethod(dynamic t, String name, List a) {
+  if (t is _JsCollection) return _jsCollectionMethod(t, name, a);
   final v = (int i) => i < a.length ? a[i] : null;
   final own = _jsRegexParts(t);
   if (own != null) {

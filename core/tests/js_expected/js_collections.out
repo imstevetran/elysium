@@ -1,0 +1,12 @@
+2.0
+true
+["a", "c"]
+4
+true
+["ann", "bo"]
+2.0
+ann=4
+bo=5
+ann:4
+bo:5
+0.0

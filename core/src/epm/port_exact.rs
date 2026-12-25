@@ -1412,6 +1412,8 @@ struct Porter {
     out: String,
     /// The module's functions it doesn't export.
     private_funcs: HashSet<String>,
+    /// Names that hold a `new Set()` or `new Map()`.
+    collections: HashSet<String>,
     depth: usize,
     problems: Vec<String>,
     /// Tests left out, each with why (what it uses isn't ported yet).
@@ -1486,6 +1488,7 @@ impl Porter {
             label: label.to_string(),
             out: String::new(),
             private_funcs: HashSet::new(),
+            collections: HashSet::new(),
             depth: 0,
             problems: Vec::new(),
             left_out: Vec::new(),
@@ -1778,6 +1781,12 @@ impl Porter {
 
     fn var_decl(&mut self, v: &VarDecl, top: bool) {
         for d in &v.decls {
+            // `const seen = new Set()`: its methods go to the runtime's set.
+            if let (Pat::Ident(i), Some(Expr::New(n))) = (&d.name, d.init.as_deref()) {
+                if matches!(&*n.callee, Expr::Ident(c) if matches!(&*c.sym, "Set" | "Map")) {
+                    self.collections.insert(i.id.sym.to_string());
+                }
+            }
             // `const [type, subtype] = text.split('/')`: the list's items.
             if let (Pat::Array(a), Some(init)) = (&d.name, &d.init) {
                 if a.elems.iter().all(|e| e.as_ref().is_none_or(|p| p.as_ident().is_some())) {
@@ -2229,7 +2238,15 @@ impl Porter {
                 if a.op != AssignOp::Assign && !(pure(&m.obj) && pure(&c.expr)) {
                     self.unsupported(a.span, "`op=` on an element whose place calls or changes something");
                 }
-                let key = self.expr(&c.expr).0;
+                let mut key = self.expr(&c.expr).0;
+                // `array[index] = ++index`: JavaScript finds the place before
+                // the value changes what it's made of.
+                if changes_something(&a.right) && !matches!(&*c.expr, Expr::Lit(_)) {
+                    self.fresh += 1;
+                    let place = format!("key{}", self.fresh);
+                    self.line(&format!("var {}: Any = {}", place, key));
+                    key = place;
+                }
                 let value = self.expr(&a.right).0;
                 let current = format!("js.get({}, {})", obj, key);
                 let value = self.compound(a, &current, value);
@@ -2834,6 +2851,15 @@ impl Porter {
             return ("nil".into(), Kind::Any);
         };
         let method = &*prop.sym;
+        // A set's or a map's own methods.
+        if m.obj.as_ident().is_some_and(|o| self.collections.contains(&*o.sym))
+            && matches!(method, "has" | "add" | "delete" | "clear" | "get" | "set" | "forEach" | "keys" | "values" | "entries")
+        {
+            let target = self.expr(&m.obj).0;
+            let a = self.args(args);
+            let call = format!("js.method({}, {}, [{}])", target, quote(method), a.join(", "));
+            return if matches!(method, "has" | "delete") { (format!("js.truthy({})", call), Kind::Bool) } else { (call, Kind::Any) };
+        }
         // `/re/flags.exec(text)` and `.test(text)`.
         if let Some((exp, flags)) = self.regex_of(&m.obj) {
             let a = self.args(args);
@@ -2958,6 +2984,10 @@ impl Porter {
                 ("Number", "isFinite") if a.len() == 1 => return (format!("js.numberIsFinite({})", a[0]), Kind::Bool),
                 ("Object", "keys") if a.len() == 1 => return (format!("js.keys({})", a[0]), Kind::Any),
                 ("Array", "isArray") if a.len() == 1 => return (format!("js.isArray({})", a[0]), Kind::Bool),
+                // `Array.from(set)`, `Array.from({length: n}, (_, i) => ...)`.
+                ("Array", "from") if (1..=2).contains(&a.len()) => {
+                    return (format!("js.arrayFrom({}, {})", a[0], a.get(1).cloned().unwrap_or_else(|| "nil".into())), Kind::Any)
+                }
                 ("Object", "create") if a.len() == 1 && matches!(&*args[0].expr, Expr::Lit(Lit::Null(_))) => return ("{}".into(), Kind::Any),
                 ("JSON", "stringify") if a.len() == 1 => return (format!("json.stringify({})", a[0]), Kind::Str),
                 ("JSON", "parse") if a.len() == 1 => return (format!("json.parse({})", a[0]), Kind::Any),
@@ -3032,6 +3062,7 @@ impl Porter {
             ("slice", 1) => (format!("js.slice({}, {}, nil)", target, a[0]), Kind::Any),
             ("slice", 2) => (format!("js.slice({}, {}, {})", target, a[0], a[1]), Kind::Any),
             ("push", 1) => (format!("js.push({}, {})", target, a[0]), Kind::Num),
+            ("push", _) => (format!("js.number(js.method({}, \"push\", [{}]))", target, a.join(", ")), Kind::Num),
             ("join", 0) => (format!("js.join({}, nil)", target), Kind::Str),
             ("join", 1) => (format!("js.join({}, {})", target, a[0]), Kind::Str),
             // `res.getHeader(name)`: a function kept in an object, called.
@@ -3063,6 +3094,14 @@ impl Porter {
             let flags = args.get(1).cloned().unwrap_or_else(|| "\"\"".into());
             return (format!("js.regex({}, {})", args[0], flags), Kind::Any);
         }
+        // `new Set(items)`, `new Map(pairs)`: JavaScript's collections.
+        if let Expr::Ident(i) = &*n.callee {
+            if matches!(&*i.sym, "Set" | "Map") && n.args.as_ref().is_none_or(|a| a.len() <= 1) {
+                let args = self.args(n.args.as_deref().unwrap_or(&[]));
+                let kind = if &*i.sym == "Set" { "set" } else { "map" };
+                return (format!("js.collection({}, {})", quote(kind), args.first().cloned().unwrap_or_else(|| "nil".into())), Kind::Any);
+            }
+        }
         // `new Array(n)`: a list of n empty places.
         if matches!(&*n.callee, Expr::Ident(i) if &*i.sym == "Array") && n.args.as_ref().is_some_and(|a| a.len() == 1) {
             let args = self.args(n.args.as_deref().unwrap_or(&[]));
@@ -3085,6 +3124,25 @@ impl Porter {
     }
 
     fn member(&mut self, m: &MemberExpr) -> (String, Kind) {
+        // `Number.POSITIVE_INFINITY` and Number's other constants.
+        if let (Expr::Ident(o), MemberProp::Ident(p)) = (&*m.obj, &m.prop) {
+            if &*o.sym == "Number" {
+                let v = match &*p.sym {
+                    "POSITIVE_INFINITY" => Some("js.number(\"Infinity\")"),
+                    "NEGATIVE_INFINITY" => Some("js.number(\"-Infinity\")"),
+                    "NaN" => Some("js.number(\"NaN\")"),
+                    "MAX_SAFE_INTEGER" => Some("9007199254740991.0"),
+                    "MIN_SAFE_INTEGER" => Some("-9007199254740991.0"),
+                    "EPSILON" => Some("2.220446049250313e-16"),
+                    "MAX_VALUE" => Some("1.7976931348623157e308"),
+                    "MIN_VALUE" => Some("5e-324"),
+                    _ => None,
+                };
+                if let Some(v) = v {
+                    return (v.to_string(), Kind::Num);
+                }
+            }
+        }
         // `x.__proto__` and what's read from it: JavaScript's lookup.
         let proto = |p: &MemberProp| matches!(p, MemberProp::Ident(i) if &*i.sym == "__proto__");
         if proto(&m.prop) || matches!(&*m.obj, Expr::Member(o) if proto(&o.prop)) {
@@ -3133,6 +3191,9 @@ impl Porter {
         }
         let (obj, _) = self.expr(&m.obj);
         match &m.prop {
+            MemberProp::Ident(p) if &*p.sym == "size" && m.obj.as_ident().is_some_and(|o| self.collections.contains(&*o.sym)) => {
+                (format!("js.number(js.get({}, \"size\"))", obj), Kind::Num)
+            }
             MemberProp::Ident(p) if &*p.sym == "length" => (format!("{}.length", wrap(&obj)), Kind::Num),
             // In the tests, what they read is looked up as JavaScript does (a list's
             // or a number's key is undefined).
@@ -3433,8 +3494,32 @@ impl Porter {
             },
             Stmt::Decl(Decl::Var(v)) if v.decls.iter().all(|d| d.init.as_deref().and_then(required).is_some()) => {
                 for d in &v.decls {
-                    if let (Pat::Ident(i), Some(what)) = (&d.name, d.init.as_deref().and_then(required)) {
-                        self.bind(&i.id.sym, &what, d.span);
+                    match (&d.name, d.init.as_deref().and_then(required)) {
+                        (Pat::Ident(i), Some(what)) => self.bind(&i.id.sym, &what, d.span),
+                        // `const { closestMatch } = require('./index.js')` (an
+                        // `import leven, {closestMatch}`): the library's functions by name.
+                        (Pat::Object(o), Some(what)) => {
+                            for prop in &o.props {
+                                let (local, member) = match prop {
+                                    ObjectPatProp::Assign(a) if a.value.is_none() => (a.key.sym.to_string(), a.key.sym.to_string()),
+                                    ObjectPatProp::KeyValue(kv) => match (&kv.key, &*kv.value) {
+                                        (PropName::Ident(k), Pat::Ident(v)) => (v.id.sym.to_string(), k.sym.to_string()),
+                                        _ => continue,
+                                    },
+                                    _ => continue,
+                                };
+                                let lib = self.lib.clone().filter(|_| what.starts_with('.'));
+                                match lib {
+                                    Some(lib) if lib.arity.contains_key(&escape_name(&member)) => {
+                                        self.picked.insert(local, (lib.module.clone(), lib.clone(), escape_name(&member)));
+                                    }
+                                    _ => {
+                                        self.unavailable.insert(local);
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -4181,6 +4266,26 @@ fn without_optional(o: &OptChainExpr, tests: &mut Vec<Expr>) -> Expr {
 }
 
 /// Safe to work out twice: calls nothing and changes nothing.
+/// Whether an expression assigns or steps a variable (`++i`, `x = 1`).
+fn changes_something(e: &Expr) -> bool {
+    use swc_core::ecma::visit::{Visit, VisitWith};
+    struct Find(bool);
+    impl Visit for Find {
+        fn visit_update_expr(&mut self, _: &UpdateExpr) {
+            self.0 = true;
+        }
+        fn visit_assign_expr(&mut self, _: &AssignExpr) {
+            self.0 = true;
+        }
+        // A function's own changes happen when it's called, not here.
+        fn visit_function(&mut self, _: &Function) {}
+        fn visit_arrow_expr(&mut self, _: &ArrowExpr) {}
+    }
+    let mut f = Find(false);
+    e.visit_with(&mut f);
+    f.0
+}
+
 fn pure(e: &Expr) -> bool {
     match e {
         Expr::Ident(_) | Expr::Lit(_) => true,

@@ -230,6 +230,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("js", "method", "(Any, Any, Any) -> Any"),
     ("js", "regex", "(Any, Any) -> Any"),
     ("js", "iterate", "(Any) -> [Any]"),
+    ("js", "collection", "(String, Any) -> Any"),
+    ("js", "arrayFrom", "(Any, Any) -> [Any]"),
     ("js", "hasKey", "(Any, Any) -> Bool"),
     ("js", "merge", "(Any) -> Any"),
     ("js", "search", "(Any, Any, Any) -> Float"),

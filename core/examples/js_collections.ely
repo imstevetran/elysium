@@ -1,0 +1,29 @@
+// What a port's `new Set()` and `new Map()` become: the same on every target.
+func main() {
+    let seen = js.collection("set", ["a", "b", "a"])
+    print(js.number(js.get(seen, "size")))
+    print(js.truthy(js.method(seen, "has", ["a"])))
+    js.method(seen, "add", ["c"])
+    js.method(seen, "delete", ["b"])
+    print(js.iterate(seen))
+    let ages = js.collection("map", [["ann", 3], ["bo", 5]])
+    js.method(ages, "set", ["ann", 4])
+    print(js.method(ages, "get", ["ann"]))
+    print(js.method(ages, "get", ["zed"]) == nil)
+    print(js.method(ages, "keys", []))
+    print(js.number(js.get(ages, "size")))
+    for pair in js.iterate(ages) {
+        print(js.get(pair, 0) + "=" + js.get(pair, 1))
+    }
+    js.method(ages, "forEach", [(v: Any, k: Any, m: Any) -> print(k + ":" + v)])
+    js.method(ages, "clear", [])
+    print(js.number(js.get(ages, "size")))
+}
+
+spec "Array.from" {
+    it "makes lists" {
+        expect js.arrayFrom(js.collection("set", ["x", "y", "x"]), nil) == ["x", "y"]
+        expect js.arrayFrom("ab", nil) == ["a", "b"]
+        expect js.arrayFrom({"length": 3}, (v: Any, i: Any) -> i) == [0.0, 1.0, 2.0]
+    }
+}

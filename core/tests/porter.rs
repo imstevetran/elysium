@@ -138,7 +138,7 @@ fn camelcase_passes_its_own_tests() {
 
 #[test]
 fn decamelize_passes_its_own_tests() {
-    port_and_test("decamelize", &[("decamelize_test.ely", 19)]);
+    port_and_test("decamelize", &[("decamelize_test.ely", 20)]);
 }
 
 #[test]
@@ -162,4 +162,10 @@ fn minimist_passes_its_own_tests() {
             ("minimist_whitespace_test.ely", 1),
         ],
     );
+}
+
+#[test]
+fn leven_passes_its_own_tests() {
+    // A `new Set()`, `Array.from`, Number's constants and `a[i] = ++i`.
+    port_and_test("leven", &[("leven_test.ely", 3)]);
 }
