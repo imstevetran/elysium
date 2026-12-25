@@ -3857,6 +3857,11 @@ impl TypeChecker {
                         return ty.clone();
                     }
                 }
+                // In a method, the class's own field comes before the file's
+                // top-level names (`main`'s variables among them).
+                if let Some(ty) = self.class_fields.get(name) {
+                    return ty.clone();
+                }
                 if let Some(sig) = self.functions.get(name).cloned() {
                     let (params, ret) = self.instantiate_sig(&sig);
                     let throws = self.throwing.contains(name);
@@ -3868,9 +3873,6 @@ impl TypeChecker {
                     }
                 }
                 if let Some((ty, _)) = self.globals.get(name) {
-                    return ty.clone();
-                }
-                if let Some(ty) = self.class_fields.get(name) {
                     return ty.clone();
                 }
                 if !self.is_declared_elsewhere(name) {

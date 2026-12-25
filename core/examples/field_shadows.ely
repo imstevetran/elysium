@@ -1,0 +1,15 @@
+// In a method, the class's own field comes first: a variable of main's
+// with the same name doesn't change what the method reads.
+class Box {
+    let address: String
+
+    func port() -> Int? {
+        string.toInt(address)
+    }
+}
+
+func main() {
+    let address = env.get("NO_SUCH_VARIABLE")
+    print(Box("8080").port() ?? 0)
+    print(address ?? "none")
+}
