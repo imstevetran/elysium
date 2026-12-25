@@ -1005,7 +1005,7 @@ impl<'a> JsEmitter<'a> {
             None => c
                 .fields
                 .iter()
-                .map(|f| Param { name: f.name.clone(), type_ann: None, is_rest: false, refinement: None })
+                .map(|f| Param { name: f.name.clone(), type_ann: None, is_rest: false, refinement: None, default: None })
                 .collect(),
         };
         let plist = self.param_list(&init_params);

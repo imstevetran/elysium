@@ -206,7 +206,9 @@ impl TypeChecker {
             .iter()
             .map(|p| {
                 let t = p.type_ann.as_ref().map(|t| self.resolve_type_expr(t)).unwrap_or(Type::Unknown);
-                (p.name.clone(), t, false)
+                // `size: Int = 16` or `note: String?` may be left out.
+                let optional = p.default.is_some() || matches!(p.type_ann, Some(crate::ast::TypeExpr::Option(_)));
+                (p.name.clone(), t, optional)
             })
             .collect();
         self.components.insert(c.name.clone(), ComponentSig { props });
@@ -223,6 +225,27 @@ impl TypeChecker {
                 )));
             }
             let t = p.type_ann.as_ref().map(|t| self.resolve_type_expr(t)).unwrap_or(Type::Unknown);
+            if let Some(d) = &p.default {
+                // A default is written out, so it means the same wherever the
+                // component is used.
+                if !written_out(d) {
+                    self.errors.push(CompileError::new(format!(
+                        "the default of prop `{}` is a value written out (a number, text, true or false, nil, or a list or record of those); for one worked out, make the prop optional (`{}: T?`) and work it out in the component",
+                        p.name, p.name
+                    )));
+                }
+                let dt = self.check_expr(d);
+                if let Err(msg) = self.check_type_equality(&dt, &t) {
+                    self.errors.push(CompileError::new(format!(
+                        "prop `{}` of `{}` is {}, but its default is {}: {}",
+                        p.name,
+                        c.name,
+                        self.type_display(&t),
+                        self.type_display(&dt),
+                        msg
+                    )));
+                }
+            }
             self.declare(&p.name, t, BindKind::Param);
         }
         for s in &c.state_vars {
@@ -374,6 +397,12 @@ impl TypeChecker {
                             }
                         }
                     }
+                    // An optional (`pressed={on}` with `on: Bool?`): nil leaves the
+                    // prop as if it weren't given.
+                    let t = match self.shallow(&t) {
+                        Type::Option(inner) if !a.binding => *inner,
+                        _ => t,
+                    };
                     if a.binding {
                         self.check_binding(v, n, &a.value, want, can_bind, &t);
                     } else if !self.arg_fits(&t, want) {
@@ -635,4 +664,16 @@ pub(crate) fn closest(name: &str, names: &[String]) -> Option<String> {
         .filter(|(d, _)| *d <= limit)
         .min()
         .map(|(_, n)| n.clone())
+}
+
+/// A value written out: a literal, a negative number, or a list or record of them.
+fn written_out(e: &crate::ast::Expr) -> bool {
+    use crate::ast::Expr;
+    match e {
+        Expr::Literal(_) => true,
+        Expr::UnaryOp { operand, .. } => matches!(&operand.value, Expr::Literal(_)),
+        Expr::Array(items) => items.iter().all(|i| written_out(&i.value)),
+        Expr::Record(fields) => fields.iter().all(|(_, v)| written_out(&v.value)),
+        _ => false,
+    }
 }

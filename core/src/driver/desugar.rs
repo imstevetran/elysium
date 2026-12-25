@@ -788,3 +788,67 @@ pub fn desugar_interface_is(program: &mut ast::Program) {
         }
     }
 }
+
+/// A component's props that a use leaves out get their defaults: the value
+/// after `=` (`size: Int = 16`), or nil for an optional one (`note: String?`).
+/// Every target then sees each prop given.
+pub fn fill_prop_defaults(program: &mut ast::Program) {
+    let mut defaults: std::collections::HashMap<String, Vec<(usize, String, ast::Expr)>> = Default::default();
+    for item in &program.items {
+        if let ast::Item::Component(c) = &item.value {
+            let ds: Vec<(usize, String, ast::Expr)> = c
+                .params
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.name != "children")
+                .filter_map(|(i, p)| {
+                    let value = p.default.clone().or_else(|| {
+                        matches!(p.type_ann, Some(ast::TypeExpr::Option(_)))
+                            .then(|| ast::Expr::Literal(ast::Node::new(ast::Literal::Nil, crate::error::SourceSpan::new(0, 0))))
+                    })?;
+                    Some((i, p.name.clone(), value))
+                })
+                .collect();
+            if !ds.is_empty() {
+                defaults.insert(c.name.clone(), ds);
+            }
+        }
+    }
+    if defaults.is_empty() {
+        return;
+    }
+    for item in &mut program.items {
+        if let ast::Item::Component(c) = &mut item.value {
+            if let Some(v) = &mut c.view {
+                fill_in_view(v, &defaults);
+            }
+        }
+    }
+}
+
+fn fill_in_view(v: &mut ast::ViewNode, defaults: &std::collections::HashMap<String, Vec<(usize, String, ast::Expr)>>) {
+    if let Some(ds) = defaults.get(&v.name) {
+        let positional = v.args.iter().filter(|a| a.name.is_none()).count();
+        for (i, name, value) in ds {
+            let given = *i < positional || v.args.iter().any(|a| a.name.as_deref() == Some(name.as_str()));
+            if !given {
+                v.args.push(ast::ViewArg { name: Some(name.clone()), value: value.clone(), binding: false, span: None });
+            }
+        }
+    }
+    fill_in_children(&mut v.children, defaults);
+}
+
+fn fill_in_children(children: &mut [ast::ViewChild], defaults: &std::collections::HashMap<String, Vec<(usize, String, ast::Expr)>>) {
+    for c in children {
+        match c {
+            ast::ViewChild::View(v) => fill_in_view(v, defaults),
+            ast::ViewChild::If { then, els, .. } => {
+                fill_in_children(then, defaults);
+                fill_in_children(els, defaults);
+            }
+            ast::ViewChild::For { body, .. } => fill_in_children(body, defaults),
+            ast::ViewChild::Splice { .. } => {}
+        }
+    }
+}

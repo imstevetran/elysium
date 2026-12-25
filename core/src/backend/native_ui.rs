@@ -27,7 +27,7 @@ fn ident(name: &str) -> Expr {
 }
 
 fn any_param(name: &str) -> Param {
-    Param { name: name.to_string(), type_ann: Some(TypeExpr::Named("Any".into())), is_rest: false, refinement: None }
+    Param { name: name.to_string(), type_ann: Some(TypeExpr::Named("Any".into())), is_rest: false, refinement: None, default: None }
 }
 
 fn method(name: &str, params: Vec<Param>, statements: Vec<Node<Stmt>>, returns: bool) -> Function {

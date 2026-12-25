@@ -1,0 +1,26 @@
+// Component props that may be left out: a default after `=`, or an
+// optional type, which is nil when not given.
+
+component Chip(label: String, size: Int = 14, tone: String = "#1f3a5f", on: Bool?, note: String?) {
+    render {
+        <Row spacing={6} align="center" padding="4 10" radius={12} background={tone} pressed={on}>
+            <Text size={size} color="#ffffff">{label}</Text>
+            if note != nil {
+                <Text size={size - 2} color="#ffffff">"(" + (note ?? "") + ")"</Text>
+            }
+        </Row>
+    }
+}
+
+component Props {
+    state on: Bool? = nil
+
+    render {
+        <Column spacing={8} padding={24}>
+            <Chip label="Plain" />
+            <Chip label="Big" size={20} />
+            <Chip label="Toggle" on={on} note="tap" />
+            <Button label="Toggle" onClick={on = !(on ?? false)} />
+        </Column>
+    }
+}

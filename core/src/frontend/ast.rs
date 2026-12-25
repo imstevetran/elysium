@@ -126,6 +126,8 @@ pub struct Param {
     pub is_rest: bool,
     /// A contract on the value: `age: Int only >= 0` (decision 19).
     pub refinement: Option<Refinement>,
+    /// A component's prop that may be left out: `size: Int = 16`.
+    pub default: Option<Expr>,
 }
 
 /// A contract after `only`: a comparison with a bound, or a range.

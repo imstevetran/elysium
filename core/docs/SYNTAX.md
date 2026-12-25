@@ -993,6 +993,13 @@ component App {
 }
 ```
 
+- A prop may be left out when it has a default after `=` or an optional
+  type: `component Chip(label: String, size: Int = 14, note: String?)` is
+  used as `Chip(label: "Hi")`, with `size` 14 and `note` nil. A default is a
+  value written out (a number, text, `true`/`false`, `nil`, or a list or
+  record of those). A function's parameters have no defaults.
+- A view's prop given an optional (`pressed: on` with `on: Bool?`) is left
+  out when it's nil.
 - `state count = 0` is an `Int`; `state user: String? = nil` needs its type.
 - **State changes only in event handlers** (`onClick { ... }`), never while the
   view is built. Building a view only reads state, so it can run any number of

@@ -401,6 +401,18 @@ impl Parser {
     }
 
     fn parse_params(&mut self) -> Result<Vec<Param>> {
+        let params = self.parse_props()?;
+        if let Some(p) = params.iter().find(|p| p.default.is_some()) {
+            return Err(self.error(&format!(
+                "a function's parameter `{}` has no default; only a component's props do. Make it optional (`{}: T?`) and use `{} ?? value`",
+                p.name, p.name, p.name
+            )));
+        }
+        Ok(params)
+    }
+
+    /// A component's props: parameters that may have a default (`size: Int = 16`).
+    fn parse_props(&mut self) -> Result<Vec<Param>> {
         let mut params = Vec::new();
         if !self.peek_is(&Token::RParen) {
             params.push(self.parse_param()?);
@@ -428,11 +440,19 @@ impl Parser {
             None
         };
         let refinement = self.parse_refinement()?;
+        // `size: Int = 16`: a component's prop that may be left out.
+        let default = if self.peek_is(&Token::Assign) {
+            self.advance(); // "="
+            Some(self.parse_expr()?)
+        } else {
+            None
+        };
         Ok(Param {
             name,
             type_ann,
             is_rest,
             refinement,
+            default,
         })
     }
 
@@ -1002,7 +1022,7 @@ impl Parser {
         let name = self.expect_identifier()?;
         let params = if self.peek_is(&Token::LParen) {
             self.advance();
-            let ps = self.parse_params()?;
+            let ps = self.parse_props()?;
             self.expect(&Token::RParen)?;
             ps
         } else {
@@ -2534,6 +2554,7 @@ impl Parser {
                         type_ann: None,
                         is_rest: false,
                         refinement: None,
+                        default: None,
                     }],
                     body: Box::new(Node::new(body, crate::error::SourceSpan::new(0, 0))),
                 })
@@ -3244,7 +3265,7 @@ impl Parser {
             } else {
                 None
             };
-            params.push(Param { name, type_ann, is_rest, refinement: None });
+            params.push(Param { name, type_ann, is_rest, refinement: None, default: None });
             if self.peek_is(&Token::Comma) {
                 self.advance();
             } else if !self.peek_is(&Token::RParen) {

@@ -10,7 +10,7 @@ use crate::error;
 use crate::ownership;
 use crate::type_checker;
 
-use super::desugar::{desugar_contracts, desugar_destructuring, desugar_implicit_self, desugar_interface_is};
+use super::desugar::{desugar_contracts, desugar_destructuring, desugar_implicit_self, desugar_interface_is, fill_prop_defaults};
 use super::imports::load_with_imports;
 use super::source::{has_imports, read_source};
 use super::stubs::{filter_stubs, filter_stubs_raw};
@@ -53,6 +53,8 @@ pub fn check_file(file: &PathBuf, env: &str) -> error::Result<()> {
 
     let mut ownership = ownership::OwnershipChecker::new();
     ownership.check_program(&program)?;
+    // A component's props a use leaves out get their defaults.
+    fill_prop_defaults(&mut program);
 
     let checks = type_checker.runtime_checks();
     if !checks.is_empty() {
@@ -161,6 +163,8 @@ pub fn load_checked(file: &PathBuf, env: &str, target: &str) -> error::Result<(a
     crate::middle::hardware::lower(&mut program, Some(file.as_path()))?;
     let mut type_checker = type_checker::TypeChecker::new();
     type_checker.check_program(&program)?;
+    // A component's props a use leaves out get their defaults.
+    fill_prop_defaults(&mut program);
     // A game draws its components itself (`game.ui`): they become classes
     // whose `render` gives the view tree as data, on every target.
     if uses_game_ui(&program) {
@@ -207,6 +211,7 @@ pub fn js_of_source(source: &str, what: Playground) -> error::Result<String> {
     crate::middle::hardware::lower(&mut program, None)?;
     let mut type_checker = type_checker::TypeChecker::new();
     type_checker.check_program(&program)?;
+    fill_prop_defaults(&mut program);
     if uses_game_ui(&program) {
         crate::backend::native_ui::lower_components(&mut program);
     }

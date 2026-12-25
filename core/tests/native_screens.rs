@@ -340,6 +340,17 @@ fn a_button_holds_views() {
 }
 
 #[test]
+fn props_left_out_take_their_defaults() {
+    let s = Screen::start("props.elyx");
+    let chips = &s.tree["children"];
+    assert_eq!(chips[0]["children"][0]["args"]["size"], 14);
+    assert_eq!(chips[1]["children"][0]["args"]["size"], 20);
+    assert_eq!(chips[0]["args"]["background"], "#1f3a5f");
+    assert!(chips[0]["args"]["pressed"].is_null());
+    assert!(s.words().iter().any(|w| w == "(tap)"), "{:?}", s.words());
+}
+
+#[test]
 fn time_travel_steps_through_changes() {
     let mut s = Screen::start("../tests/screens/keyed.elyx");
     s.event("Button", "Like Bo", "onClick", "null");
