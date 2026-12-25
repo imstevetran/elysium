@@ -49,8 +49,9 @@ jobs:
       - name: Build workspace
         run: cargo build --release --workspace
 
+      # Every test binary runs, so one failure doesn't hide the others.
       - name: Run tests
-        run: cargo test
+        run: cargo test --no-fail-fast
 
       # The WebGPU build of a game: the game runtime compiles for browsers.
       - name: Check the game runtime for WebGPU (Linux)
