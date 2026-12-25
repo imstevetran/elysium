@@ -1189,6 +1189,22 @@ void theme(dynamic light, dynamic dark) {
   };
 }
 
+/// weight 100..900: the nearest of Flutter's nine weights.
+FontWeight _weight(double w) => FontWeight.values[((w / 100).round() - 1).clamp(0, 8)];
+
+/// font="heading" or "body": the theme's fonts; any other name is a family.
+String? _fontFamily(dynamic f) {
+  if (f is! String || f.isEmpty) return null;
+  String? theme(String k) {
+    final d = _isDark ? _themeDark : null;
+    final v = (d == null ? null : d[k]) ?? _themeLight?[k];
+    return v is String ? v : null;
+  }
+  if (f == 'heading') return theme('headingFont') ?? theme('font');
+  if (f == 'body') return theme('font');
+  return f;
+}
+
 bool get _isDark => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
 
 /// A role's colour in the theme the system is in (dark falls back to light).
@@ -1446,11 +1462,20 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
   Widget w;
   switch (name) {
     case 'Text':
+      final size = _num(a['size']);
+      final spacing = _num(a['letterSpacing']);
+      final line = _num(a['lineHeight']);
+      final weight = _num(a['weight']);
       w = Text(
         values.map((v) => ely.show(v)).join(),
+        textAlign: a['align'] == 'center' ? TextAlign.center : a['align'] == 'end' ? TextAlign.end : null,
         style: TextStyle(
-          fontSize: _num(a['size']),
-          fontWeight: a['bold'] == true ? FontWeight.bold : null,
+          fontSize: size,
+          fontWeight: weight != null ? _weight(weight) : a['bold'] == true ? FontWeight.bold : null,
+          fontFamily: _fontFamily(a['font']),
+          letterSpacing: spacing,
+          height: line,
+          fontFeatures: a['tabular'] == true ? const [FontFeature.tabularFigures()] : null,
           color: color,
         ),
       );

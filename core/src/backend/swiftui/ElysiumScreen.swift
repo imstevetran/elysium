@@ -84,6 +84,7 @@ struct ThemeSet: Decodable {
 
     func has(_ role: String) -> Bool { light?[role] != nil || dark?[role] != nil }
     var font: String? { dark?["font"]?.text ?? light?["font"]?.text }
+    var headingFont: String? { dark?["headingFont"]?.text ?? light?["headingFont"]?.text }
     var radius: Double? { light?["radius"]?.number ?? dark?["radius"]?.number }
 }
 
@@ -279,13 +280,38 @@ struct NodeView: View {
     private var fillsWidth: Bool { parent.cell || (parent.stretch && !parent.row) || (node.number("grow") != nil && parent.row) }
     private var fillsHeight: Bool { (parent.stretch && parent.row) || (node.number("grow") != nil && !parent.row) }
 
+    /// A Text's font: its family (or the theme's heading or body font), size,
+    /// weight and figures.
+    private var textFont: Font {
+        let size = CGFloat(node.number("size") ?? 17)
+        let weight: Font.Weight = {
+            guard let w = node.number("weight") else { return node.bool("bold") == true ? .bold : .regular }
+            let all: [Font.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
+            return all[max(0, min(8, Int((w / 100).rounded()) - 1))]
+        }()
+        let asked = node.text("font")
+        let family = asked == "heading" ? (appTheme.headingFont ?? appTheme.font) : asked == "body" || asked == nil ? appTheme.font : asked
+        var font: Font = family.map { .custom($0, size: size).weight(weight) } ?? .system(size: size, weight: weight)
+        if node.bool("tabular") == true { font = font.monospacedDigit() }
+        return font
+    }
+
+    /// lineHeight (a multiple of the size) as the gap SwiftUI adds between lines.
+    private var lineGap: CGFloat {
+        guard let h = node.number("lineHeight") else { return 0 }
+        let size = node.number("size") ?? 17
+        return CGFloat(max(0, (h - 1.2) * size))
+    }
+
     @ViewBuilder private var content: some View {
         let spacing = node.number("spacing") ?? 8
         switch node.type {
         case "Text":
             Text(node.shown)
-                .font(appTheme.font.map { .custom($0, size: node.number("size") ?? 17).weight(node.bool("bold") == true ? .bold : .regular) }
-                    ?? .system(size: node.number("size") ?? 17, weight: node.bool("bold") == true ? .bold : .regular))
+                .font(textFont)
+                .kerning(CGFloat(node.number("letterSpacing") ?? 0))
+                .lineSpacing(lineGap)
+                .multilineTextAlignment(node.text("align") == "center" ? .center : node.text("align") == "end" ? .trailing : .leading)
                 // The theme's text colour, where the view gives none of its own.
                 .modifier(Tint(color: node.text("color") == nil ? role("text") : nil))
         case "Button":

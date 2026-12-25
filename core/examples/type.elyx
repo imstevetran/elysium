@@ -1,0 +1,23 @@
+// Type on a page: the theme's heading and body fonts, weights between
+// regular and bold, letter spacing, line height, centred lines and figures
+// that line up.
+
+theme {
+    primary: "#1f3a5f"
+    text: "#1c1917"
+    font: "Helvetica"
+    headingFont: "Georgia"
+}
+
+component Type {
+    render {
+        <Column spacing={8} padding={16} width={360}>
+            <Text font="heading" size={28} weight={650} letterSpacing={-0.5}>"Maple Street house"</Text>
+            <Text weight={500} color="#5a6472">"2,160 sq ft · 3 bed"</Text>
+            <Text width={328} lineHeight={1.8} align="center">"Three bedrooms over two storeys, with a porch that faces the hills and the evening sun."</Text>
+            <Text tabular={true} size={20} font="system-ui">"$111,111.11"</Text>
+            <Text tabular={true} size={20} font="system-ui">"$888,888.88"</Text>
+            <Text width={328} align="end" font="Courier">"in Courier, at the end"</Text>
+        </Column>
+    }
+}

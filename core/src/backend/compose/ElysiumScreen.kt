@@ -83,6 +83,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -214,8 +215,15 @@ fun role(name: String, dark: Boolean = systemDark): Color? =
 
 /** The theme's corners, and its font (a system family: "serif", "monospace"). */
 fun themeRadius(): Double? = themeOf(false)?.optDouble("radius")?.takeIf { !it.isNaN() }
-fun themeFont(): FontFamily? = themeOf(systemDark)?.optString("font", "")?.takeIf { it.isNotEmpty() }
+fun themeFont(): FontFamily? = familyNamed(themeOf(systemDark)?.optString("font", ""))
+fun familyNamed(name: String?): FontFamily? = name?.takeIf { it.isNotEmpty() }
     ?.let { FontFamily(android.graphics.Typeface.create(it, android.graphics.Typeface.NORMAL)) }
+/** font="heading" or "body": the theme's fonts; any other name is a family. */
+fun fontFamilyOf(asked: String?): FontFamily? = when (asked) {
+    null, "", "body" -> themeFont()
+    "heading" -> familyNamed(themeOf(systemDark)?.optString("headingFont", "")) ?: themeFont()
+    else -> familyNamed(asked)
+}
 
 /** Material's colours with the theme's roles over them. */
 fun schemeOf(dark: Boolean): ColorScheme {
@@ -339,13 +347,26 @@ private fun NodeBody(node: Node, screen: Screen) {
     val tint = color(node.text("color"))
     CompositionLocalProvider(LocalContentColor provides (tint ?: LocalContentColor.current)) {
         when (node.type) {
-            "Text" -> Text(
-                node.shown,
-                modifier = m,
-                fontSize = (node.number("size") ?: 16.0).sp,
-                fontWeight = if (node.bool("bold") == true) FontWeight.Bold else FontWeight.Normal,
-                fontFamily = themeFont(),
-            )
+            "Text" -> {
+                val size = node.number("size") ?: 16.0
+                Text(
+                    node.shown,
+                    modifier = m,
+                    fontSize = size.sp,
+                    // weight 100..900 (bold is 700).
+                    fontWeight = node.number("weight")?.let { FontWeight(it.toInt().coerceIn(1, 1000)) }
+                        ?: if (node.bool("bold") == true) FontWeight.Bold else FontWeight.Normal,
+                    fontFamily = fontFamilyOf(node.text("font")),
+                    letterSpacing = (node.number("letterSpacing") ?: 0.0).sp,
+                    lineHeight = node.number("lineHeight")?.let { (it * size).sp } ?: androidx.compose.ui.unit.TextUnit.Unspecified,
+                    textAlign = when (node.text("align")) {
+                        "center" -> androidx.compose.ui.text.style.TextAlign.Center
+                        "end" -> androidx.compose.ui.text.style.TextAlign.End
+                        else -> null
+                    },
+                    style = if (node.bool("tabular") == true) LocalTextStyle.current.copy(fontFeatureSettings = "tnum") else LocalTextStyle.current,
+                )
+            }
             "Button" -> Button(
                 onClick = { screen.send(node, "onClick") },
                 modifier = m,

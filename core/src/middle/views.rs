@@ -93,11 +93,31 @@ pub const COMMON_EVENTS: &[(&str, Option<ArgType>)] = &[("onAppear", None)];
 
 /// `align` of a Row, Column or Grid: where children go across it.
 pub const ALIGN: &[&str] = &["start", "center", "end", "stretch"];
+/// `align` of a Text: where its lines go.
+pub const TEXT_ALIGN: &[&str] = &["start", "center", "end"];
 /// `justify` of a Row or Column: where children go along it.
 pub const JUSTIFY: &[&str] = &["start", "center", "end", "between", "around", "evenly"];
 
 pub const VIEWS: &[ViewSpec] = &[
-    ViewSpec { name: "Text", positional: Some((ArgType::Shown, true)), named: &[("size", ArgType::Num, false), ("bold", ArgType::Bool, false)], events: &[], children: false },
+    // weight 100..900 (bold is 700); font a family or the theme's "heading" or
+    // "body" font; letterSpacing in points; lineHeight a multiple of the size;
+    // align where the lines go; tabular: digits all as wide (for figures).
+    ViewSpec {
+        name: "Text",
+        positional: Some((ArgType::Shown, true)),
+        named: &[
+            ("size", ArgType::Num, false),
+            ("bold", ArgType::Bool, false),
+            ("weight", ArgType::Num, false),
+            ("font", ArgType::String, false),
+            ("letterSpacing", ArgType::Num, false),
+            ("lineHeight", ArgType::Num, false),
+            ("align", ArgType::String, false),
+            ("tabular", ArgType::Bool, false),
+        ],
+        events: &[],
+        children: false,
+    },
     ViewSpec { name: "Button", positional: Some((ArgType::String, false)), named: &[("label", ArgType::String, false), ("enabled", ArgType::Bool, false), ("variant", ArgType::String, false)], events: &[("onClick", None)], children: false },
     ViewSpec { name: "TextField", positional: None, named: &[("value", ArgType::String, true), ("placeholder", ArgType::String, false)], events: &[("onChange", Some(ArgType::String)), ("onSubmit", Some(ArgType::String))], children: false },
     ViewSpec { name: "Checkbox", positional: None, named: &[("checked", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
@@ -289,6 +309,7 @@ impl TypeChecker {
                     };
                     // align="centre": a word it doesn't know.
                     let words = match n.as_str() {
+                        "align" if v.name == "Text" => Some(TEXT_ALIGN),
                         "align" => Some(ALIGN),
                         "justify" => Some(JUSTIFY),
                         _ => None,

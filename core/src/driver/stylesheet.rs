@@ -699,13 +699,45 @@ fn prop(k: &str, v: &str) -> Result<Vec<(String, Val)>, String> {
         "font-size" => one("size", length(v).map(Val::Num), "a font size is in px, pt or rem"),
         "font-weight" => {
             let w = v.trim();
-            let bold = match w {
-                "bold" | "bolder" => true,
-                "normal" | "lighter" => false,
-                _ => w.parse::<f64>().map(|n| n >= 600.0).map_err(|_| "a font weight is bold, normal or 100 to 900".to_string())?,
-            };
-            Ok(vec![("bold".into(), Val::Bool(bold))])
+            match w {
+                "bold" | "bolder" => Ok(vec![("bold".into(), Val::Bool(true))]),
+                "normal" | "lighter" => Ok(vec![("bold".into(), Val::Bool(false))]),
+                _ => {
+                    let n = w.parse::<f64>().map_err(|_| "a font weight is bold, normal or 100 to 900".to_string())?;
+                    Ok(vec![("weight".into(), Val::Num(n))])
+                }
+            }
         }
+        "font-family" => {
+            // The first family; the theme's font stands behind it.
+            let first = v.split(',').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+            if first.is_empty() {
+                return Err("a font family has a name".into());
+            }
+            Ok(vec![("font".into(), Val::Str(first))])
+        }
+        "letter-spacing" => {
+            let t = v.trim();
+            let n = if t == "normal" { Some(0.0) } else if let Some(em) = t.strip_suffix("em") { em.trim().parse::<f64>().ok().map(|e| e * 16.0) } else { length(t) };
+            one("letterSpacing", n.map(Val::Num), "letter-spacing is in px, pt, rem or em")
+        }
+        "line-height" => {
+            let t = v.trim();
+            // A plain number or a percentage is a multiple of the size.
+            let n = if let Some(p) = t.strip_suffix('%') { p.trim().parse::<f64>().ok().map(|p| p / 100.0) } else { t.parse::<f64>().ok() };
+            one("lineHeight", n.map(Val::Num), "line-height here is a number (a multiple of the font size) or a percentage")
+        }
+        "text-align" => {
+            let a = match v.trim() {
+                "left" | "start" | "justify" => Some("start"),
+                "center" => Some("center"),
+                "right" | "end" => Some("end"),
+                _ => None,
+            };
+            // A Text's `align`; align-items is a Row's or Column's.
+            one("textAlign", a.map(|a| Val::Str(a.into())), "text-align is left, center or right")
+        }
+        "font-variant-numeric" => Ok(vec![("tabular".into(), Val::Bool(v.contains("tabular-nums")))]),
         "flex-grow" => one("grow", v.trim().parse::<f64>().ok().map(Val::Num), "flex-grow is a number"),
         "flex" => one("grow", words(v).first().and_then(|w| w.parse::<f64>().ok()).map(Val::Num), "flex here is a number (its grow)"),
         "justify-content" => one("justify", place(v, true).map(Val::Str), "justify is start, center, end, space-between, space-around or space-evenly"),
@@ -878,7 +910,14 @@ fn style_view(v: &mut ViewNode, sheets: &[Sheet], errors: &mut Vec<CompileError>
                 }
             }
         }
+        let text = v.name == "Text";
         for (k, val) in props {
+            // text-align places a Text's lines; align-items places a box's children.
+            let k = match (k.as_str(), text) {
+                ("textAlign", true) => "align".to_string(),
+                ("textAlign", false) | ("align", true) => continue,
+                _ => k,
+            };
             if !allowed.contains(&k.as_str()) || v.args.iter().any(|a| a.name.as_deref() == Some(k.as_str())) {
                 continue;
             }
@@ -935,6 +974,22 @@ mod tests {
             ]
         );
         assert!(s.warnings.iter().any(|w| w.contains("transform")), "{:?}", s.warnings);
+    }
+
+    #[test]
+    fn type_properties_become_a_texts_props() {
+        let s = from_css(".title { font-family: 'Bricolage Grotesque', serif; font-weight: 650; letter-spacing: -0.02em; line-height: 1.2; text-align: center; font-variant-numeric: tabular-nums }");
+        assert_eq!(
+            props_of(&s, "title"),
+            vec![
+                ("font".into(), Val::Str("Bricolage Grotesque".into())),
+                ("weight".into(), Val::Num(650.0)),
+                ("letterSpacing".into(), Val::Num(-0.32)),
+                ("lineHeight".into(), Val::Num(1.2)),
+                ("textAlign".into(), Val::Str("center".into())),
+                ("tabular".into(), Val::Bool(true)),
+            ]
+        );
     }
 
     #[test]

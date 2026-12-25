@@ -35,12 +35,23 @@ const __ui = (() => {
     }
     return roles.has(v) ? "var(" + roleVar(v) + ")" : named[v.toLowerCase()] || v;
   };
+  // font="heading" or "body": the theme's fonts; any other name is a family.
+  const fontCss = (f) => {
+    if (typeof f !== "string" || f === "") return "";
+    if (f === "heading") return "var(--ely-heading-font, var(--ely-font, inherit))";
+    if (f === "body") return "var(--ely-font, inherit)";
+    return family(f) + ", var(--ely-font, system-ui, sans-serif)";
+  };
+  // A family's name in CSS: quoted, except the generic ones (serif, system-ui...).
+  const generic = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji"]);
+  function family(f) { const s = String(f).trim(); return generic.has(s) ? s : JSON.stringify(s); }
   function theme(light, dark) {
     const block = (t) => {
       if (!t || typeof t !== "object") return "";
       let out = "";
       for (const [k, v] of Object.entries(t)) {
-        if (k === "font") out += "--ely-font: " + JSON.stringify(String(v)) + ", system-ui, -apple-system, \"Segoe UI\", sans-serif;";
+        if (k === "font") out += "--ely-font: " + family(v) + ", system-ui, -apple-system, \"Segoe UI\", sans-serif;";
+        else if (k === "headingFont") out += "--ely-heading-font: " + family(v) + ", var(--ely-font, system-ui, -apple-system, \"Segoe UI\", sans-serif);";
         else if (k === "radius") out += "--ely-radius: " + (typeof v === "number" ? v + "px" : String(v)) + ";";
         else if (typeof v === "string") { roles.add(k); out += roleVar(k) + ": " + (named[v.toLowerCase()] || v) + ";"; }
       }
@@ -199,7 +210,12 @@ const __ui = (() => {
       case "Text":
         set(d, "textContent", v.values.map(text).join(""));
         s.fontSize = px(a.size) || "";
-        s.fontWeight = a.bold === true ? "bold" : "";
+        s.fontWeight = typeof a.weight === "number" ? String(Math.round(a.weight)) : a.bold === true ? "bold" : "";
+        s.fontFamily = fontCss(a.font);
+        s.letterSpacing = px(a.letterSpacing) || "";
+        s.lineHeight = typeof a.lineHeight === "number" ? String(a.lineHeight) : "";
+        s.textAlign = a.align === "center" || a.align === "end" ? a.align : "";
+        s.fontVariantNumeric = a.tabular === true ? "tabular-nums" : "";
         break;
       case "Button":
         set(d, "textContent", text(a.label ?? first(v) ?? ""));
