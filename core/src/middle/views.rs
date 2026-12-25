@@ -88,6 +88,9 @@ pub const VIEWS: &[ViewSpec] = &[
     ViewSpec { name: "ScrollView", positional: None, named: &[], events: &[], children: true },
     ViewSpec { name: "ListView", positional: None, named: &[("spacing", ArgType::Num, false)], events: &[], children: true },
     ViewSpec { name: "Card", positional: None, named: &[], events: &[("onClick", None)], children: true },
+    // A game in a box of the page: `onFrame` runs each frame with the seconds
+    // since the last, and game.* draws in the box (game.width() is its width).
+    ViewSpec { name: "Game", positional: None, named: &[], events: &[("onFrame", Some(ArgType::Float))], children: false },
     ViewSpec { name: "Screen", positional: None, named: &[("title", ArgType::String, false)], events: &[], children: true },
 ];
 

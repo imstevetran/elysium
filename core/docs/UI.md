@@ -261,6 +261,9 @@ component App {
 | `Row`        | Horizontal stack layout     | children views                |
 | `ScrollView` | Scrollable container        | `axis` (vertical/horizontal)  |
 | `ListView`   | Scrollable list that draws only the rows on screen | rows as children (`for r in rows { ... }`), `spacing` |
+| `Game`       | A game in a box of the page | `onFrame={(dt) -> ...}`, `width`, `height` |
+
+**A game inside a page.** `<Game onFrame={(dt) -> { ... }} />` runs a frame function in a box of the page, about 60 times a second, and every `game.*` call works inside it: `game.width()` and `game.height()` are the box's size, the mouse and touches are read over the box, keys go to it once it's clicked, and 3D (`game.camera`, `game.cube`, ...) draws in it. The frame function can change the component's state, so a click on a plan can pick a room in an inspector beside it, while the rest of the page stays real page views: text you can select, links, scrolling. Game drawing in the box takes the app's theme roles. On the web it's a `<canvas>`. Without `width` it fills its row and is 300 tall. See `examples/game_view.elyx`.
 
 Any view or component also takes `key`. In a list that changes, give each item's view a key that names the item, so a component's `state` stays with its item when others are added, removed or moved:
 

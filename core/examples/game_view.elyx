@@ -1,0 +1,33 @@
+// A game in a box of a page: <Game onFrame={(dt) -> ...}> runs its frame
+// function every frame, and game.* draws inside the box (game.width() and
+// game.height() are its size, game.mouseX() is over it). The frame function
+// can change the component's state, so a click on the plan picks a room in
+// the inspector beside it, a real page column with real text.
+
+theme { primary: "#1f3a5f", surface: "#ffffff", background: "#f6f1e7" }
+
+component Workspace {
+    state picked = "nothing"
+    state clicks = 0
+
+    render {
+        <Row spacing={16}>
+            <Game width={480} height={320} onFrame={(dt) -> {
+                game.clear("#ecefea")
+                let over = game.mouseX() < game.width() / 2.0
+                game.rect(20.0, 20.0, game.width() / 2.0 - 40.0, game.height() - 40.0, if over { "primary/60" } else { "surface" })
+                game.rect(game.width() / 2.0 + 20.0, 20.0, game.width() / 2.0 - 40.0, game.height() - 40.0, if over { "surface" } else { "primary/60" })
+                game.text("" + game.width() + " x " + game.height(), 30.0, 30.0, 16.0, "#000000")
+                if game.mousePressed() {
+                    picked = if over { "the kitchen" } else { "the garage" }
+                    clicks = clicks + 1
+                }
+            }} />
+            <Column width={220} spacing={8}>
+                <Text bold={true}>"Inspector"</Text>
+                <Text>"Picked: " + picked</Text>
+                <Text>"Clicks: " + clicks</Text>
+            </Column>
+        </Row>
+    }
+}

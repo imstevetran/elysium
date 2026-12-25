@@ -2006,9 +2006,9 @@ const __ely = (() => {
     const sounds = new Map();
     // Videos by name: a <video> element, never added to the page.
     const videos = new Map();
-    const down = new Set(), pressed = new Set();
+    let down = new Set(), pressed = new Set();
     let mx = 0, my = 0, mdown = false, mpressed = false, wheel = 0;
-    const mbuttons = new Set(), mbpressed = new Set();
+    let mbuttons = new Set(), mbpressed = new Set();
     let frames = 0;
     // Game controllers and joysticks, read once a frame (the web's Gamepad
     // API; "standard" ones have their buttons in the standard order), and
@@ -2211,6 +2211,89 @@ const __ely = (() => {
       };
       requestAnimationFrame(tick);
       return null;
+    }
+    // ---------- a game in a box of a page (<Game frame={...}>) ----------
+    // Each <Game> view has its own canvas, size and input; while its frame
+    // function runs they are the game's (game.width() is its box's width,
+    // game.mouseX() is over it), so every game.* call works inside it. One
+    // loop draws every <Game> on the page.
+    const embeds = new Set();
+    let embedLoop = false;
+    function embed(canvas, frame) {
+      const st = {
+        canvas, ctx: canvas.getContext("2d"), frame, W: 1, H: 1, last: performance.now(), cursor: "",
+        choice: { name: "default", pictures: [], hot: [0, 0], fps: 0 },
+        mx: 0, my: 0, mdown: false, mpressed: false, wheel: 0, mbuttons: new Set(), mbpressed: new Set(),
+        down: new Set(), pressed: new Set(), typed: "",
+      };
+      canvas.tabIndex = 0;
+      const at = (e) => { const r = canvas.getBoundingClientRect(); st.mx = e.clientX - r.left; st.my = e.clientY - r.top; };
+      canvas.addEventListener("pointerdown", (e) => {
+        at(e); st.mdown = true; st.mpressed = true;
+        if (e.pointerType === "mouse") { if (!st.mbuttons.has(e.button)) st.mbpressed.add(e.button); st.mbuttons.add(e.button); }
+        canvas.focus({ preventScroll: true });
+        try { canvas.setPointerCapture(e.pointerId); } catch {}
+      });
+      canvas.addEventListener("pointermove", at);
+      const up = (e) => { st.mdown = false; if (e.pointerType === "mouse") st.mbuttons.delete(e.button); };
+      canvas.addEventListener("pointerup", up);
+      canvas.addEventListener("pointercancel", up);
+      canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+      canvas.addEventListener("wheel", (e) => { e.preventDefault(); st.wheel += e.deltaMode === 1 ? e.deltaY : e.deltaMode === 2 ? e.deltaY * 20 : e.deltaY / 20; }, { passive: false });
+      // Keys while it has the focus (a click gives it).
+      const key = (e) => e.code || e.key;
+      canvas.addEventListener("keydown", (e) => {
+        if (e.key === "Backspace") st.typed += "\b";
+        else if (e.key === "Enter") st.typed += "\n";
+        else if ([...e.key].length === 1 && !e.ctrlKey && !e.metaKey) st.typed += e.key;
+        if (!st.down.has(key(e))) st.pressed.add(key(e));
+        st.down.add(key(e));
+        if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
+      });
+      canvas.addEventListener("keyup", (e) => st.down.delete(key(e)));
+      canvas.addEventListener("blur", () => st.down.clear());
+      embeds.add(st);
+      if (!start) start = performance.now();
+      if (!embedLoop) { embedLoop = true; requestAnimationFrame(embedTick); }
+      return st;
+    }
+    function embedTick(now) {
+      for (const st of [...embeds]) {
+        // A view taken off the page stops.
+        if (!st.canvas.isConnected) { if (st.seen) embeds.delete(st); continue; }
+        st.seen = true;
+        const r = st.canvas.getBoundingClientRect(), ratio = globalThis.devicePixelRatio || 1;
+        st.W = Math.max(1, Math.round(r.width)); st.H = Math.max(1, Math.round(r.height));
+        const pw = Math.round(st.W * ratio), ph = Math.round(st.H * ratio);
+        if (st.canvas.width !== pw || st.canvas.height !== ph) {
+          st.canvas.width = pw; st.canvas.height = ph;
+          st.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+          st.ctx.imageSmoothingEnabled = false;
+        }
+        const dt = Math.min((now - st.last) / 1000, 0.1);
+        st.last = now;
+        // The game's state becomes this view's while its frame runs.
+        const saved = [ctx, W, H, scale, fill, cursor, mx, my, mdown, mpressed, wheel, mbuttons, mbpressed, down, pressed, typed];
+        [ctx, W, H, scale, fill, cursor] = [st.ctx, st.W, st.H, 1, false, st.choice];
+        [mx, my, mdown, mpressed, wheel, mbuttons, mbpressed, down, pressed, typed] = [st.mx, st.my, st.mdown, st.mpressed, st.wheel, st.mbuttons, st.mbpressed, st.down, st.pressed, st.typed];
+        cursorUi = "";
+        try {
+          readPads();
+          st.frame(dt);
+          flush3();
+        } catch (e) {
+          if (e instanceof Panic) { writeErr("panic: " + e.message + "\n"); embeds.delete(st); } else { report(e); }
+        } finally {
+          const want = cursorAt((now - start) / 1000);
+          if (want !== st.cursor) { st.canvas.style.cursor = want; st.cursor = want; }
+          // What the frame changed: its cursor, and a click a menu used up.
+          st.choice = cursor; st.mpressed = mpressed;
+          [ctx, W, H, scale, fill, cursor, mx, my, mdown, mpressed, wheel, mbuttons, mbpressed, down, pressed, typed] = saved;
+        }
+        st.pressed.clear(); st.mpressed = false; st.mbpressed.clear(); st.wheel = 0; st.typed = "";
+      }
+      frames++;
+      if (embeds.size) requestAnimationFrame(embedTick); else embedLoop = false;
     }
     // ---------- 3D (decision 35) ----------
     // The same sums as the native runtime (elysium-rt/src/game3d.rs): each
@@ -3415,6 +3498,7 @@ const __ely = (() => {
 
     const api = {
       run,
+      _embed: embed,
       clear: (c) => { tris3 = []; sky3 = tint(c); if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(0, 0, W, H); } return null; },
       rect: (x, y, w, h, c) => { if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(x, y, w, h); } return null; },
       circle: (x, y, r, c) => {
@@ -3546,7 +3630,7 @@ const __ely = (() => {
       ...three,
     };
     // 3D goes under 2D: the triangles so far are drawn before any 2D drawing.
-    const queries = new Set(["run", "clear", "keyDown", "keyPressed", "keysDown", "keysPressed", "frame", "mouseButton", "mouseButtonPressed", "pads", "padName", "padButton", "padAxis", "padPressed", "mouseX", "mouseY", "mouseDown", "mousePressed", "wheel", "touches", "touchX", "touchY", "width", "height", "time", "videoTime", "videoDone", "uiLayout", "component", "sound", "tone", "_draw", ...Object.keys(three)]);
+    const queries = new Set(["run", "clear", "keyDown", "keyPressed", "keysDown", "keysPressed", "frame", "mouseButton", "mouseButtonPressed", "pads", "padName", "padButton", "padAxis", "padPressed", "mouseX", "mouseY", "mouseDown", "mousePressed", "wheel", "touches", "touchX", "touchY", "width", "height", "time", "videoTime", "videoDone", "uiLayout", "component", "sound", "tone", "_draw", "_embed", ...Object.keys(three)]);
     for (const k of Object.keys(api)) {
       if (queries.has(k)) continue;
       const f = api[k];

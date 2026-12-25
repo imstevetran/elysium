@@ -51,6 +51,8 @@ const __ui = (() => {
     let el = document.getElementById("ely-theme");
     if (!el) { el = document.createElement("style"); el.id = "ely-theme"; document.head.appendChild(el); }
     el.textContent = css;
+    // A <Game> in the page draws with the same roles.
+    if (__ely.game && __ely.game.theme) __ely.game.theme(light, dark);
   }
   const px = (v) => (typeof v === "number" ? v + "px" : null);
   const text = (v) => (typeof v === "string" ? v : __ely.show(v));
@@ -60,7 +62,7 @@ const __ui = (() => {
   const TAG = {
     Text: "p", Button: "button", TextField: "input", Checkbox: "label", Switch: "label", Slider: "input",
     Image: "img", Spacer: "div", Column: "div", Row: "div", Stack: "div", ScrollView: "div", ListView: "div",
-    Card: "div", Screen: "div",
+    Card: "div", Screen: "div", Game: "canvas",
   };
 
   // A record of what is on screen: its vnode, DOM node, children, and the
@@ -145,6 +147,10 @@ const __ui = (() => {
         d.addEventListener("keydown", (e) => {
           if (e.key === "Enter" && rec.v.on.onSubmit) rec.v.on.onSubmit(d.value);
         });
+        break;
+      case "Game":
+        // A game in this box: its frame function runs each frame (the newest one).
+        __ely.game._embed(d, (dt) => rec.v.on.onFrame && rec.v.on.onFrame(dt));
         break;
       case "Slider":
         d.type = "range";
@@ -621,6 +627,7 @@ const __ui = (() => {
     @media (prefers-reduced-motion: reduce) { .ely-in-fade, .ely-in-slide, .ely-in-scale { animation: none; } }
     .ely-textfield { font: inherit; padding: 14px 16px; border: 1px solid var(--ely-border, #77767a); border-radius: var(--ely-radius, 4px); min-width: 0; }
     .ely-checkbox, .ely-switch { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+    .ely-game { display: block; width: 100%; height: 300px; min-width: 0; touch-action: none; outline: none; }
     .ely-card { border-radius: var(--ely-radius, 12px); padding: 12px; background: var(--ely-surface, #f3f0f7); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
     .ely-stack { display: grid; }
     .ely-stack > * { grid-area: 1 / 1; }
