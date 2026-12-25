@@ -1,0 +1,50 @@
+// An Elysium program used from Rust: `elysium build --target rust
+// rust_shapes.ely` writes a Cargo crate whose public functions are typed Rust
+// (`pub fn area(s: Value) -> Result<f64, Error>`, `pub fn total(xs:
+// Vec<i64>) -> Result<i64, Error>`), with `shape::circle(2.0)` to make a
+// Shape, and a binary that runs `main`. `elysium run --target rust
+// rust_shapes.ely` builds and runs that binary.
+
+enum Shape { Circle(r: Float), Square(side: Float) }
+
+let greeting = "hi from Elysium"
+var calls = 0
+
+/// Summary: The area of a shape.
+func area(s: Shape) -> Float {
+    calls = calls + 1
+    match s {
+        case Circle(r) => 3.14 * r * r
+        case Square(side) => side * side
+    }
+}
+
+/// Summary: Half of an even number; an error for an odd one.
+func half(n: Int) -> Result<Int, String> {
+    if n % 2 == 0 { ok(n / 2) } else { err("odd") }
+}
+
+/// Summary: The total of some numbers.
+func total(xs: [Int]) -> Int {
+    var t = 0
+    for x in xs { t = t + x }
+    t
+}
+
+/// Summary: A greeting for a name, or an error for an empty one.
+func greet(name: String) throws -> String {
+    if name == "" { throw "no name" }
+    greeting + ", " + name + " (" + calls + " calls)"
+}
+
+/// Summary: The first word, if there is one.
+func firstWord(text: String) -> String? {
+    let words = text.split(" ")
+    if words.length > 0 && words[0] != "" { words[0] } else { nil }
+}
+
+func main() {
+    print(area(Square(2.0)))
+    print(half(4))
+    print(total([1, 2, 3]))
+}

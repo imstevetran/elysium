@@ -1739,3 +1739,97 @@ mod node_tests {
         assert!(node_advisory("").is_none());
     }
 }
+
+/// `--target rust`: the program as a Cargo crate in `dir` that Rust code
+/// depends on or runs. `src/lib.rs` is the program with a typed public
+/// function for each public Elysium function; `src/main.rs`, when there's a
+/// `main`, runs it; `elysium-rt/` is the runtime it needs, beside it, so the
+/// crate builds on its own (`cargo build`, `cargo run`). Returns the crate's
+/// package name.
+pub fn build_rust(file: &PathBuf, dir: &Path, env: &str) -> error::Result<String> {
+    use crate::backend::rust;
+    let (program, type_checker) = load_checked(file, env, "native")?;
+    let has_main = program.items.iter().any(|i| matches!(&i.value, ast::Item::Function(f) if f.name == "main"));
+    let docs = fs::read_to_string(file).map(|text| doc_comments(&text)).unwrap_or_default();
+    let code = rust::emit_rust_crate(&program, Some(&type_checker), has_main, &docs);
+    let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
+    let mut name: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+    if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+        name = format!("ely_{}", name);
+    }
+    // The runtime as its own crate beside the program's; its warnings are
+    // the compiler's business, not the crate user's.
+    let rt = dir.join("elysium-rt");
+    write_runtime(&rt)?;
+    let lib = rt.join("src/lib.rs");
+    if let Ok(text) = fs::read_to_string(&lib) {
+        if !text.starts_with("#![allow(warnings)]") {
+            write_if_changed(&lib, &format!("#![allow(warnings)]\n{}", text))?;
+        }
+    }
+    let mut wanted: Vec<&str> = Vec::new();
+    if code.contains("call_mod(\"game\"") {
+        wanted.push("\"game\"");
+    }
+    if code.contains("call_mod(\"server\"") || code.contains("call_mod(\"mqtt\"") {
+        wanted.push("\"tls\"");
+    }
+    let features = if wanted.is_empty() { String::new() } else { format!(", features = [{}]", wanted.join(", ")) };
+    let bin = if has_main { format!("\n[[bin]]\nname = \"{name}\"\npath = \"src/main.rs\"\n") } else { String::new() };
+    let manifest = format!(
+        "# Written by `elysium build --target rust` from {source}: change the\n# Elysium source and build again rather than editing this crate.\n[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"src/lib.rs\"\n{bin}\n[dependencies]\nelysium-rt = {{ path = \"elysium-rt\"{features} }}\n\n[profile.release]\nopt-level = 3\nlto = true\ncodegen-units = 1\n\n[workspace]\n",
+        source = file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+    );
+    write_if_changed(&dir.join("Cargo.toml"), &manifest)?;
+    write_if_changed(&dir.join("src/lib.rs"), &code)?;
+    let main_rs = dir.join("src/main.rs");
+    if has_main {
+        write_if_changed(&main_rs, &format!("// Runs the program: its top level, then `main`.\nfn main() {{\n    {name}::run()\n}}\n"))?;
+    } else if main_rs.exists() {
+        let _ = fs::remove_file(&main_rs);
+    }
+    // A game finds its pictures in `assets` beside where it runs.
+    copy_assets(file, dir)?;
+    Ok(name)
+}
+
+/// `elysium run --target rust`: the crate built (in the cache) and its
+/// binary run, as `cargo run` in it would.
+pub fn run_rust(file: &PathBuf, env: &str) -> error::Result<()> {
+    let dir = native_root().with_file_name("rust").join(cache_name(file));
+    let name = build_rust(file, &dir, env)?;
+    if !dir.join("src/main.rs").exists() {
+        return Err(error::CompileError::new("--target rust runs a program with a `main`; this one is a library (use `elysium build --target rust`)".to_string()));
+    }
+    let release = super::options::get().release;
+    cargo_build(&dir, None, release, &[])?;
+    let exe = native_target().join(if release { "release" } else { "debug" }).join(format!("{}{}", name, std::env::consts::EXE_SUFFIX));
+    let status = Command::new(&exe)
+        .status()
+        .map_err(|e| error::CompileError::new(format!("couldn't run {}: {}", exe.display(), e)))?;
+    std::process::exit(status.code().unwrap_or(1));
+}
+
+/// Each `///` comment in a source file, by the name of the function or enum
+/// it stands above (the parser doesn't keep them).
+fn doc_comments(text: &str) -> std::collections::HashMap<String, String> {
+    let mut docs = std::collections::HashMap::new();
+    let mut pending: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(doc) = t.strip_prefix("///") {
+            pending.push(doc.trim());
+            continue;
+        }
+        if !pending.is_empty() {
+            let words: Vec<&str> = t.split(|c: char| c.is_whitespace() || c == '(' || c == '{' || c == '<').filter(|w| !w.is_empty()).collect();
+            if let Some(i) = words.iter().position(|w| *w == "func" || *w == "enum") {
+                if let Some(name) = words.get(i + 1) {
+                    docs.insert(name.to_string(), pending.join("\n"));
+                }
+            }
+        }
+        pending.clear();
+    }
+    docs
+}

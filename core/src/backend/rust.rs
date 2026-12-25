@@ -44,6 +44,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("src/arc.rs", include_str!("../../elysium-rt/src/arc.rs")),
     ("src/task.rs", include_str!("../../elysium-rt/src/task.rs")),
     ("src/theme.rs", include_str!("../../elysium-rt/src/theme.rs")),
+    ("src/interop.rs", include_str!("../../elysium-rt/src/interop.rs")),
     ("src/channel.rs", include_str!("../../elysium-rt/src/channel.rs")),
     ("src/ui.rs", include_str!("../../elysium-rt/src/ui.rs")),
     ("src/screen.rs", include_str!("../../elysium-rt/src/screen.rs")),
@@ -2222,5 +2223,171 @@ func count(n: Int) -> Int {
         // A closure uses this one, and a parameter's value goes into that one: values.
         assert!(code.contains("l_shared: V") || code.contains("let l_shared = cell(") || code.contains("let mut l_shared: V"), "{}", code);
         assert!(code.contains("let mut l_later: V"), "{}", code);
+    }
+}
+
+// ---------- `--target rust`: a crate Rust code depends on ----------
+
+/// A Rust crate made from a program (`--target rust`): the program as
+/// Rust, then a typed public function for each public Elysium function
+/// (`func area(s: Shape) -> Float` becomes `pub fn area(s: Value) ->
+/// Result<f64, Error>`), and `run()` for a program with a `main`, which the
+/// crate's binary calls. Values are the runtime's, so the API is for one
+/// thread, like the program.
+/// `docs`: each function's and enum's `///` comment, by name.
+pub fn emit_rust_crate(program: &Program, tc: Option<&TypeChecker>, has_main: bool, docs: &HashMap<String, String>) -> String {
+    let mut code = emit_program(program, tc, RustMode::Lib);
+    code.push_str(
+        "\n// ---------- the crate's public Rust API ----------\n\n\
+/// An Elysium value: what a function takes or gives when its type has no Rust counterpart (a record, an enum, a class).\n\
+pub use elysium_rt::value::V as Value;\n\
+/// Why a call failed: an error the Elysium code threw, or a bug it found while running.\n\
+pub use elysium_rt::interop::Error;\n\
+pub use elysium_rt::interop::{case_of, field_of, record, show_value, FromValue, IntoValue};\n\n\
+thread_local! {\n    static __STARTED: std::cell::Cell<bool> = std::cell::Cell::new(false);\n}\n\n\
+/// The program's top level, run once before the first call.\n\
+fn __start() -> Result<(), Error> {\n    if !__STARTED.with(|s| s.replace(true)) {\n        elysium_rt::interop::finish_call(__init())?;\n    }\n    Ok(())\n}\n",
+    );
+    for f in exported_functions(program) {
+        // An async function gives a task, which a Rust caller can't await.
+        if f.is_async {
+            continue;
+        }
+        let sig = tc.and_then(|t| t.signature_of(&f.name));
+        let mut params = Vec::new();
+        let mut args = Vec::new();
+        for (i, p) in f.params.iter().enumerate() {
+            let name = rust_ident(&snake(&p.name));
+            let ty = if p.is_rest {
+                "Vec<Value>".to_string()
+            } else {
+                let known = sig.as_ref().and_then(|(ps, _)| ps.get(i)).map(|t| rust_type(t, true));
+                known.unwrap_or_else(|| "Value".into())
+            };
+            params.push(format!("{}: {}", name, ty));
+            args.push(format!("{}.into_value()", name));
+        }
+        let ret = sig.as_ref().map(|(_, r)| rust_type(r, false)).unwrap_or_else(|| "Value".into());
+        if let Some(doc) = docs.get(&f.name) {
+            for line in doc.lines() {
+                let line = line.trim().trim_start_matches("Summary:").trim();
+                code.push_str(&format!("\n/// {}", line));
+            }
+        } else {
+            code.push('\n');
+        }
+        code.push_str(&format!(
+            "\npub fn {}({}) -> Result<{}, Error> {{\n    __start()?;\n    let v = elysium_rt::interop::finish_call(f_{}({}))?;\n    <{}>::from_value(v)\n}}\n",
+            rust_ident(&snake(&f.name)),
+            params.join(", "),
+            ret,
+            ident(&f.name),
+            args.join(", "),
+            ret
+        ));
+    }
+    // Each enum's cases, to make one in Rust: `shape::circle(2.0)`.
+    for item in &program.items {
+        let Item::Enum(en) = &item.value else { continue };
+        let doc = docs.get(&en.name).map(|d| d.lines().map(|l| l.trim().trim_start_matches("Summary:").trim()).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        code.push_str(&format!("\n/// The cases of `{}`, to make one (`case_of` and `field_of` read one back). {}\npub mod {} {{\n    use super::*;\n", en.name, doc, rust_ident(&snake(&en.name))));
+        for v in &en.variants {
+            let params: Vec<String> = v.fields.iter().map(|f| format!("{}: {}", rust_ident(&snake(&f.name)), f.type_ann.as_ref().map(|t| written_rust_type(t, true)).unwrap_or_else(|| "Value".into()))).collect();
+            let args: Vec<String> = v.fields.iter().map(|f| format!("{}.into_value()", rust_ident(&snake(&f.name)))).collect();
+            code.push_str(&format!(
+                "    pub fn {}({}) -> Value {{\n        e_{}({})\n    }}\n",
+                rust_ident(&snake(&v.name)),
+                params.join(", "),
+                ident(&v.name),
+                args.join(", ")
+            ));
+        }
+        code.push_str("}\n");
+    }
+    if has_main {
+        code.push_str(
+            "\n/// Runs the program as its own binary does: the top level, then `main`; reports an error and exits.\n\
+pub fn run() -> ! {\n    elysium_rt::value::run_main(|| {\n        __STARTED.with(|s| s.set(true));\n        __init()?;\n        f_main()\n    })\n}\n",
+        );
+    }
+    code
+}
+
+/// A type as Rust names it in the crate's API: numbers, text, lists,
+/// optionals and results as Rust's own; anything else as `Value`.
+/// A parameter takes text as `&str`.
+fn rust_type(t: &Type, param: bool) -> String {
+    match t {
+        Type::Int => "i64".into(),
+        Type::Float => "f64".into(),
+        Type::Bool => "bool".into(),
+        Type::String if param => "&str".into(),
+        Type::String | Type::Char => "String".into(),
+        Type::Nil => "()".into(),
+        Type::Named(n, _) if n == "Num" => "f64".into(),
+        Type::Named(n, _) if n == "Void" => "()".into(),
+        Type::Array(inner) => format!("Vec<{}>", rust_type(inner, false)),
+        Type::Option(inner) => match rust_type(inner, false).as_str() {
+            "Value" => "Value".into(),
+            r => format!("Option<{}>", r),
+        },
+        Type::Result(a, b) => format!("Result<{}, {}>", rust_type(a, false), rust_type(b, false)),
+        _ => "Value".into(),
+    }
+}
+
+/// A type as written (`Float`, `[String]`), as the crate's API names it.
+fn written_rust_type(t: &TypeExpr, param: bool) -> String {
+    match t {
+        TypeExpr::Named(n) => match n.as_str() {
+            "Int" => "i64".into(),
+            "Float" | "Num" => "f64".into(),
+            "Bool" => "bool".into(),
+            "String" if param => "&str".into(),
+            "String" => "String".into(),
+            _ => "Value".into(),
+        },
+        TypeExpr::Array(inner) => format!("Vec<{}>", written_rust_type(inner, false)),
+        TypeExpr::Generic(n, args) if n == "List" && args.len() == 1 => format!("Vec<{}>", written_rust_type(&args[0], false)),
+        TypeExpr::Option(inner) => match written_rust_type(inner, false).as_str() {
+            "Value" => "Value".into(),
+            r => format!("Option<{}>", r),
+        },
+        _ => "Value".into(),
+    }
+}
+
+/// `speedKmh` as Rust spells a function: `speed_kmh`.
+fn snake(name: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = name.chars().collect();
+    for (i, c) in chars.iter().enumerate() {
+        if c.is_uppercase() {
+            let prev_lower = i > 0 && (chars[i - 1].is_lowercase() || chars[i - 1].is_ascii_digit());
+            let next_lower = chars.get(i + 1).map_or(false, |n| n.is_lowercase());
+            if i > 0 && (prev_lower || next_lower && chars[i - 1].is_uppercase()) {
+                out.push('_');
+            }
+            out.extend(c.to_lowercase());
+        } else {
+            out.push(*c);
+        }
+    }
+    out
+}
+
+/// A name Rust can use: a keyword gets `r#`.
+fn rust_ident(name: &str) -> String {
+    const KEYWORDS: &[&str] = &[
+        "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod",
+        "move", "mut", "pub", "ref", "return", "static", "struct", "trait", "true", "type", "unsafe", "use", "where", "while", "async", "await", "dyn",
+        "abstract", "become", "box", "do", "final", "macro", "override", "priv", "typeof", "unsized", "virtual", "yield", "try", "gen",
+    ];
+    if name == "self" || name == "Self" || name == "super" {
+        format!("{}_", name)
+    } else if KEYWORDS.contains(&name) {
+        format!("r#{}", name)
+    } else {
+        name.to_string()
     }
 }

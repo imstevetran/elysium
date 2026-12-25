@@ -188,6 +188,8 @@ pub enum Commands {
     },
     /// Generate HTML CSS for syntax highlighting
     HighlightCss,
+    /// List the targets `build --target` and `run --target` take
+    Targets,
     /// Launch the interactive REPL (Read-Eval-Print Loop)
     Repl,
     /// Generate Markdown documentation from a source file

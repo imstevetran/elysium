@@ -12,6 +12,7 @@ pub const TARGETS: &[(&str, &str)] = &[
     ("native", "a native program for this computer, through Rust (also: macos); a UI app becomes a Flutter desktop app"),
     ("windows", "a Windows program (.exe), cross-built from any computer with MinGW; a UI app is built on Windows"),
     ("linux", "a Linux program, built on Linux"),
+    ("rust", "a Cargo crate: the program as Rust with a typed public function for each public function, its runtime beside it; run builds and runs its binary"),
     ("lib", "a core module as a library for this computer, with Dart bindings"),
     ("js", "one JavaScript file for Node and browsers"),
     ("dart", "a Dart program for the command line"),
@@ -191,6 +192,16 @@ pub fn build_for(target: &str, file: &PathBuf, output: Option<PathBuf>, env: &st
             println!("Wrote {} (serve the folder to play it: `elysium run --target webgpu`)", index.display());
             Ok(true)
         }
+        "rust" => {
+            let dir = output.unwrap_or_else(|| {
+                let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into());
+                file.with_file_name(format!("{}_rust", stem))
+            });
+            let name = super::compile::build_rust(file, &dir, env)?;
+            let how = if dir.join("src/main.rs").exists() { "`cargo run` there runs it" } else { "add it to a Rust project's [dependencies] with a path" };
+            println!("Wrote the crate {} to {} ({}; its public functions are typed Rust, see src/lib.rs)", name, dir.display(), how);
+            Ok(true)
+        }
         "web" => {
             let dir = web_dir(file, output);
             let index = super::compile::build_web(file, &dir, env, debug_build())?;
@@ -308,6 +319,7 @@ pub fn run_for(target: &str, file: &PathBuf, env: &str, record: Option<&PathBuf>
             super::compile::serve_dir(&dir)?;
             Ok(true)
         }
+        "rust" => super::compile::run_rust(file, env).map(|_| true),
         "webgpu" => {
             let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "game".into());
             let dir = super::compile::native_root().with_file_name("webgpu").join(stem);

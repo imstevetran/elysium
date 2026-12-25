@@ -27,6 +27,7 @@ mod game_window;
 #[cfg(feature = "gpu")]
 mod pads;
 pub mod host;
+pub mod interop;
 pub mod modules;
 pub mod screen;
 pub mod server;

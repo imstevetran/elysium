@@ -51,6 +51,12 @@ fn main() {
             driver::highlight_file(file, format, output)
         }
         cli::Commands::Lint { file, format } => driver::lint_file(file, format),
+        cli::Commands::Targets => {
+            for (t, what) in driver::TARGETS {
+                println!("  {:<14} {}", t, what);
+            }
+            Ok(())
+        }
         cli::Commands::HighlightCss => {
             println!("{}", elysium::highlighter::css());
             Ok(())

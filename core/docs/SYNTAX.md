@@ -1232,6 +1232,46 @@ or pass the data it needs. `print` inside the module shows in the app's log,
 and an error in it is the same error in the app. `examples/shop/` is a cart
 priced by a core module.
 
+### 12.10 Rust crates (`--target rust`)
+
+A program (or a library of functions) builds into a Cargo crate that Rust
+code depends on, so a Rust project can use Elysium code as one of its own
+crates:
+
+```sh
+elysium build --target rust shapes.ely -o shapes/   # the crate
+elysium run --target rust shapes.ely                # build it and run main
+```
+
+The crate holds `src/lib.rs` (the program as Rust), `src/main.rs` when the
+program has a `main` (`cargo run` runs it, with its arguments), and
+`elysium-rt/`, the runtime, beside it, so it builds on its own. Change the
+Elysium source and build again rather than editing the crate.
+
+Each public function becomes a typed Rust function. Numbers, text, `Bool`,
+lists, optionals and results take Rust's own types; anything else (a
+record, an enum, a class) is a `Value`. A call that throws, or finds a bug,
+gives `Err(Error)` instead of stopping the program, and the top level runs
+once, before the first call. An enum's cases are made with a module of the
+enum's name. For `examples/rust_shapes.ely`:
+
+```rust
+// func area(s: Shape) -> Float            /  func half(n: Int) -> Result<Int, String>
+pub fn area(s: Value) -> Result<f64, Error>
+pub fn half(n: i64) -> Result<Result<i64, String>, Error>
+// func greet(name: String) throws -> String / func firstWord(text: String) -> String?
+pub fn greet(name: &str) -> Result<String, Error>
+pub fn first_word(text: &str) -> Result<Option<String>, Error>
+
+let sq = rust_shapes::shape::square(3.0);
+let a = rust_shapes::area(sq.clone())?;              // 9.0
+let side = rust_shapes::field_of(&sq, "side");       // a Value: 3.0
+```
+
+`case_of(&v)` gives an enum value's case, `field_of(&v, "name")` a field,
+`record(vec![("name", v)])` makes a record, and `show_value(&v)` prints a
+value as Elysium does. Values belong to one thread, like the program.
+
 ---
 
 ## 13. Full Example

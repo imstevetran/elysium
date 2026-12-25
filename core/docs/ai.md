@@ -7,6 +7,7 @@ turns it into each platform's own technology:
 | Platform | What Elysium compiles to |
 | --- | --- |
 | Desktop and servers (macOS, Linux, Windows) | Native code, through Rust and LLVM |
+| Rust projects | A Cargo crate with typed Rust functions and its runtime (`--target rust`) |
 | The web | JavaScript and the DOM (`--target web`), or WebAssembly with WebGPU for games (`--target webgpu`) |
 | iOS and Android | Flutter (Dart), or native SwiftUI and Jetpack Compose (`--target swiftui`, `--target compose`, `--target xcode`) |
 | Games (desktop, web, phones) | wgpu + winit natively, WebGPU or a canvas on the web, Flutter on phones; menus laid out with Taffy |
@@ -108,6 +109,7 @@ ELYSIUM_GPIO=sim elysium run blink.ely  # a board's program without the board: p
 elysium hardware Esp32S3               # what a device has (its profile); no name: every profile and hardware kind
 elysium compat app.ely                 # which platforms a program (or a package folder) runs on, and what stops the others
 ELYSIUM_DEVICE=Esp32S3 elysium check app.ely   # refuse a device that can't run the program ("device" in elysium.json)
+elysium build --target rust lib.ely -o mylib/   # a Cargo crate Rust code depends on (typed functions)
 elysium build --release ...            # the build to ship: optimized, obfuscated, no dev tools (every target)
 elysium add date-fns                   # a library: from the registry, or ported from npm on the spot
 elysium share <name>                   # send a port for review later (when add couldn't)
