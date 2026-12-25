@@ -107,6 +107,9 @@ struct Scene {
     /// A material bends what's behind it (game.material's "transmission"):
     /// the 3D goes through the picture of high range, which glass reads.
     transmission: bool,
+    /// A reflection probe (game.probe): shiny surfaces reflect the scene
+    /// as seen from here, and it lights them, in place of the sky.
+    probe: Option<V3>,
     /// Soft corners (`game.occlusion`): how strongly creases darken, and
     /// how far (in metres) a surface hides the light from another.
     occlusion: (f32, f32),
@@ -294,7 +297,11 @@ pub fn uniform(srgb: bool) -> [f32; UNIFORM] {
             u[SKY_AT + 4..SKY_AT + 7].copy_from_slice(&ground);
         }
         // A sky picture to reflect (the GPU reads it from the scene's group).
-        if s.sky >= 0 {
+        // A reflection probe's panorama is there to reflect, not to light
+        // (2): the even ambient stays, as it stands in for the sky.
+        if s.probe.is_some() {
+            u[FOG_AT + 6] = 2.0;
+        } else if s.sky >= 0 {
             u[FOG_AT + 6] = 1.0;
         }
         u[FOG_AT + 7] = s.volumetric;
@@ -661,7 +668,19 @@ pub fn lamp_views() -> Vec<[f32; 16]> {
         }
         let mut out = Vec::new();
         for &(at, reach, _, _) in s.lamps.iter().take(LAMP_SHADOWS) {
-            let (near, far) = (0.1f32, reach.max(0.2));
+            out.extend(cube_views(at, 0.1, reach.max(0.2)));
+        }
+        out
+    })
+}
+
+/// The six views from `at` along +x, -x, +y, -y, +z and -z (90 degrees
+/// each, depth 0 to 1 from `near` to `far`): world to clip space, column
+/// after column.
+pub fn cube_views(at: V3, near: f32, far: f32) -> Vec<[f32; 16]> {
+    {
+        {
+            let mut out = Vec::new();
             for (d, up) in [([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), ([-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]), ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]), ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0])] {
                 let f: V3 = d;
                 let side = norm(cross(f, up));
@@ -683,9 +702,14 @@ pub fn lamp_views() -> Vec<[f32; 16]> {
                 }
                 out.push(m);
             }
+            out
         }
-        out
-    })
+    }
+}
+
+/// Where the reflection probe is (game.probe), if there's one.
+pub fn probe() -> Option<V3> {
+    SCENE.with(|s| s.borrow().probe)
 }
 
 /// The sun's views for its shadow maps: the whole one, then each near
@@ -750,6 +774,7 @@ thread_local! {
         cascades: Vec::new(),
         volumetric: 0.0,
         transmission: false,
+        probe: None,
         fog: None,
         occlusion: (0.0, 0.5),
         bounce: (0.0, 2.0),
@@ -1946,6 +1971,15 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
             let strength = n(a, 0, 0.0).clamp(0.0, 2.0);
             let reach = n(a, 1, 0.5).clamp(0.02, 10.0);
             SCENE.with(|s| s.borrow_mut().occlusion = (strength, reach));
+            Ok(V::Nil)
+        }
+        "probe" => {
+            // A reflection probe at a point ("none" takes it away).
+            let at = match a.first() {
+                Some(V::Str(c)) if &c[..] == "none" => None,
+                _ => Some([n(a, 0, 0.0), n(a, 1, 0.0), n(a, 2, 0.0)]),
+            };
+            SCENE.with(|s| s.borrow_mut().probe = at);
             Ok(V::Nil)
         }
         "volumetric" => {

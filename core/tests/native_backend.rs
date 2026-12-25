@@ -797,3 +797,15 @@ fn glass_bends_what_is_behind_it() {
     let moved = ball.iter().zip(&wall).filter(|(a, b)| (**a > 110) != (**b > 110)).count();
     assert!(moved > 18, "bent: {} of 75 differ", moved);
 }
+
+/// A reflection probe: the chrome ball shows the room around it, the red
+/// wall on its left, the blue one on its right, and the green wall behind
+/// the camera in its middle.
+#[test]
+fn a_reflection_probe_shows_the_room() {
+    let Some(px) = capture("game3d/probe", 4, 640, 400) else { return };
+    let (l, r, m) = (px(275, 190), px(365, 190), px(320, 200));
+    assert!(l.0 as i32 > l.2 as i32 + 40, "the red wall on its left: {:?}", l);
+    assert!(r.2 as i32 > r.0 as i32 + 40, "the blue wall on its right: {:?}", r);
+    assert!(m.1 as i32 > m.0 as i32 + 30 && m.1 as i32 > m.2 as i32 + 20, "the green wall behind the camera: {:?}", m);
+}

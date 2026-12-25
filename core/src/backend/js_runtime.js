@@ -3202,6 +3202,8 @@ const __ely = (() => {
       filtering: (_mode) => null,
       // Light shafts through fog need the GPU's shadow map (natively, WebGPU).
       volumetric: (_density) => null,
+      // A reflection probe (natively and on WebGPU): the canvas reflects the sky.
+      probe: (_x, _y, _z) => null,
       // Decals are laid on the GPU's triangles (natively, WebGPU).
       decal: (_picture, _x, _y, _z, _size, _nx, _ny, _nz, _angle) => null,
       // A panorama sky is drawn by the GPU (natively, WebGPU): the canvas shows the clear colour.

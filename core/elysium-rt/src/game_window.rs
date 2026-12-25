@@ -64,7 +64,10 @@ struct LightShadows { k: vec4<f32>, views: array<mat4x4<f32>, 2> };
 @group(2) @binding(0) var bumps: texture_2d<f32>;
 @group(2) @binding(1) var bumpsPick: sampler;
 // The run's camera matrix: world to clip space.
-@group(3) @binding(0) var<uniform> camera: mat4x4<f32>;
+// The run's camera, and for a reflection probe's face where the probe is
+// (w 1; 0 for the eye's camera).
+struct Camera { m: mat4x4<f32>, probe: vec4<f32> };
+@group(3) @binding(0) var<uniform> camera: Camera;
 struct Out {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -77,7 +80,7 @@ struct Out {
 };
 @vertex fn vs(@location(0) pos: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>, @location(3) lit: vec3<f32>, @location(4) world: vec3<f32>, @location(5) normal: vec3<f32>, @location(6) surface: vec3<f32>, @location(7) tangent: vec4<f32>) -> Out {
     var o: Out;
-    o.pos = camera * vec4<f32>(world, 1.0);
+    o.pos = camera.m * vec4<f32>(world, 1.0);
     o.uv = uv;
     o.color = color;
     o.lit = lit;
@@ -298,7 +301,7 @@ fn bounce_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
     var around = select(vec3<f32>(ambient), mix(scene.groundLight.rgb, scene.skyLight.rgb, n.y * 0.5 + 0.5) * ambient, scene.skyLight.w > 0.5);
     // With a sky picture, its light from where the surface faces: the
     // picture's copy of four by two pixels, evened over half the world.
-    if scene.fogRange.z > 0.5 {
+    if scene.fogRange.z > 0.5 && scene.fogRange.z < 1.5 {
         let levels = f32(textureNumLevels(skyMap));
         let nuv = vec2<f32>(atan2(n.x, -n.z) / 6.2831853 + 0.5, acos(clamp(n.y, -1.0, 1.0)) / PI);
         let c = textureSampleLevel(skyMap, skyPick, nuv, max(levels - 3.0, 0.0)).rgb;
@@ -355,7 +358,7 @@ fn bounce_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
     // glass's colour; its shine on top.
     if through > 0.0 && scene.counts.w > 0.5 {
         let bent_ray = refract(-v, n, 1.0 / 1.5);
-        let c = camera * vec4<f32>(i.world + bent_ray * 0.4, 1.0);
+        let c = camera.m * vec4<f32>(i.world + bent_ray * 0.4, 1.0);
         let uv = clamp(vec2<f32>(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5), vec2<f32>(0.0), vec2<f32>(1.0));
         let seen = textureSampleLevel(behind, behindPick, uv, 0.0).rgb;
         out = out * (1.0 - through) + (seen * base + spec) * through;
@@ -384,6 +387,11 @@ fn bounce_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
         let air = select(vec3<f32>(1.0), lin(scene.fog.rgb), scene.fog.w > 0.5);
         let glow = air * (lin(vec3<f32>(scene.sky.w)) + scene.sunColor.xyz * lit * 0.7);
         out = out * kept + glow * (1.0 - kept);
+    }
+    // A reflection probe doesn't see the inside of a shape around it (the
+    // chrome ball it sits in): faces turned away from it are left out.
+    if camera.probe.w > 0.5 && !two_sided && dot(geo, camera.probe.xyz - i.world) < 0.0 {
+        discard;
     }
     return vec4<f32>(out, tex.a * i.color.a);
 }
@@ -599,6 +607,57 @@ struct V { @builtin(position) pos: vec4<f32>, @location(0) ndc: vec2<f32> };
     return vec4<f32>(textureSampleLevel(pic, pick, uv, 0.0).rgb, 1.0);
 }
 "#;
+
+/// A reflection probe's six faces unwrapped into a panorama, as the sky
+/// picture is laid out (shiny surfaces read it in its place).
+const PROBE_SHADER: &str = r#"
+struct Probe { views: array<mat4x4<f32>, 6>, at: vec4<f32> };
+@group(0) @binding(0) var faces: texture_2d_array<f32>;
+@group(0) @binding(1) var pick: sampler;
+@group(0) @binding(2) var<uniform> probe: Probe;
+struct V { @builtin(position) pos: vec4<f32>, @location(0) ndc: vec2<f32> };
+@vertex fn full(@builtin(vertex_index) i: u32) -> V {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: V;
+    o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    o.ndc = p * 2.0 - 1.0;
+    return o;
+}
+@fragment fn unwrap(i: V) -> @location(0) vec4<f32> {
+    let phi = i.ndc.x * 3.14159265;
+    let theta = (0.5 - i.ndc.y * 0.5) * 3.14159265;
+    let dir = vec3<f32>(sin(phi) * sin(theta), cos(theta), -cos(phi) * sin(theta));
+    let a = abs(dir);
+    var f = 0;
+    if a.x >= a.y && a.x >= a.z {
+        f = select(1, 0, dir.x > 0.0);
+    } else if a.y >= a.z {
+        f = select(3, 2, dir.y > 0.0);
+    } else {
+        f = select(5, 4, dir.z > 0.0);
+    }
+    let p = probe.views[f] * vec4<f32>(probe.at.xyz + dir, 1.0);
+    let uv = clamp(vec2<f32>(p.x / p.w * 0.5 + 0.5, 0.5 - p.y / p.w * 0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+    return vec4<f32>(textureSampleLevel(faces, pick, uv, f, 0.0).rgb, 1.0);
+}
+"#;
+
+/// A reflection probe's faces (128 pixels square), the size of its panorama.
+const PROBE_FACE: u32 = 128;
+const PROBE_MAP: (u32, u32) = (256, 128);
+
+/// What a reflection probe draws into: its six faces and their depth, its
+/// panorama and that one's smaller copies, its cameras and settings.
+struct Probe {
+    faces: Vec<wgpu::TextureView>,
+    depth: wgpu::TextureView,
+    map: wgpu::Texture,
+    levels: Vec<wgpu::TextureView>,
+    cameras: wgpu::Buffer,
+    camera_group: wgpu::BindGroup,
+    settings: wgpu::Buffer,
+    unwrap_group: wgpu::BindGroup,
+}
 
 /// What soft corners draw into: how open each pixel is, then evened out.
 struct Ao {
@@ -865,6 +924,12 @@ struct Painter {
     behind: Option<((u32, u32), wgpu::Texture, wgpu::TextureView)>,
     /// The runs a pass draws (from, to), when it's split around the copy.
     only: std::cell::Cell<(usize, usize)>,
+    /// The reflection probe (made when one is first placed), the face a
+    /// pass draws (its camera in place of the runs'), its passes.
+    probe: Option<Probe>,
+    probe_face: std::cell::Cell<Option<u32>>,
+    probe_layout: wgpu::BindGroupLayout,
+    probe_pipeline: wgpu::RenderPipeline,
 }
 
 /// Put `rgba` into all of `texture`, and its smaller copies (mipmaps) into
@@ -1211,6 +1276,16 @@ impl Painter {
                 wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
+        let probe_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("elysium probe"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
+            ],
+        });
+        let probe_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium probe"), source: wgpu::ShaderSource::Wgsl(PROBE_SHADER.into()) });
+        let probe_pipeline = post_pipeline(device, &probe_module, &probe_layout, "unwrap", HDR, None, false);
         let sky_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("elysium sky"), source: wgpu::ShaderSource::Wgsl(SKY_SHADER.into()) });
         let sky_pipeline = post_pipeline(device, &sky_module, &sky_layout, "sky", format, None, true);
         let sky_pipeline_hdr = post_pipeline(device, &sky_module, &sky_layout, "sky", HDR, None, true);
@@ -1222,12 +1297,12 @@ impl Painter {
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: std::num::NonZeroU64::new(64) },
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: std::num::NonZeroU64::new(80) },
                 count: None,
             }],
         });
         let prepass3 = depth_pipeline3(device, &cameras_layout);
-        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, false), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, false), glass3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, true), glass3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, true), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, smooth3: false, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_layers, sun_groups, sun_count: 0, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None, sky_view: None, lamp_map, lamp_faces, lamp_settings, lamp_views, lamp_groups, lamp_count: 0, light_map, light_layers, light_settings, light_views, light_groups, light_count: 0, behind: None, only: std::cell::Cell::new((0, usize::MAX)) };
+        let mut p = Painter { pipeline: pipeline(device, format, &layout), pipeline3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, false), pipeline3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, false), glass3: pipeline3(device, format, &layout, &scene_layout, &cameras_layout, true), glass3_hdr: pipeline3(device, HDR, &layout, &scene_layout, &cameras_layout, true), depth: None, white: dummy(device, &layout, &sampler), flat: dummy(device, &layout, &sampler), layout, sampler, sampler3, smooth3: false, images: Vec::new(), srgb, scene, scene_group, sun_map, sun_pipeline, sun_view, sun_layers, sun_groups, sun_count: 0, casters: None, hdr: None, post_layout, bloom_layout, down_first, down, up, show, smooth, post, no_glow, scene_layout, sun_pick, prepass3, ao: None, ao_layout, ao_settings, occlude, soften, no_ao, scene_reads: None, cameras_layout, cameras: None, bounce: None, bounce_settings, gather, spread, spread_wide, scene_bounce: None, sky_layout, sky_pipeline, sky_pipeline_hdr, sky_settings, sky_pick, sky_group: None, sky_view: None, lamp_map, lamp_faces, lamp_settings, lamp_views, lamp_groups, lamp_count: 0, light_map, light_layers, light_settings, light_views, light_groups, light_count: 0, behind: None, only: std::cell::Cell::new((0, usize::MAX)), probe: None, probe_face: std::cell::Cell::new(None), probe_layout, probe_pipeline };
         p.white = p.upload(device, queue, 1, 1, &[255, 255, 255, 255]).0;
         p.flat = p.upload(device, queue, 1, 1, &[128, 128, 255, 255]).2;
         p
@@ -1328,7 +1403,7 @@ impl Painter {
                 let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("elysium cameras"),
                     layout: &self.cameras_layout,
-                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &buffer, offset: 0, size: std::num::NonZeroU64::new(64) }) }],
+                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &buffer, offset: 0, size: std::num::NonZeroU64::new(80) }) }],
                 });
                 self.cameras = Some((buffer, group));
             }
@@ -1365,8 +1440,31 @@ impl Painter {
         }
         // The scene groups reflect the sky picture (made again when it changes).
         let sky_id = crate::game3d::sky().map(|(id, _)| id).filter(|&id| id < self.images.len());
+        // A reflection probe's panorama goes in the sky picture's place.
+        let probe_at = crate::game3d::probe();
+        if probe_at.is_some() && self.probe.is_none() {
+            self.probe = Some(self.make_probe(device));
+        }
+        let sky_id = if probe_at.is_some() { Some(usize::MAX) } else { sky_id };
         if self.sky_view.as_ref().map(|s| s.0) != sky_id {
-            self.sky_view = sky_id.map(|id| (id, self.images[id].1.create_view(&wgpu::TextureViewDescriptor::default())));
+            self.sky_view = sky_id.map(|id| {
+                let t = if id == usize::MAX { &self.probe.as_ref().unwrap().map } else { &self.images[id].1 };
+                (id, t.create_view(&wgpu::TextureViewDescriptor::default()))
+            });
+        }
+        if let (Some(at), Some(probe)) = (probe_at, self.probe.as_ref()) {
+            let views = crate::game3d::cube_views(at, 0.05, 200.0);
+            let mut cams = vec![0.0f32; 6 * 64];
+            let mut settings = vec![0.0f32; 6 * 16 + 4];
+            for (k, m) in views.iter().enumerate() {
+                cams[k * 64..k * 64 + 16].copy_from_slice(m);
+                cams[k * 64 + 16..k * 64 + 19].copy_from_slice(&at);
+                cams[k * 64 + 19] = 1.0;
+                settings[k * 16..k * 16 + 16].copy_from_slice(m);
+            }
+            settings[96..99].copy_from_slice(&at);
+            queue.write_buffer(&probe.cameras, 0, as_bytes(&cams));
+            queue.write_buffer(&probe.settings, 0, as_bytes(&settings));
         }
         self.sky_group = crate::game3d::sky().and_then(|(id, k)| {
             let (_, texture, _, _) = self.images.get(id)?;
@@ -1387,6 +1485,100 @@ impl Painter {
 
     /// The 3D runs (each with its picture, normal map and viewport) into `pass`.
     #[allow(clippy::too_many_arguments)]
+    /// A reflection probe's faces, panorama and cameras.
+    fn make_probe(&self, device: &wgpu::Device) -> Probe {
+        let texture = |label: &str, w: u32, h: u32, layers: u32, mips: u32, format: wgpu::TextureFormat, array: bool| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: layers },
+                mip_level_count: mips,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                // Six layers would be read as a cube otherwise (compatibility mode).
+                texture_binding_view_dimension: if array { Some(wgpu::TextureViewDimension::D2Array) } else { None },
+            })
+        };
+        let faces_tex = texture("elysium probe faces", PROBE_FACE, PROBE_FACE, 6, 1, HDR, true);
+        let faces = (0..6).map(|k| faces_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: k, array_layer_count: Some(1), ..Default::default() })).collect();
+        let all_faces = faces_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let depth = texture("elysium probe depth", PROBE_FACE, PROBE_FACE, 1, 1, DEPTH, false).create_view(&wgpu::TextureViewDescriptor::default());
+        let n = mip_levels(PROBE_MAP.0, PROBE_MAP.1);
+        let map = texture("elysium probe", PROBE_MAP.0, PROBE_MAP.1, 1, n, HDR, false);
+        let levels = (0..n).map(|k| map.create_view(&wgpu::TextureViewDescriptor { base_mip_level: k, mip_level_count: Some(1), ..Default::default() })).collect();
+        let cameras = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium probe cameras"), size: 6 * 256, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let camera_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("elysium probe cameras"),
+            layout: &self.cameras_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &cameras, offset: 0, size: std::num::NonZeroU64::new(80) }) }],
+        });
+        let settings = device.create_buffer(&wgpu::BufferDescriptor { label: Some("elysium probe"), size: (6 * 16 + 4) * 4, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let unwrap_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("elysium probe"),
+            layout: &self.probe_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&all_faces) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.smooth) },
+                wgpu::BindGroupEntry { binding: 2, resource: settings.as_entire_binding() },
+            ],
+        });
+        Probe { faces, depth, map, levels, cameras, camera_group, settings, unwrap_group }
+    }
+
+    /// The reflection probe: the solid 3D seen from it into its six faces
+    /// (lit by its panorama from the frame before, so light bounces in
+    /// over a few frames), unwrapped into its panorama, then that halved
+    /// level by level for rough surfaces.
+    #[allow(clippy::too_many_arguments)]
+    fn probe_passes(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, buffer: &wgpu::Buffer, runs3: &[(usize, i32, [f32; 4], i32)], count: usize, count3: usize, clear: wgpu::Color) {
+        let Some(probe) = self.probe.as_ref() else { return };
+        if count3 == 0 || crate::game3d::probe().is_none() {
+            return;
+        }
+        let last = probe.map.create_view(&wgpu::TextureViewDescriptor::default());
+        let group = scene_bind(device, &self.scene_layout, &self.scene, &self.sun_map, &self.sun_pick, &self.no_ao, &self.no_glow, (&last, &self.sky_pick), (&self.lamp_settings, &self.lamp_map), (&self.light_settings, &self.light_map), (&self.no_glow, &self.sky_pick));
+        let solid = STATE.with(|s| s.borrow().glass_from).unwrap_or(usize::MAX);
+        self.only.set((0, solid));
+        for face in 0..6u32 {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("elysium probe face"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &probe.faces[face as usize], depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store } })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &probe.depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.probe_face.set(Some(face));
+            self.runs3(&mut pass, &self.pipeline3_hdr, Some(&group), buffer, runs3, count, count3, (PROBE_FACE, PROBE_FACE), (0.0, 0.0));
+        }
+        self.probe_face.set(None);
+        self.only.set((0, usize::MAX));
+        let over = |encoder: &mut wgpu::CommandEncoder, pipeline: &wgpu::RenderPipeline, group: &wgpu::BindGroup, to: &wgpu::TextureView| {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("elysium probe"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(0..3, 0..1);
+        };
+        over(encoder, &self.probe_pipeline, &probe.unwrap_group, &probe.levels[0]);
+        for k in 1..probe.levels.len() {
+            let g = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("elysium probe level"),
+                layout: &self.bloom_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&probe.levels[k - 1]) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.smooth) }],
+            });
+            over(encoder, &self.down, &g, &probe.levels[k]);
+        }
+    }
+
     fn draw3(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline, buffer: &wgpu::Buffer, runs3: &[(usize, i32, [f32; 4], i32)], count: usize, count3: usize, size: (u32, u32), game: (f64, f64)) {
         self.runs3(pass, pipeline, Some(&self.scene_group), buffer, runs3, count, count3, size, game);
     }
@@ -1424,8 +1616,9 @@ impl Painter {
                     pass.set_pipeline(pipe);
                 }
                 let g = if id < 0 { &self.white } else { &self.images[id as usize].3 };
+                let face = self.probe_face.get();
                 // Cut to its viewport (the picture's pixels per game pixel across).
-                let (x, y, w, h) = if vp[2] > 0.0 && game.0 > 0.0 && game.1 > 0.0 {
+                let (x, y, w, h) = if face.is_none() && vp[2] > 0.0 && game.0 > 0.0 && game.1 > 0.0 {
                     let (kx, ky) = (size.0 as f64 / game.0, size.1 as f64 / game.1);
                     let x0 = ((vp[0] as f64 * kx).round().max(0.0) as u32).min(size.0);
                     let y0 = ((vp[1] as f64 * ky).round().max(0.0) as u32).min(size.1);
@@ -1440,14 +1633,16 @@ impl Painter {
                 }
                 pass.set_scissor_rect(x, y, w, h);
                 // The sky first, behind everything (in the first run's viewport).
-                if let (0, Some(scene), Some(sky)) = (i, lit, self.sky_group.as_ref()) {
+                if let (0, Some(scene), Some(sky), None) = (i, lit, self.sky_group.as_ref(), face) {
                     pass.set_pipeline(if std::ptr::eq(pipeline, &self.pipeline3_hdr) { &self.sky_pipeline_hdr } else { &self.sky_pipeline });
                     pass.set_bind_group(0, sky, &[]);
                     pass.draw(0..3, 0..1);
                     pass.set_pipeline(pipe);
                     pass.set_bind_group(1, scene, &[]);
                 }
-                if let Some((_, cameras)) = &self.cameras {
+                if let (Some(f), Some(probe)) = (face, self.probe.as_ref()) {
+                    pass.set_bind_group(3, &probe.camera_group, &[f * 256]);
+                } else if let Some((_, cameras)) = &self.cameras {
                     pass.set_bind_group(3, cameras, &[(i * 256) as u32]);
                 }
                 if lit.is_some() {
@@ -1796,6 +1991,7 @@ impl Painter {
                 pass.draw(0..corners, 0..1);
             }
         }
+        self.probe_passes(device, encoder, buffer, runs3, count, count3, clear);
         self.occlusion_passes(device, encoder, size, buffer, runs3, count, count3, game);
         let (settings, post_on) = crate::game3d::post();
         let post_on = post_on && count3 > 0;
