@@ -1,0 +1,25 @@
+// A --release page once came out as JavaScript that did not parse: the
+// minifier put a function it inlined at the start of a loop's body
+// (tests/js_backend.rs: a_release_page_always_parses).
+
+var forest: [[Float]] = [[1.0, 2.0, 3.0, 0.5], [9.0, 6.0, 2.0, 0.1]]
+
+/// Summary: Whether a tree is near the lot.
+func nearTree(t: [Float]) -> Bool {
+    let lot = [0.0, 0.0, 4.0, 4.0]
+    t[0] > lot[0] - 8.0 && t[0] < lot[2] + 8.0
+}
+
+/// Summary: Draws the near or the far trees.
+func drawTrees(d: Float, near: Bool) {
+    let leaf = if d > 0.0 { "#2f5d3a" } else { "#15291b" }
+    var k = 0
+    for t in forest {
+        if nearTree(t) == near {
+            game.rect(t[0], t[1], 4.0, 4.0, leaf)
+        }
+        k = k + 1
+    }
+}
+
+func main() { game.run("Trees", 200, 200, (dt) -> { drawTrees(1.0, true) }) }

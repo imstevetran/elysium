@@ -197,3 +197,27 @@ fn a_page_can_be_kept_to_its_own_site() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// A --release page is always JavaScript the browser reads: a function the
+/// minifier inlines and calls at the start of a loop's body stays in
+/// brackets (a statement starting with `function` doesn't parse).
+#[test]
+fn a_release_page_always_parses() {
+    if Command::new("node").arg("--version").output().is_err() {
+        eprintln!("node isn't installed; skipping");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = std::env::temp_dir().join(format!("ely-js-release-parse-{}", std::process::id()));
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
+        .args(["build", "--release", "--target", "web"])
+        .arg(root.join("tests/screens/release_trees.ely"))
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let check = Command::new("node").arg("--check").arg(out.join("app.js")).output().unwrap();
+    let _ = std::fs::remove_dir_all(&out);
+    assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
+}

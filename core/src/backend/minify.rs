@@ -4,13 +4,13 @@
 //! the page's source map can still point at the `.ely` lines.
 
 use swc_core::common::{sync::Lrc, FileName, Globals, Mark, SourceMap, GLOBALS};
-use swc_core::ecma::ast::{EsVersion, Program};
+use swc_core::ecma::ast::{EsVersion, Expr, ExprStmt, ParenExpr, Program};
 use swc_core::ecma::codegen::{text_writer::JsWriter, Config, Emitter};
 use swc_core::ecma::minifier::option::{CompressOptions, ExtraOptions, MangleOptions, MinifyOptions};
 use swc_core::ecma::minifier::optimize;
 use swc_core::ecma::parser::{parse_file_as_module, EsSyntax, Syntax};
 use swc_core::ecma::transforms::base::{fixer::fixer, resolver};
-use swc_core::ecma::visit::VisitMutWith;
+use swc_core::ecma::visit::{VisitMut, VisitMutWith};
 
 /// A place in the minified code: (line, column in UTF-16 units, line of the
 /// code it came from), all counted from 0.
@@ -41,6 +41,7 @@ pub fn minify(code: &str) -> Result<Minified, String> {
         let extra = ExtraOptions { unresolved_mark, top_level_mark, mangle_name_cache: None };
         let mut program = optimize(program, cm.clone(), None, None, &options, &extra);
         program.visit_mut_with(&mut fixer(None));
+        program.visit_mut_with(&mut StatementStarts);
 
         let mut out = Vec::new();
         let mut map = Vec::new();
@@ -61,8 +62,59 @@ pub fn minify(code: &str) -> Result<Minified, String> {
             .collect();
         points.sort();
         points.dedup_by_key(|p| (p.0, p.1));
+        // Never hand on a script the browser would refuse.
+        let check = cm.new_source_file(Lrc::new(FileName::Anon), code.clone());
+        let mut errors = Vec::new();
+        if let Err(e) = parse_file_as_module(&check, Syntax::Es(EsSyntax::default()), EsVersion::latest(), None, &mut errors) {
+            return Err(format!(
+                "the minified JavaScript doesn't parse ({:?}); this is a bug in Elysium's --release build: please report it. A build without --release works",
+                e.kind()
+            ));
+        }
         Ok(Minified { code, points })
     })
+}
+
+/// A statement can't start with `function`, `class` or `{`: they'd be read
+/// as a declaration or a block. The minifier can leave one there (a function
+/// it inlined, called at once, starting a loop's body), so such a statement's
+/// expression goes in brackets.
+struct StatementStarts;
+
+impl VisitMut for StatementStarts {
+    fn visit_mut_expr_stmt(&mut self, s: &mut ExprStmt) {
+        s.visit_mut_children_with(self);
+        if starts_badly(&s.expr) {
+            let inner = std::mem::replace(&mut s.expr, Box::new(Expr::Invalid(Default::default())));
+            s.expr = Box::new(Expr::Paren(ParenExpr { span: Default::default(), expr: inner }));
+        }
+    }
+}
+
+/// Whether the leftmost part of `e`, as written out, is a function, a class or an object.
+fn starts_badly(e: &Expr) -> bool {
+    match e {
+        Expr::Fn(_) | Expr::Class(_) | Expr::Object(_) => true,
+        Expr::Bin(b) => starts_badly(&b.left),
+        Expr::Seq(s) => s.exprs.first().is_some_and(|x| starts_badly(x)),
+        Expr::Cond(c) => starts_badly(&c.test),
+        Expr::Call(c) => match &c.callee {
+            swc_core::ecma::ast::Callee::Expr(x) => starts_badly(x),
+            _ => false,
+        },
+        Expr::Member(m) => starts_badly(&m.obj),
+        Expr::TaggedTpl(t) => starts_badly(&t.tag),
+        Expr::Update(u) => !u.prefix && starts_badly(&u.arg),
+        Expr::Assign(a) => match &a.left {
+            swc_core::ecma::ast::AssignTarget::Simple(swc_core::ecma::ast::SimpleAssignTarget::Member(m)) => starts_badly(&m.obj),
+            _ => false,
+        },
+        Expr::OptChain(o) => match &*o.base {
+            swc_core::ecma::ast::OptChainBase::Member(m) => starts_badly(&m.obj),
+            swc_core::ecma::ast::OptChainBase::Call(c) => starts_badly(&c.callee),
+        },
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -77,5 +129,14 @@ mod tests {
         assert!(!m.code.contains("addNumbers") && !m.code.contains("comment"), "{}", m.code);
         // Every point comes from one of the lines given.
         assert!(!m.points.is_empty() && m.points.iter().all(|p| p.2 < 6), "{:?}", m.points);
+    }
+
+    /// An inlined function called at the start of a loop's body stays in
+    /// brackets (a statement starting with `function` doesn't parse).
+    #[test]
+    fn a_function_never_starts_a_statement() {
+        let code = "let n = 0; const xs = [1, 2];\nfunction near(t) { let lot = [0, 4]; return t > lot[0] && t < lot[1]; }\nexport function draw(want) { for (const t of xs) { if (near(t) === want) n += 1; } return n; }\n";
+        let small = minify(code).unwrap();
+        assert!(!small.code.contains(")function") && !small.code.contains(";function("), "{}", small.code);
     }
 }
