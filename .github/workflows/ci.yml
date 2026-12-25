@@ -16,6 +16,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 
+
+# The workflow's own token only reads the repository.
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Build & test (${{ matrix.os }})

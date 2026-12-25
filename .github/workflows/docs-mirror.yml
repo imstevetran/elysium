@@ -16,6 +16,11 @@ on:
       - '.github/workflows/docs-mirror.yml'
   workflow_dispatch:
 
+
+# The workflow's own token only reads the repository.
+permissions:
+  contents: read
+
 jobs:
   mirror:
     name: Mirror to elysiumlang.github.io

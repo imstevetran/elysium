@@ -1,0 +1,13 @@
+// A record has only its own fields: one named like a built-in of some
+// target (`constructor`, `toString`, `__proto__`) that it doesn't have is
+// nil on every target, and such names work as ordinary keys.
+func main() {
+    let r: Any = json.parse("{\"name\": \"Ann\"}")
+    print(r.constructor == nil)
+    print(r.toString == nil)
+    print(r.hasOwnProperty == nil)
+    print(r.name)
+    let q: Any = json.parse("{\"constructor\": \"x\", \"valueOf\": 2}")
+    print(q.constructor)
+    print(q.valueOf)
+}

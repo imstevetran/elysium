@@ -184,6 +184,10 @@ const __ely = (() => {
   }
   function member(t, f) {
     if (t === null || t === undefined) panic("can't read `" + f + "` of nil");
+    // A record has only its own fields: `constructor`, `toString` or
+    // `__proto__` it doesn't have is nil (as on the other targets), not
+    // JavaScript's, so names from a request can't reach the prototype.
+    if (typeof t === "object" && Object.getPrototypeOf(t) === Object.prototype && !Object.prototype.hasOwnProperty.call(t, f)) return null;
     const v = t[f];
     if (typeof v === "function" && !Object.prototype.hasOwnProperty.call(t, f)) return v.bind(t);
     return v === undefined ? null : v;
@@ -1818,10 +1822,12 @@ const __ely = (() => {
         req.on("data", (c) => chunks.push(c));
         req.on("end", () => {
           const [path, q = ""] = String(req.url).split(/\?(.*)/s);
+          // Names from the request are plain keys, `__proto__` too.
+          const own = (o, k, v) => Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
           const query = {};
-          for (const p of q.split("&")) if (p) { const i = p.indexOf("="); query[serverDecode(i < 0 ? p : p.slice(0, i))] = i < 0 ? "" : serverDecode(p.slice(i + 1)); }
+          for (const p of q.split("&")) if (p) { const i = p.indexOf("="); own(query, serverDecode(i < 0 ? p : p.slice(0, i)), i < 0 ? "" : serverDecode(p.slice(i + 1))); }
           const headers = {};
-          for (const [k, x] of Object.entries(req.headers)) headers[k] = Array.isArray(x) ? x.join(", ") : String(x);
+          for (const [k, x] of Object.entries(req.headers)) own(headers, k, Array.isArray(x) ? x.join(", ") : String(x));
           const record = { method: req.method, path: serverDecode(path), query, headers, body: Buffer.concat(chunks).toString("utf8") };
           const fail = (e) => {
             const msg = e instanceof Thrown ? messageOf(e.value) : e.message;

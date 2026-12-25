@@ -17,7 +17,7 @@
  */
 
 let counter = 0;
-const stores = {};
+const stores = Object.create(null);
 
 function nextId() {
   counter++;
@@ -30,7 +30,7 @@ function nextId() {
  */
 function create() {
   const id = nextId();
-  stores[id] = {};
+  stores[id] = Object.create(null); // no prototype: any key (`__proto__` too) is a plain key
   return id;
 }
 
@@ -63,7 +63,7 @@ function get(handle, key) {
 function has(handle, key) {
   const store = stores[handle];
   if (!store) return 'false';
-  return store.hasOwnProperty(String(key)) ? 'true' : 'false';
+  return Object.prototype.hasOwnProperty.call(store, String(key)) ? 'true' : 'false';
 }
 
 /**
@@ -104,7 +104,7 @@ function length(handle) {
 function clear(handle) {
   const store = stores[handle];
   if (!store) return `error: dict ${handle} not found`;
-  stores[handle] = {};
+  stores[handle] = Object.create(null);
   return handle;
 }
 
