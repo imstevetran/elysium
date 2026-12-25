@@ -1363,6 +1363,13 @@ final Map<String, Map<String, Fn>> modules = {
       throw Exception('TypeError: ${_jsStr(v)} is not iterable');
     },
     'collection': (a) => _jsCollection(_jsStr(_arg(a, 0)), _arg(a, 1)),
+    'fromCharCode': (a) => String.fromCharCodes([for (final c in (_arg(a, 0) as List)) _jsNum(c).isFinite ? _jsNum(c).toInt() & 0xFFFF : 0]),
+    'typedArray': (a) {
+      final x = _arg(a, 0);
+      if (x is num) return List<dynamic>.filled(x < 0 ? 0 : x.toInt(), 0.0, growable: true);
+      if (x is List) return <dynamic>[for (final v in x) _jsNum(v)];
+      return <dynamic>[];
+    },
     'arrayFrom': (a) {
       final x = _arg(a, 0);
       final f = _arg(a, 1);

@@ -169,3 +169,12 @@ fn leven_passes_its_own_tests() {
     // A `new Set()`, `Array.from`, Number's constants and `a[i] = ++i`.
     port_and_test("leven", &[("leven_test.ely", 3)]);
 }
+
+#[test]
+fn base64_js_passes_its_own_tests() {
+    // Typed arrays (`new Uint8Array(n)`) and `String.fromCharCode`.
+    port_and_test(
+        "base64-js",
+        &[("base64Js_bigData_test.ely", 1), ("base64Js_convert_test.ely", 3), ("base64Js_corrupt_test.ely", 1), ("base64Js_urlSafe_test.ely", 1)],
+    );
+}

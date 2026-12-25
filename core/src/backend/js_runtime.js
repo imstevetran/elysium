@@ -1304,6 +1304,9 @@ const __ely = (() => {
         : [...x];
       return f === null || f === undefined ? items : items.map((v, i) => { const r = f(v, i); return r === undefined ? null : r; });
     },
+    fromCharCode: (codes) => String.fromCharCode(...codes.map((c) => Number(c))),
+    // `new Uint8Array(n)` or of a list: a list of numbers (n zeros).
+    typedArray: (x) => (typeof x === "number" ? new Array(Math.max(0, Math.trunc(x))).fill(0) : x === null || x === undefined ? [] : Array.from(x, (v) => Number(v))),
     collection: (kind, items) => {
       const init = items === null || items === undefined ? undefined : items instanceof Set || items instanceof Map ? items : [...items];
       return kind === "set" ? new Set(init) : new Map(init);

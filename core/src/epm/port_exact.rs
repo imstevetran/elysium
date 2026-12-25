@@ -1414,6 +1414,8 @@ struct Porter {
     private_funcs: HashSet<String>,
     /// Names that hold a `new Set()` or `new Map()`.
     collections: HashSet<String>,
+    /// Names for a typed array's constructor (`var Arr = Uint8Array`).
+    typed: HashSet<String>,
     depth: usize,
     problems: Vec<String>,
     /// Tests left out, each with why (what it uses isn't ported yet).
@@ -1489,6 +1491,7 @@ impl Porter {
             out: String::new(),
             private_funcs: HashSet::new(),
             collections: HashSet::new(),
+            typed: HashSet::new(),
             depth: 0,
             problems: Vec::new(),
             left_out: Vec::new(),
@@ -1781,6 +1784,14 @@ impl Porter {
 
     fn var_decl(&mut self, v: &VarDecl, top: bool) {
         for d in &v.decls {
+            // `var Arr = typeof Uint8Array !== 'undefined' ? Uint8Array : Array`:
+            // a name for making a list of numbers.
+            if let (Pat::Ident(i), Some(init)) = (&d.name, d.init.as_deref()) {
+                if self.typed_constructor(init) {
+                    self.typed.insert(i.id.sym.to_string());
+                    continue;
+                }
+            }
             // `const seen = new Set()`: its methods go to the runtime's set.
             if let (Pat::Ident(i), Some(Expr::New(n))) = (&d.name, d.init.as_deref()) {
                 if matches!(&*n.callee, Expr::Ident(c) if matches!(&*c.sym, "Set" | "Map")) {
@@ -2984,6 +2995,8 @@ impl Porter {
                 ("Number", "isFinite") if a.len() == 1 => return (format!("js.numberIsFinite({})", a[0]), Kind::Bool),
                 ("Object", "keys") if a.len() == 1 => return (format!("js.keys({})", a[0]), Kind::Any),
                 ("Array", "isArray") if a.len() == 1 => return (format!("js.isArray({})", a[0]), Kind::Bool),
+                // `String.fromCharCode(a, b)`: text from UTF-16 code units.
+                ("String", "fromCharCode") => return (format!("js.fromCharCode([{}])", a.join(", ")), Kind::Str),
                 // `Array.from(set)`, `Array.from({length: n}, (_, i) => ...)`.
                 ("Array", "from") if (1..=2).contains(&a.len()) => {
                     return (format!("js.arrayFrom({}, {})", a[0], a.get(1).cloned().unwrap_or_else(|| "nil".into())), Kind::Any)
@@ -3094,6 +3107,12 @@ impl Porter {
             let flags = args.get(1).cloned().unwrap_or_else(|| "\"\"".into());
             return (format!("js.regex({}, {})", args[0], flags), Kind::Any);
         }
+        // `new Uint8Array(n)` (or a name for it): a list of n zeros, or of
+        // the numbers it's given. Typed arrays are lists of numbers here.
+        if self.typed_constructor(&n.callee) && n.args.as_ref().is_some_and(|a| a.len() == 1) {
+            let args = self.args(n.args.as_deref().unwrap_or(&[]));
+            return (format!("js.typedArray({})", args[0]), Kind::Any);
+        }
         // `new Set(items)`, `new Map(pairs)`: JavaScript's collections.
         if let Expr::Ident(i) = &*n.callee {
             if matches!(&*i.sym, "Set" | "Map") && n.args.as_ref().is_none_or(|a| a.len() <= 1) {
@@ -3121,6 +3140,19 @@ impl Porter {
         }
         self.unsupported(n.span, "`new` of anything but an error or a constructor of the package");
         ("nil".into(), Kind::Any)
+    }
+
+    /// Whether `e` names a typed array's constructor: `Uint8Array` and the
+    /// like, a name given one, or `typeof Uint8Array !== 'undefined' ? Uint8Array : Array`.
+    fn typed_constructor(&self, e: &Expr) -> bool {
+        match e.unwrap_parens() {
+            Expr::Ident(i) => TYPED_ARRAYS.contains(&&*i.sym) || self.typed.contains(&*i.sym),
+            Expr::Cond(c) => {
+                let either = |x: &Expr| self.typed_constructor(x) || matches!(x.unwrap_parens(), Expr::Ident(i) if &*i.sym == "Array");
+                either(&c.cons) && either(&c.alt) && (self.typed_constructor(&c.cons) || self.typed_constructor(&c.alt))
+            }
+            _ => false,
+        }
     }
 
     fn member(&mut self, m: &MemberExpr) -> (String, Kind) {
@@ -3350,6 +3382,11 @@ const JS_GLOBALS: &[&str] = &[
 ];
 
 /// Methods `js.method` gives JavaScript's meaning to, on every target.
+/// JavaScript's typed arrays: lists of numbers in a port.
+const TYPED_ARRAYS: &[&str] = &[
+    "Uint8Array", "Uint8ClampedArray", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array",
+];
+
 const JS_METHODS: &[&str] = &[
     "at", "charAt", "codePointAt", "concat", "padStart", "padEnd", "repeat", "trimStart", "trimEnd", "trimLeft", "trimRight",
     "toLocaleLowerCase", "toLocaleUpperCase", "flat", "reverse", "toReversed", "pop", "shift", "unshift", "fill", "splice",

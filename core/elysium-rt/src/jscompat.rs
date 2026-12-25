@@ -138,6 +138,19 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         }
         // What `for ... of` goes through: a list's items, text's characters.
         "collection" => collection(&to_str(&v(0)), &v(1)),
+        "fromCharCode" => match v(0) {
+            V::List(xs) => {
+                let units: Vec<u16> = xs.borrow().iter().map(|x| { let n = number(x); if n.is_finite() { (n as i64 & 0xFFFF) as u16 } else { 0 } }).collect();
+                string(String::from_utf16_lossy(&units))
+            }
+            _ => string(String::new()),
+        },
+        "typedArray" => match v(0) {
+            V::Float(f) => list(vec![V::Float(0.0); if f > 0.0 { f as usize } else { 0 }]),
+            V::Int(n) => list(vec![V::Float(0.0); n.max(0) as usize]),
+            V::List(xs) => list(xs.borrow().iter().map(|x| V::Float(number(x))).collect()),
+            _ => list(vec![]),
+        },
         "arrayFrom" => {
             let x = v(0);
             let items: Vec<V> = match &x {
@@ -245,13 +258,13 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "toFixed" => string(to_fixed(number(&v(0)), number(&v(1)))),
         // Text is UTF-16 code units in JavaScript.
         "charCodeAt" => {
-            let units: Vec<u16> = to_str(&v(0)).encode_utf16().collect();
+            let units = utf16(&v(0));
             let i = number(&v(1));
             let i = if i.is_nan() { 0.0 } else { i.trunc() };
             V::Float(if i < 0.0 || i >= units.len() as f64 { f64::NAN } else { units[i as usize] as f64 })
         }
         "substring" => {
-            let units: Vec<u16> = to_str(&v(0)).encode_utf16().collect();
+            let units = utf16(&v(0));
             let clamp = |x: &V, default: usize| -> usize {
                 if matches!(x, V::Nil) {
                     return default;
@@ -556,6 +569,30 @@ fn turkic(locale: &V) -> bool {
     lang == "tr" || lang == "az"
 }
 
+thread_local! {
+    /// The last text read by position, as UTF-16: a port's loop over a long
+    /// text (`s.charCodeAt(i)` for each i) reads the same text again and
+    /// again. The text itself is kept, so its memory can't be reused.
+    static UTF16: std::cell::RefCell<Option<(std::rc::Rc<str>, std::rc::Rc<Vec<u16>>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A value's text as UTF-16 code units (JavaScript's positions).
+fn utf16(v: &V) -> std::rc::Rc<Vec<u16>> {
+    let V::Str(t) = v else {
+        return std::rc::Rc::new(to_str(v).encode_utf16().collect());
+    };
+    UTF16.with(|c| {
+        if let Some((s, units)) = &*c.borrow() {
+            if std::rc::Rc::ptr_eq(s, t) {
+                return units.clone();
+            }
+        }
+        let units = std::rc::Rc::new(t.encode_utf16().collect::<Vec<u16>>());
+        *c.borrow_mut() = Some((t.clone(), units.clone()));
+        units
+    })
+}
+
 pub fn get(obj: &V, key: &V) -> R {
     if let Some((is_set, items)) = collection_of(obj) {
         return Ok(if to_str(key) == "size" { V::Float((items.borrow().len() / if is_set { 1 } else { 2 }) as f64) } else { V::Nil });
@@ -574,9 +611,9 @@ pub fn get(obj: &V, key: &V) -> R {
             None if to_str(key) == "length" => V::Float(items.borrow().len() as f64),
             None => V::Nil,
         },
-        V::Str(t) => match index(key) {
-            Some(i) => t.encode_utf16().nth(i).map(|u| string(String::from_utf16_lossy(&[u]))).unwrap_or(V::Nil),
-            None if to_str(key) == "length" => V::Float(t.encode_utf16().count() as f64),
+        V::Str(_) => match index(key) {
+            Some(i) => utf16(obj).get(i).map(|u| string(String::from_utf16_lossy(&[*u]))).unwrap_or(V::Nil),
+            None if to_str(key) == "length" => V::Float(utf16(obj).len() as f64),
             None => V::Nil,
         },
         V::Rec(r) => {
