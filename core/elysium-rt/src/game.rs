@@ -289,6 +289,12 @@ pub fn color(c: &V) -> [f32; 4] {
         V::Str(s) => s.to_string(),
         _ => return [1.0, 1.0, 1.0, 1.0],
     };
+    // `"surface/50"`: a colour or role at 50% opacity.
+    if let Some((base, pct)) = crate::theme::opacity(&s) {
+        let mut c = color(&V::Str(base.into()));
+        c[3] *= pct;
+        return c;
+    }
     // A role of the app's theme (`"primary"`, `"surface"`).
     let s = crate::theme::role(&s).unwrap_or(s);
     let hex = match s.to_lowercase().as_str() {
@@ -306,6 +312,10 @@ pub fn color(c: &V) -> [f32; 4] {
         "transparent" => "00000000".into(),
         other => other.trim_start_matches('#').to_string(),
     };
+    if !matches!(hex.len(), 3 | 4 | 6 | 8) || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        crate::theme::unknown_colour(&s);
+        return [1.0, 1.0, 1.0, 1.0];
+    }
     let hex = if hex.len() == 3 || hex.len() == 4 { hex.chars().flat_map(|c| [c, c]).collect() } else { hex };
     let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255) as f32 / 255.0;
     [byte(0), byte(2), byte(4), if hex.len() >= 8 { byte(6) } else { 1.0 }]

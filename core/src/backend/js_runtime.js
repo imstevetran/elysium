@@ -2038,7 +2038,31 @@ const __ely = (() => {
       return v === undefined || v === null ? null : v;
     };
     const role = (c) => (typeof c === "string" && c[0] !== "#" && (themeLight || themeDark) && typeof themeValue(c) === "string" ? themeValue(c) : null);
-    const col = (c) => { c = role(c) ?? c; return typeof c === "string" ? named[c.toLowerCase()] || (c[0] === "#" ? c : "#" + c) : "#fff"; };
+    // A colour as "#rrggbb(aa)": a role, a name or hex; `"surface/50"` at 50% opacity.
+    const unknownSaid = new Set();
+    const col = (c) => {
+      if (typeof c !== "string") return "#fff";
+      const slash = c.lastIndexOf("/");
+      if (slash > 0) {
+        const pct = parseFloat(c.slice(slash + 1));
+        if (!Number.isNaN(pct)) {
+          let h = col(c.slice(0, slash).trim()).slice(1);
+          if (h.length === 3 || h.length === 4) h = [...h].map((x) => x + x).join("");
+          const a = (h.length === 8 ? parseInt(h.slice(6), 16) / 255 : 1) * Math.min(Math.max(pct / 100, 0), 1);
+          return "#" + h.slice(0, 6) + Math.round(a * 255).toString(16).padStart(2, "0");
+        }
+      }
+      const r = role(c) ?? c;
+      const v = named[r.toLowerCase()] || (r[0] === "#" ? r : "#" + r);
+      if (!/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) {
+        if (!unknownSaid.has(c)) {
+          unknownSaid.add(c);
+          console.warn("warning: `" + c + "` is neither a colour (\"#rrggbb\", a name) nor a role of the theme" + (themeLight || themeDark ? " (a see-through role is written \"surface/50\")" : ""));
+        }
+        return "#fff";
+      }
+      return v;
+    };
     // A colour lighter (k > 0, toward white) or darker (k < 0, toward black), as hex.
     const shade = (c, k) => {
       let h = col(c).slice(1);

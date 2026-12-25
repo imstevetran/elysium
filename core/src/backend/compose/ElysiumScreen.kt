@@ -230,6 +230,15 @@ fun schemeOf(dark: Boolean): ColorScheme {
 
 fun color(v: String?): Color? {
     if (v == null) return null
+    // "surface/50": a colour or role at 50% opacity.
+    val slash = v.lastIndexOf('/')
+    if (slash > 0) {
+        val pct = v.substring(slash + 1).trim().removeSuffix("%").toDoubleOrNull()
+        if (pct != null) {
+            val base = color(v.substring(0, slash).trim()) ?: return null
+            return base.copy(alpha = base.alpha * (pct / 100).coerceIn(0.0, 1.0).toFloat())
+        }
+    }
     val t = appTheme
     if (t != null && (t.optJSONObject("light")?.has(v) == true || t.optJSONObject("dark")?.has(v) == true)) return role(v)
     return plainColor(v)

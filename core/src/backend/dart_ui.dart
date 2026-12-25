@@ -1110,6 +1110,12 @@ double? _num(dynamic v) => v is num ? v.toDouble() : null;
 /// `#rrggbbaa`) as the native and web games, so it looks the same.
 Color _gameColor(dynamic v) {
   if (v is! String) return const Color(0xFFFFFFFF);
+  // `"surface/50"`: a colour or role at 50% opacity.
+  final o = _opacity(v);
+  if (o != null) {
+    final c = _gameColor(o.$1);
+    return c.withValues(alpha: c.a * o.$2);
+  }
   // A role of the app's theme (`"primary"`).
   if (!v.startsWith('#') && (_themeLight?.containsKey(v) == true || _themeDark?.containsKey(v) == true)) {
     final r = _role(v);
@@ -1177,8 +1183,23 @@ ThemeData _themeData(Map<String, dynamic>? t, Brightness b) {
   );
 }
 
+/// `"surface/50"` (or `"#ff0000/50"`): the colour before the slash and the
+/// opacity after it as a fraction.
+(String, double)? _opacity(String v) {
+  final slash = v.lastIndexOf('/');
+  if (slash <= 0) return null;
+  final pct = double.tryParse(v.substring(slash + 1).trim().replaceAll('%', ''));
+  if (pct == null) return null;
+  return (v.substring(0, slash).trim(), (pct / 100).clamp(0.0, 1.0).toDouble());
+}
+
 Color? _color(dynamic v) {
   if (v is! String) return null;
+  final o = _opacity(v);
+  if (o != null) {
+    final c = _color(o.$1);
+    return c?.withValues(alpha: c.a * o.$2);
+  }
   if (_themeLight != null || _themeDark != null) {
     if ((_themeLight?.containsKey(v) ?? false) || (_themeDark?.containsKey(v) ?? false)) return _role(v);
   }

@@ -24,7 +24,17 @@ const __ui = (() => {
   // follows the system.
   const roles = new Set();
   const roleVar = (name) => "--ely-" + name.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
-  const color = (v) => (typeof v !== "string" ? null : roles.has(v) ? "var(" + roleVar(v) + ")" : named[v.toLowerCase()] || v);
+  // `"surface/50"`: a colour or role at 50% opacity.
+  const color = (v) => {
+    if (typeof v !== "string") return null;
+    const slash = v.lastIndexOf("/");
+    if (slash > 0) {
+      const pct = parseFloat(v.slice(slash + 1));
+      const base = color(v.slice(0, slash).trim());
+      if (!Number.isNaN(pct) && base) return "color-mix(in srgb, " + base + " " + Math.min(Math.max(pct, 0), 100) + "%, transparent)";
+    }
+    return roles.has(v) ? "var(" + roleVar(v) + ")" : named[v.toLowerCase()] || v;
+  };
   function theme(light, dark) {
     const block = (t) => {
       if (!t || typeof t !== "object") return "";

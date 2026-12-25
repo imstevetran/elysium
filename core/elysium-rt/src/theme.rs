@@ -79,3 +79,23 @@ pub fn any() -> bool {
         !matches!((&t.0, &t.1), (V::Nil, V::Nil))
     })
 }
+
+/// `"surface/50"` (or `"#ff0000/50"`): the colour before the slash, and
+/// the opacity after it as a fraction (50 is half see-through).
+pub fn opacity(s: &str) -> Option<(&str, f32)> {
+    let (base, pct) = s.rsplit_once('/')?;
+    let pct: f32 = pct.trim().trim_end_matches('%').parse().ok()?;
+    Some((base.trim(), (pct / 100.0).clamp(0.0, 1.0)))
+}
+
+/// Says once, on standard error, that a colour is neither a colour nor one
+/// of the theme's roles (it draws white).
+pub fn unknown_colour(s: &str) {
+    thread_local! {
+        static SAID: RefCell<std::collections::HashSet<String>> = RefCell::new(std::collections::HashSet::new());
+    }
+    if SAID.with(|said| said.borrow_mut().insert(s.to_string())) {
+        let hint = if any() { " (a see-through role is written \"surface/50\")" } else { "" };
+        eprintln!("warning: `{}` is neither a colour (\"#rrggbb\", a name) nor a role of the theme{}", s, hint);
+    }
+}

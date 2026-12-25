@@ -211,6 +211,17 @@ fn the_puppy_cursor_showcase_draws() {
     assert_eq!(px(10, 400), (0xff, 0xe9, 0xb8), "the lit mood in the tray");
 }
 
+/// `"surface/50"`: a theme role (or a colour) at half opacity, blended
+/// over what's under it.
+#[test]
+fn a_game_draws_see_through_roles() {
+    let Some(px) = capture("game/glass", 3, 300, 200) else { return };
+    let near = |a: (u8, u8, u8), b: (u8, u8, u8)| (a.0 as i32 - b.0 as i32).abs() <= 2 && (a.1 as i32 - b.1 as i32).abs() <= 2 && (a.2 as i32 - b.2 as i32).abs() <= 2;
+    assert!(near(px(100, 50), (137, 138, 143)), "surface/50 over the background: {:?}", px(100, 50));
+    assert!(near(px(100, 130), (79, 17, 23)), "#ff0000/25: {:?}", px(100, 130));
+    assert_eq!(px(220, 140), (0x1f, 0x3a, 0x5f), "the role, solid");
+}
+
 /// `game.image` draws a picture from the `assets` folder beside the
 /// program (copied beside the build), scaled with crisp pixels and with
 /// its clear pixels showing what's behind.

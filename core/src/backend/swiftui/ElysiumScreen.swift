@@ -205,6 +205,12 @@ private let named: [String: Color] = [
 
 func color(_ v: String?) -> Color? {
     guard let v else { return nil }
+    // "surface/50": a colour or role at 50% opacity.
+    if let slash = v.lastIndex(of: "/"), slash > v.startIndex,
+       let pct = Double(v[v.index(after: slash)...].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "%", with: "")) {
+        let base = v[..<slash].trimmingCharacters(in: .whitespaces)
+        return color(base)?.opacity(min(max(pct / 100, 0), 1))
+    }
     if appTheme.has(v) { return role(v) }
     return plainColor(v)
 }

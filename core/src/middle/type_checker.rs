@@ -1,6 +1,6 @@
 use crate::ast::*;
 use crate::error::{CompileError, Result, SourceSpan};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A value known when compiling, for proving contracts (decision 19).
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +126,8 @@ pub struct TypeChecker {
     match_want: bool,
     /// Components, for using them inside views.
     components: HashMap<String, views::ComponentSig>,
+    /// The colour roles of the program's `theme` blocks (`primary`, `surface`).
+    theme_roles: HashSet<String>,
     /// Inside an event handler, where `state` may change.
     in_handler: bool,
     types: HashMap<String, Type>,
@@ -266,6 +268,7 @@ impl TypeChecker {
             expr_want: true,
             match_want: true,
             components: HashMap::new(),
+            theme_roles: HashSet::new(),
             in_handler: false,
             types: HashMap::new(),
             scopes: vec![HashMap::new()],
@@ -1146,6 +1149,28 @@ impl TypeChecker {
     }
 
     pub fn check_program(&mut self, program: &Program) -> Result<()> {
+        // A theme block is a function `theme_light` (or `theme_dark`) giving a record.
+        self.theme_roles = program
+            .items
+            .iter()
+            .filter_map(|i| match &i.value {
+                Item::Function(f) if f.name == "theme_light" || f.name == "theme_dark" => Some(f),
+                _ => None,
+            })
+            .flat_map(|f| f.body.statements.iter())
+            .filter_map(|st| match &st.value {
+                Stmt::Expr(e) => match &e.value {
+                    Expr::Record(fields) => Some(fields.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>()),
+                    _ => None,
+                },
+                Stmt::Return(Some(e)) => match &e.value {
+                    Expr::Record(fields) => Some(fields.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .flatten()
+            .collect();
         self.module_aliases = program.items.iter().filter_map(|i| match &i.value {
             Item::Import(_, Some(a)) => Some(a.clone()),
             _ => None,
@@ -2984,6 +3009,20 @@ impl TypeChecker {
                 }
             }
         }
+        // A colour written out in a drawing call: a colour or one of the theme's roles.
+        let colour_at = match (module, func) {
+            ("game", "clear") => Some(0),
+            ("game", "circle") => Some(3),
+            ("game", "rect" | "line" | "text") => Some(4),
+            _ => None,
+        };
+        if let Some(Node { value: Expr::Literal(lit), span }) = colour_at.and_then(|i| args.get(i)) {
+            if let Literal::String(c) = &lit.value {
+                if let Some(msg) = self.colour_problem(c) {
+                    self.errors.push(CompileError::with_span(msg, if span.offset > 0 { span.clone() } else { lit.span.clone() }));
+                }
+            }
+        }
         let Some(sig) = super::stdlib::signature(module, func) else {
             if COMPLETE_MODULES.contains(&module) {
                 self.errors.push(CompileError::new(format!(
@@ -3053,6 +3092,40 @@ impl TypeChecker {
             StdType::Num => num.unwrap_or(Type::Unknown),
             StdType::Plain(t) => t,
         }
+    }
+
+    /// What's wrong with a colour written out (`"#1f3a5f"`, `"red"`,
+    /// `"primary"`, `"surface/50"`), or nothing.
+    fn colour_problem(&self, c: &str) -> Option<String> {
+        const NAMES: &[&str] = &["red", "green", "blue", "black", "white", "grey", "gray", "orange", "yellow", "purple", "pink", "teal", "transparent"];
+        let (base, pct) = match c.rsplit_once('/') {
+            Some((b, p)) => (b.trim(), Some(p.trim().trim_end_matches('%'))),
+            None => (c, None),
+        };
+        if let Some(p) = pct {
+            if p.parse::<f64>().map_or(true, |n| !(0.0..=100.0).contains(&n)) {
+                return Some(format!("`{}`: the opacity after the slash is a percentage from 0 to 100 (\"surface/50\")", c));
+            }
+        }
+        let hex = base.trim_start_matches('#');
+        let is_hex = base.starts_with('#') && matches!(hex.len(), 3 | 4 | 6 | 8) && hex.chars().all(|ch| ch.is_ascii_hexdigit());
+        if is_hex || NAMES.contains(&base.to_ascii_lowercase().as_str()) || self.theme_roles.contains(base) {
+            return None;
+        }
+        let roles: Vec<String> = { let mut r: Vec<String> = self.theme_roles.iter().cloned().collect(); r.sort(); r };
+        // `"surfaceE6"`: a role with hex opacity stuck on.
+        let stuck = roles.iter().find(|r| base.len() == r.len() + 2 && base.starts_with(r.as_str()) && base[r.len()..].chars().all(|ch| ch.is_ascii_hexdigit()));
+        let hint = if let Some(r) = stuck {
+            let a = u8::from_str_radix(&base[r.len()..], 16).unwrap_or(255) as f64 / 255.0;
+            format!(": a see-through role is written \"{}/{}\"", r, (a * 100.0).round())
+        } else if let Some(n) = views::closest(base, &roles) {
+            format!(": did you mean the role `{}`?", n)
+        } else if roles.is_empty() {
+            " (a colour is \"#rrggbb\" or a name like \"red\"; a role needs a `theme { ... }` block)".to_string()
+        } else {
+            format!(". The theme's roles are: {}", roles.join(", "))
+        };
+        Some(format!("`{}` is neither a colour nor a role of the theme{}", c, hint))
     }
 
     /// Methods on built-in values: `"abc".length()`, `items.push(4)`.

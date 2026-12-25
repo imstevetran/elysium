@@ -185,6 +185,8 @@ The built-in views use the roles: a `Button` is `primary` with `onPrimary` (whit
 
 A game uses the theme too. Its `game.ui` menus take the roles the same way: a `Card` is `surface`, a `Button` is `primary` or its `variant`, text is `text`, and `radius` rounds them. Its own drawing can name a role wherever a colour goes (`game.rect(x, y, w, h, "primary")`). A game follows dark mode as it starts (`ELYSIUM_APPEARANCE=dark` or `light` overrides it natively). See `examples/game/themed_menu.elyx`.
 
+A colour or a role with a slash and a percentage after it is see-through: `"surface/50"` is the surface colour at half opacity, and `"#000000/30"` a light shadow. It works in views (`background="surface/80"`, a glass panel) and in a game's drawing, on every target. A colour written out that is neither a colour nor one of the theme's roles is a compile error that names the roles (`"surfaceE6"` asks for `"surface/90"`); one made while running draws white and prints a warning once. See `examples/game/glass.ely`.
+
 **The mouse pointer.** A `Button`, or a `Card` with an `onClick`, shows the pointing hand by itself. It lightens under the mouse and darkens while pressed, coloured ones included. `cursor="..."` on any view sets its own pointer: a CSS name (`"pointer"`, `"grab"`, `"grabbing"`, `"text"`, `"crosshair"`, `"move"`, `"none"`...) or a picture beside the page (`cursor="hand.png 4 2"`, with its hot spot after the name).
 
 | Where | What it shows |

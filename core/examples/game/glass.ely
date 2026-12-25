@@ -1,0 +1,13 @@
+// See-through colours: a theme role or a colour with "/NN" after it is drawn
+// at NN% opacity ("surface/50" is the surface colour, half see-through).
+
+theme { surface: "#ffffff", primary: "#1f3a5f" }
+
+func main() {
+    game.run("Glass", 300, 200, (dt) -> {
+        game.clear("#14161f")
+        game.rect(20.0, 20.0, 260.0, 60.0, "surface/50")
+        game.rect(20.0, 100.0, 260.0, 60.0, "#ff0000/25")
+        game.rect(200.0, 120.0, 40.0, 40.0, "primary")
+    })
+}
