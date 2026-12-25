@@ -46,7 +46,8 @@ fn the_query_builder_gives_the_same_answers_on_sqlite_everywhere() {
         eprintln!("node isn't installed; skipping");
         return;
     }
-    let failures = run_everywhere("tests/sql/builder.ely", "tests/sql/builder.out", &[]);
+    let mut failures = run_everywhere("tests/sql/builder.ely", "tests/sql/builder.out", &[]);
+    failures.extend(run_everywhere("tests/sql/orm.ely", "tests/sql/orm.out", &[]));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -117,6 +118,7 @@ fn postgres_gives_the_same_answers_on_every_target() {
     let mut failures = run_everywhere("tests/sql/postgres.ely", "tests/sql/postgres.out", &[("PG_URL", &url)]);
     // The builder gives what it gives on SQLite.
     failures.extend(run_everywhere("tests/sql/builder.ely", "tests/sql/builder.out", &[("DB", &url)]));
+    failures.extend(run_everywhere("tests/sql/orm.ely", "tests/sql/orm.out", &[("DB", &url)]));
     let wrong = format!("postgres://ely:nope@127.0.0.1:{}/postgres", port);
     let out = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["run", "--target", "js", "tests/sql/postgres.ely"]).env("PG_URL", &wrong).current_dir(env!("CARGO_MANIFEST_DIR")).output().unwrap();
     let got = String::from_utf8_lossy(&out.stdout).to_string();

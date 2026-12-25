@@ -1,0 +1,15 @@
+true
+true
+true
+[{"version":1},{"version":2},{"version":3}]
+[{"name":"Ann","total":120},{"name":"Ann","total":80},{"name":"Cy","total":55}]
+SELECT "people"."name", "orders"."total" FROM "people" JOIN "orders" ON "people"."id" = "orders"."person" ORDER BY "orders"."id" ASC
+[{"name":"Ann","orders":2},{"name":"Bo","orders":0},{"name":"Cy","orders":1}]
+[{"city":"Hanoi","people":1},{"city":"Hue","people":2}]
+[{"name":"Bo"},{"name":"Cy"}]
+2 1 2
+3
+false
+true
+true
+{"v":4}

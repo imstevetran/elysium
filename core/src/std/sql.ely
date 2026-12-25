@@ -59,7 +59,7 @@ class Database {
 
     /// Summary: A query on a table, built step by step: `db.table("users").where("age", ">", 30).orderBy("name", "asc").all()`.
     func table(name: String) -> Query {
-        Query(self, name, [], [], [], [], -1, -1, "")
+        Query(self, name, [], [], [], [], [], [], -1, -1, "")
     }
 
     /// Summary: Make a table when it isn't there: its columns as a record from name to type (`{"id": "id", "name": "text not null"}`). The type "id" is a whole-number key the database counts up by itself, on SQLite and PostgreSQL alike.
@@ -77,6 +77,30 @@ class Database {
     /// Summary: Take away a table when it's there.
     func dropTable(name: String) -> Bool {
         exec("DROP TABLE IF EXISTS " + quoteName(name))
+    }
+
+    /// Summary: Bring the database's tables up to date: each step is SQL run once, in order, in a transaction of its own, and the database remembers how many have run (in a table `_migrations`). Add steps at the end, never change one that ran. Whether every step worked.
+    func migrate(steps: [String]) -> Bool {
+        if !exec("CREATE TABLE IF NOT EXISTS _migrations (version INTEGER NOT NULL)") { return false }
+        let row = one("SELECT MAX(version) AS v FROM _migrations", [])
+        if row == nil { return false }
+        let found = js.get(row, "v")
+        var done = 0
+        if found != nil {
+            let n: Int = found
+            done = n
+        }
+        var i = done
+        while i < steps.length {
+            let step = steps[i]
+            let version = i + 1
+            let ok = transaction(() -> {
+                exec(step) && run("INSERT INTO _migrations (version) VALUES (?)", [version]) != nil
+            })
+            if !ok { return false }
+            i = i + 1
+        }
+        true
     }
 
     /// Summary: Close the database.
@@ -108,9 +132,14 @@ func open(path: String) -> Database? {
     Database(path, "sqlite", handle ?? 0, [], "")
 }
 
-/// Summary: A table's or column's name in SQL, quoted ("user" stays a name even where it's a keyword).
+/// Summary: A table's or column's name in SQL, quoted ("user" stays a name even where it's a keyword); `users.name` is a column of a table, and `*` stays.
 func quoteName(name: String) -> String {
-    "\"" + string.replaceAll(name, "\"", "\"\"") + "\""
+    if name == "*" { return name }
+    var parts: [String] = []
+    for p in string.split(name, ".") {
+        parts.push(if p == "*" { p } else { "\"" + string.replaceAll(p, "\"", "\"\"") + "\"" })
+    }
+    parts.join(".")
 }
 
 // The comparisons `where` takes.
@@ -120,72 +149,119 @@ let operators: [String] = ["=", "!=", "<>", "<", "<=", ">", ">=", "like", "not l
 class Query {
     let db: Database
     let name: String
-    let wheres: [String]
-    let values: [Any]
-    let order: [String]
-    let columns: [String]
-    let maxRows: Int
-    let skipRows: Int
-    let problem: String
+    var wheres: [String]
+    var values: [Any]
+    var order: [String]
+    var columns: [String]
+    var joins: [String]
+    var groups: [String]
+    var maxRows: Int
+    var skipRows: Int
+    var problem: String
+
+    /// Summary: The same query, to change without changing this one.
+    func copy() -> Query {
+        Query(db, name, wheres.map((x) -> x), values.map((x) -> x), order.map((x) -> x), columns.map((x) -> x), joins.map((x) -> x), groups.map((x) -> x), maxRows, skipRows, problem)
+    }
 
     /// Summary: Only rows whose column compares so with a value: `where("age", ">=", 18)` (=, !=, <, <=, >, >=, like, not like, is, is not).
     func where(column: String, op: String, value: Any) -> Query {
+        let q = copy()
         let o = string.toLower(string.trim(op))
         if !operators.contains(o) {
-            return Query(db, name, wheres, values, order, columns, maxRows, skipRows, "there's no comparison `" + op + "` (there are: " + operators.join(", ") + ")")
+            q.problem = "there's no comparison `" + op + "` (there are: " + operators.join(", ") + ")"
+            return q
         }
-        var w = wheres.map((x) -> x)
-        var v = values.map((x) -> x)
-        w.push(quoteName(column) + " " + string.toUpper(o) + " ?")
-        v.push(value)
-        Query(db, name, w, v, order, columns, maxRows, skipRows, problem)
+        q.wheres.push(quoteName(column) + " " + string.toUpper(o) + " ?")
+        q.values.push(value)
+        q
+    }
+
+    /// Summary: Only rows for which some SQL of your own is true, with ? for its values: `whereRaw("age > ? OR name = ?", [65, "Ann"])`.
+    func whereRaw(text: String, list: [Any]) -> Query {
+        let q = copy()
+        q.wheres.push("(" + text + ")")
+        for x in list { q.values.push(x) }
+        q
     }
 
     /// Summary: Only rows whose column is one of some values.
     func whereIn(column: String, list: [Any]) -> Query {
-        var w = wheres.map((x) -> x)
-        var v = values.map((x) -> x)
+        let q = copy()
         if list.length == 0 {
-            w.push("0 = 1")
+            q.wheres.push("1 = 0")
         } else {
             var marks: [String] = []
             for x in list {
                 marks.push("?")
-                v.push(x)
+                q.values.push(x)
             }
-            w.push(quoteName(column) + " IN (" + marks.join(", ") + ")")
+            q.wheres.push(quoteName(column) + " IN (" + marks.join(", ") + ")")
         }
-        Query(db, name, w, v, order, columns, maxRows, skipRows, problem)
+        q
     }
 
     /// Summary: Only rows whose column is empty (NULL).
     func whereNull(column: String) -> Query {
-        var w = wheres.map((x) -> x)
-        w.push(quoteName(column) + " IS NULL")
-        Query(db, name, w, values, order, columns, maxRows, skipRows, problem)
+        let q = copy()
+        q.wheres.push(quoteName(column) + " IS NULL")
+        q
+    }
+
+    /// Summary: Rows joined with another table's, where a column of each is the same: `join("orders", "users.id", "orders.userId")`.
+    func join(table: String, left: String, right: String) -> Query {
+        let q = copy()
+        q.joins.push(" JOIN " + quoteName(table) + " ON " + quoteName(left) + " = " + quoteName(right))
+        q
+    }
+
+    /// Summary: As `join`, and the rows that have no match in the other table too (its columns nil).
+    func leftJoin(table: String, left: String, right: String) -> Query {
+        let q = copy()
+        q.joins.push(" LEFT JOIN " + quoteName(table) + " ON " + quoteName(left) + " = " + quoteName(right))
+        q
+    }
+
+    /// Summary: One row for each value of a column, with `selectRaw` for what to count or add up: `groupBy("city").select(["city"]).selectRaw("COUNT(*) AS people")`.
+    func groupBy(column: String) -> Query {
+        let q = copy()
+        q.groups.push(quoteName(column))
+        q
     }
 
     /// Summary: The rows in the order of a column, "asc" (smallest first) or "desc".
     func orderBy(column: String, direction: String) -> Query {
-        let d = string.toLower(direction)
-        var o = order.map((x) -> x)
-        o.push(quoteName(column) + (if d == "desc" { " DESC" } else { " ASC" }))
-        Query(db, name, wheres, values, o, columns, maxRows, skipRows, problem)
+        let q = copy()
+        q.order.push(quoteName(column) + (if string.toLower(direction) == "desc" { " DESC" } else { " ASC" }))
+        q
     }
 
     /// Summary: At most this many rows.
     func limit(n: Int) -> Query {
-        Query(db, name, wheres, values, order, columns, n, skipRows, problem)
+        let q = copy()
+        q.maxRows = n
+        q
     }
 
     /// Summary: Leave out this many rows first (for pages, after `orderBy`).
     func offset(n: Int) -> Query {
-        Query(db, name, wheres, values, order, columns, maxRows, n, problem)
+        let q = copy()
+        q.skipRows = n
+        q
     }
 
-    /// Summary: Only these columns in the rows.
+    /// Summary: Only these columns in the rows (`users.name` for a joined table's).
     func select(names: [String]) -> Query {
-        Query(db, name, wheres, values, order, names, maxRows, skipRows, problem)
+        let q = copy()
+        for n in names { q.columns.push(quoteName(n)) }
+        q
+    }
+
+    /// Summary: A column of SQL of your own in the rows: `selectRaw("COUNT(*) AS n")`.
+    func selectRaw(text: String) -> Query {
+        let q = copy()
+        q.columns.push(text)
+        q
     }
 
     /// Summary: The WHERE part of the SQL ("" when there's none).
@@ -195,9 +271,8 @@ class Query {
 
     /// Summary: The SQL `all` sends.
     func toSql() -> String {
-        var cols: [String] = []
-        for c in columns { cols.push(quoteName(c)) }
-        var text = "SELECT " + (if cols.length == 0 { "*" } else { cols.join(", ") }) + " FROM " + quoteName(name) + filter()
+        var text = "SELECT " + (if columns.length == 0 { "*" } else { columns.join(", ") }) + " FROM " + quoteName(name) + joins.join("") + filter()
+        if groups.length > 0 { text = text + " GROUP BY " + groups.join(", ") }
         if order.length > 0 { text = text + " ORDER BY " + order.join(", ") }
         if maxRows >= 0 {
             text = text + " LIMIT " + maxRows
@@ -236,7 +311,7 @@ class Query {
             db.problem = problem
             return -1
         }
-        let row = db.one("SELECT COUNT(*) AS n FROM " + quoteName(name) + filter(), values)
+        let row = db.one("SELECT COUNT(*) AS n FROM " + quoteName(name) + joins.join("") + filter(), values)
         if row == nil { return -1 }
         let n: Int = row.n
         n

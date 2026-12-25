@@ -1,0 +1,46 @@
+// Migrations, joins, grouping and raw parts of the query builder, on SQLite
+// (DB unset) and PostgreSQL (DB=postgres://...): the same answers from both.
+
+func main() {
+    let opened = sql.open(env.get("DB") ?? ":memory:")
+    if opened != nil { demo(opened) } else { print(sql.lastError) }
+}
+
+func demo(db: sql.Database) {
+    db.exec("DROP TABLE IF EXISTS orders; DROP TABLE IF EXISTS people; DROP TABLE IF EXISTS notes; DROP TABLE IF EXISTS later; DROP TABLE IF EXISTS _migrations")
+    let steps = [
+        "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL, city TEXT)",
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, person INTEGER, total INTEGER)",
+        "ALTER TABLE people ADD COLUMN age INTEGER"
+    ]
+    print(db.migrate([steps[0], steps[1]]))
+    print(db.migrate(steps))
+    print(db.migrate(steps))
+    print(json.stringify(db.query("SELECT version FROM _migrations ORDER BY version", [])))
+    let people = db.table("people")
+    people.insertMany([
+        {"id": 1, "name": "Ann", "city": "Hue", "age": 31},
+        {"id": 2, "name": "Bo", "city": "Hanoi", "age": 17},
+        {"id": 3, "name": "Cy", "city": "Hue", "age": 45}
+    ])
+    db.table("orders").insertMany([
+        {"id": 1, "person": 1, "total": 120},
+        {"id": 2, "person": 1, "total": 80},
+        {"id": 3, "person": 3, "total": 55}
+    ])
+    let q = people.join("orders", "people.id", "orders.person").select(["people.name", "orders.total"]).orderBy("orders.id", "asc")
+    print(json.stringify(q.all()))
+    print(q.toSql())
+    print(json.stringify(people.leftJoin("orders", "people.id", "orders.person").groupBy("people.name").select(["people.name"]).selectRaw("COUNT(orders.id) AS orders").orderBy("people.name", "asc").all()))
+    print(json.stringify(people.groupBy("city").select(["city"]).selectRaw("COUNT(*) AS people").orderBy("city", "asc").all()))
+    print(json.stringify(people.whereRaw("age > ? OR name = ?", [40, "Bo"]).orderBy("id", "asc").select(["name"]).all()))
+    let base = people.where("city", "=", "Hue")
+    print(base.count() + " " + base.where("age", ">", 40).count() + " " + base.count())
+    print(people.join("orders", "people.id", "orders.person").count())
+    // A step that fails is undone, and the ones after it wait.
+    print(db.migrate([steps[0], steps[1], steps[2], "CREATE TABLE notes (id INTEGER PRIMARY KEY)", "THIS IS NOT SQL", "CREATE TABLE later (id INTEGER)"]))
+    print(db.query("SELECT * FROM notes", []) != nil)
+    print(db.query("SELECT * FROM later", []) == nil)
+    print(json.stringify(db.one("SELECT MAX(version) AS v FROM _migrations", [])))
+    db.close()
+}
