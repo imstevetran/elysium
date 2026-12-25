@@ -2196,10 +2196,12 @@ const __ely = (() => {
       for (const tri of tris) {
         const t = tri.p;
         const n = norm3(cross3(sub3(t[1], t[0]), sub3(t[2], t[0])));
+        // A closed shape's face: which way is out of it (lit only from outside).
+        let outward = null;
         if (mid) {
           const centre = [0, 1, 2].map((k) => (t[0][k] + t[1][k] + t[2][k]) / 3);
-          const out = dot3(n, sub3(centre, mid)) < 0 ? n.map((x) => -x) : n;
-          if (dot3(out, sub3(scene.eye, centre)) <= 0) continue;
+          outward = dot3(n, sub3(centre, mid)) < 0 ? n.map((x) => -x) : n;
+          if (dot3(outward, sub3(scene.eye, centre)) <= 0) continue;
         }
         // A rounded shape is lit by its corners' directions; a canvas fills a
         // triangle with one colour, so it takes their average.
@@ -2235,7 +2237,7 @@ const __ely = (() => {
         };
         let lit = tri.n && !ground
           ? (() => { const each = tri.n.map((d, k) => shine(d, false, t[k])); return [0, 1, 2].map((ch) => (each[0][ch] + each[1][ch] + each[2][ch]) / 3); })()
-          : (() => { const each = t.map((p) => shine(n, true, p)); return [0, 1, 2].map((ch) => (each[0][ch] + each[1][ch] + each[2][ch]) / 3); })();
+          : (() => { const each = t.map((p) => (outward && !ground ? shine(outward, false, p) : shine(n, true, p))); return [0, 1, 2].map((ch) => (each[0][ch] + each[1][ch] + each[2][ch]) / 3); })();
         // A smooth or metal surface: the shine of each light and the sky in
         // it, for the whole triangle (the GPU's shader works it per pixel).
         if (rough < 1 || metal > 0) {

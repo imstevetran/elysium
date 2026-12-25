@@ -1413,20 +1413,29 @@ fn lit_corners(tris: &[Tri], paint: Paint, closed: Option<V3>, ground: Option<Gr
         for tri in tris {
             let t = &tri.p;
             let n = norm(cross(sub(t[1], t[0]), sub(t[2], t[0])));
-            if let (Some(mid), false) = (closed, all) {
+            // A closed shape's face (a box's): which way is out of it.
+            let outward = closed.map(|mid| {
                 let centre = [(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0, (t[0][2] + t[1][2] + t[2][2]) / 3.0];
-                let out = if dot(n, sub(centre, mid)) < 0.0 { [-n[0], -n[1], -n[2]] } else { n };
+                (if dot(n, sub(centre, mid)) < 0.0 { [-n[0], -n[1], -n[2]] } else { n }, centre)
+            });
+            if let (Some((out, centre)), false) = (outward, all) {
                 if dot(out, sub(eye, centre)) <= 0.0 {
                     continue;
                 }
             }
             // Flat faces are lit from either side, so a shape's winding
-            // doesn't matter; a rounded one by its corners' directions.
+            // doesn't matter; a rounded one by its corners' directions. A
+            // closed shape's faces only from outside: the sun on the far side
+            // of a box doesn't light its near face (and its shadow map, which
+            // shades that face, then agrees, edges and all).
             // Each corner is lit where it is (it matters for lamps), a flat
             // face by its own direction and a rounded one by its corner's.
             let facing = |k: usize| match &tri.n {
                 Some(ns) if ground.is_none() => (ns[k], false),
-                _ => (n, true),
+                _ => match (outward, ground.is_none()) {
+                    (Some((out, _)), true) => (out, false),
+                    _ => (n, true),
+                },
             };
             // The way the picture goes across, in the world (for a normal
             // map), with the side its up is on; its length is the relief.

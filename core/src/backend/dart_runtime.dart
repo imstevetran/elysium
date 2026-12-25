@@ -2201,10 +2201,12 @@ class Scene3D {
     for (final face in tris) {
       final t = face.p;
       final n = _norm(_cross(_sub(t[1], t[0]), _sub(t[2], t[0])));
+      // A closed shape's face: which way is out of it (lit only from outside).
+      P3? outward;
       if (mid != null) {
         final centre = [for (var k = 0; k < 3; k++) (t[0][k] + t[1][k] + t[2][k]) / 3];
-        final out = _dot(n, _sub(centre, mid)) < 0 ? [-n[0], -n[1], -n[2]] : n;
-        if (_dot(out, _sub(eye, centre)) <= 0) continue;
+        outward = _dot(n, _sub(centre, mid)) < 0 ? [-n[0], -n[1], -n[2]] : n;
+        if (_dot(outward, _sub(eye, centre)) <= 0) continue;
       }
       // Each light in its colour by how squarely it falls, up to full, in
       // red, green and blue (game3d.rs's sums).
@@ -2246,8 +2248,10 @@ class Scene3D {
       // Each corner is lit where it is (it matters for lamps and shadows), a
       // flat face by its own direction and a rounded one by its corner's.
       final middle = [for (var k = 0; k < 3; k++) (t[0][k] + t[1][k] + t[2][k]) / 3];
-      final flat = shine(n, true, middle);
-      List<double> lit(int k) => face.n == null || ground != null ? shine(n, true, t[k]) : shine(face.n![k], false, t[k]);
+      final out = outward;
+      List<double> flatAt(P3 p) => out != null && ground == null ? shine(out, false, p) : shine(n, true, p);
+      final flat = flatAt(middle);
+      List<double> lit(int k) => face.n == null || ground != null ? flatAt(t[k]) : shine(face.n![k], false, t[k]);
       final clip = [for (final p in t) [for (final row in m) row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]]];
       // A triangle partly behind the eye is cut at the near plane (so the
       // floor and walls beside you stay); one wholly behind it is left out.

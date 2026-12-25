@@ -9,7 +9,7 @@ func main() {
     game.run("Reflection probe", 640, 400, (dt) -> {
         game.clear("#202228")
         game.camera(0.0, 1.4, 3.6, 0.0, 1.0, 0.0)
-        game.light(0.3, 1.0, 0.5)
+        game.light(0.3, 1.0, -0.5)
         game.plane(0.0, 0.0, 0.0, 8.0, 8.0, "#d8d2c4")
         game.box(-2.0, 1.5, 0.0, 0.2, 3.0, 6.0, "#d03030")
         game.box(2.0, 1.5, 0.0, 0.2, 3.0, 6.0, "#3050d0")
