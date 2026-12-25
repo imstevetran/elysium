@@ -710,7 +710,8 @@ struct Flex: Layout {
             for l in out.indices {
                 let total = out[l].reduce(CGFloat(0)) { $0 + subviews[$1.0][GrowKey.self] }
                 if total <= 0 { continue }
-                let used = out[l].reduce(CGFloat(0)) { $0 + $1.1 } + spacing * CGFloat(max(0, out[l].count - 1))
+                let sizes: CGFloat = out[l].reduce(CGFloat(0)) { $0 + $1.1 }
+                let used: CGFloat = sizes + spacing * CGFloat(max(0, out[l].count - 1))
                 let free = max(0, r - used)
                 for k in out[l].indices {
                     let (i, m, _) = out[l][k]
@@ -727,10 +728,24 @@ struct Flex: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let (ls, room) = lines(proposal, subviews)
-        let widest = ls.map { l in l.reduce(CGFloat(0)) { $0 + $1.1 } + spacing * CGFloat(max(0, l.count - 1)) }.max() ?? 0
+        // Plain loops: the same sums as map/reduce chains, which Swift's type
+        // checker can take too long over on a slower machine.
+        var widest: CGFloat = 0
+        var c: CGFloat = 0
+        for l in ls {
+            var along: CGFloat = 0
+            var thick: CGFloat = 0
+            for item in l {
+                along += item.1
+                thick = max(thick, item.2)
+            }
+            along += spacing * CGFloat(max(0, l.count - 1))
+            widest = max(widest, along)
+            c += thick
+        }
+        c += spacing * CGFloat(max(0, ls.count - 1))
         let grows = subviews.contains { $0[GrowKey.self] > 0 }
-        let m = (fill || grows || justify != "start") ? (room ?? widest) : widest
-        var c = ls.reduce(CGFloat(0)) { $0 + ($1.map { $0.2 }.max() ?? 0) } + spacing * CGFloat(max(0, ls.count - 1))
+        let m: CGFloat = (fill || grows || justify != "start") ? (room ?? widest) : widest
         // A Column that places its children across takes the width it's offered.
         if !row, align != "start", let across = proposal.width, across.isFinite {
             c = max(c, across)
@@ -745,7 +760,8 @@ struct Flex: Layout {
         let lineCross: (Int) -> CGFloat = { l in ls.count == 1 ? cross(bounds.size) : (ls[l].map { $0.2 }.max() ?? 0) }
         for (l, line) in ls.enumerated() {
             let lc = lineCross(l)
-            let used = line.reduce(CGFloat(0)) { $0 + $1.1 } + spacing * CGFloat(max(0, line.count - 1))
+            let sizes: CGFloat = line.reduce(CGFloat(0)) { $0 + $1.1 }
+            let used: CGFloat = sizes + spacing * CGFloat(max(0, line.count - 1))
             let free = max(0, room - used)
             let n = CGFloat(line.count)
             var start: CGFloat = 0, gap = spacing

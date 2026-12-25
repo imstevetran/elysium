@@ -114,7 +114,14 @@ pub fn port_package(dir: &Path, out: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn file_label(file: &Path, dir: &Path) -> String {
-    file.strip_prefix(dir).unwrap_or(file).display().to_string()
+    if let Ok(rest) = file.strip_prefix(dir) {
+        return rest.display().to_string();
+    }
+    // One of them canonical (`\\?\D:\...` on Windows), the other not.
+    match (file.canonicalize(), dir.canonicalize()) {
+        (Ok(f), Ok(d)) => f.strip_prefix(&d).map(|r| r.display().to_string()).unwrap_or_else(|_| file.display().to_string()),
+        _ => file.display().to_string(),
+    }
 }
 
 /// `left-pad` → `leftPad`, `@scope/ms` → `ms`.
