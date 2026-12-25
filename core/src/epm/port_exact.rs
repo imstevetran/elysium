@@ -767,6 +767,8 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
     let mut aliases: Vec<(String, String, String)> = Vec::new();
     let mut forward: Option<Rc<Library>> = None;
     let mut renamed: Vec<(String, String)> = Vec::new();
+    // The functions the module exports by name (`module.exports.f = f`).
+    let mut public: HashSet<String> = HashSet::new();
     for stmt in &script.body {
         // `var extname = require('path').extname`: one of Node's own.
         if let Stmt::Decl(Decl::Var(v)) = stmt {
@@ -904,10 +906,13 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
                     named = true;
                     if key != &*f.sym {
                         renamed.push((escape_name(&key), escape_name(&f.sym)));
+                    } else {
+                        public.insert(escape_name(&f.sym));
                     }
                 }
                 (None, Some((key, Expr::Fn(f)))) => {
                     named = true;
+                    public.insert(escape_name(&key));
                     funcs.push((escape_name(&key), &f.function))
                 }
                 // `exports.types = {}`: a variable of the module.
@@ -1010,6 +1015,16 @@ fn port_library(modules: &mut Modules, file: &Path, source: &str, label: &str, n
     }
     if !p.out.is_empty() {
         p.out.push('\n');
+    }
+    // What the module doesn't export is its own: private, so what it offers
+    // (in the registry, and to an editor) is what the npm package offers.
+    if !export.is_empty() {
+        public.insert(export.clone());
+    }
+    for (n, _) in &funcs {
+        if !public.contains(n) && !methods.contains(n) && !classes.contains_key(n) && (named || !export.is_empty()) {
+            p.private_funcs.insert(n.clone());
+        }
     }
     for (n, f) in &funcs {
         p.this_scope = methods.contains(n);
@@ -1395,6 +1410,8 @@ struct Porter {
     cm: Arc<SourceMap>,
     label: String,
     out: String,
+    /// The module's functions it doesn't export.
+    private_funcs: HashSet<String>,
     depth: usize,
     problems: Vec<String>,
     /// Tests left out, each with why (what it uses isn't ported yet).
@@ -1468,6 +1485,7 @@ impl Porter {
             cm,
             label: label.to_string(),
             out: String::new(),
+            private_funcs: HashSet::new(),
             depth: 0,
             problems: Vec::new(),
             left_out: Vec::new(),
@@ -1685,7 +1703,8 @@ impl Porter {
             self.unsupported(f.span, "an async or generator function");
         }
         let throws = if self.throwing.contains(name) { " throws" } else { "" };
-        self.line(&format!("func {}({}){} -> Any {{", name, params.join(", "), throws));
+        let private = if self.private_funcs.contains(name) { "private " } else { "" };
+        self.line(&format!("{}func {}({}){} -> Any {{", private, name, params.join(", "), throws));
         self.depth += 1;
         for c in copies {
             self.line(&c);
@@ -4276,7 +4295,9 @@ fn quote(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
+            // Control characters, and ones that don't show or reorder text
+            // (zero-width, bidi marks): as escapes, so what's shown is what's there.
+            c if (c as u32) < 0x20 || (0x7F..0xA0).contains(&(c as u32)) || crate::epm::review::hidden(c) => {
                 let _ = write!(out, "\\u{{{:x}}}", c as u32);
             }
             c => out.push(c),
@@ -4343,6 +4364,12 @@ mod tests {
         let mut modules = Modules { dir: PathBuf::from("."), package: name.into(), done: HashMap::new(), stack: Vec::new(), code: Vec::new() };
         let (lib, code) = port_library(&mut modules, Path::new("./index.js"), source, "index.js", name)?;
         Ok((Rc::new(lib), code))
+    }
+
+    #[test]
+    fn hidden_characters_are_written_as_escapes() {
+        assert_eq!(quote("a\u{200B}b\u{202E}c\u{7}"), "\"a\\u{200b}b\\u{202e}c\\u{7}\"");
+        assert_eq!(quote("é ok"), "\"é ok\"");
     }
 
     #[test]

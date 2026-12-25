@@ -25,32 +25,131 @@
     "@elysium/langchain": {
       "icon": "🤖",
       "category": "ai",
-      "tags": ["ai", "llm", "agent"],
+      "tags": [
+        "ai",
+        "llm",
+        "agent"
+      ],
       "docSlug": "langchain"
     },
     "@elysium/langgraph": {
       "icon": "🕸️",
       "category": "ai",
-      "tags": ["ai", "graph", "workflow"],
+      "tags": [
+        "ai",
+        "graph",
+        "workflow"
+      ],
       "docSlug": "langgraph"
     },
     "@elysium/ble": {
       "icon": "📡",
       "category": "iot",
-      "tags": ["iot", "bluetooth", "hardware"],
+      "tags": [
+        "iot",
+        "bluetooth",
+        "hardware"
+      ],
       "docSlug": "ble"
     },
     "@elysium/zigbee": {
       "icon": "🏠",
       "category": "iot",
-      "tags": ["iot", "home-automation", "zigbee"],
+      "tags": [
+        "iot",
+        "home-automation",
+        "zigbee"
+      ],
       "docSlug": "zigbee"
     },
     "@elysium/auth": {
       "icon": "🔐",
       "category": "security",
-      "tags": ["auth", "security", "jwt"],
+      "tags": [
+        "auth",
+        "security",
+        "jwt"
+      ],
       "docSlug": "auth"
+    },
+    "@elysium/bh1750": {
+      "icon": "💡",
+      "category": "iot",
+      "tags": [
+        "sensor",
+        "light",
+        "i2c"
+      ]
+    },
+    "@elysium/bme280": {
+      "icon": "🌡️",
+      "category": "iot",
+      "tags": [
+        "sensor",
+        "weather",
+        "i2c"
+      ]
+    },
+    "@elysium/sht31": {
+      "icon": "💧",
+      "category": "iot",
+      "tags": [
+        "sensor",
+        "humidity",
+        "i2c"
+      ]
+    },
+    "@elysium/mcp3008": {
+      "icon": "🎛️",
+      "category": "iot",
+      "tags": [
+        "adc",
+        "spi"
+      ]
+    },
+    "@elysium/ssd1306": {
+      "icon": "🖥️",
+      "category": "iot",
+      "tags": [
+        "display",
+        "oled",
+        "i2c"
+      ]
+    },
+    "@npm/camelcase": {
+      "icon": "🐫",
+      "tags": [
+        "text",
+        "case"
+      ]
+    },
+    "@npm/decamelize": {
+      "icon": "🔡",
+      "tags": [
+        "text",
+        "case"
+      ]
+    },
+    "@npm/minimist": {
+      "icon": "⌨️",
+      "tags": [
+        "cli",
+        "arguments"
+      ]
+    },
+    "@npm/pluralize": {
+      "icon": "🔤",
+      "tags": [
+        "text",
+        "words"
+      ]
+    },
+    "@npm/ms": {
+      "icon": "⏱️",
+      "tags": [
+        "time",
+        "format"
+      ]
     }
   }
 }

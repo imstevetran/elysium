@@ -197,7 +197,8 @@ fn send(dir: &Path, manifest: &serde_json::Value, own: bool) -> Result<String, S
         .arg(&work)
         .args(["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "push", "--quiet"])
         .arg(format!("https://github.com/{}.git", target))
-        .arg(&branch))
+        // Shared again (a better port of the same version): it replaces the branch.
+        .arg(format!("+{}", branch)))
     .map_err(|e| format!("couldn't push: {}", e))?;
     let body = if own {
         format!(
@@ -214,6 +215,14 @@ fn send(dir: &Path, manifest: &serde_json::Value, own: bool) -> Result<String, S
             from["repository"].as_str().unwrap_or("")
         )
     };
+    // Its pull request is still open: the push updated it (and its review runs again).
+    if let Ok(open) = run(Command::new("gh").args(["pr", "list", "--repo", REGISTRY_REPO, "--head", &branch, "--state", "open", "--json", "url", "--jq", ".[0].url"])) {
+        let open = open.trim().to_string();
+        if !open.is_empty() {
+            let _ = fs::remove_dir_all(&work);
+            return Ok(open);
+        }
+    }
     let link = run(Command::new("gh").args(["pr", "create", "--repo", REGISTRY_REPO, "--base", "main", "--head", &format!("{}:{}", login, branch), "--title", &title, "--body", &body]))
         .map_err(|e| format!("couldn't open the pull request: {}", e))?;
     let _ = fs::remove_dir_all(&work);

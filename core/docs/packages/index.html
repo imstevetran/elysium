@@ -4,11 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Packages — Elysium 2.0</title>
-  <meta name="description" content="Elysium 2.0 package registry — discover and install community and official packages for Elysium." />
+  <meta name="description" content="Search Elysium packages: libraries that run natively, on the web, on phones and on boards, many ported from npm with their own tests." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../assets/css/style.css" />
+  <link rel="stylesheet" href="../assets/css/registry.css" />
   <link rel="icon" href="../assets/brand/favicon.png" type="image/png" />
   <script src="/assets/js/analytics.js" defer></script>
 </head>
@@ -33,43 +34,40 @@
   </header>
 
   <main class="main">
-    <div class="breadcrumbs">
-      <a href="../">Home</a> / <span>Packages</span>
-    </div>
+    <div id="registry-home">
+      <section class="reg-hero">
+        <h1>Elysium packages</h1>
+        <p class="lead">Libraries that run on every target Elysium builds for: native, the web, phones and boards. Each one is tested before it's listed, many with their original npm tests.</p>
+        <div class="reg-search">
+          <svg class="glass" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="reg-q" type="search" placeholder="Search packages: a name, what it does, or an npm package" autocomplete="off" spellcheck="false" aria-label="Search packages" />
+          <kbd>/</kbd>
+        </div>
+        <p class="reg-stats" id="reg-stats">Loading the registry…</p>
+        <div class="reg-chips" id="reg-chips"></div>
+      </section>
+      <div class="reg-list" id="reg-list"></div>
 
-    <div class="page-header">
-      <h1>Package Registry</h1>
-      <p>Discover and use Elysium packages. Install any package with <code>elysium install &lt;name&gt;</code>.</p>
-      <p id="packages-index-meta" class="text-dim" style="margin-top: 8px; font-size: 0.875rem;"></p>
-    </div>
-
-    <div id="packages-registry">
-      <p class="text-dim">Loading packages…</p>
-    </div>
-
-    <section class="animate-on-scroll" style="margin-top: 48px; margin-bottom: 48px;">
-      <h2 class="section-title">Installing Packages</h2>
-      <div class="content-section">
-        <p>Packages are installed via the Elysium Package Manager (EPM), which is bundled with the compiler.</p>
-
-        <h3>Install from registry</h3>
-        <pre><code>elysium install @elysium/langchain</code></pre>
-
-        <h3>Install a specific version</h3>
-        <pre><code>elysium install @elysium/auth@0.1.0</code></pre>
-
-        <h3>Install from workspace</h3>
-        <p>If a package is available in your workspace's <code>packages/</code> directory, import it directly:</p>
-        <pre><code>import "#/@elysium/langchain" as langchain</code></pre>
-
-        <h3>Create a new package</h3>
-        <pre><code>elysium init my-package</code></pre>
-
-        <h3>Publish a package</h3>
-        <p>From the package directory:</p>
-        <pre><code>elysium publish</code></pre>
+      <h2 class="section-title">Add your own</h2>
+      <div class="reg-publish">
+        <div class="card">
+          <h3>Port any npm package</h3>
+          <p>Not here yet? <code>elysium add</code> ports it from npm on the spot (if its license allows), runs its own tests, and offers the port to this registry for review.</p>
+          <div class="pkg-cmd"><code>elysium add date-fns</code><button data-copy="elysium add date-fns">Copy</button></div>
+        </div>
+        <div class="card">
+          <h3>Publish your own package</h3>
+          <p>Write it in Elysium under <code>@your-org/name</code>, with a <code>/// Summary:</code> on each public function and its specs, then send it in as a pull request.</p>
+          <div class="pkg-cmd"><code>elysium publish packages/my-lib</code><button data-copy="elysium publish packages/my-lib">Copy</button></div>
+        </div>
+        <div class="card">
+          <h3>Use one</h3>
+          <p>Add it, then import it by name. The registry is checked first, so a package someone already ported installs in a second.</p>
+          <div class="pkg-cmd"><code>import "#/camelcase" as camelcase</code><button data-copy='import "#/camelcase" as camelcase'>Copy</button></div>
+        </div>
       </div>
-    </section>
+    </div>
+    <div id="registry-package" hidden></div>
   </main>
 
   <footer class="footer">
