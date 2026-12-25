@@ -51,6 +51,28 @@ pub fn port_package(dir: &Path, out: &Path) -> Result<Vec<PathBuf>> {
     // The main file and every file it requires, each its own module.
     let mut modules = Modules { dir: dir.to_path_buf(), package: name.clone(), done: HashMap::new(), stack: Vec::new(), code: Vec::new() };
     let lib = modules.port(&main, &name)?;
+    // A test that imports another entry of the package (`../dedupe.js`,
+    // `classnames/bind`) tests that file: it's ported too, as `<name>_<file>`.
+    let tests = test_files(dir, &manifest);
+    let mut libs = Vec::new();
+    for test in &tests {
+        let text = std::fs::read_to_string(test).unwrap_or_default();
+        let other = other_entry(&text, test, dir, &package, &main);
+        libs.push(match other {
+            Some(file) => {
+                let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                match modules.port(&file, &format!("{}_{}", name, identifier_for(&stem))) {
+                    Ok(l) => Some(l),
+                    Err(e) => {
+                        let why: Vec<&str> = e.message.lines().collect();
+                        eprintln!("  The tests in {} weren't ported: they test {}, which doesn't port yet: {}", file_label(test, dir), file_label(&file, dir), why.join("\n    "));
+                        None
+                    }
+                }
+            }
+            None => Some(lib.clone()),
+        });
+    }
     std::fs::create_dir_all(out).map_err(|e| fail(format!("couldn't create {}: {}", out.display(), e)))?;
     let mut written = Vec::new();
     for (module, file, code, owner) in &modules.code {
@@ -63,13 +85,13 @@ pub fn port_package(dir: &Path, out: &Path) -> Result<Vec<PathBuf>> {
         written.push(path);
     }
 
-    let tests = test_files(dir, &manifest);
     let several = tests.len() > 1;
-    for test in &tests {
+    for (test, lib) in tests.iter().zip(&libs) {
+        let Some(lib) = lib else { continue };
         let text = std::fs::read_to_string(test).map_err(|e| fail(format!("couldn't read {}: {}", test.display(), e)))?;
         // A test file that can't be ported is left out (and said so): the
         // library's port stands on its own; fewer of its tests check it.
-        let code = match port_tests(&text, &file_label(test, dir), &lib) {
+        let code = match port_tests(&text, &file_label(test, dir), lib) {
             Ok(code) => code,
             Err(e) => {
                 let first = e.message.lines().take(3).collect::<Vec<_>>().join("\n    ");
@@ -533,7 +555,8 @@ fn plain_commonjs(script: &mut Script) {
                 e.visit_mut_children_with(self);
                 if let Expr::Member(m) = e {
                     if let (Expr::Ident(o), MemberProp::Ident(p)) = (&*m.obj, &m.prop) {
-                        if *o.sym == *self.0 {
+                        // Not a function's own methods: `cn.apply(null, list)` calls cn.
+                        if *o.sym == *self.0 && !matches!(&*p.sym, "call" | "apply" | "bind") {
                             *e = Expr::Ident(Ident::new_no_ctxt(p.sym.clone(), p.span));
                         }
                     }
@@ -710,6 +733,38 @@ fn canonical(p: &Path) -> PathBuf {
 }
 
 /// `./x` as Node finds it: the file, `.js` added, or the folder's `index.js`.
+/// The file of the package a test imports, when it isn't the main one:
+/// `import classNames from '../dedupe.js'` or `require('classnames/bind')`.
+fn other_entry(text: &str, test: &Path, dir: &Path, package: &str, main: &Path) -> Option<PathBuf> {
+    let main = canonical(main);
+    let top = canonical(dir);
+    let mut specs = Vec::new();
+    for (i, _) in text.match_indices(|c| c == '\'' || c == '"') {
+        let q = &text[i..i + 1];
+        let rest = &text[i + 1..];
+        let Some(end) = rest.find(q) else { continue };
+        let spec = &rest[..end];
+        let before = text[..i].trim_end();
+        if before.ends_with("from") || before.ends_with("require(") || before.ends_with("import") {
+            specs.push(spec.to_string());
+        }
+    }
+    specs.into_iter().find_map(|spec| {
+        let file = if spec.starts_with('.') {
+            file_at(&test.parent()?.join(&spec))?
+        } else if let Some(sub) = spec.strip_prefix(&format!("{}/", package)) {
+            file_at(&dir.join(sub))?
+        } else {
+            return None;
+        };
+        let file = canonical(&file);
+        let inside = file.strip_prefix(&top).ok()?.to_path_buf();
+        let js = file.extension().is_some_and(|e| e == "js" || e == "cjs" || e == "mjs");
+        let tests = inside.components().any(|c| ["node_modules", "test", "tests"].contains(&&*c.as_os_str().to_string_lossy()));
+        (file != main && js && !tests).then_some(file)
+    })
+}
+
 fn file_at(base: &Path) -> Option<PathBuf> {
     [base.to_path_buf(), base.with_extension("js"), PathBuf::from(format!("{}.js", base.display())), base.join("index.js")]
         .into_iter()
@@ -1111,6 +1166,17 @@ fn proto_method<'a>(e: &'a Expr, class: &str) -> Option<&'a str> {
     let Expr::Member(p) = &*m.obj else { return None };
     let is = matches!(&*p.obj, Expr::Ident(c) if &*c.sym == class) && matches!(&p.prop, MemberProp::Ident(x) if &*x.sym == "prototype");
     is.then(|| &*f.sym)
+}
+
+/// `{}.toString`: the method every object has.
+fn empty_object_method(e: &Expr) -> Option<&str> {
+    match e.unwrap_parens() {
+        Expr::Member(m) if matches!(m.obj.unwrap_parens(), Expr::Object(o) if o.props.is_empty()) => match &m.prop {
+            MemberProp::Ident(x) => Some(&x.sym),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn is_proto_method(e: &Expr, class: &str, method: &str) -> bool {
@@ -2475,6 +2541,9 @@ impl Porter {
                 (format!("if {} {{ nil }} else {{ {} }}", guard.join(" || "), v), Kind::Any)
             }
             Expr::New(n) => self.new_expr(n),
+            // `Object.prototype.toString` as a value (not called): a function, as in
+            // JavaScript; called on nothing, it names a plain object.
+            Expr::Member(_) if proto_method(e, "Object") == Some("toString") => ("(() -> \"[object Object]\")".into(), Kind::Any),
             // `o === Object.prototype` (a guard against prototype pollution): a
             // port's records are never one of these, so a value nothing equals.
             Expr::Member(m)
@@ -2591,12 +2660,33 @@ impl Porter {
                 Expr::Ident(i) => self.class_of(&i.sym),
                 _ => None,
             };
+            // `v instanceof Array` (or RegExp, Error, Map, Set, Date, Object, Function):
+            // JavaScript's own classes, as each target holds their values.
+            if let (None, Expr::Ident(i)) = (&class, &*b.right) {
+                if BUILT_IN_CLASSES.contains(&&*i.sym) {
+                    let l = self.expr(&b.left).0;
+                    return (format!("js.builtInstanceOf({}, {})", l, quote(&i.sym)), Kind::Bool);
+                }
+            }
             let Some((_, class)) = class else {
                 self.unsupported(b.span, "`instanceof` something other than a constructor of the package");
                 return ("false".into(), Kind::Bool);
             };
             let l = self.expr(&b.left).0;
             return (format!("js.instanceOf({}, {})", l, quote(&class)), Kind::Bool);
+        }
+        // `o.toString !== Object.prototype.toString`: whether o has a
+        // toString of its own (a function), not the one every object has.
+        if matches!(b.op, EqEq | EqEqEq | NotEq | NotEqEq) {
+            for (own, proto) in [(&b.left, &b.right), (&b.right, &b.left)] {
+                if let (Expr::Member(m), Some(name)) = (own.unwrap_parens(), proto_method(proto, "Object").or_else(|| empty_object_method(proto))) {
+                    if matches!(&m.prop, MemberProp::Ident(p) if *p.sym == *name) {
+                        let o = self.expr(&m.obj).0;
+                        let not = if matches!(b.op, EqEq | EqEqEq) { "!" } else { "" };
+                        return (format!("{}js.ownFunction({}, {})", not, o, quote(name)), Kind::Bool);
+                    }
+                }
+            }
         }
         let (l, kl) = self.expr(&b.left);
         let (r, kr) = self.expr(&b.right);
@@ -2980,6 +3070,18 @@ impl Porter {
             if matches!(args.first().map(|a| a.expr.unwrap_parens()), Some(Expr::This(_) | Expr::Lit(Lit::Null(_))) | None)
                 || args.first().is_some_and(|a| matches!(&*a.expr, Expr::Ident(u) if &*u.sym == "undefined"))
             {
+                // A function of the package that reads `arguments`: the list is
+                // its `arguments`, and its named parameters the list's first items.
+                let own = escape_name(&o.sym);
+                if method == "apply" && self.variadic.contains(&own) && self.arity.contains_key(&own) && args.len() == 2 {
+                    let n = self.arity[&own];
+                    let list = self.expr(&args[1].expr).0;
+                    if n == 0 || matches!(&*args[1].expr, Expr::Ident(_)) {
+                        let mut a: Vec<String> = (0..n).map(|i| format!("js.get({}, {})", list, i)).collect();
+                        a.push(list);
+                        return (format!("{}({})", own, a.join(", ")), Kind::Any);
+                    }
+                }
                 let f = self.expr(&Expr::Ident(o.clone())).0;
                 let rest = args.get(1..).unwrap_or(&[]);
                 let list = if method == "apply" {
@@ -3060,6 +3162,8 @@ impl Porter {
                 ("Math", "trunc") if a.len() == 1 => return (format!("js.trunc({})", a[0]), Kind::Num),
                 ("Math", "sign") if a.len() == 1 => return (format!("js.sign({})", a[0]), Kind::Num),
                 ("Object", "keys") if a.len() == 1 => return (format!("js.keys({})", a[0]), Kind::Any),
+                // `Object.assign(target, a, b)`: their own fields copied onto target, which it gives back.
+                ("Object", "assign") if !a.is_empty() => return (format!("js.assign({}, [{}])", a[0], a[1..].join(", ")), Kind::Any),
                 ("Array", "isArray") if a.len() == 1 => return (format!("js.isArray({})", a[0]), Kind::Bool),
                 // `String.fromCharCode(a, b)`: text from UTF-16 code units.
                 ("String", "fromCharCode") => return (format!("js.fromCharCode([{}])", a.join(", ")), Kind::Str),
@@ -3132,7 +3236,7 @@ impl Porter {
             ("trim", 0) => (string("trim", &[]), Kind::Str),
             ("startsWith", 1) => (string("startsWith", &a), Kind::Bool),
             ("endsWith", 1) => (string("endsWith", &a), Kind::Bool),
-            ("toString", 0) => (format!("js.str({})", target), Kind::Str),
+            ("toString", 0) => (format!("js.toString({})", target), Kind::Any),
             ("toFixed", 0) => (format!("js.toFixed({}, 0)", target), Kind::Str),
             ("toFixed", 1) => (format!("js.toFixed({}, {})", target, a[0]), Kind::Str),
             ("split", 1) => (format!("js.split({}, {})", target, a[0]), Kind::Any),
@@ -3456,12 +3560,15 @@ const JS_GLOBALS: &[&str] = &[
     "RangeError", "SyntaxError",
 ];
 
-/// Methods `js.method` gives JavaScript's meaning to, on every target.
+/// JavaScript's classes whose `instanceof` the targets answer.
+const BUILT_IN_CLASSES: &[&str] = &["Array", "RegExp", "Error", "TypeError", "RangeError", "SyntaxError", "Map", "Set", "Date", "Object", "Function", "String", "Number", "Boolean", "Promise"];
+
 /// JavaScript's typed arrays: lists of numbers in a port.
 const TYPED_ARRAYS: &[&str] = &[
     "Uint8Array", "Uint8ClampedArray", "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array",
 ];
 
+/// Methods `js.method` gives JavaScript's meaning to, on every target.
 const JS_METHODS: &[&str] = &[
     "at", "charAt", "codePointAt", "concat", "padStart", "padEnd", "repeat", "trimStart", "trimEnd", "trimLeft", "trimRight",
     "toLocaleLowerCase", "toLocaleUpperCase", "flat", "reverse", "toReversed", "pop", "shift", "unshift", "fill", "splice",

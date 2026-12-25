@@ -1206,6 +1206,8 @@ const __ely = (() => {
     },
     nullish: (v) => jsEmpty(v),
     str: jsStr,
+    // `v.toString()`: an object's own toString when it has one.
+    toString: (v) => (v !== null && typeof v === "object" && !Array.isArray(v) && !isJsNull(v) && Object.prototype.hasOwnProperty.call(v, "toString") && typeof v.toString === "function" ? v.toString() : jsStr(v)),
     number: jsNum,
     add: (a, b) => {
       const texty = (v) => typeof v === "string" || (v !== null && typeof v === "object" && !isJsNull(v));
@@ -1256,6 +1258,31 @@ const __ely = (() => {
     numberIsInteger: (v) => Number.isInteger(v),
     trunc: (v) => Math.trunc(jsNum(v)),
     sign: (v) => Math.sign(jsNum(v)),
+    // `v instanceof Array` and JavaScript's other own classes. A port's
+    // `new TypeError(m)` is an exception: any one is an Error.
+    builtInstanceOf: (v, name) => {
+      if (v === null || v === undefined || isJsNull(v)) return false;
+      switch (name) {
+        case "Array": return Array.isArray(v);
+        case "Object": return typeof v === "object" || typeof v === "function";
+        case "Function": return typeof v === "function";
+        case "Error": return v instanceof Error || v.$exception === true;
+        case "TypeError": case "RangeError": case "SyntaxError":
+          return v instanceof globalThis[name] || (v.$exception === true && String(v.message).startsWith(name + ":"));
+        case "String": case "Number": case "Boolean": return false;
+        default: return typeof globalThis[name] === "function" && v instanceof globalThis[name];
+      }
+    },
+    // Whether o has a function of its own under the key (`o.toString !== Object.prototype.toString`).
+    ownFunction: (o, k) => o !== null && typeof o === "object" && !Array.isArray(o) && !isJsNull(o) && Object.prototype.hasOwnProperty.call(o, k) && typeof o[k] === "function",
+    // `Object.assign(target, a, b)`: their own fields onto target.
+    assign: (target, sources) => {
+      for (const s of sources) {
+        if (s === null || s === undefined || isJsNull(s) || typeof s !== "object") continue;
+        for (const k of Object.keys(s)) if (k !== "__class") target[k] = s[k];
+      }
+      return target;
+    },
     // `Object.prototype.toString.call(v)`: "[object Array]".
     typeTag: (v) => Object.prototype.toString.call(v === undefined ? null : v),
     // `xs.reduce(f, start)` (start is [] when not given) and `reduceRight`.

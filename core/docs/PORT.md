@@ -28,6 +28,16 @@ package's and kept beside the port), so `elysium add strip-ansi` ports
 (`require('./db.json')`) becomes a module whose `value` is the parsed data.
 `require('path').extname` is Node's own, and so is its `js.extname`.
 
+A test file that imports another file of the package (`import cx from
+'../dedupe.js'`, `require('classnames/bind')`) tests that file: it's
+ported too, as `<name>_<file>.ely`, and those tests use it. When it can't
+be ported, its tests are left out, and the port says why.
+
+`v instanceof Array` (and `RegExp`, `Error`, `Map`, `Set`, `Date`,
+`Object`, `Function`) asks each target what it holds; `Object.assign(t,
+a, b)` copies the fields onto `t`; `o.toString !== Object.prototype.toString`
+asks whether `o` has a toString of its own, and `o.toString()` calls it.
+
 ## Exact, not approximate
 
 The port works on the parsed program, not on its text, and keeps
@@ -125,6 +135,7 @@ Ported and passing their own tests on every target:
 | `base64-js` 1.5.1 | 6 / 6 (typed arrays, `String.fromCharCode`) |
 | `hex-rgb` 5.0.0 | 3 / 3 (`Number.parseInt`) |
 | `strip-ansi` 8.0.0 | 11 / 11 with `ansi-regex` 6.6.0 (`String.raw`, a regular expression as a value) |
+| `classnames` 2.5.1 | 16 / 16 of `index.js`'s (`f.apply(null, list)` of a function that reads `arguments`, an object's own `toString`); `bind.js` and `dedupe.js` don't port yet, so their tests are left out |
 
 `for` loops port to `while` (a `continue` runs the update first), and
 `match.index` after `re.exec(text)` to `js.search`.

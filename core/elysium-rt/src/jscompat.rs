@@ -13,6 +13,18 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         "typeof" => s(type_of(&v(0))),
         "truthy" => V::Bool(truthy(&v(0))),
         "str" => string(to_str(&v(0))),
+        // `v.toString()`: an object's own toString when it has one.
+        "toString" => {
+            let x = v(0);
+            let own = match &x {
+                V::Rec(r) => r.borrow().iter().find(|(k, f)| &**k == "toString" && matches!(f, V::Fun(_))).map(|(_, f)| f.clone()),
+                _ => None,
+            };
+            return Some(match own {
+                Some(f) => crate::value::call(&f, Vec::new()),
+                None => Ok(string(to_str(&x))),
+            });
+        }
         "number" => V::Float(number(&v(0))),
         "add" => add(&v(0), &v(1)),
         "div" => V::Float(number(&v(0)) / number(&v(1))),
@@ -313,6 +325,61 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             string(format!("[object {}]", t))
         }
         "reduce" => return Some(reduce(&v(0), &v(1), &v(2), truthy(&v(3)))),
+        // `v instanceof Array` and JavaScript's other own classes.
+        "builtInstanceOf" => {
+            let x = v(0);
+            if matches!(x, V::Nil) || is_null(&x) {
+                return Some(Ok(V::Bool(false)));
+            }
+            let name = to_str(&v(1));
+            V::Bool(match &*name {
+                "Array" => matches!(x, V::List(_)),
+                "Object" => !matches!(x, V::Bool(_) | V::Int(_) | V::Float(_) | V::Str(_)),
+                "Function" => matches!(x, V::Fun(_)),
+                "Error" => matches!(x, V::Exc(_)),
+                "TypeError" | "RangeError" | "SyntaxError" => matches!(&x, V::Exc(e) if e.message.starts_with(&format!("{}:", name))),
+                "RegExp" => regex_parts(&x).is_some(),
+                "Map" => collection_of(&x).is_some_and(|(set, _)| !set),
+                "Set" => collection_of(&x).is_some_and(|(set, _)| set),
+                _ => false,
+            })
+        }
+        // Whether o has a function of its own under the key.
+        "ownFunction" => {
+            let key = to_str(&v(1));
+            V::Bool(match v(0) {
+                V::Rec(r) => r.borrow().iter().any(|(k, x)| **k == *key && matches!(x, V::Fun(_))),
+                _ => false,
+            })
+        }
+        // `Object.assign(target, a, b)`: their own fields onto target.
+        "assign" => {
+            let target = v(0);
+            if let V::List(sources) = v(1) {
+                for src in sources.borrow().iter() {
+                    match src {
+                        V::Rec(r) if !is_null(src) => {
+                            let fields: Vec<(String, V)> = r.borrow().iter().filter(|(k, _)| &**k != "__class").map(|(k, x)| (k.to_string(), x.clone())).collect();
+                            for (k, x) in fields {
+                                if let Err(e) = set(&target, &string(k), x) {
+                                    return Some(Err(e));
+                                }
+                            }
+                        }
+                        V::List(items) => {
+                            let items: Vec<V> = items.borrow().clone();
+                            for (i, x) in items.into_iter().enumerate() {
+                                if let Err(e) = set(&target, &string(i.to_string()), x) {
+                                    return Some(Err(e));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            target
+        }
         "numberIsFinite" => V::Bool(matches!(v(0), V::Int(_)) || matches!(v(0), V::Float(x) if x.is_finite())),
         "join" => match v(0) {
             V::List(items) => {

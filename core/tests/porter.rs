@@ -191,3 +191,56 @@ fn strip_ansi_passes_its_own_tests_with_its_dependency() {
     // String.raw and a regular expression as a value.
     port_and_test("strip-ansi", &[("stripAnsi_test.ely", 11)]);
 }
+
+#[test]
+fn classnames_passes_its_own_tests() {
+    // A function reading `arguments` called with `apply`, `o.toString !==
+    // Object.prototype.toString`, an object's own toString. Its other entries
+    // (bind.js, dedupe.js) don't port yet, so their tests are left out, not
+    // run against index.js.
+    port_and_test("classnames", &[("classnames_index_test.ely", 16)]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-port-classnames-entries-{}", std::process::id()));
+    let out = Command::new(env!("CARGO_BIN_EXE_elysium")).arg("port").arg(root.join("tests/porter/classnames")).arg("-o").arg(&work).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("they test bind.js, which doesn't port yet"), "{}", said);
+    assert!(!work.join("classnames_dedupe_test.ely").exists(), "dedupe's tests weren't run against index.js");
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
+fn built_in_classes_and_object_assign_port() {
+    // `instanceof Array` (and RegExp, Error, Map, Set), `Object.assign`.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-port-kinds-{}", std::process::id()));
+    let pkg = work.join("kinds");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(pkg.join("package.json"), r#"{"name":"kinds","version":"1.0.0","main":"index.js","license":"MIT"}"#).unwrap();
+    std::fs::write(
+        pkg.join("index.js"),
+        "function kind(v) {\n  if (v instanceof Array) return 'array';\n  if (v instanceof RegExp) return 'regexp';\n  if (v instanceof Error) return 'error';\n  if (v instanceof Map) return 'map';\n  if (v instanceof Set) return 'set';\n  return typeof v;\n}\nfunction merge(a, b) { return Object.assign({}, a, b); }\nmodule.exports = { kind: kind, merge: merge };\n",
+    )
+    .unwrap();
+    let elysium = env!("CARGO_BIN_EXE_elysium");
+    let out = Command::new(elysium).arg("port").arg(&pkg).arg("-o").arg(work.join("out")).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    std::fs::write(
+        work.join("main.ely"),
+        "import \"out/kinds\" as kinds\n\nfunc main() {\n    print(kinds.kind([1]) + \" \" + kinds.kind(js.regex(\"a\", \"\")) + \" \" + kinds.kind(exception.create(\"x\")) + \" \" + kinds.kind(js.collection(\"map\", nil)) + \" \" + kinds.kind(js.collection(\"set\", nil)) + \" \" + kinds.kind(\"s\") + \" \" + kinds.kind({\"a\": 1}))\n    print(kinds.merge({\"a\": 1, \"b\": 2}, {\"b\": 3, \"c\": 4}))\n}\n",
+    )
+    .unwrap();
+    let mut targets = vec!["native"];
+    if has("node") {
+        targets.push("js");
+    }
+    if has("dart") {
+        targets.push("dart");
+    }
+    for target in targets {
+        let run = Command::new(elysium).args(["run", "--target", target]).arg(work.join("main.ely")).output().unwrap();
+        let text = String::from_utf8_lossy(&run.stdout).to_string();
+        assert_eq!(text.trim(), "array regexp error map set string object\n{\"a\": 1, \"b\": 3, \"c\": 4}", "{}: {}", target, String::from_utf8_lossy(&run.stderr));
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    let _ = root;
+}

@@ -1432,6 +1432,11 @@ final Map<String, Map<String, Fn>> modules = {
     },
     'nullish': (a) => _jsEmpty(_arg(a, 0)),
     'str': (a) => _jsStr(_arg(a, 0)),
+    'toString': (a) {
+      final v = _arg(a, 0);
+      if (v is Map && !_isJsNull(v) && v['toString'] is Function) return _jsInvoke(v['toString'], const []);
+      return _jsStr(v);
+    },
     'number': (a) => _jsNum(_arg(a, 0)),
     'add': (a) {
       final (x, y) = (_arg(a, 0), _arg(a, 1));
@@ -1517,6 +1522,52 @@ final Map<String, Map<String, Fn>> modules = {
     'sign': (a) {
       final n = _jsNum(_arg(a, 0));
       return n.isNaN ? n : (n > 0 ? 1.0 : (n < 0 ? -1.0 : n));
+    },
+    'builtInstanceOf': (a) {
+      final v = _arg(a, 0);
+      final name = _jsStr(_arg(a, 1));
+      if (v == null || _isJsNull(v)) return false;
+      switch (name) {
+        case 'Array':
+          return v is List;
+        case 'Object':
+          return v is Map || v is List || v is Function || v is _JsCollection || v is Exc;
+        case 'Function':
+          return v is Function;
+        case 'Error':
+          return v is Exc;
+        case 'TypeError':
+        case 'RangeError':
+        case 'SyntaxError':
+          return v is Exc && v.message.startsWith('$name:');
+        case 'RegExp':
+          return v is Map && v['__re'] == true;
+        case 'Map':
+          return v is _JsCollection && !v.isSet;
+        case 'Set':
+          return v is _JsCollection && v.isSet;
+        default:
+          return false;
+      }
+    },
+    'ownFunction': (a) {
+      final o = _arg(a, 0);
+      return o is Map && !_isJsNull(o) && o[_jsStr(_arg(a, 1))] is Function;
+    },
+    'assign': (a) {
+      final target = _arg(a, 0);
+      for (final s in (_arg(a, 1) as List)) {
+        if (s is Map && !_isJsNull(s)) {
+          for (final e in s.entries) {
+            if (e.key != '__class') _jsSet(target, e.key, e.value);
+          }
+        } else if (s is List) {
+          for (var i = 0; i < s.length; i++) {
+            _jsSet(target, '$i', s[i]);
+          }
+        }
+      }
+      return target;
     },
     'typeTag': (a) {
       final v = _arg(a, 0);
