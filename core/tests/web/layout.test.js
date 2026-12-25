@@ -10,6 +10,8 @@ export default async (t) => {
   // justify="between": the first at the start, the last at the end.
   const head = byText("2,160 sq ft").parentElement;
   near(box(byText("2,160 sq ft")).right, box(head).right - 8, "justify between puts the last at the end");
+  // Padding is inside a view's width: the padded Row stays inside its Column (16 in from its edge).
+  near(box(head).right, box(head.parentElement).right - 16, "a padded Row stays inside its Column");
   // grow 1 and 2: the room left over, split one to two.
   const [one, two] = [...document.querySelectorAll(".ely-row")][1].querySelectorAll(".ely-column");
   near(box(two).width, 2 * box(one).width, "grow={2} takes twice grow={1}");

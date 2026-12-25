@@ -148,7 +148,7 @@ component SubmitButton {
 
 #### 7. Styling
 
-Views take attributes for their look: `color`, `background`, `padding`, `width`, `height`, `spacing`, and for text `size` and `bold`. `radius={8}` rounds the corners, `border="1 #e4e4e7"` draws a line around the view (its width, then its colour; a colour alone is 1 wide), and `shadow={2}` floats it over what's under it (0 for none, up to 4). These three work on every view and every target, game menus included. See `examples/cards.elyx`.
+Views take attributes for their look: `color`, `background`, `padding`, `width`, `height`, `spacing`, and for text `size` and `bold`. `radius={8}` rounds the corners, `border="1 #e4e4e7"` draws a line around the view (its width, then its colour; a colour alone is 1 wide), and `shadow={2}` floats it over what's under it (0 for none, up to 4). These three work on every view and every target, game menus included. A view's `width` and `height` include its padding and border, on every target, so a padded view stays inside the room it's given. See `examples/cards.elyx`.
 
 ```elysium
 component Warning {
