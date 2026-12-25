@@ -20,7 +20,11 @@ file required in a circle stops the port.
 A package it depends on (`require('content-type')`) is found as Node
 finds it, in a `node_modules` folder beside the file or further up, and
 is ported too: its main file becomes `<dependency>.ely` (`contentType.ely`),
-its other files `<dependency>_<path>.ely`. A JSON file
+its other files `<dependency>_<path>.ely`. `elysium add`
+fetches the package's npm `dependencies` into its `node_modules` first
+(three levels down at most, each one's license checked like the
+package's and kept beside the port), so `elysium add strip-ansi` ports
+`ansi-regex` with it. A JSON file
 (`require('./db.json')`) becomes a module whose `value` is the parsed data.
 `require('path').extname` is Node's own, and so is its `js.extname`.
 
@@ -117,6 +121,10 @@ Ported and passing their own tests on every target:
 | `media-typer` 1.1.0 | 39 / 39 (named exports only, a constructor without methods; tests from its repository) |
 | `content-type` 1.0.5 | 43 / 43 (a global regular expression driven by `lastIndex`; tests from its repository) |
 | `type-is` 2.0.1 | 52 / 52 with its dependencies from `node_modules`: `content-type` 1.0.5, `media-typer` 1.1.1, `mime-types` 3.0.2 and `mime-db` 1.54.0 (a 200 KB JSON file); tests from its repository |
+| `leven` 4.1.0 | 3 / 3 (`Array.from`, a key written before the value that changes it) |
+| `base64-js` 1.5.1 | 6 / 6 (typed arrays, `String.fromCharCode`) |
+| `hex-rgb` 5.0.0 | 3 / 3 (`Number.parseInt`) |
+| `strip-ansi` 8.0.0 | 11 / 11 with `ansi-regex` 6.6.0 (`String.raw`, a regular expression as a value) |
 
 `for` loops port to `while` (a `continue` runs the update first), and
 `match.index` after `re.exec(text)` to `js.search`.

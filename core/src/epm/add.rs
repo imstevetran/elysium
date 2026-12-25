@@ -163,6 +163,50 @@ fn fetch_npm(name: &str, version: Option<&str>, dir: &Path) -> Result<PathBuf> {
     Ok(dir.join("package"))
 }
 
+/// A package's npm dependencies, fetched into its `node_modules` (and
+/// theirs, a few levels down), so the porter finds what it `require`s and
+/// ports it alongside. Each one's license is checked like the package's:
+/// the dependencies it may port, with their names and licenses.
+fn fetch_dependencies(pkg: &Path, work: &Path, depth: usize, fetched: &mut Vec<(String, String, PathBuf)>) -> Result<()> {
+    if depth == 0 || fetched.len() >= 30 {
+        return Ok(());
+    }
+    let manifest: serde_json::Value = fs::read_to_string(pkg.join("package.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let Some(deps) = manifest["dependencies"].as_object() else { return Ok(()) };
+    for (name, range) in deps {
+        let target = pkg.join("node_modules").join(name);
+        if target.join("package.json").is_file() || fetched.iter().any(|(n, _, _)| n == name) {
+            continue;
+        }
+        let into = work.join(format!("dep-{}", fetched.len()));
+        let range = range.as_str().unwrap_or("latest");
+        // npm takes a range (`^6.0.1`); the registry's JSON only an exact version.
+        let exact = range.chars().all(|c| c.is_ascii_digit() || c == '.');
+        let got = match run(Command::new("npm").arg("--version")) {
+            Ok(_) => fetch_npm(name, Some(range), &into),
+            Err(_) => fetch_npm(name, if exact { Some(range) } else { None }, &into),
+        };
+        let Ok(dir) = got else { continue };
+        let dep: serde_json::Value = fs::read_to_string(dir.join("package.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let license = match &dep["license"] {
+            serde_json::Value::String(s) => s.clone(),
+            v => v["type"].as_str().unwrap_or("").to_string(),
+        };
+        if let LicenseUse::Refused(why) = license_use(&license) {
+            return Err(CompileError::new(format!("`{}` needs `{}`, which can't be ported: {}", manifest["name"].as_str().unwrap_or("it"), name, why)));
+        }
+        if let Some(parent) = target.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if fs::rename(&dir, &target).is_err() {
+            continue;
+        }
+        fetched.push((name.clone(), license, target.clone()));
+        fetch_dependencies(&target, work, depth - 1, fetched)?;
+    }
+    Ok(())
+}
+
 /// `owner/repo` of a GitHub repository URL as package.json gives it.
 fn github_repo(manifest: &serde_json::Value) -> Option<(String, String, String)> {
     let (url, directory) = match &manifest["repository"] {
@@ -293,14 +337,37 @@ pub fn add(spec: &str, from: &Path, opts: &AddOptions) -> Result<()> {
         LicenseUse::Permissive => None,
     };
 
+    // What it `require`s from npm, ported along with it (not for a folder
+    // on this computer: its own node_modules are what it has).
+    let mut deps = Vec::new();
+    if local.is_none() {
+        fetch_dependencies(&pkg, &work, 3, &mut deps)?;
+    }
     if dest.exists() {
         let _ = fs::remove_dir_all(&dest);
     }
     let files = crate::epm::port_exact::port_package(&pkg, &dest)?;
-    let entry = files
+    // Each dependency's license goes with the port too.
+    for (name, _, dir) in &deps {
+        for e in fs::read_dir(dir).map(|d| d.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+            let n = e.file_name().to_string_lossy().to_ascii_uppercase();
+            if n.starts_with("LICENSE") || n.starts_with("LICENCE") || n.starts_with("NOTICE") {
+                let _ = fs::copy(e.path(), dest.join(format!("{}-{}", e.file_name().to_string_lossy(), name.replace('/', "-"))));
+            }
+        }
+    }
+    // The package's own file (`stripAnsi.ely`), not a dependency's beside it.
+    let sources: Vec<String> = files
         .iter()
         .filter_map(|f| f.file_name().map(|n| n.to_string_lossy().to_string()))
-        .find(|n| !n.ends_with("_test.ely") && (n.ends_with(".ely") || n.ends_with(".elyx")))
+        .filter(|n| !n.ends_with("_test.ely") && (n.ends_with(".ely") || n.ends_with(".elyx")))
+        .collect();
+    let own = ident(&module);
+    let entry = sources
+        .iter()
+        .find(|n| n.trim_end_matches(".elyx").trim_end_matches(".ely") == own)
+        .or_else(|| sources.first())
+        .cloned()
         .unwrap_or_else(|| "main.ely".to_string());
     // The license and notices go with the port.
     for e in fs::read_dir(&pkg).map(|d| d.flatten().collect::<Vec<_>>()).unwrap_or_default() {
@@ -327,6 +394,10 @@ pub fn add(spec: &str, from: &Path, opts: &AddOptions) -> Result<()> {
     record_dependency(&root, &module, &version)?;
 
     println!("Ported `{}` {} from npm ({}) into {}.", npm, version, license, dest.display());
+    if !deps.is_empty() {
+        let list: Vec<String> = deps.iter().map(|(n, l, _)| format!("{} ({})", n, l)).collect();
+        println!("  With what it needs from npm: {}.", list.join(", "));
+    }
     if let Some(from) = tests_from {
         println!("  Its tests came from {}.", from);
     }

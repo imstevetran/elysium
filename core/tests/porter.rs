@@ -184,3 +184,10 @@ fn hex_rgb_passes_its_own_tests() {
     // `Number.parseInt`.
     port_and_test("hex-rgb", &[("hexRgb_test.ely", 3)]);
 }
+
+#[test]
+fn strip_ansi_passes_its_own_tests_with_its_dependency() {
+    // ansi-regex, which it requires, from node_modules: ported beside it.
+    // String.raw and a regular expression as a value.
+    port_and_test("strip-ansi", &[("stripAnsi_test.ely", 11)]);
+}
