@@ -1,0 +1,23 @@
+// The PostgreSQL client itself: types, NULLs, bytes, RETURNING, errors.
+func main() {
+    print(json.stringify(postgres.parseUrl("postgres://ely:p%40ss@127.0.0.1:55432/shop")))
+    print(postgres.numbered("select * from t where a = ? and b = '?' and c > ?"))
+    let c = postgres.connect(env.get("PG_URL") ?? "")
+    if c == nil {
+        print("no: " + postgres.lastError)
+        return
+    }
+    use(c)
+}
+
+func use(c: postgres.Connection) {
+    print(c.exec("drop table if exists items; create table items (id serial primary key, name text not null, price numeric(10,2), qty integer, ok boolean, data bytea, score double precision)"))
+    print(json.stringify(c.run("insert into items (name, price, qty, ok, data, score) values (?, ?, ?, ?, ?, ?) returning id", ["Ann ✓", "19.99", 3, true, [1, 2, 255], 2.5])))
+    print(json.stringify(c.run("insert into items (name, qty) values (?, ?)", ["Bo", nil])))
+    print(json.stringify(c.query("select * from items order by id", [])))
+    print(json.stringify(c.query("select count(*) as n, sum(qty) as total from items where name like ?", ["%"])))
+    print(c.query("select * from nowhere", []) == nil)
+    print(c.error())
+    print(json.stringify(c.query("select 1 + 1 as two", [])))
+    c.close()
+}

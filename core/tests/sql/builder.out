@@ -1,0 +1,17 @@
+true
+1
+true
+4
+[{"name":"Cy","age":45},{"name":"Ann","age":31},{"name":"Di","age":22}]
+{"id":3,"name":"Cy","age":45,"order":3}
+{"id":2,"name":"Bo","age":17,"order":2}
+2
+[{"id":1,"name":"Ann","age":31,"order":1},{"id":2,"name":"Bo","age":30,"order":2}]
+2
+2
+[{"id":3,"name":"Cy","age":45,"order":3}]
+true
+there's no comparison `between` (there are: =, !=, <>, <, <=, >, >=, like, not like, is, is not)
+false
+2
+SELECT * FROM "users" WHERE "age" > ?

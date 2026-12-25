@@ -1,0 +1,334 @@
+/// Summary: Hashes of bytes, the same on every target: SHA-256, SHA-1 and MD5, HMAC and PBKDF2 (for passwords and protocols). Bytes are `[Int]`, each 0 to 255 (`string.toBytes(text)` makes them from text); `hash.hex(bytes)` writes a hash as hex.
+
+// 2^n for n from 0 to 32.
+let pow2: [Int] = makePow2()
+
+private func makePow2() -> [Int] {
+    var out: [Int] = []
+    var p = 1
+    var i = 0
+    while i <= 32 {
+        out.push(p)
+        p = p * 2
+        i = i + 1
+    }
+    out
+}
+
+let mask32 = 4294967295
+
+// x rotated right by n bits, in 32 bits (exact on every target: no shift past 2^32).
+private func rotr(x: Int, n: Int) -> Int {
+    bits.shiftRight(x, n) + (x % pow2[n]) * pow2[32 - n]
+}
+
+private func rotl(x: Int, n: Int) -> Int {
+    rotr(x, 32 - n)
+}
+
+private func add32(a: Int, b: Int) -> Int {
+    (a + b) % 4294967296
+}
+
+// The message padded to a whole number of 64-byte blocks, its length in bits last (big-endian, or little-endian for MD5).
+private func padded(data: [Int], bigEndian: Bool) -> [Int] {
+    var out = data.map((x) -> x % 256)
+    let length = data.length * 8
+    out.push(128)
+    while out.length % 64 != 56 { out.push(0) }
+    var lenBytes: [Int] = []
+    var rest = length
+    var i = 0
+    while i < 8 {
+        lenBytes.push(rest % 256)
+        rest = rest / 256
+        i = i + 1
+    }
+    if bigEndian { lenBytes.reverse() }
+    for b in lenBytes { out.push(b) }
+    out
+}
+
+private func wordsOut(words: [Int], bigEndian: Bool) -> [Int] {
+    var out: [Int] = []
+    for w in words {
+        if bigEndian {
+            out.push(bits.shiftRight(w, 24) % 256)
+            out.push(bits.shiftRight(w, 16) % 256)
+            out.push(bits.shiftRight(w, 8) % 256)
+            out.push(w % 256)
+        } else {
+            out.push(w % 256)
+            out.push(bits.shiftRight(w, 8) % 256)
+            out.push(bits.shiftRight(w, 16) % 256)
+            out.push(bits.shiftRight(w, 24) % 256)
+        }
+    }
+    out
+}
+
+let sha256K: [Int] = [
+    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
+]
+
+/// Summary: The SHA-256 hash of some bytes (32 bytes).
+func sha256(data: [Int]) -> [Int] {
+    let m = padded(data, true)
+    var h = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
+    var w: [Int] = []
+    var i = 0
+    while i < 64 {
+        w.push(0)
+        i = i + 1
+    }
+    var block = 0
+    while block < m.length {
+        var t = 0
+        while t < 16 {
+            let j = block + t * 4
+            w[t] = m[j] * 16777216 + m[j + 1] * 65536 + m[j + 2] * 256 + m[j + 3]
+            t = t + 1
+        }
+        while t < 64 {
+            let x = w[t - 15]
+            let y = w[t - 2]
+            let s0 = bits.xor(bits.xor(rotr(x, 7), rotr(x, 18)), bits.shiftRight(x, 3))
+            let s1 = bits.xor(bits.xor(rotr(y, 17), rotr(y, 19)), bits.shiftRight(y, 10))
+            w[t] = (w[t - 16] + s0 + w[t - 7] + s1) % 4294967296
+            t = t + 1
+        }
+        var a = h[0]
+        var b = h[1]
+        var c = h[2]
+        var d = h[3]
+        var e = h[4]
+        var f = h[5]
+        var g = h[6]
+        var k = h[7]
+        t = 0
+        while t < 64 {
+            let S1 = bits.xor(bits.xor(rotr(e, 6), rotr(e, 11)), rotr(e, 25))
+            let ch = bits.xor(bits.and(e, f), bits.and(mask32 - e, g))
+            let temp1 = (k + S1 + ch + sha256K[t] + w[t]) % 4294967296
+            let S0 = bits.xor(bits.xor(rotr(a, 2), rotr(a, 13)), rotr(a, 22))
+            let maj = bits.xor(bits.xor(bits.and(a, b), bits.and(a, c)), bits.and(b, c))
+            let temp2 = (S0 + maj) % 4294967296
+            k = g
+            g = f
+            f = e
+            e = add32(d, temp1)
+            d = c
+            c = b
+            b = a
+            a = add32(temp1, temp2)
+            t = t + 1
+        }
+        h[0] = add32(h[0], a)
+        h[1] = add32(h[1], b)
+        h[2] = add32(h[2], c)
+        h[3] = add32(h[3], d)
+        h[4] = add32(h[4], e)
+        h[5] = add32(h[5], f)
+        h[6] = add32(h[6], g)
+        h[7] = add32(h[7], k)
+        block = block + 64
+    }
+    wordsOut(h, true)
+}
+
+/// Summary: The SHA-1 hash of some bytes (20 bytes). SHA-1 is broken for signatures: use it only where a protocol asks for it.
+func sha1(data: [Int]) -> [Int] {
+    let m = padded(data, true)
+    var h = [1732584193, 4023233417, 2562383102, 271733878, 3285377520]
+    var w: [Int] = []
+    var i = 0
+    while i < 80 {
+        w.push(0)
+        i = i + 1
+    }
+    var block = 0
+    while block < m.length {
+        var t = 0
+        while t < 16 {
+            let j = block + t * 4
+            w[t] = m[j] * 16777216 + m[j + 1] * 65536 + m[j + 2] * 256 + m[j + 3]
+            t = t + 1
+        }
+        while t < 80 {
+            w[t] = rotl(bits.xor(bits.xor(w[t - 3], w[t - 8]), bits.xor(w[t - 14], w[t - 16])), 1)
+            t = t + 1
+        }
+        var a = h[0]
+        var b = h[1]
+        var c = h[2]
+        var d = h[3]
+        var e = h[4]
+        t = 0
+        while t < 80 {
+            var f = 0
+            var k = 0
+            if t < 20 {
+                f = bits.or(bits.and(b, c), bits.and(mask32 - b, d))
+                k = 1518500249
+            } else if t < 40 {
+                f = bits.xor(bits.xor(b, c), d)
+                k = 1859775393
+            } else if t < 60 {
+                f = bits.or(bits.or(bits.and(b, c), bits.and(b, d)), bits.and(c, d))
+                k = 2400959708
+            } else {
+                f = bits.xor(bits.xor(b, c), d)
+                k = 3395469782
+            }
+            let temp = (rotl(a, 5) + f + e + k + w[t]) % 4294967296
+            e = d
+            d = c
+            c = rotl(b, 30)
+            b = a
+            a = temp
+            t = t + 1
+        }
+        h[0] = add32(h[0], a)
+        h[1] = add32(h[1], b)
+        h[2] = add32(h[2], c)
+        h[3] = add32(h[3], d)
+        h[4] = add32(h[4], e)
+        block = block + 64
+    }
+    wordsOut(h, true)
+}
+
+let md5S: [Int] = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21]
+
+let md5K: [Int] = [
+    3614090360, 3905402710, 606105819, 3250441966, 4118548399, 1200080426, 2821735955, 4249261313,
+    1770035416, 2336552879, 4294925233, 2304563134, 1804603682, 4254626195, 2792965006, 1236535329,
+    4129170786, 3225465664, 643717713, 3921069994, 3593408605, 38016083, 3634488961, 3889429448,
+    568446438, 3275163606, 4107603335, 1163531501, 2850285829, 4243563512, 1735328473, 2368359562,
+    4294588738, 2272392833, 1839030562, 4259657740, 2763975236, 1272893353, 4139469664, 3200236656,
+    681279174, 3936430074, 3572445317, 76029189, 3654602809, 3873151461, 530742520, 3299628645,
+    4096336452, 1126891415, 2878612391, 4237533241, 1700485571, 2399980690, 4293915773, 2240044497,
+    1873313359, 4264355552, 2734768916, 1309151649, 4149444226, 3174756917, 718787259, 3951481745
+]
+
+/// Summary: The MD5 hash of some bytes (16 bytes). MD5 is broken for security: use it only where a protocol or a checksum asks for it.
+func md5(data: [Int]) -> [Int] {
+    let m = padded(data, false)
+    var h = [1732584193, 4023233417, 2562383102, 271733878]
+    var w: [Int] = []
+    var block = 0
+    while block < m.length {
+        w = []
+        var t = 0
+        while t < 16 {
+            let j = block + t * 4
+            w.push(m[j] + m[j + 1] * 256 + m[j + 2] * 65536 + m[j + 3] * 16777216)
+            t = t + 1
+        }
+        var a = h[0]
+        var b = h[1]
+        var c = h[2]
+        var d = h[3]
+        t = 0
+        while t < 64 {
+            var f = 0
+            var g = 0
+            if t < 16 {
+                f = bits.or(bits.and(b, c), bits.and(mask32 - b, d))
+                g = t
+            } else if t < 32 {
+                f = bits.or(bits.and(d, b), bits.and(mask32 - d, c))
+                g = (5 * t + 1) % 16
+            } else if t < 48 {
+                f = bits.xor(bits.xor(b, c), d)
+                g = (3 * t + 5) % 16
+            } else {
+                f = bits.xor(c, bits.or(b, mask32 - d))
+                g = (7 * t) % 16
+            }
+            let sum = (a + f + md5K[t] + w[g]) % 4294967296
+            a = d
+            d = c
+            c = b
+            b = add32(b, rotl(sum, md5S[t]))
+            t = t + 1
+        }
+        h[0] = add32(h[0], a)
+        h[1] = add32(h[1], b)
+        h[2] = add32(h[2], c)
+        h[3] = add32(h[3], d)
+        block = block + 64
+    }
+    wordsOut(h, false)
+}
+
+private func digest(algorithm: String, data: [Int]) -> [Int] {
+    if algorithm == "sha1" { sha1(data) } else if algorithm == "md5" { md5(data) } else { sha256(data) }
+}
+
+/// Summary: The HMAC-SHA-256 of a message with a key (32 bytes).
+func hmac(key: [Int], message: [Int]) -> [Int] {
+    hmacWith("sha256", key, message)
+}
+
+/// Summary: An HMAC with another hash: "sha256", "sha1" or "md5".
+func hmacWith(algorithm: String, key: [Int], message: [Int]) -> [Int] {
+    var k = if key.length > 64 { digest(algorithm, key) } else { key.map((x) -> x) }
+    while k.length < 64 { k.push(0) }
+    var inner: [Int] = []
+    var outer: [Int] = []
+    for b in k {
+        inner.push(bits.xor(b, 54))
+        outer.push(bits.xor(b, 92))
+    }
+    for b in message { inner.push(b) }
+    for b in digest(algorithm, inner) { outer.push(b) }
+    digest(algorithm, outer)
+}
+
+/// Summary: A key made from a password (PBKDF2 with HMAC-SHA-256): `iterations` rounds, `length` bytes.
+func pbkdf2(password: [Int], salt: [Int], iterations: Int, length: Int) -> [Int] {
+    var out: [Int] = []
+    var index = 1
+    while out.length < length {
+        var first = salt.map((x) -> x)
+        first.push(bits.shiftRight(index, 24) % 256)
+        first.push(bits.shiftRight(index, 16) % 256)
+        first.push(bits.shiftRight(index, 8) % 256)
+        first.push(index % 256)
+        var u = hmac(password, first)
+        var t = u.map((x) -> x)
+        var round = 1
+        while round < iterations {
+            u = hmac(password, u)
+            var j = 0
+            while j < t.length {
+                t[j] = bits.xor(t[j], u[j])
+                j = j + 1
+            }
+            round = round + 1
+        }
+        for b in t {
+            if out.length < length { out.push(b) }
+        }
+        index = index + 1
+    }
+    out
+}
+
+/// Summary: Bytes written as lowercase hex ("" for none).
+func hex(data: [Int]) -> String {
+    let digits = "0123456789abcdef"
+    var out = ""
+    for b in data {
+        out = out + string.charAt(digits, b / 16) + string.charAt(digits, b % 16)
+    }
+    out
+}

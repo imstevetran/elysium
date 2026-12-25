@@ -1,0 +1,20 @@
+// Hashes of bytes, the same on every target: SHA-256, SHA-1, MD5, HMAC and
+// PBKDF2, written in Elysium (the hash module).
+
+func main() {
+    let text = string.toBytes("The quick brown fox jumps over the lazy dog")
+    print("sha256 " + hash.hex(hash.sha256(text)))
+    print("sha1   " + hash.hex(hash.sha1(text)))
+    print("md5    " + hash.hex(hash.md5(text)))
+    print("empty  " + hash.hex(hash.sha256([])))
+
+    // A message signed with a key: the receiver, with the same key, checks it.
+    let key = string.toBytes("secret key")
+    let signature = hash.hex(hash.hmac(key, text))
+    print("hmac   " + signature)
+    print("checks " + (hash.hex(hash.hmac(key, text)) == signature))
+
+    // A key from a password: slow on purpose, with a salt of its own.
+    let derived = hash.pbkdf2(string.toBytes("correct horse"), string.toBytes("salt1234"), 1000, 16)
+    print("pbkdf2 " + hash.hex(derived) + " (" + derived.length + " bytes)")
+}

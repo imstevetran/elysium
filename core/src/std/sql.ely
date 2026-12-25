@@ -1,51 +1,60 @@
-/// Summary: Databases with SQL: `sql.open("app.db")` opens (or makes) a SQLite file, the same on every computer target, and its `query`, `run` and `exec` send SQL with `?` for each value.
+/// Summary: Databases with SQL, the same code for SQLite and PostgreSQL: `sql.open("app.db")` opens (or makes) a SQLite file, `sql.open("postgres://user:password@host:5432/db")` connects to a PostgreSQL server, and `query`, `run` and `exec` send SQL with `?` for each value.
 
 /// Summary: An open database. `query` gives rows as records, `run` changes rows, `exec` runs SQL with no values (several statements); a failure gives nil (or false) and `error()` says why.
 class Database {
     let path: String
+    let kind: String
     let handle: Int
+    let remote: [postgres.Connection]
     var problem: String
 
     /// Summary: The rows a query gives, each a record of its columns; nil when it fails.
     func query(text: String, values: [Any]) -> [Any]? {
         problem = ""
-        sqlite.query(handle, text, values)
+        if kind == "postgres" { remote[0].query(text, values) } else { sqlite.query(handle, text, values) }
     }
 
     /// Summary: The first row a query gives, or nil when there's none (or it fails).
     func one(text: String, values: [Any]) -> Any? {
-        let rows = sqlite.query(handle, text, values)
+        let rows = query(text, values)
         if rows == nil { return nil }
         let all = rows ?? []
         if all.length == 0 { nil } else { all[0] }
     }
 
-    /// Summary: Run a statement that changes rows: a record of how many changed (`changes`) and the last row id it added (`lastId`); nil when it fails.
+    /// Summary: Run a statement that changes rows: a record of how many changed (`changes`) and the id of the row it added (`lastId`: SQLite's last row id, or the `id` a PostgreSQL `RETURNING` gave); nil when it fails.
     func run(text: String, values: [Any]) -> Any? {
         problem = ""
-        sqlite.run(handle, text, values)
+        if kind != "postgres" { return sqlite.run(handle, text, values) }
+        let r = remote[0].run(text, values)
+        if r == nil { return nil }
+        let rows: [Any] = r.rows
+        let id = if rows.length > 0 { js.get(rows[0], "id") } else { nil }
+        {"changes": r.changes, "lastId": id}
     }
 
     /// Summary: Run SQL with no values (several statements, separated by `;`); whether it worked.
     func exec(text: String) -> Bool {
         problem = ""
-        sqlite.exec(handle, text)
+        if kind == "postgres" { remote[0].exec(text) } else { sqlite.exec(handle, text) }
     }
 
     /// Summary: Run `work` in a transaction: what it changed is kept when it gives true, and undone when it gives false.
     func transaction(work: () -> Bool) -> Bool {
-        if !sqlite.exec(handle, "BEGIN") { return false }
+        if !exec("BEGIN") { return false }
         if work() {
-            sqlite.exec(handle, "COMMIT")
+            exec("COMMIT")
         } else {
-            sqlite.exec(handle, "ROLLBACK")
+            let why = error()
+            exec("ROLLBACK")
+            problem = why
             false
         }
     }
 
     /// Summary: Why the last call failed ("" when it worked).
     func error() -> String {
-        if problem != "" { problem } else { sqlite.error(handle) }
+        if problem != "" { problem } else if kind == "postgres" { remote[0].error() } else { sqlite.error(handle) }
     }
 
     /// Summary: A query on a table, built step by step: `db.table("users").where("age", ">", 30).orderBy("name", "asc").all()`.
@@ -53,35 +62,50 @@ class Database {
         Query(self, name, [], [], [], [], -1, -1, "")
     }
 
-    /// Summary: Make a table when it isn't there: its columns as a record from name to type (`{"id": "integer primary key", "name": "text not null"}`).
+    /// Summary: Make a table when it isn't there: its columns as a record from name to type (`{"id": "id", "name": "text not null"}`). The type "id" is a whole-number key the database counts up by itself, on SQLite and PostgreSQL alike.
     func createTable(name: String, columns: Any) -> Bool {
         var parts: [String] = []
         for k in js.keys(columns) {
             let key: String = k
-            let kind: String = js.get(columns, k)
-            parts.push(quoteName(key) + " " + kind)
+            let given: String = js.get(columns, k)
+            let type = if string.toLower(given) != "id" { given } else if kind == "postgres" { "BIGSERIAL PRIMARY KEY" } else { "INTEGER PRIMARY KEY" }
+            parts.push(quoteName(key) + " " + type)
         }
-        problem = ""
-        sqlite.exec(handle, "CREATE TABLE IF NOT EXISTS " + quoteName(name) + " (" + parts.join(", ") + ")")
+        exec("CREATE TABLE IF NOT EXISTS " + quoteName(name) + " (" + parts.join(", ") + ")")
     }
 
     /// Summary: Take away a table when it's there.
     func dropTable(name: String) -> Bool {
-        problem = ""
-        sqlite.exec(handle, "DROP TABLE IF EXISTS " + quoteName(name))
+        exec("DROP TABLE IF EXISTS " + quoteName(name))
     }
 
     /// Summary: Close the database.
     func close() {
-        sqlite.close(handle)
+        if kind == "postgres" { remote[0].close() } else { sqlite.close(handle) }
     }
 }
 
-/// Summary: Open a SQLite database file (made when it isn't there; ":memory:" for one that lives only while the program runs), or nil when it can't be opened.
+/// Summary: Why the last `open` failed ("" when it worked).
+var lastError = ""
+
+/// Summary: Open a database: a SQLite file (made when it isn't there; ":memory:" for one that lives only while the program runs), or a PostgreSQL server for a postgres:// address. nil when it can't, and `sql.lastError` says why.
 func open(path: String) -> Database? {
+    if string.startsWith(path, "postgres://") || string.startsWith(path, "postgresql://") {
+        let c = postgres.connect(path)
+        if c != nil {
+            lastError = ""
+            return Database(path, "postgres", 0, [c], "")
+        }
+        lastError = postgres.lastError
+        return nil
+    }
     let handle = sqlite.open(path)
-    if handle == nil { return nil }
-    Database(path, handle ?? 0, "")
+    if handle == nil {
+        lastError = "can't open the database " + path
+        return nil
+    }
+    lastError = ""
+    Database(path, "sqlite", handle ?? 0, [], "")
 }
 
 /// Summary: A table's or column's name in SQL, quoted ("user" stays a name even where it's a keyword).
@@ -175,7 +199,11 @@ class Query {
         for c in columns { cols.push(quoteName(c)) }
         var text = "SELECT " + (if cols.length == 0 { "*" } else { cols.join(", ") }) + " FROM " + quoteName(name) + filter()
         if order.length > 0 { text = text + " ORDER BY " + order.join(", ") }
-        if maxRows >= 0 || skipRows >= 0 { text = text + " LIMIT " + (if maxRows >= 0 { maxRows } else { -1 }) }
+        if maxRows >= 0 {
+            text = text + " LIMIT " + maxRows
+        } else if skipRows >= 0 {
+            text = text + (if db.kind == "postgres" { " LIMIT ALL" } else { " LIMIT -1" })
+        }
         if skipRows >= 0 { text = text + " OFFSET " + skipRows }
         text
     }
@@ -226,10 +254,12 @@ class Query {
             v.push(js.get(row, k))
         }
         let text = if cols.length == 0 { "INSERT INTO " + quoteName(name) + " DEFAULT VALUES" } else { "INSERT INTO " + quoteName(name) + " (" + cols.join(", ") + ") VALUES (" + marks.join(", ") + ")" }
-        let r = db.run(text, v)
+        let r = db.run(text + (if db.kind == "postgres" { " RETURNING *" } else { "" }), v)
         if r == nil { return nil }
-        let id: Int = r.lastId
-        id
+        let id = r.lastId
+        if id == nil { return 0 }
+        let n: Int = id
+        n
     }
 
     /// Summary: Add several rows, all or none (one transaction); whether it worked.

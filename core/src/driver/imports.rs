@@ -13,7 +13,7 @@ use super::source::read_source;
 /// Elysium's own modules that are written in Elysium. A program has them
 /// with no import: using `input.` loads `input` (unless the program has a
 /// name `input` of its own). `import "std/input" as input` works too.
-pub const STD_MODULES: &[(&str, &str)] = &[("input", include_str!("../std/input.ely")), ("ease", include_str!("../std/ease.ely")), ("image", include_str!("../std/image.ely")), ("py", include_str!("../std/py.ely")), ("big", include_str!("../std/big.ely")), ("compress", include_str!("../std/compress.ely")), ("memcache", include_str!("../std/memcache.ely")), ("sql", include_str!("../std/sql.ely"))];
+pub const STD_MODULES: &[(&str, &str)] = &[("input", include_str!("../std/input.ely")), ("ease", include_str!("../std/ease.ely")), ("image", include_str!("../std/image.ely")), ("py", include_str!("../std/py.ely")), ("big", include_str!("../std/big.ely")), ("compress", include_str!("../std/compress.ely")), ("memcache", include_str!("../std/memcache.ely")), ("sql", include_str!("../std/sql.ely")), ("hash", include_str!("../std/hash.ely")), ("postgres", include_str!("../std/postgres.ely"))];
 
 /// The standard modules a file's source uses (`input.x`, not after a dot)
 /// and doesn't name itself (`let input`, a parameter `input:`, `as input`).
@@ -24,7 +24,18 @@ pub(crate) fn std_modules_used(source: &str) -> Vec<&'static str> {
     let mut words: Vec<(usize, usize)> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        if word(chars[i]) {
+        // Text in quotes and comments isn't code: "postgres://..." names no module.
+        if chars[i] == '"' {
+            i += 1;
+            while i < chars.len() && chars[i] != '"' {
+                i += if chars[i] == '\\' { 2 } else { 1 };
+            }
+            i += 1;
+        } else if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if word(chars[i]) {
             let start = i;
             while i < chars.len() && word(chars[i]) {
                 i += 1;
@@ -184,9 +195,11 @@ fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &m
                     None => read_source(&resolved)?,
                 };
                 let mut imported_program = elyx::parse_file(&resolved, &imported_source)?;
-                if std_text.is_none() {
+                {
+                    // A standard module may use another (postgres uses hash), but not itself.
+                    let own = import_path.trim().trim_matches('"').strip_prefix("std/");
                     let span = imported_program.items.first().map(|i| i.span.clone()).unwrap_or_else(|| crate::error::SourceSpan::new(0, 0));
-                    for name in std_modules_used(&imported_source) {
+                    for name in std_modules_used(&imported_source).into_iter().filter(|n| Some(*n) != own) {
                         imported_program.items.insert(0, ast::Node::new(ast::Item::Import(format!("std/{}", name), Some(name.to_string())), span.clone()));
                     }
                 }

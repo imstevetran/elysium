@@ -1,0 +1,563 @@
+/// Summary: A PostgreSQL client written in Elysium, over `tcp`: `postgres.connect("postgres://user:password@host:5432/db")` signs in (SCRAM-SHA-256, MD5 or a plain password) and sends queries with bound values ($1, $2, ...). `sql.open` uses it for a postgres:// address, so most programs use `sql` instead.
+
+/// Summary: The parts of a postgres:// address: user, password, host, port and database (nil when it isn't one).
+func parseUrl(url: String) -> Any? {
+    var rest = url
+    if string.startsWith(rest, "postgres://") {
+        rest = string.substring(rest, 11)
+    } else if string.startsWith(rest, "postgresql://") {
+        rest = string.substring(rest, 13)
+    } else {
+        return nil
+    }
+    let query = string.indexOf(rest, "?")
+    if query >= 0 { rest = string.substring(rest, 0, query) }
+    var user = "postgres"
+    var password = ""
+    let at = lastIndex(rest, "@")
+    if at >= 0 {
+        let who = string.substring(rest, 0, at)
+        rest = string.substring(rest, at + 1)
+        let colon = string.indexOf(who, ":")
+        if colon >= 0 {
+            user = percentDecode(string.substring(who, 0, colon))
+            password = percentDecode(string.substring(who, colon + 1))
+        } else {
+            user = percentDecode(who)
+        }
+    }
+    var database = user
+    let slash = string.indexOf(rest, "/")
+    if slash >= 0 {
+        let name = string.substring(rest, slash + 1)
+        if name != "" { database = percentDecode(name) }
+        rest = string.substring(rest, 0, slash)
+    }
+    var host = rest
+    var port = 5432
+    let colon = lastIndex(rest, ":")
+    if colon >= 0 && !string.endsWith(rest, "]") {
+        host = string.substring(rest, 0, colon)
+        port = string.toInt(string.substring(rest, colon + 1)) ?? 5432
+    }
+    if host == "" { host = "127.0.0.1" }
+    {"user": user, "password": password, "host": host, "port": port, "database": database}
+}
+
+private func lastIndex(text: String, part: String) -> Int {
+    var found = -1
+    var from = 0
+    while true {
+        let i = string.indexOf(string.substring(text, from), part)
+        if i < 0 { return found }
+        found = from + i
+        from = found + 1
+    }
+    found
+}
+
+private func percentDecode(text: String) -> String {
+    if string.indexOf(text, "%") < 0 { return text }
+    var bytes: [Int] = []
+    let raw = string.toBytes(text)
+    var i = 0
+    while i < raw.length {
+        if raw[i] == 37 && i + 2 < raw.length {
+            bytes.push(hexValue(raw[i + 1]) * 16 + hexValue(raw[i + 2]))
+            i = i + 3
+        } else {
+            bytes.push(raw[i])
+            i = i + 1
+        }
+    }
+    string.fromBytes(bytes) ?? text
+}
+
+private func hexValue(c: Int) -> Int {
+    if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else if c >= 65 && c <= 70 { c - 55 } else { 0 }
+}
+
+// ---------- bytes on the wire ----------
+
+private func int32(n: Int) -> [Int] {
+    let v = if n < 0 { n + 4294967296 } else { n }
+    [bits.shiftRight(v, 24) % 256, bits.shiftRight(v, 16) % 256, bits.shiftRight(v, 8) % 256, v % 256]
+}
+
+private func int16(n: Int) -> [Int] {
+    [(n / 256) % 256, n % 256]
+}
+
+private func cstring(text: String) -> [Int] {
+    var out = string.toBytes(text)
+    out.push(0)
+    out
+}
+
+// A message: its type byte (0 for none, as in the startup message), its length, its body.
+private func message(kind: Int, body: [Int]) -> [Int] {
+    var out: [Int] = []
+    if kind != 0 { out.push(kind) }
+    for b in int32(body.length + 4) { out.push(b) }
+    for b in body { out.push(b) }
+    out
+}
+
+private func join(parts: [[Int]]) -> [Int] {
+    var out: [Int] = []
+    for p in parts {
+        for b in p { out.push(b) }
+    }
+    out
+}
+
+let base64Letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+/// Summary: Bytes as base64 text.
+func base64(data: [Int]) -> String {
+    var out = ""
+    var i = 0
+    while i < data.length {
+        let a = data[i]
+        let b = if i + 1 < data.length { data[i + 1] } else { 0 }
+        let c = if i + 2 < data.length { data[i + 2] } else { 0 }
+        let n = a * 65536 + b * 256 + c
+        out = out + string.charAt(base64Letters, n / 262144) + string.charAt(base64Letters, (n / 4096) % 64)
+        out = out + (if i + 1 < data.length { string.charAt(base64Letters, (n / 64) % 64) } else { "=" })
+        out = out + (if i + 2 < data.length { string.charAt(base64Letters, n % 64) } else { "=" })
+        i = i + 3
+    }
+    out
+}
+
+/// Summary: The bytes base64 text stands for.
+func unbase64(text: String) -> [Int] {
+    var out: [Int] = []
+    var acc = 0
+    var count = 0
+    for c in string.toBytes(text) {
+        let v = if c >= 65 && c <= 90 { c - 65 } else if c >= 97 && c <= 122 { c - 71 } else if c >= 48 && c <= 57 { c + 4 } else if c == 43 { 62 } else if c == 47 { 63 } else { -1 }
+        if v >= 0 {
+            acc = acc * 64 + v
+            count = count + 1
+            if count == 4 {
+                out.push(acc / 65536)
+                out.push((acc / 256) % 256)
+                out.push(acc % 256)
+                acc = 0
+                count = 0
+            }
+        }
+    }
+    if count == 3 {
+        out.push(acc / 1024)
+        out.push((acc / 4) % 256)
+    } else if count == 2 {
+        out.push(acc / 16)
+    }
+    out
+}
+
+// A value as the text Postgres reads, or nil for NULL.
+private func valueText(value: Any) -> String? {
+    if value == nil { return nil }
+    let kind = js.typeTag(value)
+    if kind == "[object Array]" {
+        let bytes: [Int] = value
+        return "\\x" + hash.hex(bytes)
+    }
+    if kind == "[object Boolean]" {
+        let b: Bool = value
+        return if b { "true" } else { "false" }
+    }
+    "" + value
+}
+
+/// Summary: SQL with ? for each value, written with Postgres's $1, $2, ... (a ? inside quotes stays).
+func numbered(text: String) -> String {
+    var out: [Int] = []
+    var n = 0
+    var quote = 0
+    for c in string.toBytes(text) {
+        if quote != 0 {
+            if c == quote { quote = 0 }
+            out.push(c)
+        } else if c == 39 || c == 34 {
+            quote = c
+            out.push(c)
+        } else if c == 63 {
+            n = n + 1
+            for b in string.toBytes("$" + n) { out.push(b) }
+        } else {
+            out.push(c)
+        }
+    }
+    string.fromBytes(out) ?? text
+}
+
+// ---------- the connection ----------
+
+/// Summary: A connection to a PostgreSQL server. `query` gives rows as records, `run` the rows a statement changed (and the rows of its RETURNING), `exec` runs SQL without values; a failure gives nil and `error()` says why.
+class Connection {
+    let socket: Int
+    var buffer: [Int]
+    var at: Int
+    var problem: String
+    var open: Bool
+
+    // Make sure n bytes are waiting; false when the server closed or went quiet.
+    func fill(n: Int) -> Bool {
+        while buffer.length - at < n {
+            let got = tcp.receive(socket, 30000)
+            if got == nil { return false }
+            let bytes = got ?? []
+            if bytes.length == 0 { return false }
+            if at > 65536 {
+                buffer = buffer.slice(at)
+                at = 0
+            }
+            for b in bytes { buffer.push(b) }
+        }
+        true
+    }
+
+    // The next message from the server: {"kind", "body"}, or nil when the connection is gone.
+    func next() -> Any? {
+        if !fill(5) {
+            open = false
+            return nil
+        }
+        let kind = buffer[at]
+        let length = buffer[at + 1] * 16777216 + buffer[at + 2] * 65536 + buffer[at + 3] * 256 + buffer[at + 4]
+        if !fill(length + 1) {
+            open = false
+            return nil
+        }
+        let body = buffer.slice(at + 5, at + 1 + length)
+        at = at + 1 + length
+        {"kind": kind, "body": body}
+    }
+
+    func send(bytes: [Int]) -> Bool {
+        if !open { return false }
+        if !tcp.send(socket, bytes) {
+            open = false
+            return false
+        }
+        true
+    }
+
+    /// Summary: Why the last call failed ("" when it worked).
+    func error() -> String {
+        problem
+    }
+
+    // Read until ReadyForQuery, collecting the rows and the command tags; nil after an error.
+    func collect() -> Any? {
+        var names: [String] = []
+        var types: [Int] = []
+        var rows: [Any] = []
+        var tag = ""
+        var failed = ""
+        while true {
+            let m = next()
+            if m == nil {
+                problem = "the connection to the database closed"
+                return nil
+            }
+            let kind: Int = m.kind
+            let body: [Int] = m.body
+            if kind == 84 {
+                names = []
+                types = []
+                let count = body[0] * 256 + body[1]
+                var p = 2
+                var i = 0
+                while i < count {
+                    var end = p
+                    while body[end] != 0 { end = end + 1 }
+                    names.push(string.fromBytes(body.slice(p, end)) ?? "?")
+                    p = end + 1
+                    types.push(body[p + 6] * 16777216 + body[p + 7] * 65536 + body[p + 8] * 256 + body[p + 9])
+                    p = p + 18
+                    i = i + 1
+                }
+            } else if kind == 68 {
+                rows.push(row(body, names, types))
+            } else if kind == 67 {
+                var end = 0
+                while end < body.length && body[end] != 0 { end = end + 1 }
+                tag = string.fromBytes(body.slice(0, end)) ?? ""
+            } else if kind == 69 {
+                failed = errorText(body)
+            } else if kind == 90 {
+                if failed != "" {
+                    problem = failed
+                    return nil
+                }
+                problem = ""
+                return {"rows": rows, "tag": tag}
+            }
+        }
+        nil
+    }
+
+    /// Summary: Run SQL with no values (several statements, separated by `;`); whether it worked.
+    func exec(text: String) -> Bool {
+        if !send(message(81, cstring(text))) {
+            problem = "the connection to the database is closed"
+            return false
+        }
+        collect() != nil
+    }
+
+    // Send one statement with its values (the extended protocol) and read its answer.
+    func extended(text: String, values: [Any]) -> Any? {
+        var params: [Int] = int16(values.length)
+        for v in values {
+            let t = valueText(v)
+            if t == nil {
+                for b in int32(-1) { params.push(b) }
+            } else {
+                let bytes = string.toBytes(t ?? "")
+                for b in int32(bytes.length) { params.push(b) }
+                for b in bytes { params.push(b) }
+            }
+        }
+        let bytes = join([
+            message(80, join([cstring(""), cstring(numbered(text)), int16(0)])),
+            message(66, join([cstring(""), cstring(""), int16(0), params, int16(0)])),
+            message(68, join([[80], cstring("")])),
+            message(69, join([cstring(""), int32(0)])),
+            message(83, [])
+        ])
+        if !send(bytes) {
+            problem = "the connection to the database is closed"
+            return nil
+        }
+        collect()
+    }
+
+    /// Summary: The rows a query gives, each a record of its columns; nil when it fails.
+    func query(text: String, values: [Any]) -> [Any]? {
+        let r = extended(text, values)
+        if r == nil { return nil }
+        let rows: [Any] = r.rows
+        rows
+    }
+
+    /// Summary: Run a statement: how many rows it changed (`changes`) and the rows its RETURNING gave (`rows`); nil when it fails.
+    func run(text: String, values: [Any]) -> Any? {
+        let r = extended(text, values)
+        if r == nil { return nil }
+        let tag: String = r.tag
+        let words = string.split(tag, " ")
+        let last = if words.length > 0 { string.toInt(words[words.length - 1]) ?? 0 } else { 0 }
+        {"changes": last, "rows": r.rows}
+    }
+
+    /// Summary: Close the connection.
+    func close() {
+        if open {
+            tcp.send(socket, message(88, []))
+            open = false
+        }
+        tcp.close(socket)
+    }
+}
+
+// A data row as a record, each value read by its column's type.
+private func row(body: [Int], names: [String], types: [Int]) -> Any {
+    var out = {}
+    let count = body[0] * 256 + body[1]
+    var p = 2
+    var i = 0
+    while i < count {
+        let length = body[p] * 16777216 + body[p + 1] * 65536 + body[p + 2] * 256 + body[p + 3]
+        p = p + 4
+        let name = if i < names.length { names[i] } else { "column" + i }
+        if length == 4294967295 {
+            js.set(out, name, nil)
+        } else {
+            let text = string.fromBytes(body.slice(p, p + length)) ?? ""
+            js.set(out, name, typed(text, if i < types.length { types[i] } else { 25 }))
+            p = p + length
+        }
+        i = i + 1
+    }
+    out
+}
+
+// Text from the server as the value its type means: whole numbers, floats, true/false, bytes; the rest stays text (numeric too, kept exact: `big.decimal` reads it).
+private func typed(text: String, oid: Int) -> Any {
+    if oid == 20 || oid == 21 || oid == 23 || oid == 26 {
+        let n = string.toInt(text)
+        if n != nil { return n }
+        return text
+    }
+    if oid == 700 || oid == 701 {
+        let f = string.toFloat(text)
+        if f != nil { return f }
+        return text
+    }
+    if oid == 16 {
+        return text == "t"
+    }
+    if oid == 17 && string.startsWith(text, "\\x") {
+        var out: [Int] = []
+        let raw = string.toBytes(text)
+        var i = 2
+        while i + 1 < raw.length {
+            out.push(hexValue(raw[i]) * 16 + hexValue(raw[i + 1]))
+            i = i + 2
+        }
+        return out
+    }
+    text
+}
+
+// An ErrorResponse's message (and its SQLSTATE code).
+private func errorText(body: [Int]) -> String {
+    var text = ""
+    var detail = ""
+    var p = 0
+    while p < body.length && body[p] != 0 {
+        let field = body[p]
+        var end = p + 1
+        while end < body.length && body[end] != 0 { end = end + 1 }
+        let value = string.fromBytes(body.slice(p + 1, end)) ?? ""
+        if field == 77 { text = value }
+        if field == 68 { detail = value }
+        p = end + 1
+    }
+    if detail != "" { text + " (" + detail + ")" } else { text }
+}
+
+let nonceLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+private func nonce() -> String {
+    var out = ""
+    var i = 0
+    while i < 24 {
+        out = out + string.charAt(nonceLetters, math.floor(math.random() * 62.0) % 62)
+        i = i + 1
+    }
+    out
+}
+
+private func xorBytes(a: [Int], b: [Int]) -> [Int] {
+    var out: [Int] = []
+    var i = 0
+    while i < a.length {
+        out.push(bits.xor(a[i], b[i]))
+        i = i + 1
+    }
+    out
+}
+
+// A field of a SCRAM message ("r", "s", "i", "v"), or "".
+private func scramField(text: String, name: String) -> String {
+    for part in string.split(text, ",") {
+        if string.startsWith(part, name + "=") { return string.substring(part, string.length(name) + 1) }
+    }
+    ""
+}
+
+/// Summary: Why the last `connect` failed ("" when it worked).
+var lastError = ""
+
+/// Summary: Connect and sign in to a PostgreSQL server (`postgres://user:password@host:port/database`); nil when it fails, and `postgres.lastError` says why.
+func connect(url: String) -> Connection? {
+    let parts = parseUrl(url)
+    if parts == nil {
+        lastError = "a postgres address is postgres://user:password@host:port/database"
+        return nil
+    }
+    let user: String = parts.user
+    let password: String = parts.password
+    let host: String = parts.host
+    let port: Int = parts.port
+    let database: String = parts.database
+    let socket = tcp.connect(host + ":" + port)
+    if socket == nil {
+        lastError = "can't reach the database at " + host + ":" + port
+        return nil
+    }
+    let c = Connection(socket ?? 0, [], 0, "", true)
+    let startup = join([int32(196608), cstring("user"), cstring(user), cstring("database"), cstring(database), cstring("client_encoding"), cstring("UTF8"), [0]])
+    c.send(message(0, startup))
+    var clientFirst = ""
+    var serverFirst = ""
+    var salted: [Int] = []
+    while true {
+        let m = c.next()
+        if m == nil {
+            lastError = "the database closed the connection while signing in"
+            c.close()
+            return nil
+        }
+        let kind: Int = m.kind
+        let body: [Int] = m.body
+        if kind == 69 {
+            lastError = errorText(body)
+            c.close()
+            return nil
+        }
+        if kind == 82 {
+            let code = body[0] * 16777216 + body[1] * 65536 + body[2] * 256 + body[3]
+            if code == 3 {
+                c.send(message(112, cstring(password)))
+            } else if code == 5 {
+                let inner = hash.hex(hash.md5(string.toBytes(password + user)))
+                let outer = hash.hex(hash.md5(join([string.toBytes(inner), body.slice(4, 8)])))
+                c.send(message(112, cstring("md5" + outer)))
+            } else if code == 10 {
+                let mechanisms = string.fromBytes(body.slice(4)) ?? ""
+                if string.indexOf(mechanisms, "SCRAM-SHA-256") < 0 {
+                    lastError = "the database asks for a sign-in this client doesn't have"
+                    c.close()
+                    return nil
+                }
+                clientFirst = "n=,r=" + nonce()
+                let first = string.toBytes("n,," + clientFirst)
+                c.send(message(112, join([cstring("SCRAM-SHA-256"), int32(first.length), first])))
+            } else if code == 11 {
+                serverFirst = string.fromBytes(body.slice(4)) ?? ""
+                let combined = scramField(serverFirst, "r")
+                let salt = unbase64(scramField(serverFirst, "s"))
+                let rounds = string.toInt(scramField(serverFirst, "i")) ?? 4096
+                if !string.startsWith(combined, scramField(clientFirst, "r")) {
+                    lastError = "the database's sign-in answer doesn't match"
+                    c.close()
+                    return nil
+                }
+                salted = hash.pbkdf2(string.toBytes(password), salt, rounds, 32)
+                let clientKey = hash.hmac(salted, string.toBytes("Client Key"))
+                let storedKey = hash.sha256(clientKey)
+                let withoutProof = "c=biws,r=" + combined
+                let auth = clientFirst + "," + serverFirst + "," + withoutProof
+                let proof = xorBytes(clientKey, hash.hmac(storedKey, string.toBytes(auth)))
+                c.send(message(112, string.toBytes(withoutProof + ",p=" + base64(proof))))
+                serverFirst = auth
+            } else if code == 12 {
+                let final = string.fromBytes(body.slice(4)) ?? ""
+                let serverKey = hash.hmac(salted, string.toBytes("Server Key"))
+                let expected = base64(hash.hmac(serverKey, string.toBytes(serverFirst)))
+                if scramField(final, "v") != expected {
+                    lastError = "the database didn't prove it knows the password"
+                    c.close()
+                    return nil
+                }
+            } else if code != 0 {
+                lastError = "the database asks for a sign-in this client doesn't have (" + code + ")"
+                c.close()
+                return nil
+            }
+        }
+        if kind == 90 {
+            lastError = ""
+            return c
+        }
+    }
+    nil
+}

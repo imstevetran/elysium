@@ -1,0 +1,28 @@
+// The query builder, run against SQLite (DB unset) and PostgreSQL (DB=postgres://...):
+// the same answers from both.
+func main() {
+    let opened = sql.open(env.get("DB") ?? ":memory:")
+    if opened != nil { demo(opened) } else { print(sql.lastError) }
+}
+
+func demo(db: sql.Database) {
+    db.dropTable("users")
+    print(db.createTable("users", {"id": "id", "name": "text not null", "age": "integer", "order": "integer"}))
+    let users = db.table("users")
+    print(users.insert({"name": "Ann", "age": 31, "order": 1}) ?? -1)
+    print(users.insertMany([{"name": "Bo", "age": 17, "order": 2}, {"name": "Cy", "age": 45, "order": 3}, {"name": "Di", "age": 22, "order": 4}]))
+    print(users.count())
+    print(json.stringify(users.where("age", ">=", 18).orderBy("age", "desc").select(["name", "age"]).all()))
+    print(json.stringify(users.where("name", "like", "%y%").first()))
+    print(json.stringify(users.find(2)))
+    print(users.where("age", "<", 30).update({"age": 30}) ?? -1)
+    print(json.stringify(users.whereIn("id", [1, 2, 9]).orderBy("id", "asc").all()))
+    print(users.where("age", "=", 30).delete() ?? -1)
+    print(users.count())
+    print(json.stringify(users.orderBy("id", "asc").limit(1).offset(1).all()))
+    print(users.where("age", "between", 3).all() == nil)
+    print(db.error())
+    print(users.insertMany([{"name": "Ed"}, {"nope": 1}]))
+    print(users.count())
+    print(users.where("age", ">", 18).toSql())
+}
