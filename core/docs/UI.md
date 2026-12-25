@@ -387,6 +387,7 @@ The full example is `examples/responsive.elyx`.
 | `screen.orientation()` | `"portrait"` or `"landscape"` (`"none"` without a window) |
 | `screen.safeArea()` | `{top, bottom, left, right}`: what the notch, the camera, the home bar and rounded corners cover, in points from each edge |
 | `screen.keyboardHeight()` | How tall the on-screen keyboard is while it shows; 0 when it's down |
+| `screen.installed()` | Whether it runs as an app: an installed web app (added to the home screen, or installed from the browser), a phone or desktop app; false for a page in a browser tab (and a WebGPU page) |
 | `screen.fold()` | `{state, angle, panels, hinges}` for a foldable |
 
 `fold().state` is `"none"` (the device doesn't fold), `"flat"`, `"half"` (bent like a laptop or a tent) or `"closed"`. `angle` is the hinge's angle in degrees, 180 when flat. `panels` is how many panels show: 2 on a foldable opened flat, 3 on a three-fold. `hinges` gives where each fold lies on the screen (`{x, y, w, h}`), so a layout can keep text off it. Like the screen's size, a component that reads any of these draws again when it changes.

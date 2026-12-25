@@ -4095,6 +4095,14 @@ const __ely = (() => {
     size: () => { const w = screenW(); return w <= 0 ? "none" : w < 600 ? "phone" : w < 1024 ? "tablet" : "desktop"; },
     orientation: () => { const w = screenW(), h = screenH(); return w <= 0 ? "none" : w > h ? "landscape" : "portrait"; },
     safeArea, keyboardHeight, fold,
+    // An installed web app (added to the home screen, or installed from the
+    // browser) rather than a page in a tab. Off the web, a program is an app.
+    installed: () => {
+      if (typeof window === "undefined" || typeof document === "undefined") return true;
+      if (navigator.standalone === true) return true;
+      const m = (q) => window.matchMedia && window.matchMedia("(display-mode: " + q + ")").matches;
+      return m("standalone") || m("fullscreen") || m("minimal-ui") || m("window-controls-overlay");
+    },
     flat: (xs) => [...iter(xs)].flatMap((x) => (Array.isArray(x) ? x : x === null || x === undefined ? [] : [x])),
     each: (xs, f) => [...iter(xs)].flatMap((x) => { const r = f(x); return Array.isArray(r) ? r : [r]; }),
   };

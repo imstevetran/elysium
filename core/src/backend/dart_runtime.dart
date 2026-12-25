@@ -1839,6 +1839,8 @@ final Map<String, Map<String, Fn>> modules = {
       return {'top': side('top'), 'bottom': side('bottom'), 'left': side('left'), 'right': side('right')};
     },
     'keyboardHeight': (a) => (screenShape()['keyboard'] as num?)?.toDouble() ?? 0.0,
+    // A Flutter app is an installed app.
+    'installed': (a) => true,
     'fold': (a) {
       final f = screenShape()['fold'] as Map? ?? const {};
       final hinges = [

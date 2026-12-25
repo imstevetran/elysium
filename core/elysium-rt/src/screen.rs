@@ -207,6 +207,11 @@ pub fn module(name: &str, a: &[V]) -> Option<R> {
         }
         "safeArea" => Ok(safe_area()),
         "keyboardHeight" => Ok(V::Float(float(&shape("keyboard")))),
+        // An app, not a page in a browser tab: a WebGPU page's host says which.
+        "installed" => Ok(V::Bool(match shape("installed") {
+            V::Bool(b) => b,
+            _ => !cfg!(target_arch = "wasm32"),
+        })),
         "fold" => Ok(fold()),
         "flat" => {
             let mut out = Vec::new();

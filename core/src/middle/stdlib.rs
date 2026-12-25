@@ -215,6 +215,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("screen", "orientation", "() -> String"),
     ("screen", "safeArea", "() -> {top: Float, bottom: Float, left: Float, right: Float}"),
     ("screen", "keyboardHeight", "() -> Float"),
+    ("screen", "installed", "() -> Bool"),
     ("screen", "fold", "() -> {state: String, angle: Float?, panels: Int, hinges: [{x: Float, y: Float, w: Float, h: Float}]}"),
     ("js", "mul", "(Any, Any) -> Float"),
     ("js", "compare", "(Any, Any, Any) -> Bool"),
