@@ -1,0 +1,3 @@
+/* Plain CSS, with an element rule for every Button. */
+Button { border-radius: 2px; }
+.box { padding: 1rem; background: #0000ff80; flex: 1; }

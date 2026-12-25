@@ -249,6 +249,18 @@ component App {
 
 ---
 
+### Style sheets: CSS, SCSS, Sass and Less
+
+A style sheet is imported like a file of code, `import "styles/app.scss"` (or `.css`, `.sass`, `.less`), and a view takes its styles with `class`: `<Column class="card wide">`. Elysium doesn't ship the sheet as CSS. It turns it into the view props and the theme described above while it compiles, so the same sheet styles the web, Flutter, SwiftUI, Compose and a game's `game.ui` menus alike.
+
+- `.card { ... }` is a class, and `Button { ... }` (a view's name) goes on every view of that kind. A view's own props win over its classes, and classes win over a view-name rule.
+- `padding` (the same on each side), `width`, `height`, `min-width` and the other sizes, `color`, `background` (one colour), `border-radius`, `border`, `box-shadow` (its blur picks `shadow` 0 to 4), `cursor`, `transition` (`animate`), `font-size` and `font-weight` (a Text's `size` and `bold`), `gap` (`spacing`), `flex`/`flex-grow` (`grow`), `justify-content`, `align-items`, `flex-wrap` and `grid-template-columns` become the matching props. Sizes are in `px`, `pt` or `rem` (16), and colours are `#rgb`, `#rrggbbaa`, `rgb()`, `hsl()`, a name, or `var(--role)` for a theme role. A see-through colour becomes `"#rrggbb/50"`.
+- `:root` variables are the theme's roles (`--on-primary` is `onPrimary`, `--radius` rounds), and `body`'s `font-family`, `background` and `color` are its `font`, `background` and `text`. `@media (prefers-color-scheme: dark) { ... }` gives the dark theme. A `theme` block in the program wins over the sheet.
+- Sass and SCSS are compiled first (variables, nesting, mixins, `@use`, functions). Less works for its common part: variables (even used before they're set), nesting, mixins with and without parameters, `&:extend`, and operations.
+- What a view can't show yet is left out with a warning that names it: selectors that pick views inside others (`.row .cell`), `:hover`, other `@media` queries (read `screen.size()` instead), gradients and `transform`. A class that no sheet has is a compile error that lists the ones there are.
+
+See `examples/styles.elyx` and `examples/styles/app.scss`.
+
 ### Built‑in Views
 
 | View         | Description                 | Common Attributes             |

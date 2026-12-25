@@ -1,0 +1,56 @@
+// The app's look, in SCSS: Elysium turns it into each view's props and
+// the theme, so it looks the same on the web, phones and computers.
+$space: 8px;
+
+:root {
+  --primary: #1f3a5f;
+  --surface: #ffffff;
+  --muted: #6b7280;
+  --radius: 6px;
+}
+
+body {
+  font-family: Georgia, serif;
+  background: #f6f1e7;
+  color: #1c1917;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #1f2937;
+    --muted: #9ca3af;
+  }
+
+  body {
+    background: #111827;
+    color: #f3f4f6;
+  }
+}
+
+.page {
+  padding: $space * 3;
+  gap: $space * 2;
+}
+
+.card {
+  padding: $space * 2;
+  background: var(--surface);
+  border-radius: 12px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+  gap: $space;
+}
+
+.title {
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.actions {
+  justify-content: space-between;
+  align-items: center;
+}

@@ -12,6 +12,8 @@ name = "elysium"
 path = "src/main.rs"
 
 [dependencies]
+# Sass and SCSS style sheets, compiled to CSS and then to view props (MIT).
+grass = { version = "0.13", default-features = false }
 logos = "0.15"
 clap = { version = "4", features = ["derive"] }
 codespan-reporting = "0.12"

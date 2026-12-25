@@ -29,6 +29,7 @@ pub use mcp::serve as serve_mcp;
 pub use lsp::serve as serve_lsp;
 mod source;
 mod stubs;
+pub mod stylesheet;
 
 pub use commands::{
     cmd_test, default_test_dir, dep_graph_file, doc_file, gen_test_file, highlight_file, lint_file, port_js_file, format_paths};

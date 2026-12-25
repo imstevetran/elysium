@@ -1,0 +1,11 @@
+// Less: variables (even used before they're set), mixins and extend.
+@gap: 6px;
+.rounded(@r: 4px) { border-radius: @r; }
+.base { color: @brand; }
+.chip {
+  .base;
+  .rounded(10px);
+  padding: @gap * 2;
+}
+.chip:hover { color: red; }
+@brand: #ff6600;

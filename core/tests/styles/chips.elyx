@@ -1,0 +1,13 @@
+import "theme.less"
+import "plain.css"
+
+component App {
+    render {
+        <Row>
+            <Text class="chip">"Less"</Text>
+            <Column class="box" padding={4}>
+                <Button label="Go" />
+            </Column>
+        </Row>
+    }
+}

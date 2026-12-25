@@ -1,0 +1,7 @@
+import "plain.css"
+
+component App {
+    render {
+        <Text class="chip">"no such class"</Text>
+    }
+}

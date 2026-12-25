@@ -80,7 +80,7 @@ pub fn with_std_modules(file: &PathBuf, source: &str, program: ast::Program) -> 
     if used.is_empty() {
         return Ok((program, std::collections::HashSet::new()));
     }
-    let mut state = Loading { items: Vec::new(), aliases: std::collections::HashSet::new(), init_count: 0, loaded: std::collections::HashMap::new(), plain: std::collections::HashSet::new(), stack: Vec::new() };
+    let mut state = Loading { items: Vec::new(), aliases: std::collections::HashSet::new(), init_count: 0, loaded: std::collections::HashMap::new(), plain: std::collections::HashSet::new(), stack: Vec::new(), sheets: Vec::new() };
     let span = program.items.first().map(|i| i.span.clone()).unwrap_or_else(|| crate::error::SourceSpan::new(0, 0));
     for name in used {
         let path = format!("std/{}", name);
@@ -98,7 +98,7 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
     let root_program = elyx::parse_file(file, &source)?;
 
     // Resolve imports by loading referenced files
-    let mut state = Loading { items: Vec::new(), aliases: std::collections::HashSet::new(), init_count: 0, loaded: std::collections::HashMap::new(), plain: std::collections::HashSet::new(), stack: Vec::new() };
+    let mut state = Loading { items: Vec::new(), aliases: std::collections::HashSet::new(), init_count: 0, loaded: std::collections::HashMap::new(), plain: std::collections::HashSet::new(), stack: Vec::new(), sheets: Vec::new() };
     // The standard modules it uses come first, as an import would.
     for name in std_modules_used(&source) {
         let path = format!("std/{}", name);
@@ -119,6 +119,9 @@ pub fn load_with_imports(file: &PathBuf) -> error::Result<(String, ast::Program,
             _ => state.items.push(item.clone()),
         }
     }
+
+    // Style sheets become the views' props and the theme's roles.
+    super::stylesheet::apply(&mut state.items, &state.sheets)?;
 
     Ok((source, ast::Program { items: state.items }, state.aliases))
 }
@@ -143,10 +146,21 @@ struct Loading {
     /// of its variables).
     plain: std::collections::HashSet<PathBuf>,
     stack: Vec<PathBuf>,
+    /// The style sheets imported (`import "styles.css"`), in order.
+    sheets: Vec<super::stylesheet::Sheet>,
 }
 
 /// Load `import_path` (imported by `file`) and, first, what it imports.
 fn import_into(file: &Path, import_path: &str, alias: &Option<String>, state: &mut Loading) -> error::Result<()> {
+    if super::stylesheet::is_style_sheet(import_path) {
+        let from_dir = file.parent().unwrap_or(Path::new("."));
+        let resolved = find_import_file(from_dir, import_path).map_err(error::CompileError::new)?;
+        let resolved = resolved.canonicalize().unwrap_or(resolved);
+        if state.plain.insert(resolved.clone()) {
+            state.sheets.push(super::stylesheet::load(&resolved)?);
+        }
+        return Ok(());
+    }
     {
         {
             {

@@ -1,0 +1,19 @@
+// A page styled by a style sheet (SCSS here; CSS, Sass and Less work too).
+import "styles/app.scss"
+
+component App {
+    state count = 0
+
+    render {
+        <Column class="page">
+            <Column class="card">
+                <Text class="title">"Orders"</Text>
+                <Text class="muted">"Styled by styles/app.scss"</Text>
+                <Row class="actions">
+                    <Text>"Count: " + count</Text>
+                    <Button label="Add" onClick={count = count + 1} />
+                </Row>
+            </Column>
+        </Column>
+    }
+}
