@@ -1,0 +1,47 @@
+// Laying out a page: align and justify in a Row or Column, children that
+// grow into the room left over, a Row that wraps, a Grid of equal columns,
+// the least and most room a view takes, and cards pinned over a Stack.
+
+component Layout {
+    state rooms = ["Kitchen", "Living", "Bedroom", "Bath", "Office", "Garage", "Porch"]
+
+    render {
+        <Column spacing={16} padding={16} align="stretch">
+            <Row justify="between" padding={8} background="#ecefea">
+                <Text bold={true}>"Maple Street house"</Text>
+                <Text color="#5a6472">"2,160 sq ft"</Text>
+            </Row>
+            <Row spacing={8}>
+                <Text width={80}>"Search"</Text>
+                <Column grow={1} height={24} background="#dfe5ee" />
+                <Column grow={2} height={24} background="#1f3a5f" />
+            </Row>
+            <Row spacing={8} wrap={true} maxWidth={260}>
+                for r in rooms {
+                    <Text padding={6} radius={12} background="#f1e9da">{r}</Text>
+                }
+            </Row>
+            <Grid columns={3} spacing={8}>
+                for r in rooms {
+                    <Column height={40} padding={8} background="#e4ecf4">
+                        <Text size={12}>{r}</Text>
+                    </Column>
+                }
+            </Grid>
+            <Stack>
+                <Column background="#ecefea" height={160} minWidth={300} />
+                <Row top={16} left={16} radius={16} shadow={2} padding={10} background="#ffffff" align="center" spacing={12}>
+                    <Column width={24} height={24} radius={6} background="#1f3a5f" />
+                    <Column>
+                        <Text bold={true} size={15}>"Maple Street house"</Text>
+                        <Text size={12} color="#5a6472">"3 bed · 2 bath"</Text>
+                    </Column>
+                </Row>
+                <Text bottom={12} right={12} size={12} padding={6} background="#1f3a5f" color="#ffffff">"Saved"</Text>
+            </Stack>
+            <Column height={80} justify="center" align="center" background="#f6f1e7">
+                <Text>"In the middle"</Text>
+            </Column>
+        </Column>
+    }
+}

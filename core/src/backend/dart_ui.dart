@@ -1303,10 +1303,60 @@ Widget _common(Widget w, Map<String, dynamic> a) {
   if (width != null || height != null) {
     w = glide ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, width: width, height: height, child: w) : SizedBox(width: width, height: height, child: w);
   }
+  // The least and the most room it takes.
+  final minW = _num(a['minWidth']), maxW = _num(a['maxWidth']), minH = _num(a['minHeight']), maxH = _num(a['maxHeight']);
+  if (minW != null || maxW != null || minH != null || maxH != null) {
+    w = ConstrainedBox(constraints: BoxConstraints(minWidth: minW ?? 0, maxWidth: maxW ?? double.infinity, minHeight: minH ?? 0, maxHeight: maxH ?? double.infinity), child: w);
+  }
   final how = a['transition'];
   if (how == 'fade' || how == 'slide' || how == 'scale') w = _Appear(how as String, w);
+  // What its parent reads: its share of the room left over, or where it's pinned in a Stack.
+  final top = _num(a['top']), left = _num(a['left']), right = _num(a['right']), bottom = _num(a['bottom']);
+  if (top != null || left != null || right != null || bottom != null) return _Pinned(top, left, right, bottom, w);
+  final grow = _num(a['grow']);
+  if (grow != null && grow > 0) return _Grow(grow.round().clamp(1, 1000), w);
   return w;
 }
+
+/// A child with `grow`: its Row or Column gives it this share of the room left over.
+class _Grow extends StatelessWidget {
+  final int flex;
+  final Widget child;
+  const _Grow(this.flex, this.child);
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+/// A child of a Stack pinned this far from its edges.
+class _Pinned extends StatelessWidget {
+  final double? top, left, right, bottom;
+  final Widget child;
+  const _Pinned(this.top, this.left, this.right, this.bottom, this.child);
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+/// A child without what only a Row, a Column or a Stack reads.
+Widget _bare(Widget c) => c is _Grow ? c.child : c is _Pinned ? c.child : c;
+
+/// justify: where children go along a Row or Column.
+MainAxisAlignment _along(dynamic justify) => switch (justify) {
+      'center' => MainAxisAlignment.center,
+      'end' => MainAxisAlignment.end,
+      'between' => MainAxisAlignment.spaceBetween,
+      'around' => MainAxisAlignment.spaceAround,
+      'evenly' => MainAxisAlignment.spaceEvenly,
+      _ => MainAxisAlignment.start,
+    };
+
+/// align: where children go across a Row or Column.
+CrossAxisAlignment _cross(dynamic align, CrossAxisAlignment otherwise) => switch (align) {
+      'start' => CrossAxisAlignment.start,
+      'center' => CrossAxisAlignment.center,
+      'end' => CrossAxisAlignment.end,
+      'stretch' => CrossAxisAlignment.stretch,
+      _ => otherwise,
+    };
 
 /// border="1 #e4e4e7": its width, then its colour (a colour alone: 1 wide).
 Border? _border(dynamic b) {
@@ -1451,14 +1501,58 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       final size = _num(a['size']);
       w = size == null ? const Spacer() : SizedBox(width: size, height: size);
     case 'Column':
-      w = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: _spaced(children, spacing, true));
+      final align = a['align'], justify = a['justify'];
+      final growing = children.any((c) => c is _Grow);
+      Widget column(bool bounded, bool wideEnough) => Column(
+            crossAxisAlignment: _cross(align == 'stretch' && !wideEnough ? null : align, CrossAxisAlignment.start),
+            mainAxisAlignment: _along(justify),
+            mainAxisSize: bounded && (growing || justify != null) ? MainAxisSize.max : MainAxisSize.min,
+            children: _spaced([for (final c in children) c is _Grow ? (bounded ? Expanded(flex: c.flex, child: c.child) : c.child) : c], spacing, true),
+          );
+      // Growing children and stretching need a Column with edges; in a
+      // scroller or a row (no edges) they keep their own size.
+      w = growing || align == 'stretch'
+          ? LayoutBuilder(builder: (context, box) => column(box.hasBoundedHeight, box.hasBoundedWidth))
+          : column(false, true);
     case 'Row':
-      // Inputs that fill space (a text field, a checkbox line) share the row's free width.
-      final wide = children.any((c) => c is _Wide);
-      final shared = [for (final c in children) c is _Wide ? Expanded(child: c) : c];
-      w = Row(mainAxisSize: wide ? MainAxisSize.max : MainAxisSize.min, children: _spaced(shared, spacing, false));
+      final align = a['align'], justify = a['justify'];
+      if (a['wrap'] == true) {
+        w = Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          alignment: switch (justify) { 'center' => WrapAlignment.center, 'end' => WrapAlignment.end, 'between' => WrapAlignment.spaceBetween, 'around' => WrapAlignment.spaceAround, 'evenly' => WrapAlignment.spaceEvenly, _ => WrapAlignment.start },
+          crossAxisAlignment: switch (align) { 'start' => WrapCrossAlignment.start, 'end' => WrapCrossAlignment.end, _ => WrapCrossAlignment.center },
+          children: [for (final c in children) c is _Grow ? c.child : c],
+        );
+        break;
+      }
+      // Inputs that fill space (a text field, a checkbox line) share the row's
+      // free width, as children with `grow` do (their share).
+      final wide = children.any((c) => c is _Wide || c is _Grow);
+      final shared = [for (final c in children) c is _Grow ? Expanded(flex: c.flex, child: c.child) : c is _Wide ? Expanded(child: c) : c];
+      w = Row(
+        mainAxisSize: wide || justify != null ? MainAxisSize.max : MainAxisSize.min,
+        mainAxisAlignment: _along(justify),
+        crossAxisAlignment: _cross(align, CrossAxisAlignment.center),
+        children: _spaced(shared, spacing, false),
+      );
+      // Stretched children are as tall as the tallest.
+      if (align == 'stretch') w = IntrinsicHeight(child: w);
+    case 'Grid':
+      // `columns` equal columns, row after row.
+      final n = ((_num(a['columns']) ?? 1).round()).clamp(1, 1000);
+      final rows = <Widget>[];
+      for (var i = 0; i < children.length; i += n) {
+        final line = [for (var k = i; k < i + n; k++) Expanded(child: k < children.length ? _bare(children[k]) : const SizedBox())];
+        rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: _spaced(line, spacing, false)));
+      }
+      w = Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: _spaced(rows, spacing, true));
     case 'Stack':
-      w = Stack(children: children);
+      // Children at its top left; one with top, left, right or bottom pinned to those edges.
+      w = Stack(children: [
+        for (final c in children)
+          c is _Pinned ? Positioned(top: c.top, left: c.left, right: c.right, bottom: c.bottom, child: c.child) : _bare(c),
+      ]);
     case 'ScrollView':
       w = SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children));
     case 'ListView':
@@ -1482,7 +1576,7 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       w = Text('<$name>');
   }
   w = _common(w, a);
-  return const {'TextField', 'Checkbox', 'Switch', 'Slider'}.contains(name) ? _Wide(w) : w;
+  return const {'TextField', 'Checkbox', 'Switch', 'Slider'}.contains(name) && w is! _Grow && w is! _Pinned ? _Wide(w) : w;
 }
 
 /// A view that takes the width it's given; inside a `Row` it shares the free width.

@@ -1,0 +1,8 @@
+// expect-error: `align` of `Row` is one of "start", "center", "end", "stretch", not "centre". Did you mean "center"?
+component Bar {
+    render {
+        <Row align="centre">
+            <Text>"Hi"</Text>
+        </Row>
+    }
+}

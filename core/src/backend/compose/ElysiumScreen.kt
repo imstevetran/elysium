@@ -47,6 +47,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -294,7 +300,7 @@ fun NodeView(node: Node, screen: Screen) {
     AnimatedVisibility(visibleState = shown, enter = enter) { NodeBody(node, screen) }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun NodeBody(node: Node, screen: Screen) {
     var m: Modifier = Modifier
@@ -303,6 +309,13 @@ private fun NodeBody(node: Node, screen: Screen) {
     if (glide) m = m.animateContentSize()
     node.number("width")?.let { m = m.width(it.dp) }
     node.number("height")?.let { m = m.height(it.dp) }
+    // The least and the most room it takes.
+    if (node.number("minWidth") != null || node.number("maxWidth") != null) {
+        m = m.widthIn(min = node.number("minWidth")?.dp ?: androidx.compose.ui.unit.Dp.Unspecified, max = node.number("maxWidth")?.dp ?: androidx.compose.ui.unit.Dp.Unspecified)
+    }
+    if (node.number("minHeight") != null || node.number("maxHeight") != null) {
+        m = m.heightIn(min = node.number("minHeight")?.dp ?: androidx.compose.ui.unit.Dp.Unspecified, max = node.number("maxHeight")?.dp ?: androidx.compose.ui.unit.Dp.Unspecified)
+    }
     val bg = color(node.text("background"))
     // Rounded corners, a shadow under it, a line around it.
     val shape = RoundedCornerShape((node.number("radius") ?: 0.0).dp)
@@ -318,7 +331,8 @@ private fun NodeBody(node: Node, screen: Screen) {
     node.number("padding")?.let { m = m.padding(it.dp) }
     // The mouse pointer over it (a mouse on a tablet or a Chromebook).
     pointerIcon(node.text("cursor"))?.let { m = m.pointerHoverIcon(it) }
-    val spacing = Arrangement.spacedBy((node.number("spacing") ?: 8.0).dp)
+    val gap = node.number("spacing") ?: 8.0
+    val spacing = Arrangement.spacedBy(gap.dp)
     val tint = color(node.text("color"))
     CompositionLocalProvider(LocalContentColor provides (tint ?: LocalContentColor.current)) {
         when (node.type) {
@@ -381,19 +395,58 @@ private fun NodeBody(node: Node, screen: Screen) {
                 picture?.let { Image(it, contentDescription = null, modifier = m) }
             }
             "Spacer" -> Spacer(node.number("size")?.let { m.size(it.dp) } ?: m.height(8.dp))
-            // A text field or slider in a row takes the room the rest leave.
-            "Row" -> Row(m, horizontalArrangement = spacing, verticalAlignment = Alignment.CenterVertically) {
-                node.children.forEach { child ->
-                    key(child.key) {
-                        if (child.type == "TextField" || child.type == "Slider") {
-                            Box(Modifier.weight(1f)) { NodeView(child, screen) }
-                        } else {
-                            NodeView(child, screen)
+            // A text field or slider in a row takes the room the rest leave,
+            // as a child with `grow` does (its share).
+            "Row" -> if (node.bool("wrap") == true) {
+                FlowRow(m.fillMaxWidth(), horizontalArrangement = alongRow(node, gap), verticalArrangement = Arrangement.spacedBy(gap.dp)) { Kids(node, screen) }
+            } else {
+                val stretch = node.text("align") == "stretch"
+                Row(
+                    (if (stretch) m.height(IntrinsicSize.Min) else m).fillMaxWidth(),
+                    horizontalArrangement = alongRow(node, gap),
+                    verticalAlignment = when (node.text("align")) { "start" -> Alignment.Top; "end" -> Alignment.Bottom; else -> Alignment.CenterVertically },
+                ) {
+                    node.children.forEach { child ->
+                        key(child.key) {
+                            val g = child.number("grow") ?: if (child.type == "TextField" || child.type == "Slider") 1.0 else 0.0
+                            val cm = (if (g > 0) Modifier.weight(g.toFloat()) else Modifier).then(if (stretch) Modifier.fillMaxHeight() else Modifier)
+                            if (cm == Modifier) NodeView(child, screen) else Box(cm) { NodeView(child, screen) }
                         }
                     }
                 }
             }
-            "Stack" -> Box(m) { Kids(node, screen) }
+            // Children in `columns` equal columns, row after row.
+            "Grid" -> {
+                val n = maxOf(1, Math.round(node.number("columns") ?: 1.0).toInt())
+                Column(m.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap.dp)) {
+                    node.children.chunked(n).forEach { line ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap.dp)) {
+                            line.forEach { child -> key(child.key) { Box(Modifier.weight(1f)) { NodeView(child, screen) } } }
+                            repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+            // Children on top of each other at the top left; one with top,
+            // left, right or bottom pinned that far from those edges.
+            "Stack" -> Box(m) {
+                node.children.forEach { child ->
+                    key(child.key) {
+                        val t = child.number("top"); val l = child.number("left"); val r = child.number("right"); val b = child.number("bottom")
+                        if (t == null && l == null && r == null && b == null) {
+                            NodeView(child, screen)
+                        } else {
+                            val h = if (l != null || r == null) Alignment.Start else Alignment.End
+                            val v = if (t != null || b == null) Alignment.Top else Alignment.Bottom
+                            var pm: Modifier = Modifier.align(androidx.compose.ui.BiasAlignment(if (h == Alignment.Start) -1f else 1f, if (v == Alignment.Top) -1f else 1f))
+                            if (l != null && r != null) pm = pm.fillMaxWidth()
+                            if (t != null && b != null) pm = pm.matchParentSize()
+                            pm = pm.padding(start = (l ?: 0.0).dp, top = (t ?: 0.0).dp, end = (r ?: 0.0).dp, bottom = (b ?: 0.0).dp)
+                            Box(pm) { NodeView(child, screen) }
+                        }
+                    }
+                }
+            }
             "ScrollView" -> {
                 val scroll = if (Scrolling.current) m else m.verticalScroll(rememberScrollState())
                 CompositionLocalProvider(Scrolling provides true) { Column(scroll, verticalArrangement = spacing) { Kids(node, screen) } }
@@ -432,10 +485,45 @@ private fun NodeBody(node: Node, screen: Screen) {
                     }
                 }
             }
-            // Column, and any view this host doesn't know: its children in a column.
+            "Column" -> {
+                val stretch = node.text("align") == "stretch"
+                Column(
+                    if (stretch) m.width(IntrinsicSize.Max) else m,
+                    verticalArrangement = alongColumn(node, gap),
+                    horizontalAlignment = when (node.text("align")) { "center" -> Alignment.CenterHorizontally; "end" -> Alignment.End; else -> Alignment.Start },
+                ) {
+                    node.children.forEach { child ->
+                        key(child.key) {
+                            val g = child.number("grow") ?: 0.0
+                            val cm = (if (g > 0) Modifier.weight(g.toFloat()) else Modifier).then(if (stretch) Modifier.fillMaxWidth() else Modifier)
+                            if (cm == Modifier) NodeView(child, screen) else Box(cm) { NodeView(child, screen) }
+                        }
+                    }
+                }
+            }
+            // Any view this host doesn't know: its children in a column.
             else -> Column(m, verticalArrangement = spacing) { Kids(node, screen) }
         }
     }
+}
+
+/** justify of a Row or Column: where its children go along it, `gap` apart. */
+private fun alongRow(node: Node, gap: Double): Arrangement.Horizontal = when (node.text("justify")) {
+    "center" -> Arrangement.spacedBy(gap.dp, Alignment.CenterHorizontally)
+    "end" -> Arrangement.spacedBy(gap.dp, Alignment.End)
+    "between" -> Arrangement.SpaceBetween
+    "around" -> Arrangement.SpaceAround
+    "evenly" -> Arrangement.SpaceEvenly
+    else -> Arrangement.spacedBy(gap.dp)
+}
+
+private fun alongColumn(node: Node, gap: Double): Arrangement.Vertical = when (node.text("justify")) {
+    "center" -> Arrangement.spacedBy(gap.dp, Alignment.CenterVertically)
+    "end" -> Arrangement.spacedBy(gap.dp, Alignment.Bottom)
+    "between" -> Arrangement.SpaceBetween
+    "around" -> Arrangement.SpaceAround
+    "evenly" -> Arrangement.SpaceEvenly
+    else -> Arrangement.spacedBy(gap.dp)
 }
 
 /** The whole app: the root component, or what went wrong. */

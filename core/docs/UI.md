@@ -257,8 +257,10 @@ component App {
 | `Button`     | Clickable button            | `label`, `onClick`, `variant` (a theme role) |
 | `TextField`  | Text input                  | `value` (two‑way), `onChange` |
 | `Image`      | Image display               | `src`, `width`, `height`      |
-| `Column`     | Vertical stack layout       | children views                |
-| `Row`        | Horizontal stack layout     | children views                |
+| `Column`     | Vertical stack layout       | children views, `align`, `justify` |
+| `Row`        | Horizontal stack layout     | children views, `align`, `justify`, `wrap` |
+| `Grid`       | Children in equal columns, row after row | `columns`, `spacing` |
+| `Stack`      | Children on top of each other, at its top left | children views; a child takes `top`, `left`, `right`, `bottom` |
 | `ScrollView` | Scrollable container        | `axis` (vertical/horizontal)  |
 | `ListView`   | Scrollable list that draws only the rows on screen | rows as children (`for r in rows { ... }`), `spacing` |
 | `Game`       | A game in a box of the page | `onFrame={(dt) -> ...}`, `width`, `height` |
@@ -274,6 +276,43 @@ for p in people {
 ```
 
 Without a key, a view is matched by its position, so removing the first row would hand its state to the next one. Keys work the same on every target: Flutter gets a `ValueKey`, the web runtime and the native hosts match children by key.
+
+### Laying views out
+
+A `Row` or `Column` places its children `spacing` apart. `justify` says where they go along it: `"start"` (the default), `"center"`, `"end"`, or with the room left over shared out, `"between"`, `"around"` and `"evenly"`. `align` says where they go across it: `"start"`, `"center"`, `"end"` or `"stretch"` (as wide as the Column, or as tall as the Row's tallest). A Row's children are centred across it unless it says otherwise; a Column's start at its left. A child with `grow={1}` takes the room its Row or Column leaves over (two children with `grow={1}` and `grow={2}` share it one to two). In a Column that comes from its `height`; a Row is as wide as the room it's given. `<Row wrap={true}>` puts children that don't fit on the next line.
+
+```elysium no-run
+<Column spacing={12} align="stretch">
+    <Row justify="between">
+        <Text bold={true}>"Maple Street house"</Text>
+        <Text>"2,160 sq ft"</Text>
+    </Row>
+    <Row spacing={8}>
+        <Text>"Search"</Text>
+        <TextField value={query} grow={1} />
+    </Row>
+    <Grid columns={3} spacing={8}>
+        for r in rooms {
+            <Card><Text>{r}</Text></Card>
+        }
+    </Grid>
+</Column>
+```
+
+`<Grid columns={3}>` puts its children in three equal columns, row after row, each row as tall as its tallest. Any view takes `minWidth`, `maxWidth`, `minHeight` and `maxHeight`, the least and the most room it takes.
+
+A `Stack` puts its children on top of each other at its top left, and is as big as the biggest. A child that gives `top`, `left`, `right` or `bottom` is pinned that far from those edges instead, as big as it needs (both `left` and `right`: it stretches between them), and doesn't make the Stack bigger. That's a card floating over a picture or a game:
+
+```elysium no-run
+<Stack>
+    <Game height={600} onFrame={(dt) -> draw()} />
+    <Row top={16} left={16} padding={10} radius={16} shadow={2} background="#ffffff" align="center" spacing={12}>
+        <Text bold={true}>"Maple Street house"</Text>
+    </Row>
+</Stack>
+```
+
+These work the same on the web, in Flutter apps, and in SwiftUI and Compose apps. A misspelt `align` or `justify` is an error: `align="centre"` says it's one of `"start"`, `"center"`, `"end"`, `"stretch"`. A `game.ui` menu doesn't read them yet. See `examples/layout.elyx`.
 
 ### Layouts that fit the screen
 

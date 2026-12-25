@@ -244,10 +244,27 @@ extension EnvironmentValues {
     }
 }
 
+/// What a view's parent asks of it: to fill the room across a Column (or
+/// a Row) with align="stretch" or a Grid's cell, and along a Row (or a
+/// Column) with `grow`. SwiftUI views keep their own size unless told.
+struct Parent: Equatable {
+    var row = false
+    var stretch = false
+    var cell = false
+}
+private struct ParentKey: EnvironmentKey { static let defaultValue = Parent() }
+extension EnvironmentValues {
+    var parent: Parent {
+        get { self[ParentKey.self] }
+        set { self[ParentKey.self] = newValue }
+    }
+}
+
 struct NodeView: View {
     let node: Node
     @ObservedObject var screen: Screen
     @Environment(\.scrolling) private var scrolling
+    @Environment(\.parent) private var parent
 
     var body: some View {
         styled(content)
@@ -255,7 +272,12 @@ struct NodeView: View {
 
     private var kids: some View {
         ForEach(node.children, id: \.key) { NodeView(node: $0, screen: screen) }
+            .environment(\.parent, Parent(row: node.type == "Row", stretch: node.text("align") == "stretch", cell: node.type == "Grid"))
     }
+
+    /// Fill the room: across from a stretching parent or a Grid, along with `grow`.
+    private var fillsWidth: Bool { parent.cell || (parent.stretch && !parent.row) || (node.number("grow") != nil && parent.row) }
+    private var fillsHeight: Bool { (parent.stretch && parent.row) || (node.number("grow") != nil && !parent.row) }
 
     @ViewBuilder private var content: some View {
         let spacing = node.number("spacing") ?? 8
@@ -318,9 +340,13 @@ struct NodeView: View {
         case "Spacer":
             if let size = node.number("size") { Spacer().frame(width: size, height: size) } else { Spacer() }
         case "Row":
-            HStack(spacing: spacing) { kids }
+            Flex(row: true, spacing: spacing, align: node.text("align") ?? "center", justify: node.text("justify") ?? "start", wrap: node.bool("wrap") == true, fill: true) { kids }
+        case "Grid":
+            let n = max(1, Int((node.number("columns") ?? 1).rounded()))
+            let a: HorizontalAlignment = .leading
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .topLeading), count: n), alignment: a, spacing: spacing) { kids }
         case "Stack":
-            ZStack { kids }
+            Pinned(fill: fillsWidth) { kids }
         case "ScrollView":
             ScrollView { VStack(alignment: .leading, spacing: spacing) { kids }.environment(\.scrolling, true) }
         case "ListView":
@@ -347,15 +373,24 @@ struct NodeView: View {
                 }
                 .navigationTitle(node.text("title") ?? "")
             }
+        case "Column":
+            if node.text("align") == nil && node.text("justify") == nil && !node.children.contains(where: { $0.number("grow") != nil }) {
+                VStack(alignment: .leading, spacing: spacing) { kids }
+            } else {
+                Flex(row: false, spacing: spacing, align: node.text("align") ?? "start", justify: node.text("justify") ?? "start", wrap: false, fill: node.number("height") != nil || node.number("grow") != nil) { kids }
+            }
         default:
-            // Column, and any view this host doesn't know: its children in a column.
+            // Any view this host doesn't know: its children in a column.
             VStack(alignment: .leading, spacing: spacing) { kids }
         }
     }
 
     private func styled<V: View>(_ v: V) -> some View {
         v.padding(node.number("padding") ?? 0)
-            .frame(width: node.number("width"), height: node.number("height"))
+            .frame(width: node.number("width"), height: node.number("height"), alignment: node.type == "Text" ? .leading : .center)
+            .frame(minWidth: node.number("minWidth"), maxWidth: node.number("maxWidth") ?? (fillsWidth && node.number("width") == nil ? .infinity : nil),
+                   minHeight: node.number("minHeight"), maxHeight: node.number("maxHeight") ?? (fillsHeight && node.number("height") == nil ? .infinity : nil),
+                   alignment: .topLeading)
             .modifier(Tint(color: color(node.text("color"))))
             .modifier(Decor(
                 fill: color(node.text("background")),
@@ -367,6 +402,9 @@ struct NodeView: View {
             // animate={true}: its size, padding and colours glide when they change.
             .animation(node.bool("animate") == true ? .easeOut(duration: 0.25) : nil, value: looks)
             .modifier(Appear(how: node.text("transition") ?? ""))
+            // What its Row, Column or Stack reads: its share of the room, its pins.
+            .layoutValue(key: GrowKey.self, value: node.number("grow") ?? 0)
+            .layoutValue(key: PinKey.self, value: [node.number("top"), node.number("left"), node.number("right"), node.number("bottom")])
     }
 
     /// border="1 #e4e4e7": its width, then its colour (a colour alone: 1 wide).
@@ -606,6 +644,151 @@ struct ElysiumApp: App {
     var body: some Scene {
         WindowGroup {
             ScreenRoot()
+        }
+    }
+}
+
+/// A child's share of the room its Row or Column leaves (`grow`), and its
+/// smallest and largest size (`minWidth`, `maxWidth`, ...).
+struct GrowKey: LayoutValueKey { static let defaultValue: CGFloat = 0 }
+
+/// The edges a child of a Stack is pinned to: top, left, right, bottom.
+struct PinKey: LayoutValueKey { static let defaultValue: [CGFloat?] = [nil, nil, nil, nil] }
+
+/// Row and Column laid out as on the web (flexbox): children `spacing`
+/// apart along it, `justify` placing them along it ("start", "center",
+/// "end", "between", "around", "evenly"), `align` across it ("start",
+/// "center", "end", "stretch"), children with `grow` sharing the room left
+/// over, and a Row with `wrap` breaking into lines.
+struct Flex: Layout {
+    var row: Bool
+    var spacing: CGFloat
+    var align: String
+    var justify: String
+    var wrap: Bool
+    /// Take all the room along it that's offered (a Row; a Column with a
+    /// height of its own), instead of only what its children need.
+    var fill: Bool
+
+    private func main(_ s: CGSize) -> CGFloat { row ? s.width : s.height }
+    private func cross(_ s: CGSize) -> CGFloat { row ? s.height : s.width }
+    private func size(main m: CGFloat?, cross c: CGFloat?) -> ProposedViewSize {
+        row ? ProposedViewSize(width: m, height: c) : ProposedViewSize(width: c, height: m)
+    }
+
+    /// Each line of children: their indices and sizes along and across.
+    private func lines(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (lines: [[(Int, CGFloat, CGFloat)]], room: CGFloat?) {
+        let room = row ? proposal.width : proposal.height
+        // A Row measures its children at their own height, as tall as the tallest
+        // (they stretch to it after); a Column offers its width, for text to wrap.
+        let across = row ? nil : proposal.width
+        let finite = room.flatMap { $0.isFinite ? $0 : nil }
+        var out: [[(Int, CGFloat, CGFloat)]] = [[]]
+        var used: CGFloat = 0
+        for (i, v) in subviews.enumerated() {
+            let s = v.sizeThatFits(size(main: nil, cross: across))
+            let m = main(s)
+            if wrap, let r = finite, !out[out.count - 1].isEmpty, used + spacing + m > r {
+                out.append([])
+                used = 0
+            }
+            used += (out[out.count - 1].isEmpty ? 0 : spacing) + m
+            out[out.count - 1].append((i, m, cross(s)))
+        }
+        // Growing children share what's left on their line.
+        if let r = finite {
+            for l in out.indices {
+                let total = out[l].reduce(CGFloat(0)) { $0 + subviews[$1.0][GrowKey.self] }
+                if total <= 0 { continue }
+                let used = out[l].reduce(CGFloat(0)) { $0 + $1.1 } + spacing * CGFloat(max(0, out[l].count - 1))
+                let free = max(0, r - used)
+                for k in out[l].indices {
+                    let (i, m, _) = out[l][k]
+                    let g = subviews[i][GrowKey.self]
+                    if g <= 0 { continue }
+                    let mm = m + free * g / total
+                    let s = subviews[i].sizeThatFits(size(main: mm, cross: across))
+                    out[l][k] = (i, mm, cross(s))
+                }
+            }
+        }
+        return (out, finite)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (ls, room) = lines(proposal, subviews)
+        let widest = ls.map { l in l.reduce(CGFloat(0)) { $0 + $1.1 } + spacing * CGFloat(max(0, l.count - 1)) }.max() ?? 0
+        let grows = subviews.contains { $0[GrowKey.self] > 0 }
+        let m = (fill || grows || justify != "start") ? (room ?? widest) : widest
+        var c = ls.reduce(CGFloat(0)) { $0 + ($1.map { $0.2 }.max() ?? 0) } + spacing * CGFloat(max(0, ls.count - 1))
+        // A Column that places its children across takes the width it's offered.
+        if !row, align != "start", let across = proposal.width, across.isFinite {
+            c = max(c, across)
+        }
+        return row ? CGSize(width: m, height: c) : CGSize(width: c, height: m)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (ls, _) = lines(ProposedViewSize(width: bounds.width, height: bounds.height), subviews)
+        let room = main(bounds.size)
+        var at = row ? bounds.minY : bounds.minX
+        let lineCross: (Int) -> CGFloat = { l in ls.count == 1 ? cross(bounds.size) : (ls[l].map { $0.2 }.max() ?? 0) }
+        for (l, line) in ls.enumerated() {
+            let lc = lineCross(l)
+            let used = line.reduce(CGFloat(0)) { $0 + $1.1 } + spacing * CGFloat(max(0, line.count - 1))
+            let free = max(0, room - used)
+            let n = CGFloat(line.count)
+            var start: CGFloat = 0, gap = spacing
+            switch justify {
+            case "center": start = free / 2
+            case "end": start = free
+            case "between": gap = spacing + (n > 1 ? free / (n - 1) : 0)
+            case "around": gap = spacing + free / n; start = free / n / 2
+            case "evenly": gap = spacing + free / (n + 1); start = free / (n + 1)
+            default: break
+            }
+            var pos = (row ? bounds.minX : bounds.minY) + start
+            for (i, m, c) in line {
+                let cc = align == "stretch" ? lc : c
+                let off: CGFloat = align == "center" ? (lc - cc) / 2 : align == "end" ? lc - cc : 0
+                let p = row ? CGPoint(x: pos, y: at + off) : CGPoint(x: at + off, y: pos)
+                subviews[i].place(at: p, anchor: .topLeading, proposal: size(main: m, cross: cc))
+                pos += m + gap
+            }
+            at += lc + spacing
+        }
+    }
+}
+
+/// A Stack: its children on top of each other at its top left corner, as
+/// big as the biggest; a child with `top`, `left`, `right` or `bottom` is
+/// pinned that far from those edges instead (both left and right: it
+/// stretches between them), and doesn't make the Stack bigger.
+struct Pinned: Layout {
+    /// Take the width offered (its parent stretches it), not only its children's.
+    var fill = false
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        var w: CGFloat = 0, h: CGFloat = 0
+        for v in subviews where v[PinKey.self].allSatisfy({ $0 == nil }) {
+            let s = v.sizeThatFits(proposal)
+            w = max(w, s.width)
+            h = max(h, s.height)
+        }
+        if fill, let offered = proposal.width, offered.isFinite { w = max(w, offered) }
+        return CGSize(width: w, height: h)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for v in subviews {
+            let pin = v[PinKey.self]
+            let (top, left, right, bottom) = (pin[0], pin[1], pin[2], pin[3])
+            let w: CGFloat? = left != nil && right != nil ? bounds.width - left! - right! : nil
+            let h: CGFloat? = top != nil && bottom != nil ? bounds.height - top! - bottom! : nil
+            let s = v.sizeThatFits(ProposedViewSize(width: w ?? (pin.allSatisfy { $0 == nil } ? bounds.width : nil), height: h ?? (pin.allSatisfy { $0 == nil } ? bounds.height : nil)))
+            let x = left.map { bounds.minX + $0 } ?? right.map { bounds.maxX - $0 - s.width } ?? bounds.minX
+            let y = top.map { bounds.minY + $0 } ?? bottom.map { bounds.maxY - $0 - s.height } ?? bounds.minY
+            v.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: w ?? s.width, height: h ?? s.height))
         }
     }
 }

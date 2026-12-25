@@ -3,7 +3,7 @@
 //! and a two-way binding needs `state` of the matching type.
 
 use super::{BindKind, Type, TypeChecker};
-use crate::ast::{Component, ViewChild, ViewNode};
+use crate::ast::{Component, Expr, Literal, ViewChild, ViewNode};
 use crate::error::CompileError;
 
 /// A value a view takes.
@@ -71,7 +71,26 @@ pub const COMMON: &[(&str, ArgType, bool)] = &[
     ("transition", ArgType::String, false),
     // Changes to its size, padding and colours glide instead of jumping.
     ("animate", ArgType::Bool, false),
+    // Its share of the room its Row or Column leaves over (1: all of it, or
+    // an equal share with the others that grow).
+    ("grow", ArgType::Num, false),
+    // The least and the most room it takes, in points.
+    ("minWidth", ArgType::Num, false),
+    ("maxWidth", ArgType::Num, false),
+    ("minHeight", ArgType::Num, false),
+    ("maxHeight", ArgType::Num, false),
+    // In a Stack: pinned this far from its edges (left and right both: it
+    // stretches between them).
+    ("top", ArgType::Num, false),
+    ("left", ArgType::Num, false),
+    ("right", ArgType::Num, false),
+    ("bottom", ArgType::Num, false),
 ];
+
+/// `align` of a Row, Column or Grid: where children go across it.
+pub const ALIGN: &[&str] = &["start", "center", "end", "stretch"];
+/// `justify` of a Row or Column: where children go along it.
+pub const JUSTIFY: &[&str] = &["start", "center", "end", "between", "around", "evenly"];
 
 pub const VIEWS: &[ViewSpec] = &[
     ViewSpec { name: "Text", positional: Some((ArgType::Shown, true)), named: &[("size", ArgType::Num, false), ("bold", ArgType::Bool, false)], events: &[], children: false },
@@ -82,8 +101,11 @@ pub const VIEWS: &[ViewSpec] = &[
     ViewSpec { name: "Slider", positional: None, named: &[("value", ArgType::Float, true), ("min", ArgType::Num, false), ("max", ArgType::Num, false)], events: &[("onChange", Some(ArgType::Float))], children: false },
     ViewSpec { name: "Image", positional: Some((ArgType::String, false)), named: &[("src", ArgType::String, false)], events: &[], children: false },
     ViewSpec { name: "Spacer", positional: None, named: &[("size", ArgType::Num, false)], events: &[], children: false },
-    ViewSpec { name: "Column", positional: None, named: &[("spacing", ArgType::Num, false)], events: &[], children: true },
-    ViewSpec { name: "Row", positional: None, named: &[("spacing", ArgType::Num, false)], events: &[], children: true },
+    ViewSpec { name: "Column", positional: None, named: &[("spacing", ArgType::Num, false), ("align", ArgType::String, false), ("justify", ArgType::String, false)], events: &[], children: true },
+    // wrap={true}: children that don't fit go on to the next line.
+    ViewSpec { name: "Row", positional: None, named: &[("spacing", ArgType::Num, false), ("align", ArgType::String, false), ("justify", ArgType::String, false), ("wrap", ArgType::Bool, false)], events: &[], children: true },
+    // Children in `columns` equal columns, row after row, each row as tall as its tallest.
+    ViewSpec { name: "Grid", positional: None, named: &[("columns", ArgType::Num, false), ("spacing", ArgType::Num, false), ("align", ArgType::String, false)], events: &[], children: true },
     ViewSpec { name: "Stack", positional: None, named: &[], events: &[], children: true },
     ViewSpec { name: "ScrollView", positional: None, named: &[], events: &[], children: true },
     ViewSpec { name: "ListView", positional: None, named: &[("spacing", ArgType::Num, false)], events: &[], children: true },
@@ -261,6 +283,28 @@ impl TypeChecker {
                         )));
                         return;
                     };
+                    // align="centre": a word it doesn't know.
+                    let words = match n.as_str() {
+                        "align" => Some(ALIGN),
+                        "justify" => Some(JUSTIFY),
+                        _ => None,
+                    };
+                    if let (Some(words), Expr::Literal(lit)) = (words, &a.value) {
+                        if let Literal::String(w) = &lit.value {
+                            if !words.contains(&w.as_str()) {
+                                let all: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+                                let hint = closest(w, &all).map(|c| format!(" Did you mean \"{}\"?", c)).unwrap_or_default();
+                                self.errors.push(CompileError::new(format!(
+                                    "`{}` of `{}` is one of {}, not \"{}\".{}",
+                                    n,
+                                    v.name,
+                                    words.iter().map(|w| format!("\"{}\"", w)).collect::<Vec<_>>().join(", "),
+                                    w,
+                                    hint
+                                )));
+                            }
+                        }
+                    }
                     if a.binding {
                         self.check_binding(v, n, &a.value, want, can_bind, &t);
                     } else if !self.arg_fits(&t, want) {

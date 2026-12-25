@@ -57,11 +57,11 @@ const __ui = (() => {
   const px = (v) => (typeof v === "number" ? v + "px" : null);
   const text = (v) => (typeof v === "string" ? v : __ely.show(v));
   const first = (v) => (v.values.length ? v.values[0] : null);
-  const CONTAINERS = new Set(["Column", "Row", "Stack", "ScrollView", "ListView", "Card", "Screen"]);
+  const CONTAINERS = new Set(["Column", "Row", "Grid", "Stack", "ScrollView", "ListView", "Card", "Screen"]);
   const WIDE = new Set(["TextField", "Checkbox", "Switch", "Slider"]);
   const TAG = {
     Text: "p", Button: "button", TextField: "input", Checkbox: "label", Switch: "label", Slider: "input",
-    Image: "img", Spacer: "div", Column: "div", Row: "div", Stack: "div", ScrollView: "div", ListView: "div",
+    Image: "img", Spacer: "div", Column: "div", Row: "div", Grid: "div", Stack: "div", ScrollView: "div", ListView: "div",
     Card: "div", Screen: "div", Game: "canvas",
   };
 
@@ -160,6 +160,10 @@ const __ui = (() => {
     }
   }
 
+  // align and justify, as flexbox says them.
+  const ALIGN = { start: "flex-start", center: "center", end: "flex-end", stretch: "stretch" };
+  const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end", between: "space-between", around: "space-around", evenly: "space-evenly" };
+
   function update(rec, v) {
     rec.v = v;
     const d = rec.dom, a = v.a;
@@ -175,6 +179,17 @@ const __ui = (() => {
     s.boxShadow = shadowCss(a.shadow);
     // animate={true}: its size, padding and colours glide when they change.
     s.transition = a.animate === true ? "all .25s cubic-bezier(.33, 1, .68, 1)" : "";
+    // grow: its share of the room its Row or Column leaves over.
+    const grow = typeof a.grow === "number" && a.grow > 0;
+    s.flex = grow ? a.grow + " 1 0" : "";
+    s.minWidth = px(a.minWidth) || (grow ? "0" : "");
+    s.maxWidth = px(a.maxWidth) || "";
+    s.minHeight = px(a.minHeight) || "";
+    s.maxHeight = px(a.maxHeight) || "";
+    // top, left, right, bottom: pinned to the edges of its Stack.
+    const pinned = ["top", "left", "right", "bottom"].some((k) => typeof a[k] === "number");
+    d.classList.toggle("ely-pinned", pinned);
+    for (const k of ["top", "left", "right", "bottom"]) s[k] = pinned ? px(a[k]) || "" : "";
     const gap = px(a.spacing) || "";
     switch (v.name) {
       case "Text":
@@ -225,6 +240,14 @@ const __ui = (() => {
       case "ScrollView":
       case "Row":
         s.gap = gap;
+        s.alignItems = ALIGN[a.align] || "";
+        s.justifyContent = JUSTIFY[a.justify] || "";
+        s.flexWrap = a.wrap === true ? "wrap" : "";
+        break;
+      case "Grid":
+        s.gap = gap;
+        s.gridTemplateColumns = "repeat(" + Math.max(1, Math.round(Number(a.columns) || 1)) + ", minmax(0, 1fr))";
+        s.alignItems = ALIGN[a.align] || "";
         break;
       case "Screen":
         set(d.firstChild, "textContent", a.title == null ? "" : text(a.title));
@@ -608,7 +631,7 @@ const __ui = (() => {
     .ely-screen-body { padding: 0 16px 16px; gap: 4px; }
     .ely-listview > * { content-visibility: auto; contain-intrinsic-size: auto 48px; }
     .ely-scrollview { overflow: auto; }
-    .ely-row { display: flex; align-items: center; width: 100%; }
+    .ely-row { display: flex; align-items: center; width: 100%; box-sizing: border-box; }
     .ely-row > .ely-wide { flex: 1; }
     .ely-screen-body > .ely-row, .ely-screen-body > .ely-wide { align-self: stretch; }
     .ely-text { margin: 0; }
@@ -629,8 +652,11 @@ const __ui = (() => {
     .ely-checkbox, .ely-switch { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
     .ely-game { display: block; width: 100%; height: 300px; min-width: 0; touch-action: none; outline: none; }
     .ely-card { border-radius: var(--ely-radius, 12px); padding: 12px; background: var(--ely-surface, #f3f0f7); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
-    .ely-stack { display: grid; }
+    .ely-stack { display: grid; position: relative; justify-items: start; align-items: start; }
     .ely-stack > * { grid-area: 1 / 1; }
+    /* Pinned: as big as it needs (a Row too), unless it gives a width or both its sides. */
+    .ely-stack > .ely-pinned { position: absolute; width: auto; }
+    .ely-grid { display: grid; width: 100%; box-sizing: border-box; align-items: start; }
     .ely-timebar { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); display: flex; align-items: center;
       gap: 12px; padding: 6px 12px; border-radius: 24px; background: #2b2930; color: #fff; font: 14px system-ui, sans-serif;
       box-shadow: 0 2px 6px rgba(0,0,0,.3); }
