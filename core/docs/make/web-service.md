@@ -122,6 +122,29 @@ the program's one thread, and a request runs on a helper thread. A test
 page, which only works because it steps aside while it asks. Work that
 keeps the processor busy (no waits) still holds up the rest; `spawn` it.
 
+## Who can reach it
+
+A server listens only on this computer (`127.0.0.1`) unless it says
+otherwise, so a program you're trying out isn't open to everyone on the
+same Wi-Fi. To serve other machines (a real site, a container, a phone on
+your network), give a `host` in the record form, or set the `HOST`
+environment variable where you deploy it:
+
+```elysium
+/// Summary: The reply to one request.
+func handle(req: Any) -> Any {
+    "Hello, network"
+}
+
+func main() {
+    server.listen({"port": 8080, "host": "0.0.0.0"}, handle)
+}
+```
+
+`"0.0.0.0"` is every network the machine is on; an address of the machine
+(`"192.168.1.20"`) is only that one. `HOST=0.0.0.0 ./my-api` does the same
+without changing the code, and a `host` in the code wins over `HOST`.
+
 ## HTTPS
 
 Give `server.listen` a record in place of the port, with the certificate
@@ -134,7 +157,7 @@ func handle(req: Any) -> Any {
 }
 
 func main() {
-    server.listen({"port": 443, "cert": "/etc/letsencrypt/live/example.com/fullchain.pem", "key": "/etc/letsencrypt/live/example.com/privkey.pem"}, handle)
+    server.listen({"port": 443, "host": "0.0.0.0", "cert": "/etc/letsencrypt/live/example.com/fullchain.pem", "key": "/etc/letsencrypt/live/example.com/privkey.pem"}, handle)
 }
 ```
 

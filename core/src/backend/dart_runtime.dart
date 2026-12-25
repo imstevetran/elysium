@@ -4582,11 +4582,15 @@ void _socketEvent(Function? live, String kind, int id, String path, String text)
 }
 
 Future<void> _serverListen(dynamic port, Function handler, [Function? live]) async {
-  // In place of the port, {port, cert, key} serves HTTPS.
+  // In place of the port, {port, cert, key} serves HTTPS. Only this
+  // computer reaches it, unless "host" (or the HOST variable) opens it up:
+  // "0.0.0.0" for every network.
   io.SecurityContext? tls;
+  var host = io.Platform.environment['HOST'] ?? '127.0.0.1';
   if (port is Map) {
     final o = port;
-    port = o['port'] ?? 443;
+    if (o['host'] != null) host = '${o['host']}';
+    port = o['port'] ?? (o['cert'] != null ? 443 : 8080);
     if (o['cert'] != null || o['key'] != null) {
       if (o['cert'] == null || o['key'] == null) panic('HTTPS needs both a cert and a key');
       try {
@@ -4601,8 +4605,8 @@ Future<void> _serverListen(dynamic port, Function handler, [Function? live]) asy
   final io.HttpServer srv;
   try {
     srv = tls != null
-        ? await io.HttpServer.bindSecure(io.InternetAddress.anyIPv4, (port as num).toInt(), tls)
-        : await io.HttpServer.bind(io.InternetAddress.anyIPv4, (port as num).toInt());
+        ? await io.HttpServer.bindSecure(host, (port as num).toInt(), tls)
+        : await io.HttpServer.bind(host, (port as num).toInt());
   } catch (e) {
     io.stderr.writeln("can't listen on port $port: $e");
     io.exitCode = 1;

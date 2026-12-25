@@ -1797,11 +1797,15 @@ const __ely = (() => {
   const server = {
     listen(port, handler, live) {
       needNode("server.listen");
-      // In place of the port, {port, cert, key} serves HTTPS.
+      // In place of the port, {port, cert, key} serves HTTPS. Only this
+      // computer reaches it, unless "host" (or the HOST variable) opens it
+      // up: "0.0.0.0" for every network.
       let tls = null;
+      let host = process.env.HOST || "127.0.0.1";
       if (port != null && typeof port === "object") {
         const o = port;
-        port = o.port ?? 443;
+        if (o.host != null) host = String(o.host);
+        port = o.port ?? (o.cert != null ? 443 : 8080);
         if (o.cert != null || o.key != null) {
           if (o.cert == null || o.key == null) panic("HTTPS needs both a cert and a key");
           const fs = nodeRequire("fs");
@@ -1850,7 +1854,7 @@ const __ely = (() => {
         wsOpen(live, req, socket);
       });
       srv.on("error", (e) => { writeErr("can't listen on port " + port + ": " + e.message + "\n"); process.exitCode = 1; });
-      srv.listen(Number(port), "0.0.0.0", () => write("Listening on " + (tls ? "https" : "http") + "://localhost:" + srv.address().port + "\n"));
+      srv.listen(Number(port), host, () => write("Listening on " + (tls ? "https" : "http") + "://localhost:" + srv.address().port + "\n"));
       return null;
     },
     text: (body, status) => serverReply(status ?? 200, typeof body === "string" ? body : show(body), "text/plain; charset=utf-8"),

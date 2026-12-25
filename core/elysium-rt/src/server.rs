@@ -628,14 +628,20 @@ fn answer(stream: &mut Conn, method: &str, out: R) -> Result<(), Ctl> {
 /// `server.listen(port, handler, live?)`: answer requests (and keep
 /// WebSockets open) until the program is stopped. In place of the port, a
 /// record `{port, cert, key}` serves HTTPS with that certificate and key
-/// (PEM files).
+/// (PEM files). Only this computer reaches it, unless `host` (or the HOST
+/// variable) opens it up: `"0.0.0.0"` for every network.
 fn listen(a: &[V]) -> R {
+    let mut host = std::env::var("HOST").ok().filter(|h| !h.is_empty()).unwrap_or_else(|| "127.0.0.1".to_string());
     let (port, cert, key) = match a.first() {
         Some(r @ V::Rec(_)) => {
+            if let V::Str(h) = field(r, "host") {
+                host = h.to_string();
+            }
             let port = match field(r, "port") {
                 V::Int(n) => n,
                 V::Float(f) => f as i64,
-                _ => 443,
+                _ if !matches!(field(r, "cert"), V::Nil) => 443,
+                _ => 8080,
             };
             let text = |k: &str| match field(r, k) {
                 V::Nil => None,
@@ -660,7 +666,7 @@ fn listen(a: &[V]) -> R {
     }
     let handler = a.get(1).cloned().unwrap_or(V::Nil);
     let live = a.get(2).cloned().unwrap_or(V::Nil);
-    let listener = match TcpListener::bind(("0.0.0.0", port as u16)) {
+    let listener = match TcpListener::bind((host.as_str(), port as u16)) {
         Ok(l) => l,
         Err(e) => return panic(format!("can't listen on port {}: {}", port, e)),
     };

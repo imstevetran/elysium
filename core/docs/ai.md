@@ -244,6 +244,10 @@ func main() {
 }
 ```
 
+A server listens only on this computer. To serve other machines (deployed,
+in a container), write `server.listen({"port": 8080, "host": "0.0.0.0"}, handle)`
+or set `HOST=0.0.0.0` where it runs.
+
 A background service (`elysium new service my-job`): a function runs on a
 schedule while the program waits, here a server with a health page. The
 jobs run on the program's own thread between requests, so they share its
