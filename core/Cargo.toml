@@ -22,7 +22,7 @@ semver = "1"
 # The registry reviewer reads package tarballs (epm/review.rs).
 tar = "0.4"
 flate2 = "1"
-dirs = "5"
+dirs = "7"
 # Python, for `elysium port-py` and porting PyPI packages.
 rustpython-parser = { version = "0.4", default-features = false, features = ["location", "num-bigint"] }
 swc_core = { version = "61", features = ["common", "ecma_ast", "ecma_parser", "ecma_visit", "ecma_minifier", "ecma_codegen", "ecma_transforms"] }
