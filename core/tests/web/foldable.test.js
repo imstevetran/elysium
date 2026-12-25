@@ -4,6 +4,9 @@ const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimat
 const set = async ({ w, h, posture, segments, keyboard = 0 }) => {
   Object.defineProperty(window, "innerWidth", { configurable: true, get: () => w });
   Object.defineProperty(window, "innerHeight", { configurable: true, get: () => h });
+  // The layout viewport, which screen.width() and height() read.
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => w });
+  Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, get: () => h });
   Object.defineProperty(navigator, "devicePosture", { configurable: true, value: posture ? Object.assign(new EventTarget(), { type: posture }) : undefined });
   Object.defineProperty(window, "viewport", { configurable: true, value: segments ? { segments } : undefined });
   Object.defineProperty(window, "visualViewport", { configurable: true, value: Object.assign(new EventTarget(), { height: h - keyboard, offsetTop: 0 }) });

@@ -4050,8 +4050,10 @@ const __ely = (() => {
   // Views as data, for components a game draws (`game.ui`).
   // The window's size in CSS pixels (0 without one: a program on Node), and
   // its kind: "phone" under 600 wide, "tablet" under 1024, else "desktop".
-  const screenW = () => (typeof window !== "undefined" && window.innerWidth) || 0;
-  const screenH = () => (typeof window !== "undefined" && window.innerHeight) || 0;
+  // The layout viewport (the device's width with width=device-width), not
+  // innerWidth: on a phone that grows when the page is wider than the screen.
+  const screenW = () => (typeof window !== "undefined" && ((document.documentElement && document.documentElement.clientWidth) || window.innerWidth)) || 0;
+  const screenH = () => (typeof window !== "undefined" && ((document.documentElement && document.documentElement.clientHeight) || window.innerHeight)) || 0;
   // What the notch, camera, home bar and corners cover: CSS's
   // env(safe-area-inset-*), read off a hidden element padded by it.
   let safeProbe = null;

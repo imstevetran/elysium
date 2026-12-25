@@ -2,6 +2,8 @@
 // state stays as it changes.
 const resize = async (w) => {
   Object.defineProperty(window, "innerWidth", { configurable: true, get: () => w });
+  // The layout viewport, which screen.width() reads.
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => w });
   dispatchEvent(new Event("resize"));
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 };
