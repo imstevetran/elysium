@@ -429,9 +429,23 @@ struct NodeView: View {
         }
     }
 
+    /// A Text sits at its `align` in a frame wider than it; other views in the middle.
+    private var frameAlignment: Alignment {
+        guard node.type == "Text" else { return .center }
+        switch node.text("align") {
+        case "center": return .center
+        case "end": return .trailing
+        default: return .leading
+        }
+    }
+
+    private var access: Access {
+        Access(description: node.text("description"), pressed: node.bool("pressed"), expanded: node.bool("expanded"), heading: node.type == "Text" ? node.number("heading") : nil)
+    }
+
     private func styled<V: View>(_ v: V) -> some View {
         v.padding(node.number("padding") ?? 0)
-            .frame(width: node.number("width"), height: node.number("height"), alignment: node.type == "Text" ? .leading : .center)
+            .frame(width: node.number("width"), height: node.number("height"), alignment: frameAlignment)
             .frame(minWidth: node.number("minWidth"), maxWidth: node.number("maxWidth") ?? (fillsWidth && node.number("width") == nil ? .infinity : nil),
                    minHeight: node.number("minHeight"), maxHeight: node.number("maxHeight") ?? (fillsHeight && node.number("height") == nil ? .infinity : nil),
                    alignment: .topLeading)
@@ -443,6 +457,7 @@ struct NodeView: View {
                 lift: min(4, max(0, node.number("shadow") ?? 0))
             ))
             .modifier(Pointer(name: node.text("cursor")))
+            .modifier(access)
             // animate={true}: its size, padding and colours glide when they change.
             .animation(node.bool("animate") == true ? .easeOut(duration: 0.25) : nil, value: looks)
             .modifier(Appear(how: node.text("transition") ?? ""))
@@ -491,6 +506,41 @@ struct Corners: Shape {
     let radius: CGFloat
     func path(in rect: CGRect) -> Path {
         radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect.insetBy(dx: -100_000, dy: -100_000))
+    }
+}
+
+/// What a screen reader says: description (an icon-only button), a toggle's
+/// pressed, an opening thing's expanded, and heading={1..6}.
+struct Access: ViewModifier {
+    let description: String?
+    let pressed: Bool?
+    let expanded: Bool?
+    let heading: CGFloat?
+
+    func body(content: Content) -> some View {
+        let level: AccessibilityHeadingLevel = {
+            switch Int((heading ?? 0).rounded()) {
+            case 1: return .h1
+            case 2: return .h2
+            case 3: return .h3
+            case 4: return .h4
+            case 5: return .h5
+            default: return .h6
+            }
+        }()
+        let value: String? = pressed.map { $0 ? "on" : "off" } ?? expanded.map { $0 ? "expanded" : "collapsed" }
+        content
+            .given(description) { v, d in v.accessibilityLabel(Text(d)) }
+            .given(value) { v, s in v.accessibilityValue(Text(s)) }
+            .given(heading) { v, _ in v.accessibilityAddTraits(.isHeader).accessibilityHeading(level) }
+            .given(pressed == true ? true : nil) { v, _ in v.accessibilityAddTraits(.isSelected) }
+    }
+}
+
+extension View {
+    /// The view changed by `apply` when there's a value, else as it is.
+    @ViewBuilder func given<T, R: View>(_ value: T?, _ apply: (Self, T) -> R) -> some View {
+        if let v = value { apply(self, v) } else { self }
     }
 }
 

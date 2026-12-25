@@ -1,0 +1,22 @@
+// What a screen reader says: a heading, an icon-only button described in
+// words, a toggle that's pressed, and a section that opens.
+
+component Access {
+    state starred = false
+    state open = false
+
+    render {
+        <Column spacing={8} padding={16}>
+            <Text heading={1} size={24} bold={true}>"Maple Street house"</Text>
+            <Row spacing={8}>
+                <Button label="✕" description="Close the house" onClick={open = false} />
+                <Button label="★" description="Star" pressed={starred} onClick={starred = !starred} />
+                <Button label="Rooms" expanded={open} onClick={open = !open} />
+            </Row>
+            if open {
+                <Text heading={2} size={18}>"Rooms"</Text>
+                <Text>"Kitchen, living, three bedrooms"</Text>
+            }
+        </Column>
+    }
+}

@@ -85,6 +85,11 @@ pub const COMMON: &[(&str, ArgType, bool)] = &[
     ("left", ArgType::Num, false),
     ("right", ArgType::Num, false),
     ("bottom", ArgType::Num, false),
+    // What a screen reader says for it (an icon-only button: "Close").
+    ("description", ArgType::String, false),
+    // A toggle that's on, or something that opens (a menu, a section) that's open.
+    ("pressed", ArgType::Bool, false),
+    ("expanded", ArgType::Bool, false),
 ];
 
 /// Events every view has: `onAppear` runs once, when the view is first
@@ -114,6 +119,8 @@ pub const VIEWS: &[ViewSpec] = &[
             ("lineHeight", ArgType::Num, false),
             ("align", ArgType::String, false),
             ("tabular", ArgType::Bool, false),
+            // A heading, 1 (the page's title) to 6, for screen readers.
+            ("heading", ArgType::Num, false),
         ],
         events: &[],
         children: false,

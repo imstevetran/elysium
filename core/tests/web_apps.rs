@@ -62,7 +62,7 @@ fn example_apps_work_in_the_browser() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = std::env::temp_dir().join(format!("ely-web-test-{}", std::process::id()));
     let mut failures = Vec::new();
-    let mut apps = vec![("counter", "counter.elyx"), ("todo_app", "todo_app.elyx"), ("keyed", "../tests/screens/keyed.elyx"), ("lazy", "../tests/screens/lazy_panel.elyx"), ("long_list", "../tests/screens/long_list.elyx"), ("responsive", "responsive.elyx"), ("foldable", "foldable.elyx"), ("kept_note", "kept_note.elyx"), ("fill", "game/fill.ely"), ("cursors", "game/cursors.elyx"), ("pointer", "pointer.elyx"), ("motion", "motion.elyx"), ("children", "../tests/screens/children.elyx"), ("cards", "cards.elyx"), ("theme", "theme.elyx"), ("game_view", "game_view.elyx"), ("layout", "layout.elyx"), ("type", "type.elyx")];
+    let mut apps = vec![("counter", "counter.elyx"), ("todo_app", "todo_app.elyx"), ("keyed", "../tests/screens/keyed.elyx"), ("lazy", "../tests/screens/lazy_panel.elyx"), ("long_list", "../tests/screens/long_list.elyx"), ("responsive", "responsive.elyx"), ("foldable", "foldable.elyx"), ("kept_note", "kept_note.elyx"), ("fill", "game/fill.ely"), ("cursors", "game/cursors.elyx"), ("pointer", "pointer.elyx"), ("motion", "motion.elyx"), ("children", "../tests/screens/children.elyx"), ("cards", "cards.elyx"), ("theme", "theme.elyx"), ("game_view", "game_view.elyx"), ("layout", "layout.elyx"), ("type", "type.elyx"), ("access", "access.elyx")];
     // The shop's core module is built for wasm32 (decision 24).
     let targets = Command::new("rustup").args(["target", "list", "--installed"]).output();
     if targets.map(|o| String::from_utf8_lossy(&o.stdout).contains("wasm32-unknown-unknown")).unwrap_or(false) {

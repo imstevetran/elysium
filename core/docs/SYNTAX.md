@@ -1076,7 +1076,7 @@ Every view also takes `padding`, `width`, `height` (numbers), `color` and
 
 | View         | Takes                                         | Events                  | Holds views |
 | ------------ | --------------------------------------------- | ----------------------- | ----------- |
-| `Text`       | values to show; `size`, `bold`, `weight`, `font`, `letterSpacing`, `lineHeight`, `align`, `tabular` |                         | no          |
+| `Text`       | values to show; `size`, `bold`, `weight`, `font`, `letterSpacing`, `lineHeight`, `align`, `tabular`, `heading` |                         | no          |
 | `Button`     | `label` (or one value); `enabled`, `variant`  | `onClick`               | no          |
 | `TextField`  | `value` (bindable String), `placeholder`      | `onChange`, `onSubmit`  | no          |
 | `Checkbox`   | `checked` (bindable Bool), `label`            | `onChange`              | no          |

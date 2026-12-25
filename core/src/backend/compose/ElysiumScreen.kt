@@ -36,6 +36,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.heading
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -349,6 +355,20 @@ private fun NodeBody(node: Node, screen: Screen) {
     node.number("padding")?.let { m = m.padding(it.dp) }
     // The mouse pointer over it (a mouse on a tablet or a Chromebook).
     pointerIcon(node.text("cursor"))?.let { m = m.pointerHoverIcon(it) }
+    // What a screen reader says: description (an icon-only button), a toggle's
+    // pressed, an opening thing's expanded, and heading={1..6}.
+    val description = node.text("description")
+    val pressed = node.bool("pressed")
+    val expanded = node.bool("expanded")
+    val heading = node.type == "Text" && node.number("heading") != null
+    if (description != null || pressed != null || expanded != null || heading) {
+        m = m.semantics {
+            description?.let { contentDescription = it }
+            pressed?.let { toggleableState = androidx.compose.ui.state.ToggleableState(it) }
+            expanded?.let { if (it) expand { true } else collapse { true } }
+            if (heading) heading()
+        }
+    }
     val gap = node.number("spacing") ?: 8.0
     val spacing = Arrangement.spacedBy(gap.dp)
     val tint = color(node.text("color"))

@@ -109,7 +109,9 @@ const __ui = (() => {
       rec.dom = rec.kid.dom;
       return rec;
     }
-    const tag = TAG[v.name] || "div";
+    // heading={1..6}: an <h1>..<h6>, for screen readers and the page's outline.
+    const level = headingOf(v);
+    const tag = level ? "h" + level : TAG[v.name] || "div";
     const dom = document.createElement(tag);
     dom.className = "ely-" + v.name.toLowerCase();
     const rec = { v, dom, kids: [] };
@@ -203,6 +205,11 @@ const __ui = (() => {
     s.width = px(a.width) || "";
     s.height = px(a.height) || "";
     s.cursor = cursorCss(a.cursor);
+    // What a screen reader says: description="Close" (an icon-only button),
+    // and the state of a toggle (pressed) or of something that opens (expanded).
+    aria(d, "aria-label", typeof a.description === "string" ? a.description : null);
+    aria(d, "aria-pressed", typeof a.pressed === "boolean" ? String(a.pressed) : null);
+    aria(d, "aria-expanded", typeof a.expanded === "boolean" ? String(a.expanded) : null);
     s.borderRadius = px(a.radius) || "";
     // Rounded corners clip what's inside (a picture, a <Game>), as a phone's do.
     s.overflow = a.radius != null && a.radius !== 0 ? "hidden" : "";
@@ -299,7 +306,15 @@ const __ui = (() => {
   }
 
   function same(a, b) {
-    return a.t === b.t && (a.t === "comp" ? a.cls === b.cls : a.name === b.name);
+    return a.t === b.t && (a.t === "comp" ? a.cls === b.cls : a.name === b.name && headingOf(a) === headingOf(b));
+  }
+  function aria(d, name, value) {
+    if (value == null) { if (d.hasAttribute(name)) d.removeAttribute(name); }
+    else if (d.getAttribute(name) !== value) d.setAttribute(name, value);
+  }
+  function headingOf(v) {
+    const h = v.name === "Text" && v.a ? v.a.heading : null;
+    return typeof h === "number" && h >= 1 && h <= 6 ? Math.round(h) : 0;
   }
 
   // Patch a record to show `v`: the same kind of thing is updated in place.
@@ -676,7 +691,7 @@ const __ui = (() => {
     /* A Row in a Row is as wide as what it holds, so a group can sit at one end. */
     .ely-row > .ely-row { width: auto; }
     .ely-screen-body > .ely-row, .ely-screen-body > .ely-wide { align-self: stretch; }
-    .ely-text { margin: 0; }
+    .ely-text { margin: 0; font-size: inherit; font-weight: inherit; }
     .ely-button { font: inherit; border: 0; border-radius: var(--ely-radius, 20px); padding: 10px 24px; background: var(--ely-primary, #4f5b92); color: var(--ely-on-primary, #fff); cursor: pointer; }
     .ely-button:disabled { opacity: .38; cursor: default; }
     .ely-button, .ely-card { transition: filter .12s; }

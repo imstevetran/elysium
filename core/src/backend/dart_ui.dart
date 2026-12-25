@@ -1311,6 +1311,20 @@ MouseCursor _cursor(String name) => switch (name) {
 
 /// `padding`, `width`, `height`, `background`, `cursor`: what every view takes.
 Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
+  // What a screen reader says: description, a toggle's pressed, an opening
+  // thing's expanded, and heading={1..6}.
+  final description = a['description'], pressed = a['pressed'], expanded = a['expanded'];
+  final level = _num(a['heading']);
+  if (description is String || pressed is bool || expanded is bool || level != null) {
+    w = Semantics(
+      label: description is String ? description : null,
+      toggled: pressed is bool ? pressed : null,
+      expanded: expanded is bool ? expanded : null,
+      header: level != null ? true : null,
+      headingLevel: level?.round().clamp(1, 6),
+      child: w,
+    );
+  }
   final cursor = a['cursor'];
   if (cursor is String && cursor.trim().isNotEmpty) w = MouseRegion(cursor: _cursor(cursor.trim().split(RegExp(r'\s+')).first), child: w);
   final bg = _color(a['background']);

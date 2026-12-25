@@ -148,7 +148,9 @@ component SubmitButton {
 
 #### 7. Styling
 
-Views take attributes for their look: `color`, `background`, `padding`, `width`, `height`, `spacing`, and for text `size` and `bold`. A `Text` also takes `weight` (100 to 900; bold is 700), `font` (a family, or `"heading"` and `"body"` for the theme's `headingFont` and `font`), `letterSpacing` (in points), `lineHeight` (a multiple of the size), `align` (`"start"`, `"center"`, `"end"`: where its lines go in its box, so give one line a `width` to see it) and `tabular={true}` (every digit as wide, for figures that line up). `radius={8}` rounds the corners, `border="1 #e4e4e7"` draws a line around the view (its width, then its colour; a colour alone is 1 wide), and `shadow={2}` floats it over what's under it (0 for none, up to 4). These three work on every view and every target, game menus included. A view's `width` and `height` include its padding and border, on every target, so a padded view stays inside the room it's given. See `examples/cards.elyx`.
+Views take attributes for their look: `color`, `background`, `padding`, `width`, `height`, `spacing`, and for text `size` and `bold`. A `Text` also takes `weight` (100 to 900; bold is 700), `font` (a family, or `"heading"` and `"body"` for the theme's `headingFont` and `font`), `letterSpacing` (in points), `lineHeight` (a multiple of the size), `align` (`"start"`, `"center"`, `"end"`: where its lines go in its box, so give one line a `width` to see it) and `tabular={true}` (every digit as wide, for figures that line up).
+
+**For screen readers.** `<Text heading={1}>` is a heading, 1 (the page's title) to 6: an `<h1>` on the web, a header with its level in Flutter, SwiftUI and Compose. It doesn't change how the text looks. Any view takes `description="Close"`, which is what a screen reader says for it (give one to a button that shows only an icon), `pressed={starred}` for a toggle that's on, and `expanded={open}` for something that opens, such as a menu or a section. See `examples/access.elyx`. `radius={8}` rounds the corners, `border="1 #e4e4e7"` draws a line around the view (its width, then its colour; a colour alone is 1 wide), and `shadow={2}` floats it over what's under it (0 for none, up to 4). These three work on every view and every target, game menus included. A view's `width` and `height` include its padding and border, on every target, so a padded view stays inside the room it's given. See `examples/cards.elyx`.
 
 ```elysium
 component Warning {
@@ -288,7 +290,7 @@ See `examples/styles.elyx` and `examples/styles/app.scss`.
 
 | View         | Description                 | Common Attributes             |
 | ------------ | --------------------------- | ----------------------------- |
-| `Text`       | Simple text label           | its text, `size`, `bold`, `weight`, `font`, `letterSpacing`, `lineHeight`, `align`, `tabular`, `color` |
+| `Text`       | Simple text label           | its text, `size`, `bold`, `weight`, `font`, `letterSpacing`, `lineHeight`, `align`, `tabular`, `heading`, `color` |
 | `Button`     | Clickable button            | `label`, `onClick`, `variant` (a theme role) |
 | `TextField`  | Text input                  | `value` (two‑way), `onChange` |
 | `Image`      | Image display               | `src`, `width`, `height`      |
