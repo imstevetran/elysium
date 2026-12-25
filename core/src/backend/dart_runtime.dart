@@ -3362,7 +3362,28 @@ double? _uiSizeArg(List a, int i) {
 /// game module (which spreads these in) is the one it draws on.
 /// A colour lighter (k > 0, toward white) or darker (k < 0, toward black),
 /// as hex; names as the game draws them.
+/// A key of the app's theme in the mode the system shows (set by the UI
+/// runtime's `theme`): a game's roles and `game.ui`'s colours.
+dynamic Function(String key)? uiThemeValue;
+
+/// A colour role's colour (`"primary"` → `"#1f3a5f"`), when the theme has it.
+String? _uiRole(dynamic c) {
+  if (c is! String || c.startsWith('#') || uiThemeValue == null) return null;
+  final v = uiThemeValue!(c);
+  return v is String ? v : null;
+}
+
+/// The role when the theme has it, else the colour views have without one.
+String _uiThemed(String role, String fallback) => _uiRole(role) != null ? role : fallback;
+
+String _uiVariant(_UiView v) => v.a['variant'] is String && (v.a['variant'] as String).isNotEmpty ? v.a['variant'] as String : 'primary';
+
+String _uiOn(String role) => 'on${role[0].toUpperCase()}${role.substring(1)}';
+
+double _uiThemeRadius(_UiView v) => (v.a['radius'] as num?)?.toDouble() ?? (uiThemeValue?.call('radius') as num?)?.toDouble() ?? 0.0;
+
 String _uiShade(dynamic c, double k) {
+  c = _uiRole(c) ?? c;
   const named = {
     'red': 'e53935', 'green': '43a047', 'blue': '1e88e5', 'black': '000000', 'white': 'ffffff',
     'grey': '9e9e9e', 'gray': '9e9e9e', 'orange': 'fb8c00', 'yellow': 'fdd835', 'purple': '8e24aa',
@@ -3430,13 +3451,13 @@ final Map<String, dynamic Function(List<dynamic>)> gameUi = {
         }
         final at = bx + 8 + (hi > lo ? (val - lo) / (hi - lo) : 0) * (bw - 16), cy = by + bh / 2;
         g['rect']!([bx + 8, cy - 2, bw - 16, 4.0, '#4b5563']);
-        g['rect']!([bx + 8, cy - 2, at - bx - 8, 4.0, v.a['color'] ?? '#3b82f6']);
+        g['rect']!([bx + 8, cy - 2, at - bx - 8, 4.0, v.a['color'] ?? _uiThemed('primary', '#3b82f6')]);
         g['circle']!([at, cy, 8.0, _uiGrabbed == id ? '#bfdbfe' : '#ffffff']);
         continue;
       }
       if (v.name == 'Switch') {
         final lit = v.a['on'] == true;
-        g['rect']!([bx, by, bw, bh, lit ? (v.a['color'] ?? '#3b82f6') : '#4b5563']);
+        g['rect']!([bx, by, bw, bh, lit ? (v.a['color'] ?? _uiThemed('primary', '#3b82f6')) : '#4b5563']);
         g['circle']!([lit ? bx + bw - bh / 2 : bx + bh / 2, by + bh / 2, bh / 2 - 3, '#ffffff']);
         continue;
       }
@@ -3459,14 +3480,14 @@ final Map<String, dynamic Function(List<dynamic>)> gameUi = {
           }
           if (value != old && change is Function) calls.add((change, value));
         }
-        g['rect']!([bx, by, bw, bh, v.a['background'] ?? '#1f2230']);
-        g['rect']!([bx, by + bh - 2, bw, 2.0, focused ? '#3b82f6' : '#4b5563']);
+        g['rect']!([bx, by, bw, bh, v.a['background'] ?? _uiThemed('surface', '#1f2230')]);
+        g['rect']!([bx, by + bh - 2, bw, 2.0, focused ? _uiThemed('primary', '#3b82f6') : _uiThemed('border', '#4b5563')]);
         // What fits: the end of the text, so the caret's side shows.
         final f = ((bw - 16) / (16 * 0.6)).floor(), fit = f < 1 ? 1 : f;
         final chars = value.runes.toList();
         final shown = chars.length > fit - 1 ? String.fromCharCodes(chars.sublist(chars.length - (fit - 1))) : value;
         if (shown.isNotEmpty) {
-          g['text']!([shown, bx + 8, by + 8, 16.0, v.a['color'] ?? '#e8e6f0']);
+          g['text']!([shown, bx + 8, by + 8, 16.0, v.a['color'] ?? _uiThemed('text', '#e8e6f0')]);
         } else if (v.a['placeholder'] != null) {
           final ph = _uiText(v.a['placeholder']).runes.take(fit).toList();
           g['text']!([String.fromCharCodes(ph), bx + 8, by + 8, 16.0, '#6b7280']);
@@ -3475,11 +3496,12 @@ final Map<String, dynamic Function(List<dynamic>)> gameUi = {
         continue;
       }
       var bg = v.a['background'] ??
-          (v.name == 'Card' ? '#24273a' : v.name == 'Button' ? (v.a['enabled'] == false ? '#4b5563' : '#3b82f6') : null);
+          (v.name == 'Card' ? _uiThemed('surface', '#24273a') : v.name == 'Button' ? (v.a['enabled'] == false ? '#4b5563' : _uiThemed(_uiVariant(v), '#3b82f6')) : null);
       // Anything that answers a click lightens under the pointer and darkens while pressed, whatever its colour.
       if (bg != null && answers && over) bg = _uiShade(bg, g['mouseDown']!([]) == true ? -0.12 : 0.18);
       // Rounded corners, a shadow under it, a line around it.
-      final radius = math_.min(math_.max(0.0, (v.a['radius'] as num?)?.toDouble() ?? 0.0), math_.min(bw, bh) / 2);
+      final r0 = v.name == 'Card' || v.name == 'Button' ? _uiThemeRadius(v) : (v.a['radius'] as num?)?.toDouble() ?? 0.0;
+      final radius = math_.min(math_.max(0.0, r0), math_.min(bw, bh) / 2);
       final lift = ((v.a['shadow'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 4.0).toDouble();
       final line = v.a['border'] is String ? (v.a['border'] as String).trim().split(RegExp(r'\s+')) : const <String>[];
       final lw = line.isEmpty || line[0].isEmpty ? null : (double.tryParse(line[0]) ?? 1.0);
@@ -3494,12 +3516,12 @@ final Map<String, dynamic Function(List<dynamic>)> gameUi = {
       if (v.name == 'Text') {
         final ls = _uiLines(v);
         for (var k = 0; k < ls.length; k++) {
-          g['text']!([ls[k], bx + p, by + p + k * _uiLineGap(_uiSize(v)), _uiSize(v), v.a['color'] ?? '#e8e6f0']);
+          g['text']!([ls[k], bx + p, by + p + k * _uiLineGap(_uiSize(v)), _uiSize(v), v.a['color'] ?? _uiThemed('text', '#e8e6f0')]);
         }
       }
       if (v.name == 'Button') {
         final t = _uiLabel(v);
-        g['text']!([t, bx + (bw - _uiLetters(t) * 16 * 0.6) / 2, by + (bh - 16) / 2, 16, v.a['color'] ?? '#ffffff']);
+        g['text']!([t, bx + (bw - _uiLetters(t) * 16 * 0.6) / 2, by + (bh - 16) / 2, 16, v.a['color'] ?? _uiThemed(_uiOn(_uiVariant(v)), '#ffffff')]);
       }
       if (v.name == 'Image') g['image']!([_uiSrc(v), bx + p, by + p, bw - 2 * p, bh - 2 * p]);
     }

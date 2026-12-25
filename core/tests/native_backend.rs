@@ -186,6 +186,19 @@ fn game_draws_on_the_gpu() {
     assert_eq!(px(20, 300), (0x14, 0x16, 0x1f), "the background");
 }
 
+/// `theme { ... }` in a game: `game.ui` views take its roles (a Card the
+/// surface, a Button the primary or its `variant`), its radius rounds their
+/// corners, and the game's own drawing names roles.
+#[test]
+fn a_game_draws_with_its_theme() {
+    let Some(px) = capture_with("game/themed_menu", 3, 400, 300, &[("ELYSIUM_APPEARANCE", "light")]) else { return };
+    assert_eq!(px(360, 40), (0x1f, 0x3a, 0x5f), "game.rect with the primary role");
+    assert_eq!(px(100, 80), (0x1f, 0x3a, 0x5f), "a Button in primary");
+    assert_eq!(px(100, 124), (0xc8, 0x55, 0x3d), "a danger Button");
+    assert_eq!(px(300, 140), (0xff, 0xff, 0xff), "the Card in surface");
+    assert_eq!(px(21, 21), (0xf7, 0xf7, 0xf5), "the Card's corner, rounded");
+}
+
 /// `game.image` draws a picture from the `assets` folder beside the
 /// program (copied beside the build), scaled with crisp pixels and with
 /// its clear pixels showing what's behind.
@@ -427,9 +440,11 @@ fn capture_with(name: &str, frames: u32, w: usize, h: usize, vars: &[(&str, &str
     // Not in the temp folder itself, so the build copies the assets as a
     // kept build would.
     let exe = work.join(if cfg!(windows) { "game.exe" } else { "game" });
+    let source = root.join(format!("examples/{}.ely", name));
+    let source = if source.is_file() { source } else { source.with_extension("elyx") };
     let build = Command::new(env!("CARGO_BIN_EXE_elysium"))
         .arg("build")
-        .arg(root.join(format!("examples/{}.ely", name)))
+        .arg(source)
         .arg("-o")
         .arg(&exe)
         .output()

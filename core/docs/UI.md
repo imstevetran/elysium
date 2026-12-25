@@ -183,6 +183,8 @@ theme dark {
 
 The built-in views use the roles: a `Button` is `primary` with `onPrimary` (white unless given) on it, the page is `background`, text is `text`, and `radius` rounds buttons and cards. Any colour can name a role instead of a colour (`background="surface"`, `color="muted"`; a role of your own works too), and `<Button variant="danger">` takes its colour from that role (`onDanger` for its text). Each target uses its own way: CSS variables and `prefers-color-scheme` on the web, `ThemeData` on Flutter, the tint, a custom font and dynamic colours in SwiftUI, and `MaterialTheme` on Compose (its `font` is a system family there: `"serif"`, `"monospace"`). See `examples/theme.elyx`.
 
+A game uses the theme too. Its `game.ui` menus take the roles the same way: a `Card` is `surface`, a `Button` is `primary` or its `variant`, text is `text`, and `radius` rounds them. Its own drawing can name a role wherever a colour goes (`game.rect(x, y, w, h, "primary")`). A game follows dark mode as it starts (`ELYSIUM_APPEARANCE=dark` or `light` overrides it natively). See `examples/game/themed_menu.elyx`.
+
 **The mouse pointer.** A `Button`, or a `Card` with an `onClick`, shows the pointing hand by itself. It lightens under the mouse and darkens while pressed, coloured ones included. `cursor="..."` on any view sets its own pointer: a CSS name (`"pointer"`, `"grab"`, `"grabbing"`, `"text"`, `"crosshair"`, `"move"`, `"none"`...) or a picture beside the page (`cursor="hand.png 4 2"`, with its hot spot after the name).
 
 | Where | What it shows |

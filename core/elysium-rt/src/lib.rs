@@ -34,6 +34,7 @@ pub mod spawn;
 pub mod storage;
 pub mod jscompat;
 pub mod task;
+pub mod theme;
 #[cfg(feature = "game")]
 pub(crate) mod video;
 pub mod ui;

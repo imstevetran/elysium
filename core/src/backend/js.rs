@@ -664,9 +664,11 @@ impl<'a> JsEmitter<'a> {
                 let root = root_component(program);
                 // `theme { ... }`: the page's colours, font and corners, before it draws.
                 let (light, dark) = super::themes(program);
-                if root.is_some() && (light || dark) {
+                if light || dark {
                     let call = |has: bool, n: &str| if has { format!("{}()", mangle(n)) } else { "null".into() };
-                    self.line(&format!("__ui.theme({}, {});", call(light, "theme_light"), call(dark, "theme_dark")));
+                    // A page's views, or a game's drawing and its `game.ui` menus.
+                    let to = if root.is_some() { "__ui" } else { "__ely.game" };
+                    self.line(&format!("{}.theme({}, {});", to, call(light, "theme_light"), call(dark, "theme_dark")));
                 }
                 if self.time_travel {
                     self.line("__ui.history.enabled = true;");

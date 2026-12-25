@@ -289,6 +289,8 @@ pub fn color(c: &V) -> [f32; 4] {
         V::Str(s) => s.to_string(),
         _ => return [1.0, 1.0, 1.0, 1.0],
     };
+    // A role of the app's theme (`"primary"`, `"surface"`).
+    let s = crate::theme::role(&s).unwrap_or(s);
     let hex = match s.to_lowercase().as_str() {
         "red" => "e53935".to_string(),
         "green" => "43a047".into(),

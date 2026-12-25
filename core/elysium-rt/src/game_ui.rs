@@ -398,7 +398,7 @@ pub fn ui(a: &[V]) -> R {
                 let cy = by + bh / 2.0;
                 game::fill(bx + 8.0, cy - 2.0, bw - 16.0, 4.0, game::color(&s("#4b5563")));
                 let lit = match key(&v.args, "color") {
-                    V::Nil => game::color(&s("#3b82f6")),
+                    V::Nil => game::color(&themed("primary", "#3b82f6")),
                     c => game::color(&c),
                 };
                 game::fill(bx + 8.0, cy - 2.0, at - bx - 8.0, 4.0, lit);
@@ -408,7 +408,7 @@ pub fn ui(a: &[V]) -> R {
                 let lit = matches!(key(&v.args, "on"), V::Bool(true));
                 let c = match (lit, key(&v.args, "color")) {
                     (false, _) => game::color(&s("#4b5563")),
-                    (true, V::Nil) => game::color(&s("#3b82f6")),
+                    (true, V::Nil) => game::color(&themed("primary", "#3b82f6")),
                     (true, c) => game::color(&c),
                 };
                 game::fill(bx, by, bw, bh, c);
@@ -441,18 +441,19 @@ pub fn ui(a: &[V]) -> R {
                     }
                 }
                 let bg = match key(&v.args, "background") {
-                    V::Nil => game::color(&s("#1f2230")),
+                    V::Nil => game::color(&themed("surface", "#1f2230")),
                     c => game::color(&c),
                 };
                 game::fill(bx, by, bw, bh, bg);
-                game::fill(bx, by + bh - 2.0, bw, 2.0, game::color(&s(if focused { "#3b82f6" } else { "#4b5563" })));
+                let line = if focused { themed("primary", "#3b82f6") } else { themed("border", "#4b5563") };
+                game::fill(bx, by + bh - 2.0, bw, 2.0, game::color(&line));
                 // What fits: the end of the text, so the caret's side shows.
                 let fit = (((bw - 16.0) / (16.0 * 0.6)).floor() as usize).max(1);
                 let chars: Vec<char> = value.chars().collect();
                 let shown: String = if chars.len() > fit - 1 { chars[chars.len() - (fit - 1)..].iter().collect() } else { value.clone() };
                 if !shown.is_empty() {
                     let c = match key(&v.args, "color") {
-                        V::Nil => game::color(&s("#e8e6f0")),
+                        V::Nil => game::color(&themed("text", "#e8e6f0")),
                         c => game::color(&c),
                     };
                     game::write(&shown, bx + 8.0, by + 8.0, 16.0, c);
@@ -487,6 +488,34 @@ pub fn ui(a: &[V]) -> R {
     Ok(V::Nil)
 }
 
+/// The theme's role when the app's theme has it (resolved when drawn), else
+/// the colour views have without a theme.
+fn themed(role: &str, fallback: &str) -> V {
+    s(if crate::theme::role(role).is_some() { role } else { fallback })
+}
+
+/// A Button's role: its `variant`, or `"primary"`.
+fn variant(v: &View) -> String {
+    match key(&v.args, "variant") {
+        V::Str(t) if !t.is_empty() => t.to_string(),
+        _ => "primary".into(),
+    }
+}
+
+/// The role of text drawn on a role's colour: `"onPrimary"`, `"onDanger"`.
+fn on(role: &str) -> String {
+    let mut cs = role.chars();
+    match cs.next() {
+        Some(c) => format!("on{}{}", c.to_uppercase(), cs.as_str()),
+        None => "onPrimary".into(),
+    }
+}
+
+/// The view's `radius`, else the theme's.
+fn theme_radius(v: &View) -> f32 {
+    num(&key(&v.args, "radius")).or_else(|| crate::theme::value("radius").and_then(|r| num(&r))).unwrap_or(0.0)
+}
+
 /// A filled circle (a Slider's knob, a Switch's dot).
 fn disc(x: f32, y: f32, r: f32, c: &str) -> Result<(), Ctl> {
     game::call("circle", &[V::Float(x as f64), V::Float(y as f64), V::Float(r as f64), s(c)]).unwrap_or(Ok(V::Nil))?;
@@ -497,9 +526,10 @@ fn disc(x: f32, y: f32, r: f32, c: &str) -> Result<(), Ctl> {
 /// button is down.
 fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool, held: bool) {
     let bg = match (key(&v.args, "background"), v.name.as_str()) {
-        (V::Nil, "Card") => Some(game::color(&s("#24273a"))),
+        (V::Nil, "Card") => Some(game::color(&themed("surface", "#24273a"))),
         (V::Nil, "Button") if matches!(key(&v.args, "enabled"), V::Bool(false)) => Some(game::color(&s("#4b5563"))),
-        (V::Nil, "Button") => Some(game::color(&s("#3b82f6"))),
+        // `variant="danger"`: the theme's colour of that name.
+        (V::Nil, "Button") => Some(game::color(&themed(&variant(v), "#3b82f6"))),
         (V::Nil, _) => None,
         (c, _) => Some(game::color(&c)),
     };
@@ -507,7 +537,10 @@ fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool, held: bo
     // while pressed, whatever its colour (the default blue lightens to #60a5fa).
     let bg = bg.map(|c| if !hover { c } else if held { game::shade(c, -0.12) } else { game::shade(c, 0.18) });
     // Rounded corners, a shadow under it, a line around it.
-    let radius = num(&key(&v.args, "radius")).unwrap_or(0.0);
+    let radius = match v.name.as_str() {
+        "Card" | "Button" => theme_radius(v),
+        _ => num(&key(&v.args, "radius")).unwrap_or(0.0),
+    };
     let lift = num(&key(&v.args, "shadow")).unwrap_or(0.0).clamp(0.0, 4.0);
     if lift > 0.0 {
         game::fill_rounded(x, y + lift, w, h, radius, [0.0, 0.0, 0.0, 0.08 + lift * 0.03]);
@@ -522,7 +555,7 @@ fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool, held: bo
     match v.name.as_str() {
         "Text" => {
             let c = match key(&v.args, "color") {
-                V::Nil => game::color(&s("#e8e6f0")),
+                V::Nil => game::color(&themed("text", "#e8e6f0")),
                 c => game::color(&c),
             };
             for (k, l) in lines(v).iter().enumerate() {
@@ -531,7 +564,7 @@ fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool, held: bo
         }
         "Button" => {
             let c = match key(&v.args, "color") {
-                V::Nil => game::color(&s("#ffffff")),
+                V::Nil => game::color(&themed(&on(&variant(v)), "#ffffff")),
                 c => game::color(&c),
             };
             let t = label(v);

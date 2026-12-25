@@ -43,6 +43,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("src/modules.rs", include_str!("../../elysium-rt/src/modules.rs")),
     ("src/arc.rs", include_str!("../../elysium-rt/src/arc.rs")),
     ("src/task.rs", include_str!("../../elysium-rt/src/task.rs")),
+    ("src/theme.rs", include_str!("../../elysium-rt/src/theme.rs")),
     ("src/channel.rs", include_str!("../../elysium-rt/src/channel.rs")),
     ("src/ui.rs", include_str!("../../elysium-rt/src/ui.rs")),
     ("src/screen.rs", include_str!("../../elysium-rt/src/screen.rs")),
@@ -559,7 +560,13 @@ impl<'a> RustEmitter<'a> {
         }
         self.line("}");
         self.line("");
-        let init_calls = inits.join(" ");
+        let mut init_calls = inits.join(" ");
+        // `theme { ... }`: a game draws with its roles (a screen sets it in `__init_ui`).
+        let (light, dark) = super::themes(program);
+        if matches!(mode, RustMode::Run) && (light || dark) {
+            let call = |has: bool, n: &str| if has { format!("f_{}()?", n) } else { "V::Nil".into() };
+            init_calls.push_str(&format!(" elysium_rt::theme::set({}, {});", call(light, "theme_light"), call(dark, "theme_dark")));
+        }
         match mode {
             RustMode::Run => {
                 self.line("fn main() {");

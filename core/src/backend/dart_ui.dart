@@ -1110,6 +1110,11 @@ double? _num(dynamic v) => v is num ? v.toDouble() : null;
 /// `#rrggbbaa`) as the native and web games, so it looks the same.
 Color _gameColor(dynamic v) {
   if (v is! String) return const Color(0xFFFFFFFF);
+  // A role of the app's theme (`"primary"`).
+  if (!v.startsWith('#') && (_themeLight?.containsKey(v) == true || _themeDark?.containsKey(v) == true)) {
+    final r = _role(v);
+    if (r != null) return r;
+  }
   const names = {
     'red': 'e53935', 'green': '43a047', 'blue': '1e88e5', 'black': '000000', 'white': 'ffffff',
     'grey': '9e9e9e', 'gray': '9e9e9e', 'orange': 'fb8c00', 'yellow': 'fdd835', 'purple': '8e24aa',
@@ -1129,6 +1134,11 @@ Map<String, dynamic>? _themeLight, _themeDark;
 void theme(dynamic light, dynamic dark) {
   _themeLight = light is Map ? Map<String, dynamic>.from(light) : null;
   _themeDark = dark is Map ? Map<String, dynamic>.from(dark) : null;
+  // A game's drawing and its `game.ui` menus take the same roles.
+  ely.uiThemeValue = (k) {
+    final d = _isDark ? _themeDark : null;
+    return (d == null ? null : d[k]) ?? _themeLight?[k];
+  };
 }
 
 bool get _isDark => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;

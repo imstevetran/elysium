@@ -2029,7 +2029,16 @@ const __ely = (() => {
       grey: "#9e9e9e", gray: "#9e9e9e", orange: "#fb8c00", yellow: "#fdd835", purple: "#8e24aa",
       pink: "#d81b60", teal: "#00897b", transparent: "#00000000",
     };
-    const col = (c) => (typeof c === "string" ? named[c.toLowerCase()] || (c[0] === "#" ? c : "#" + c) : "#fff");
+    // `theme { ... }`: a game draws with its roles (`"primary"`), in the mode the system shows.
+    let themeLight = null, themeDark = null;
+    const darkMode = () => typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
+    const themeValue = (k) => {
+      const d = darkMode() && themeDark && themeDark[k] !== undefined && themeDark[k] !== null ? themeDark[k] : undefined;
+      const v = d !== undefined ? d : themeLight ? themeLight[k] : undefined;
+      return v === undefined || v === null ? null : v;
+    };
+    const role = (c) => (typeof c === "string" && c[0] !== "#" && (themeLight || themeDark) && typeof themeValue(c) === "string" ? themeValue(c) : null);
+    const col = (c) => { c = role(c) ?? c; return typeof c === "string" ? named[c.toLowerCase()] || (c[0] === "#" ? c : "#" + c) : "#fff"; };
     // A colour lighter (k > 0, toward white) or darker (k < 0, toward black), as hex.
     const shade = (c, k) => {
       let h = col(c).slice(1);
@@ -3508,7 +3517,8 @@ const __ely = (() => {
         else cursor = { name: String(c ?? "default").trim().toLowerCase(), pictures: [], hot: [0, 0], fps: 0 };
         return null;
       },
-      _draw: () => ({ ctx, picture, shade, wantCursor: (c) => { cursorUi = c; }, mouse: () => [mx, my, mpressed, mdown], used: () => { mpressed = false; }, typed: () => { const t = typed; typed = ""; return t; } }),
+      theme: (light, dark) => { themeLight = light ?? null; themeDark = dark ?? null; return null; },
+      _draw: () => ({ ctx, picture, shade, col, role, themeValue, wantCursor: (c) => { cursorUi = c; }, mouse: () => [mx, my, mpressed, mdown], used: () => { mpressed = false; }, typed: () => { const t = typed; typed = ""; return t; } }),
       ...three,
     };
     // 3D goes under 2D: the triangles so far are drawn before any 2D drawing.
@@ -3674,6 +3684,11 @@ const __ely = (() => {
       return out;
     }
     const colour = (v) => (v === null || v === undefined ? null : v);
+    // The theme's role when the app's theme has it, else the colour views have without one.
+    const themed = (r, fallback) => (game._draw().role(r) ? r : fallback);
+    const variantOf = (v) => (typeof v.a.variant === "string" && v.a.variant ? v.a.variant : "primary");
+    const onRole = (r) => "on" + r[0].toUpperCase() + r.slice(1);
+    const themeRadius = (v) => num(v.a.radius) ?? num(game._draw().themeValue("radius")) ?? 0;
     // The control being dragged (a Slider) and the TextField typed into, by
     // component and place in the walk.
     let grabbed = null, focused = null;
@@ -3711,13 +3726,13 @@ const __ely = (() => {
           }
           const at = bx + 8 + (hi > lo ? (val - lo) / (hi - lo) : 0) * (bw - 16), cy = by + bh / 2;
           game.rect(bx + 8, cy - 2, bw - 16, 4, "#4b5563");
-          game.rect(bx + 8, cy - 2, at - bx - 8, 4, colour(v.a.color) ?? "#3b82f6");
+          game.rect(bx + 8, cy - 2, at - bx - 8, 4, colour(v.a.color) ?? themed("primary", "#3b82f6"));
           game.circle(at, cy, 8, grabbed === id ? "#bfdbfe" : "#ffffff");
           return;
         }
         if (v.name === "Switch") {
           const lit = v.a.on === true;
-          game.rect(bx, by, bw, bh, lit ? colour(v.a.color) ?? "#3b82f6" : "#4b5563");
+          game.rect(bx, by, bw, bh, lit ? colour(v.a.color) ?? themed("primary", "#3b82f6") : "#4b5563");
           game.circle(lit ? bx + bw - bh / 2 : bx + bh / 2, by + bh / 2, bh / 2 - 3, "#ffffff");
           return;
         }
@@ -3731,37 +3746,37 @@ const __ely = (() => {
             }
             if (typeof v.on.onChange === "function" && value !== (v.a.value ?? "")) calls.push([v.on.onChange, value]);
           }
-          game.rect(bx, by, bw, bh, colour(v.a.background) ?? "#1f2230");
-          game.rect(bx, by + bh - 2, bw, 2, focused === id ? "#3b82f6" : "#4b5563");
+          game.rect(bx, by, bw, bh, colour(v.a.background) ?? themed("surface", "#1f2230"));
+          game.rect(bx, by + bh - 2, bw, 2, focused === id ? themed("primary", "#3b82f6") : themed("border", "#4b5563"));
           // What fits: the end of the text, so the caret's side shows.
           const fit = Math.max(1, Math.floor((bw - 16) / (16 * 0.6))), chars = [...value];
           const shown = chars.length > fit - 1 ? chars.slice(chars.length - fit + 1).join("") : value;
-          if (shown) game.text(shown, bx + 8, by + 8, 16, colour(v.a.color) ?? "#e8e6f0");
+          if (shown) game.text(shown, bx + 8, by + 8, 16, colour(v.a.color) ?? themed("text", "#e8e6f0"));
           else if (v.a.placeholder !== undefined && v.a.placeholder !== null) game.text([...txt(v.a.placeholder)].slice(0, fit).join(""), bx + 8, by + 8, 16, "#6b7280");
           if (focused === id) game.rect(bx + 8 + letters(shown) * 16 * 0.6, by + 7, 2, 18, "#e8e6f0");
           return;
         }
         let bg = colour(v.a.background) ??
-          (v.name === "Card" ? "#24273a" : v.name === "Button" ? (v.a.enabled === false ? "#4b5563" : "#3b82f6") : null);
+          (v.name === "Card" ? themed("surface", "#24273a") : v.name === "Button" ? (v.a.enabled === false ? "#4b5563" : themed(variantOf(v), "#3b82f6")) : null);
         // Anything that answers a click lightens under the pointer and darkens while pressed, whatever its colour.
         if (bg && answers && over) bg = d.shade(bg, held ? -0.12 : 0.18);
         // Rounded corners, a shadow under it, a line around it.
-        const c2 = d.ctx, radius = Math.max(0, Math.min(Number(v.a.radius) || 0, bw / 2, bh / 2));
+        const c2 = d.ctx, radius = Math.max(0, Math.min((v.name === "Card" || v.name === "Button" ? themeRadius(v) : Number(v.a.radius)) || 0, bw / 2, bh / 2));
         const lift = Math.min(4, Math.max(0, Number(v.a.shadow) || 0));
         const shape = (x, y, w, h, r) => { c2.beginPath(); if (c2.roundRect) c2.roundRect(x, y, w, h, r); else c2.rect(x, y, w, h); };
         if (c2 && lift > 0) { shape(bx, by + lift, bw, bh, radius); c2.fillStyle = `rgba(0,0,0,${0.08 + lift * 0.03})`; c2.fill(); }
-        if (bg && c2) { shape(bx, by, bw, bh, radius); c2.fillStyle = colour(bg) ?? bg; c2.fill(); }
+        if (bg && c2) { shape(bx, by, bw, bh, radius); c2.fillStyle = d.col(bg); c2.fill(); }
         const line = typeof v.a.border === "string" ? v.a.border.trim().split(/\s+/) : null;
         if (c2 && line && line[0]) {
           const lw = Number(line[0]), lc = Number.isFinite(lw) ? (line[1] || "#000") : line[0], w2 = Number.isFinite(lw) ? lw : 1;
           shape(bx + w2 / 2, by + w2 / 2, bw - w2, bh - w2, Math.max(0, radius - w2 / 2));
-          c2.strokeStyle = colour(lc) ?? lc; c2.lineWidth = w2; c2.stroke();
+          c2.strokeStyle = d.col(lc); c2.lineWidth = w2; c2.stroke();
         }
         const p = pad(v);
-        if (v.name === "Text") lines(v).forEach((l, k) => game.text(l, bx + p, by + p + k * lineGap(textSize(v)), textSize(v), colour(v.a.color) ?? "#e8e6f0"));
+        if (v.name === "Text") lines(v).forEach((l, k) => game.text(l, bx + p, by + p + k * lineGap(textSize(v)), textSize(v), colour(v.a.color) ?? themed("text", "#e8e6f0")));
         if (v.name === "Button") {
           const t = label(v);
-          game.text(t, bx + (bw - letters(t) * 16 * 0.6) / 2, by + (bh - 16) / 2, 16, colour(v.a.color) ?? "#ffffff");
+          game.text(t, bx + (bw - letters(t) * 16 * 0.6) / 2, by + (bh - 16) / 2, 16, colour(v.a.color) ?? themed(onRole(variantOf(v)), "#ffffff"));
         }
         if (v.name === "Image") game.image(imageName(v), bx + p, by + p, bw - 2 * p, bh - 2 * p);
       });

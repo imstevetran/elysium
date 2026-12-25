@@ -712,11 +712,16 @@ impl<'a> DartEmitter<'a> {
                 self.class_fields = Some(fields.clone());
                 self.push_scope();
                 let ps: Vec<String> = m.params.iter().map(|p| format!("dynamic {}", self.declare(&p.name))).collect();
-                self.line(&format!("{}({}) {{", name, ps.join(", ")));
-                self.indent += 1;
-                self.emit_block_stmts(&m.body, false);
-                self.indent -= 1;
-                self.line("}");
+                // An empty body is `;` (Dart's lints ask for it).
+                if m.body.statements.is_empty() {
+                    self.line(&format!("{}({});", name, ps.join(", ")));
+                } else {
+                    self.line(&format!("{}({}) {{", name, ps.join(", ")));
+                    self.indent += 1;
+                    self.emit_block_stmts(&m.body, false);
+                    self.indent -= 1;
+                    self.line("}");
+                }
                 self.pop_scope();
                 self.class_fields = None;
             }

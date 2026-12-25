@@ -1,0 +1,27 @@
+// A game's menu in the app's theme: its views take the theme's colours by
+// role, a Button its `variant`, and corners the theme's radius. A game's
+// own drawing names roles too (`game.rect(..., "primary")`).
+
+theme { primary: "#1f3a5f", danger: "#c8553d", surface: "#ffffff", muted: "#5a6472", radius: 10 }
+
+var saves = 0
+
+component Pause {
+    render {
+        <Card background="surface" width={300}>
+            <Column spacing={8}>
+                <Text color="muted">"Paused · saved " + saves + " times"</Text>
+                <Button label="Save" onClick={saves = saves + 1} />
+                <Button label="Quit" variant="danger" />
+            </Column>
+        </Card>
+    }
+}
+
+func main() {
+    game.run("Pause", 400, 300, (dt) -> {
+        game.clear("#f7f7f5")
+        game.rect(340.0, 20.0, 40.0, 40.0, "primary")
+        game.ui("Pause", 20.0, 20.0, 300.0)
+    })
+}
