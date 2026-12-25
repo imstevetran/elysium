@@ -1620,17 +1620,89 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
         fs::copy(p, dir.join(name)).map_err(|e| error::CompileError::new(format!("elysium.json: the launch picture {}: {}", p.display(), e)))?;
     }
     let (launch_style, launch) = launch_screen(&program, &title, picture.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()));
+    // The app's first draw, in the page itself: what shows while the code
+    // loads, the same as what the app then draws, so a splash doesn't move.
+    // Left out (the launch screen shows instead) without Node, or when that
+    // draw read the window's size or saved storage, which differ by visitor.
+    let first = first_draw(&dir.join("app.js"));
+    let (head_extra, app_div, launch, title) = match first {
+        Some(d) => {
+            // The UI runtime's own style goes when the app draws (it adds its
+            // own); a named one (the theme's) the app finds and keeps.
+            let css: String = d.head.iter().map(|(id, css)| {
+                let css = css.replace("</", "<\\/");
+                if id.is_empty() { format!("<style data-ely-pre>{}</style>", css) } else { format!("<style id=\"{}\">{}</style>", escape_html(id), css) }
+            }).collect();
+            let div = format!("<div id=\"app\" class=\"{}\">{}</div>", escape_html(&d.cls), d.html);
+            // A screen other than the first one's address: its own draw is
+            // different, so the launch screen shows instead until the code has loaded.
+            let (launch, check) = if d.address {
+                (
+                    launch.replacen("<div id=\"ely-launch\"", "<div id=\"ely-launch\" hidden", 1),
+                    "\n<script>{const p=decodeURI(location.hash.slice(1)).replace(/\\/+$/,\"\");if(p&&p!==\"/\"){document.getElementById(\"app\").textContent=\"\";document.getElementById(\"ely-launch\").hidden=false}}</script>".to_string(),
+                )
+            } else {
+                (String::new(), String::new())
+            };
+            let title = if d.title.is_empty() { title } else { d.title.clone() };
+            (css, format!("{}{}", div, check), launch, title)
+        }
+        None => (String::new(), "<div id=\"app\"></div>".to_string(), launch, title),
+    };
     let html = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>{}</style>\n</head>\n<body>\n{}\n<div id=\"app\"></div>\n<script type=\"module\" src=\"./app.js\"></script>\n<script type=\"module\">{}</script>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>{}</style>{}\n</head>\n<body>\n{}\n{}\n<script type=\"module\" src=\"./app.js\"></script>\n<script type=\"module\">{}</script>\n</body>\n</html>\n",
         escape_html(&title),
         launch_style,
+        head_extra,
         launch,
+        app_div,
         // After app.js (modules run in order): the app has drawn, so the launch screen fades out.
         "const l=document.getElementById(\"ely-launch\");if(l){l.style.opacity=\"0\";setTimeout(()=>l.remove(),260)}"
     );
     let index = dir.join("index.html");
     write_file(&index, &html)?;
     Ok(index)
+}
+
+/// A page's first draw, as `prerender.js` takes it on Node.
+struct FirstDraw {
+    html: String,
+    cls: String,
+    head: Vec<(String, String)>,
+    title: String,
+    address: bool,
+}
+
+/// Runs the built app.js once on Node, against a stand-in for the page, and
+/// gives its first draw: nil without Node, when it fails, or when that draw
+/// read what differs between visitors (the window's size, saved storage).
+fn first_draw(app_js: &Path) -> Option<FirstDraw> {
+    use std::io::Write;
+    if std::env::var_os("ELYSIUM_NO_PRERENDER").is_some() {
+        return None;
+    }
+    let mut child = Command::new("node")
+        .arg("-")
+        .arg(app_js)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(include_str!("../backend/prerender.js").as_bytes()).ok()?;
+    let out = child.wait_with_output().ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    if v["ok"] != true || v["reads"]["screen"] == true || v["reads"]["storage"] == true {
+        return None;
+    }
+    let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    Some(FirstDraw {
+        html: text("html"),
+        cls: text("cls"),
+        head: v["head"].as_array()?.iter().map(|h| (h["id"].as_str().unwrap_or_default().to_string(), h["css"].as_str().unwrap_or_default().to_string())).collect(),
+        title: text("title"),
+        address: v["reads"]["address"] == true,
+    })
 }
 
 fn escape_html(s: &str) -> String {

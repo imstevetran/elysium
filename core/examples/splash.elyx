@@ -1,0 +1,29 @@
+// A splash that doesn't move: the web build puts the app's first draw (this
+// splash) in the page itself, so it shows before the code has loaded, in
+// the same place the app then draws it. A timer moves on to the home screen.
+
+theme {
+    primary: "#1f3a5f"
+    background: "#f6f1e7"
+    text: "#1c1917"
+    radius: 8
+}
+
+component Splash {
+    state ready = false
+
+    render {
+        <Column padding={24} spacing={12} onAppear={timer.after(1500, () -> { ready = true })}>
+            if ready {
+                <Text size={22} bold={true}>"Home"</Text>
+                <Text>"Three houses to look at."</Text>
+            } else {
+                <Row spacing={10} align="center">
+                    <Svg path="M4 12 12 4 20 12 20 20 4 20Z" fill="primary" viewBox="0 0 24 24" width={32} />
+                    <Text size={28} weight={700}>"Acme"</Text>
+                </Row>
+                <Text color="#57534e">"Check a house before you buy it."</Text>
+            }
+        </Column>
+    }
+}

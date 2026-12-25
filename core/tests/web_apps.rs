@@ -153,6 +153,64 @@ fn a_font_file_loads_in_the_browser() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "PASS");
 }
 
+/// The web build puts the app's first draw in index.html, where it lays out
+/// exactly as the app's own draw then does (a splash doesn't move), and
+/// leaves it out when that draw read the window's size.
+#[test]
+fn a_page_shows_its_first_draw_before_its_code() {
+    let Some(chrome) = chrome() else { return };
+    if Command::new("node").arg("--version").output().is_err() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-first-draw-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let build = |src: &Path, dir: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["build", "--target", "web"]).arg(src).arg("-o").arg(dir).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        std::fs::read_to_string(dir.join("index.html")).unwrap()
+    };
+    // A draw that depends on the window: the launch screen, not a guess.
+    let sized = work.join("sized.elyx");
+    std::fs::write(&sized, "component App {\n    render {\n        <Text>{\"Width \" + screen.width()}</Text>\n    }\n}\n").unwrap();
+    let html = build(&sized, &work.join("sized"));
+    assert!(html.contains("<div id=\"app\"></div>") && html.contains("<div id=\"ely-launch\""), "{}", html);
+    // The splash: in the page, and where the app draws it.
+    let dir = work.join("page");
+    let html = build(&root.join("examples/splash.elyx"), &dir);
+    assert!(html.contains("Acme") && !html.contains("<div id=\"ely-launch\""), "{}", html);
+    std::fs::copy(root.join("tests/web/harness.html"), dir.join("test.html")).unwrap();
+    std::fs::write(
+        dir.join("app.test.js"),
+        r##"const rects = (doc) => [...doc.querySelectorAll("#app *")].map((e) => {
+  const r = e.getBoundingClientRect();
+  return e.tagName + " " + [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 10) / 10).join(",");
+});
+export default async (t) => {
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const live = rects(document);
+  const html = (await (await fetch("index.html")).text()).replace(/<script[\s\S]*?<\/script>/g, "");
+  const f = document.createElement("iframe");
+  f.style.cssText = `position:fixed;left:0;top:0;width:${innerWidth}px;height:${innerHeight}px;border:0;opacity:0`;
+  f.srcdoc = html;
+  document.body.appendChild(f);
+  await new Promise((r) => (f.onload = r));
+  await new Promise((r) => setTimeout(r, 50));
+  const pre = rects(f.contentDocument);
+  f.remove();
+  t.eq(pre.length, live.length, "the page holds the whole first draw");
+  t.eq(pre.join(" | "), live.join(" | "), "each view is where the app draws it");
+  t.eq(document.querySelectorAll("style[data-ely-pre]").length, 0, "the page's copy of the style goes");
+};
+"##,
+    )
+    .unwrap();
+    let port = serve(dir.clone());
+    let out = Command::new("node").arg(root.join("tests/web/drive.mjs")).arg(&chrome).arg(format!("http://127.0.0.1:{}/test.html", port)).arg(work.join("profile")).output().unwrap();
+    let _ = std::fs::remove_dir_all(&work);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "PASS", "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 /// `--target webgpu`: a game built with the native game runtime in
 /// WebAssembly draws with WebGPU in Chrome: shapes, a picture from its
 /// assets (with its transparent pixels), and a background task's answer

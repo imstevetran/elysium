@@ -808,6 +808,10 @@ const __ui = (() => {
     style.textContent = STYLE;
     document.head.appendChild(style);
     host = where;
+    // The first draw the build put in the page, while the code loaded: this
+    // draw takes its place.
+    host.textContent = "";
+    for (const pre of document.head.querySelectorAll ? [...document.head.querySelectorAll("style[data-ely-pre]")] : []) pre.remove();
     host.classList.add("ely-app");
     // A timer's function may change state: draw again after it, as after an event.
     __ely.setRedraw(() => render());
