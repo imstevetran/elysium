@@ -87,6 +87,8 @@ const __ui = (() => {
     dom.className = "ely-" + v.name.toLowerCase();
     const rec = { v, dom, kids: [] };
     listen(rec);
+    // onAppear: once, after the draw that first shows it.
+    if (v.on && typeof v.on.onAppear === "function") queueMicrotask(() => rec.v.on.onAppear && rec.v.on.onAppear());
     if (v.name === "Checkbox" || v.name === "Switch") {
       const box = document.createElement("input");
       box.type = "checkbox";
@@ -688,6 +690,8 @@ const __ui = (() => {
     document.head.appendChild(style);
     host = where;
     host.classList.add("ely-app");
+    // A timer's function may change state: draw again after it, as after an event.
+    __ely.setRedraw(() => render());
     root = create(comp(cls, {}));
     host.appendChild(root.dom);
     // The window resized or the phone turned: draw again, once a frame, so

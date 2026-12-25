@@ -1075,6 +1075,10 @@ Task spawnTask(Function f, List<dynamic> args, Function init) {
 
 Future<void> _finish() async {
   if (!exitWhenDone) return;
+  // The program waits for its timers (timer.after), as Node does.
+  while (_timers.isNotEmpty) {
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+  }
   try {
     await io.stdout.flush();
     await io.stderr.flush();
@@ -1807,6 +1811,7 @@ final Map<String, Map<String, Fn>> modules = {
   'i2c': _i2c,
   'mqtt': _mqtt,
   'tcp': _tcp,
+  'timer': _timer,
   'sqlite': _sqliteMod,
   'spi': _spi,
   'bits': _bits,
@@ -5172,6 +5177,42 @@ T _mqttWith<T>(String broker, T Function(io.RawSynchronousSocket) f) {
     }
   }
 }
+
+// timer: a function later (after) or again and again (every), on Dart's
+// timers. In a Flutter app the app draws again after each run, as after an
+// event (dart_ui sets uiRedraw).
+void Function()? uiRedraw;
+final Map<int, Timer> _timers = {};
+var _timerNext = 1;
+void _timerRun(dynamic f) {
+  try {
+    (f as Function)();
+  } catch (e, st) {
+    report(e, st);
+  }
+  uiRedraw?.call();
+}
+final Map<String, dynamic Function(List<dynamic>)> _timer = {
+  'after': (a) {
+    final id = _timerNext++;
+    final ms = (a[0] as num).toInt();
+    _timers[id] = Timer(Duration(milliseconds: ms < 0 ? 0 : ms), () {
+      _timers.remove(id);
+      _timerRun(a[1]);
+    });
+    return id;
+  },
+  'every': (a) {
+    final id = _timerNext++;
+    final ms = (a[0] as num).toInt();
+    _timers[id] = Timer.periodic(Duration(milliseconds: ms < 1 ? 1 : ms), (_) => _timerRun(a[1]));
+    return id;
+  },
+  'cancel': (a) {
+    _timers.remove((a[0] as num).toInt())?.cancel();
+    return null;
+  },
+};
 
 // tcp: a connection to another program, through a synchronous socket (on a
 // computer; not in a page or on a phone).

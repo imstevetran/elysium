@@ -1745,6 +1745,35 @@ const __ely = (() => {
     close: (id) => { const d = sqliteDbs.get(id); if (d) { try { d.close(); } catch {} sqliteDbs.delete(id); } return null; },
   };
 
+  // timer: a function later (after) or again and again (every), on
+  // setTimeout/setInterval. In a page, the app draws again after each run,
+  // as after an event, so a timer can change what it shows.
+  let uiRedraw = null;
+  const timers = new Map();
+  let timerNext = 1;
+  const timerRun = (f) => {
+    try { f(); } catch (e) { report(e); }
+    if (uiRedraw) uiRedraw();
+  };
+  const timer = {
+    after: (ms, f) => {
+      const id = timerNext++;
+      timers.set(id, setTimeout(() => { timers.delete(id); timerRun(f); }, Math.max(0, Number(ms) || 0)));
+      return id;
+    },
+    every: (ms, f) => {
+      const id = timerNext++;
+      timers.set(id, setInterval(() => timerRun(f), Math.max(1, Number(ms) || 0)));
+      return id;
+    },
+    cancel: (id) => {
+      const t = timers.get(id);
+      if (t !== undefined) { clearTimeout(t); clearInterval(t); timers.delete(id); }
+      return null;
+    },
+  };
+  const setRedraw = (f) => { uiRedraw = f; };
+
   // i2c: a sensor's bus. Real buses are the native target's (a Raspberry Pi)
   // or the Arduino target's; here ELYSIUM_GPIO=sim writes each transfer as
   // the other targets do (elysium-rt/src/i2c.rs) and reads give zeros.
@@ -4079,7 +4108,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, process: processMod, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen, storage,
-    transport, http, server, gpio, wifi, i2c, mqtt, tcp, sqlite, spi, bits, worker, webworker: worker, game, parent,
+    transport, http, server, gpio, wifi, i2c, mqtt, tcp, sqlite, timer, setRedraw, spi, bits, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();

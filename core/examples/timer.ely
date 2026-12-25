@@ -1,0 +1,25 @@
+// Timers: a function later (timer.after) or again and again (timer.every),
+// the same on every target. A program waits for its timers before it ends,
+// until timer.cancel stops them.
+
+var ticks = 0
+
+func main() {
+    print("start")
+    timer.after(600, () -> {
+        print("after 600 ms")
+    })
+    let never = timer.after(100, () -> {
+        print("cancelled, so never shown")
+    })
+    timer.cancel(never)
+    var id = 0
+    id = timer.every(150, () -> {
+        ticks = ticks + 1
+        print("tick " + ticks)
+        if ticks == 3 {
+            timer.cancel(id)
+        }
+    })
+    print("main is done; the timers go on")
+}

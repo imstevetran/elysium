@@ -105,6 +105,10 @@ pub struct BrowserTarget {
     /// start. Empty: anywhere. `localhost` always works, for testing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub domains: Vec<String>,
+    /// The picture on the launch screen, the page shows before its code has
+    /// loaded (its colours are the theme's). None: the app's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<String>,
 }
 
 impl Default for BrowserTarget {
@@ -112,6 +116,7 @@ impl Default for BrowserTarget {
         Self {
             target: default_browser_target(),
             domains: Vec::new(),
+            launch: None,
         }
     }
 }

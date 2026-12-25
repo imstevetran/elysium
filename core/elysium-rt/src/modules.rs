@@ -78,6 +78,7 @@ pub fn try_call(module: &str, name: &str, a: Vec<V>) -> Option<R> {
         "i2c" => crate::i2c::call(name, &a),
         "mqtt" => crate::mqtt::call(name, &a),
         "tcp" => crate::tcp::call(name, &a),
+        "timer" => crate::timer::call(name, &a),
         "sqlite" => crate::sqlite::call(name, &a),
         "spi" => crate::spi::call(name, &a),
         "bits" => bits(name, &a),
@@ -1759,8 +1760,9 @@ pub fn schedule(spec: &str, f: fn() -> R) {
 
 /// Run the scheduled functions that are due; whether any ran.
 pub fn run_due() -> bool {
+    let timers = crate::timer::run_due();
     if SCHEDULED.with(|s| s.borrow().is_empty()) {
-        return false;
+        return timers;
     }
     let now = crate::host::now_ms();
     let due: Vec<fn() -> R> = SCHEDULED.with(|s| {
@@ -1782,11 +1784,15 @@ pub fn run_due() -> bool {
             crate::value::report(e);
         }
     }
-    !due.is_empty()
+    timers || !due.is_empty()
 }
 
-/// After `main`: nothing waits for schedules (as on the other targets).
-pub fn run_scheduled() {}
+/// After `main`: nothing waits for schedules (as on the other targets), but
+/// the program waits for its timers (`timer.after`), as Node and Dart do.
+pub fn run_scheduled() {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::timer::run_until_done();
+}
 
 #[cfg(test)]
 mod flag_tests {

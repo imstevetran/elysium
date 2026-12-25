@@ -1089,6 +1089,13 @@ class _ElysiumAppState extends State<ElysiumApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // A timer's function may change state: every component builds again.
+    ely.uiRedraw = () {
+      for (final s in _mounted.toList()) {
+        if (s.mounted) s.$apply(() {});
+      }
+      if (mounted) setState(() {});
+    };
   }
 
   @override
@@ -1273,7 +1280,7 @@ MouseCursor _cursor(String name) => switch (name) {
     };
 
 /// `padding`, `width`, `height`, `background`, `cursor`: what every view takes.
-Widget _common(Widget w, Map<String, dynamic> a) {
+Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
   final cursor = a['cursor'];
   if (cursor is String && cursor.trim().isNotEmpty) w = MouseRegion(cursor: _cursor(cursor.trim().split(RegExp(r'\s+')).first), child: w);
   final bg = _color(a['background']);
@@ -1310,12 +1317,35 @@ Widget _common(Widget w, Map<String, dynamic> a) {
   }
   final how = a['transition'];
   if (how == 'fade' || how == 'slide' || how == 'scale') w = _Appear(how as String, w);
+  if (appear != null) w = _OnAppear(appear, w);
   // What its parent reads: its share of the room left over, or where it's pinned in a Stack.
   final top = _num(a['top']), left = _num(a['left']), right = _num(a['right']), bottom = _num(a['bottom']);
   if (top != null || left != null || right != null || bottom != null) return _Pinned(top, left, right, bottom, w);
   final grow = _num(a['grow']);
   if (grow != null && grow > 0) return _Grow(grow.round().clamp(1, 1000), w);
   return w;
+}
+
+/// onAppear: runs once, after the frame that first shows the view.
+class _OnAppear extends StatefulWidget {
+  final Function run;
+  final Widget child;
+  const _OnAppear(this.run, this.child);
+  @override
+  State<_OnAppear> createState() => _OnAppearState();
+}
+
+class _OnAppearState extends State<_OnAppear> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.run();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// A child with `grow`: its Row or Column gives it this share of the room left over.
@@ -1570,12 +1600,12 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       final rows = [for (final c in children) ...(c is _Rows ? c.rows : [c])];
       return _Screen(
         title: a['title'] as String?,
-        child: _common(ListView.builder(padding: const EdgeInsets.all(16), itemCount: rows.length, itemBuilder: (_, i) => rows[i]), a),
+        child: _common(ListView.builder(padding: const EdgeInsets.all(16), itemCount: rows.length, itemBuilder: (_, i) => rows[i]), a, on['onAppear']),
       );
     default:
       w = Text('<$name>');
   }
-  w = _common(w, a);
+  w = _common(w, a, on['onAppear']);
   return const {'TextField', 'Checkbox', 'Switch', 'Slider'}.contains(name) && w is! _Grow && w is! _Pinned ? _Wide(w) : w;
 }
 

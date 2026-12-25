@@ -201,6 +201,26 @@ See `examples/pointer.elyx`.
 
 **Motion.** `transition="fade"`, `"slide"` (up from a little below) or `"scale"` (grows from smaller, with a small overshoot) says how a view comes in when it appears: a new row in a list, a line shown by an `if`. `animate={true}` makes changes to a view's `width`, `height`, `padding`, `background` and `color` glide over a quarter of a second instead of jumping. It works on the web (CSS), Flutter (`AnimatedContainer`), SwiftUI and Compose. A phone set to reduce motion shows views without the entrance. Views leave at once (no exit animation yet).
 
+**Timers and a splash.** Any view takes `onAppear={...}`, which runs once, after the draw that first shows it. `timer.after(ms, f)` runs a function later and `timer.every(ms, f)` again and again (`timer.cancel(id)` stops it), and the app draws again after each run, so a splash moves on by itself:
+
+```elysium
+component App {
+    state ready = false
+
+    render {
+        <Column onAppear={timer.after(1500, () -> { ready = true })}>
+            if ready {
+                <Text>"Home"</Text>
+            } else {
+                <Text>"Loading"</Text>
+            }
+        </Column>
+    }
+}
+```
+
+A browser slows a background tab's timers but doesn't stop them, as it stops animation frames, so time a splash with a timer, not a `<Game>`'s frames. A web page also shows a launch screen while its code loads: the theme's background (its dark one in dark mode) with the app's name in its primary colour, or a picture: `"ui": {"browser": {"launch": "logo.png"}}` in elysium.json. It fades out once the app has drawn.
+
 ```elysium
 component Notes {
     state notes: [String] = []

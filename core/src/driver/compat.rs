@@ -179,6 +179,10 @@ const MODULES: &[(&str, &str, &[(&str, Level, &str)])] = {
             ("android", No, "not on phones yet"),
             ("flutter", Partly, "on a computer only"),
         ]),
+        ("timer", "Timers (after, every)", &[
+            ("ios", No, "not in native iOS UI yet"),
+            ("android", No, "not in native Android UI yet"),
+        ]),
         ("tcp", "TCP connections", &[
             ("web", No, "a page can't open the connection"),
             ("webgpu", No, "a page can't open the connection"),

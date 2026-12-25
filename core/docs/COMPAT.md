@@ -33,6 +33,7 @@ One source runs on every platform, and the standard modules work on each as far 
 | `i2c` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `spi` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `mqtt` | — | — | ✅ | ✅ | ✅ | — | — | 🟡 | ✅ |
+| `timer` | ✅ | ✅ | ✅ | ✅ | ✅ | — | — | ✅ | — |
 | `tcp` | — | — | ✅ | ✅ | ✅ | — | — | 🟡 | — |
 | `sqlite` | — | — | ✅ | ✅ | ✅ | — | — | 🟡 | — |
 | `wifi` | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ✅ |
@@ -222,6 +223,11 @@ The platforms are built with:
 - — iOS app: not on phones yet
 - — Android app: not on phones yet
 - 🟡 Flutter: on a computer only
+
+**`timer`**: Timers (after, every).
+- — iOS app: not in native iOS UI yet
+- — Android app: not in native Android UI yet
+- — ESP32: not on a board yet
 
 **`tcp`**: TCP connections.
 - — Web page: a page can't open the connection

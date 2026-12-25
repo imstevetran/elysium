@@ -87,6 +87,10 @@ pub const COMMON: &[(&str, ArgType, bool)] = &[
     ("bottom", ArgType::Num, false),
 ];
 
+/// Events every view has: `onAppear` runs once, when the view is first
+/// shown (to start a timer, or load what it shows).
+pub const COMMON_EVENTS: &[(&str, Option<ArgType>)] = &[("onAppear", None)];
+
 /// `align` of a Row, Column or Grid: where children go across it.
 pub const ALIGN: &[&str] = &["start", "center", "end", "stretch"];
 /// `justify` of a Row or Column: where children go along it.
@@ -330,12 +334,8 @@ impl TypeChecker {
         }
         self.check_view_children(&v.children);
         for h in &v.handlers {
-            let Some(&(_, value)) = spec.events.iter().find(|e| e.0 == h.event) else {
-                let list = if spec.events.is_empty() {
-                    "none".to_string()
-                } else {
-                    spec.events.iter().map(|e| e.0).collect::<Vec<_>>().join(", ")
-                };
+            let Some(&(_, value)) = spec.events.iter().chain(COMMON_EVENTS).find(|e| e.0 == h.event) else {
+                let list = spec.events.iter().chain(COMMON_EVENTS).map(|e| e.0).collect::<Vec<_>>().join(", ");
                 self.errors.push(CompileError::new(format!("`{}` has no event `{}`. Its events: {}", v.name, h.event, list)));
                 continue;
             };

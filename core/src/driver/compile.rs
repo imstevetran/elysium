@@ -1614,13 +1614,84 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
         .filter(|(root, m)| m.entry.as_ref().and_then(|e| root.join(e).canonicalize().ok()) == this)
         .map(|(_, m)| m.name.clone())
         .unwrap_or_else(|| file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+    let picture = project.as_ref().and_then(|(root, m)| m.ui.browser.launch.as_ref().map(|p| root.join(p)));
+    if let Some(p) = &picture {
+        let name = p.file_name().ok_or_else(|| error::CompileError::new("elysium.json: ui.browser.launch names no file"))?;
+        fs::copy(p, dir.join(name)).map_err(|e| error::CompileError::new(format!("elysium.json: the launch picture {}: {}", p.display(), e)))?;
+    }
+    let (launch_style, launch) = launch_screen(&program, &title, picture.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()));
     let html = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n</head>\n<body>\n<div id=\"app\"></div>\n<script type=\"module\" src=\"./app.js\"></script>\n</body>\n</html>\n",
-        title.replace('&', "&amp;").replace('<', "&lt;")
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>{}</style>\n</head>\n<body>\n{}\n<div id=\"app\"></div>\n<script type=\"module\" src=\"./app.js\"></script>\n<script type=\"module\">{}</script>\n</body>\n</html>\n",
+        escape_html(&title),
+        launch_style,
+        launch,
+        // After app.js (modules run in order): the app has drawn, so the launch screen fades out.
+        "const l=document.getElementById(\"ely-launch\");if(l){l.style.opacity=\"0\";setTimeout(()=>l.remove(),260)}"
     );
     let index = dir.join("index.html");
     write_file(&index, &html)?;
     Ok(index)
+}
+
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
+}
+
+/// A theme block's colours (`theme { background: "#f6f1e7", ... }`), by role.
+fn theme_colors(program: &ast::Program, name: &str) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    for item in &program.items {
+        let ast::Item::Function(f) = &item.value else { continue };
+        if f.name != name {
+            continue;
+        }
+        for st in &f.body.statements {
+            let e = match &st.value {
+                ast::Stmt::Expr(e) | ast::Stmt::Return(Some(e)) => e,
+                _ => continue,
+            };
+            if let ast::Expr::Record(fields) = &e.value {
+                for (k, v) in fields {
+                    if let ast::Expr::Literal(l) = &v.value {
+                        if let ast::Literal::String(s) = &l.value {
+                            out.insert(k.clone(), s.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The launch screen: in the page itself, so it shows at once, before the
+/// code has loaded, in the theme's colours (its dark ones in dark mode), with
+/// the launch picture or the app's name; the app fades it out when it starts.
+fn launch_screen(program: &ast::Program, title: &str, picture: Option<String>) -> (String, String) {
+    let safe = |c: &str| c.chars().all(|ch| ch.is_ascii_alphanumeric() || "#(),.% ".contains(ch));
+    let pick = |t: &std::collections::HashMap<String, String>, roles: &[&str], or: &str| {
+        roles.iter().find_map(|r| t.get(*r).filter(|c| safe(c)).cloned()).unwrap_or_else(|| or.to_string())
+    };
+    let light = theme_colors(program, "theme_light");
+    let dark = theme_colors(program, "theme_dark");
+    let mut style = format!(
+        "#ely-launch{{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:{};color:{};font:600 28px/1.2 {};transition:opacity .25s}}#ely-launch img{{max-width:40vw;max-height:40vh}}",
+        pick(&light, &["background", "surface"], "#ffffff"),
+        pick(&light, &["primary", "text"], "#1c1917"),
+        pick(&light, &["font"], "system-ui, sans-serif")
+    );
+    if !dark.is_empty() {
+        style.push_str(&format!(
+            "@media (prefers-color-scheme: dark){{#ely-launch{{background:{};color:{}}}}}",
+            pick(&dark, &["background", "surface"], "#111111"),
+            pick(&dark, &["primary", "text"], "#f5f5f4")
+        ));
+    }
+    let mark = match picture {
+        Some(p) => format!("<img src=\"./{}\" alt=\"{}\">", escape_html(&p), escape_html(title)),
+        None => format!("<div>{}</div>", escape_html(title)),
+    };
+    (style, format!("<div id=\"ely-launch\" aria-hidden=\"true\">{}</div>", mark))
 }
 
 /// The Content-Type of a file a page loads.
