@@ -676,6 +676,43 @@ fn list_files(dir: &Path, rel: &str, into: &mut Vec<String>) {
 }
 
 /// The `assets` folder beside a program (pictures for `game.image`), if it has one.
+/// A short hash of a file's bytes (FNV-1a), for its address: a rebuilt page
+/// names a changed file differently, so no browser keeps an old copy.
+pub(crate) fn content_hash(bytes: &[u8]) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{:010x}", h & 0xff_ffff_ffff)
+}
+
+/// Each asset's path ("assets/fonts/Geist.ttf") and its content's hash.
+fn asset_versions(file: &Path) -> Vec<(String, String)> {
+    fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, String)>) {
+        let Ok(entries) = fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = e.path();
+            if path.is_dir() {
+                walk(&path, &format!("{}{}/", rel, name), out);
+            } else if let Ok(bytes) = fs::read(&path) {
+                out.push((format!("{}{}", rel, name), content_hash(&bytes)));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(from) = assets_of(file) {
+        walk(&from, "assets/", &mut out);
+    }
+    out
+}
+
 pub(crate) fn assets_of(file: &Path) -> Option<PathBuf> {
     let dir = file.parent().unwrap_or(Path::new(".")).join("assets");
     dir.is_dir().then_some(dir)
@@ -1568,6 +1605,7 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
         (mapped.code, mapped.map)
     } else {
         let (lines, chunks) = js::emit_web_split(&program, Some(&type_checker), js::WebOptions { core, time_travel }, names, true);
+        let mut versions = Vec::new();
         for chunk in chunks {
             let small = crate::backend::minify::minify(&chunk.lines.code).map_err(error::CompileError::new)?;
             let mut code = small.code;
@@ -1584,11 +1622,18 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
                     Some(keep) => write_file(&keep.join(format!("{}.map", chunk.file)), &map)?,
                 }
             }
+            versions.push((chunk.file.clone(), content_hash(code.as_bytes())));
             write_file(&dir.join(&chunk.file), &code)?;
         }
         let small = crate::backend::minify::minify(&lines.code).map_err(error::CompileError::new)?;
         let map = (!lines.files.is_empty()).then(|| lines.map_for(&small.points));
-        (small.code, map)
+        // Each file the page loads later is named with its content's hash, so a
+        // browser never runs an old copy from its cache after a rebuild.
+        let mut code = small.code;
+        for (file, v) in &versions {
+            code = code.replace(&format!("\"./{}\"", file), &format!("\"./{}?v={}\"", file, v));
+        }
+        (code, map)
     };
     if !code.ends_with('\n') {
         code.push('\n');
@@ -1610,6 +1655,13 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
             }
         }
     }
+    // The assets' hashes, for the runtime to add to their addresses.
+    let assets = asset_versions(file);
+    if !assets.is_empty() {
+        let pairs: Vec<String> = assets.iter().map(|(k, v)| format!("{}:\"{}\"", serde_json::to_string(k).unwrap_or_default(), v)).collect();
+        code = format!("globalThis.__elyV={{{}}};\n{}", pairs.join(","), code);
+    }
+    let app_version = content_hash(code.as_bytes());
     write_file(&dir.join("app.js"), &code)?;
     copy_assets(file, dir)?;
     // The project's name (for its entry and any other page of it); a file
@@ -1655,12 +1707,13 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
         None => (String::new(), "<div id=\"app\"></div>".to_string(), launch, title),
     };
     let html = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>{}</style>{}\n</head>\n<body>\n{}\n{}\n<script type=\"module\" src=\"./app.js\"></script>\n<script type=\"module\">{}</script>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>{}</style>{}\n</head>\n<body>\n{}\n{}\n<script type=\"module\" src=\"./app.js?v={}\"></script>\n<script type=\"module\">{}</script>\n</body>\n</html>\n",
         escape_html(&title),
         launch_style,
         head_extra,
         launch,
         app_div,
+        app_version,
         // After app.js (modules run in order): the app has drawn, so the launch screen fades out.
         "const l=document.getElementById(\"ely-launch\");if(l){l.style.opacity=\"0\";setTimeout(()=>l.remove(),260)}"
     );

@@ -1755,6 +1755,14 @@ const __ely = (() => {
     try { f(); } catch (e) { report(e); }
     if (uiRedraw) uiRedraw();
   };
+  // A file the page carries ("assets/oak.png"), named with its content's
+  // hash (the build's globalThis.__elyV), so a rebuilt page never draws an
+  // old copy from the browser's cache.
+  const assetUrl = (p) => {
+    const key = String(p).replace(/^\.\//, "");
+    const v = globalThis.__elyV && globalThis.__elyV[key];
+    return v ? key + "?v=" + v : p;
+  };
   const timer = {
     after: (ms, f) => {
       const id = timerNext++;
@@ -2191,7 +2199,7 @@ const __ely = (() => {
       if (!img) {
         img = new Image();
         img.onerror = () => writeErr(`can't load the image assets/${name}\n`);
-        img.src = "assets/" + name;
+        img.src = assetUrl("assets/" + name);
         images.set(name, img);
       }
       return img.complete && img.naturalWidth ? img : null;
@@ -3552,20 +3560,20 @@ const __ely = (() => {
         models.set(name, null);
         const fail = () => writeErr(`can't load the model assets/${name}\n`);
         if (/\.(gltf|glb)$/i.test(name)) {
-          fetch("assets/" + name).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))).then(async (bytes) => {
+          fetch(assetUrl("assets/" + name)).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))).then(async (bytes) => {
             // Buffers in files beside it are fetched first.
             const dir = name.includes("/") ? name.slice(0, name.lastIndexOf("/") + 1) : "", side = new Map();
             const u8 = new Uint8Array(bytes);
             if (!(u8[0] === 0x67 && u8[1] === 0x6c)) {
               for (const b of JSON.parse(new TextDecoder().decode(u8)).buffers || []) {
-                if (b.uri && !b.uri.startsWith("data:")) { const f = dir + decodeURIComponent(b.uri), r = await fetch("assets/" + f); side.set(f, new Uint8Array(await r.arrayBuffer())); }
+                if (b.uri && !b.uri.startsWith("data:")) { const f = dir + decodeURIComponent(b.uri), r = await fetch(assetUrl("assets/" + f)); side.set(f, new Uint8Array(await r.arrayBuffer())); }
               }
             }
             const model = loadGltf(name, bytes, (f) => side.get(f) || null);
             models.set(name, { rest: poseGltf(model, null), model });
           }).catch(fail);
         } else {
-          fetch("assets/" + name).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => models.set(name, { rest: [{ tris: parseObj(t), rgba: [204, 204, 204, 255], picture: null }], model: null }), fail);
+          fetch(assetUrl("assets/" + name)).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => models.set(name, { rest: [{ tris: parseObj(t), rgba: [204, 204, 204, 255], picture: null }], model: null }), fail);
         }
       }
     }
@@ -3734,7 +3742,7 @@ const __ely = (() => {
           v.playsInline = true;
           v.preload = "auto";
           v.onerror = () => writeErr(`can't play the video assets/${name}\n`);
-          v.src = "assets/" + name;
+          v.src = assetUrl("assets/" + name);
           videos.set(name, v);
           const on = audio && audio.state === "running";
           v.muted = !on;
@@ -3752,7 +3760,7 @@ const __ely = (() => {
         const on = audio.state === "running";
         let clip = sounds.get(name);
         if (!clip) {
-          clip = fetch("assets/" + name)
+          clip = fetch(assetUrl("assets/" + name))
             .then((r) => { if (!r.ok) throw new Error(r.status + " " + r.statusText); return r.arrayBuffer(); })
             .then((b) => audio.decodeAudioData(b))
             .catch((e) => { writeErr(`can't play the sound assets/${name}: ${e.message}\n`); return null; });
@@ -4172,7 +4180,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, process: processMod, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen, storage,
-    transport, http, server, gpio, wifi, i2c, mqtt, tcp, sqlite, timer, nav, setRedraw, spi, bits, worker, webworker: worker, game, parent,
+    transport, http, server, gpio, wifi, i2c, mqtt, tcp, sqlite, timer, nav, setRedraw, assetUrl, spi, bits, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();

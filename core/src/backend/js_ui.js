@@ -54,7 +54,7 @@ const __ui = (() => {
         // A variable font (one file for every weight) is loaded for the
         // whole range, so weight={650} draws at 650; a font of one weight
         // is made bolder by the browser.
-        fetch(s)
+        fetch(__ely.assetUrl(s))
           .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status)))
           .then((bytes) => {
             const face = new FontFace(name, bytes, variable(new DataView(bytes)) ? { weight: "1 1000" } : {});
@@ -185,7 +185,7 @@ const __ui = (() => {
   function cursorCss(c) {
     if (c === undefined || c === null || c === "") return "";
     const [name, x, y] = String(c).trim().split(/\s+/);
-    return name.includes(".") ? `url("${name}") ${Number(x) || 0} ${Number(y) || 0}, auto` : name;
+    return name.includes(".") ? `url("${__ely.assetUrl(name)}") ${Number(x) || 0} ${Number(y) || 0}, auto` : name;
   }
 
   // border="1 #e4e4e7": its width, then its colour (a colour alone: 1 wide).
@@ -415,7 +415,7 @@ const __ui = (() => {
         set(d, "value", String(a.value ?? 0));
         break;
       case "Image":
-        set(d, "src", String(a.src ?? first(v) ?? ""));
+        set(d, "src", __ely.assetUrl(String(a.src ?? first(v) ?? "")));
         break;
       case "Spacer":
         s.flex = a.size == null ? "1" : "";

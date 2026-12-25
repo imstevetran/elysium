@@ -29,7 +29,8 @@ fn serve(dir: PathBuf) -> u16 {
             if BufReader::new(&stream).read_line(&mut line).is_err() {
                 continue;
             }
-            let path = line.split_whitespace().nth(1).unwrap_or("/").trim_start_matches('/').to_string();
+            // A file's address may end in its content's hash (`app.js?v=...`).
+            let path = line.split_whitespace().nth(1).unwrap_or("/").split('?').next().unwrap_or("").trim_start_matches('/').to_string();
             let (status, body) = match std::fs::read(dir.join(&path)) {
                 Ok(b) => ("200 OK", b),
                 Err(_) => ("404 Not Found", Vec::new()),
@@ -169,6 +170,40 @@ fn a_font_file_loads_in_the_browser() {
 /// The web build puts the app's first draw in index.html, where it lays out
 /// exactly as the app's own draw then does (a splash doesn't move), and
 /// leaves it out when that draw read the window's size.
+#[test]
+fn a_rebuilt_page_names_its_files_by_their_content() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-hashed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(work.join("assets")).unwrap();
+    std::fs::copy(root.join("tests/screens/lazy_panel.elyx"), work.join("app.elyx")).unwrap();
+    std::fs::write(work.join("assets/note.txt"), "one").unwrap();
+    let build = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_elysium"))
+            .args(["build", "--release", "--target", "web"])
+            .arg(work.join("app.elyx"))
+            .arg("-o")
+            .arg(work.join("site"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let html = std::fs::read_to_string(work.join("site/index.html")).unwrap();
+        let app = std::fs::read_to_string(work.join("site/app.js")).unwrap();
+        let script = html.split("src=\"./app.js?v=").nth(1).expect("app.js is named with its hash").split('"').next().unwrap().to_string();
+        let lazy = app.split("lazy-Settings.js?v=").nth(1).expect("the lazy file is named with its hash").split('"').next().unwrap().to_string();
+        let note = app.split("\"assets/note.txt\":\"").nth(1).expect("the asset's hash").split('"').next().unwrap().to_string();
+        (script, lazy, note)
+    };
+    let (script, lazy, note) = build();
+    assert_eq!(build(), (script.clone(), lazy.clone(), note.clone()), "the same files give the same names");
+    std::fs::write(work.join("assets/note.txt"), "two").unwrap();
+    let (script2, lazy2, note2) = build();
+    assert_ne!(note, note2, "a changed asset has a new name");
+    assert_ne!(script, script2, "and so does the app that names it");
+    assert_eq!(lazy, lazy2, "an unchanged file keeps its name");
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 #[test]
 fn a_page_shows_its_first_draw_before_its_code() {
     let Some(chrome) = chrome() else { return };
