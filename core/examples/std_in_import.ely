@@ -1,0 +1,14 @@
+// A standard module used only by an imported file is loaded for it, and a
+// call to an imported module works in `throw` and `finally` too.
+import "./std_in_import/helper.ely" as helper
+
+func main() {
+    print(helper.halfway())
+    try {
+        throw helper.problem("too big")
+    } catch e {
+        print(json.stringify(e))
+    } finally {
+        print(helper.halfway() * 2.0)
+    }
+}

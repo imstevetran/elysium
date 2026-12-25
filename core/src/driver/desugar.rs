@@ -348,6 +348,9 @@ fn desugar_module_calls_in_stmt(stmt: &mut ast::Node<ast::Stmt>, aliases: &std::
         ast::Stmt::TryCatch(boxed) => {
             desugar_module_calls_in_block(&mut boxed.value.try_block, aliases);
             desugar_module_calls_in_block(&mut boxed.value.catch_block, aliases);
+            if let Some(f) = &mut boxed.value.finally_block {
+                desugar_module_calls_in_block(f, aliases);
+            }
         }
         ast::Stmt::OnlyGuard(boxed) => {
             desugar_module_calls_in_expr(&mut boxed.value.condition.value, aliases);
@@ -365,7 +368,9 @@ fn desugar_module_calls_in_stmt(stmt: &mut ast::Node<ast::Stmt>, aliases: &std::
         ast::Stmt::Todo(_) | ast::Stmt::Question(_) => {},
         ast::Stmt::Wait(_) => {},
         ast::Stmt::Seal(_) => {},
-        ast::Stmt::Throw(_) => {},
+        ast::Stmt::Throw(boxed) => {
+            desugar_module_calls_in_expr(&mut boxed.value.value.value, aliases);
+        }
         ast::Stmt::Break(_) | ast::Stmt::Continue(_) => {},
         ast::Stmt::Bench(boxed) => {
             desugar_module_calls_in_block(&mut boxed.value.body, aliases);

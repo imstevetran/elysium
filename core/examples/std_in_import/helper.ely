@@ -1,0 +1,11 @@
+// Uses a standard module (`ease`) that the file importing it doesn't.
+
+/// Summary: Halfway along a curve that starts slowly.
+func halfway() -> Float {
+    ease.quadIn(0.5)
+}
+
+/// Summary: A problem, as a record to throw.
+func problem(what: String) -> Any {
+    {"problem": what}
+}
