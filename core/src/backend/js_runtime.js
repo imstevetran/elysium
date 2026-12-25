@@ -1636,6 +1636,85 @@ const __ely = (() => {
     receive: (broker, topic, wait) => mqttSync("receive", broker, topic, null, false, wait == null ? 5000 : Math.max(0, Number(wait))),
   };
 
+  // tcp: connections kept in a worker thread; each call waits there for its
+  // answer (Atomics.wait), as the native target's calls do.
+  let tcpWorker = null;
+  function tcpThread() {
+    const { workerData } = require("worker_threads");
+    const net = require("net");
+    const { port, flag } = workerData;
+    const conns = new Map();
+    let next = 1;
+    const reply = (err, value) => { port.postMessage([err, value]); Atomics.store(flag, 0, 1); Atomics.notify(flag, 0); return true; };
+    port.on("message", ([op, a, b]) => {
+      if (op === "connect") {
+        const address = String(a), colon = address.lastIndexOf(":");
+        const host = colon > 0 ? address.slice(0, colon).replace(/^\[|\]$/g, "") : address, p = colon > 0 ? Number(address.slice(colon + 1)) : NaN;
+        if (!(p > 0)) return reply("tcp connect to " + address + " failed: an address is host:port", null);
+        let done = false;
+        const s = net.connect(p, host);
+        const timer = setTimeout(() => { if (!done) { done = true; s.destroy(); reply("tcp connect to " + address + " failed: it didn't answer", null); } }, b);
+        s.once("error", (e) => { if (!done) { done = true; clearTimeout(timer); reply("tcp connect to " + address + " failed: " + e.message, null); } });
+        s.once("connect", () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          s.setNoDelay(true);
+          const c = { s, chunks: [], ended: false, error: null, waiting: null };
+          s.on("data", (d) => { c.chunks.push(d); if (c.waiting) c.waiting(); });
+          s.on("end", () => { c.ended = true; if (c.waiting) c.waiting(); });
+          s.on("error", (e) => { c.error = e.message; if (c.waiting) c.waiting(); });
+          const id = next++;
+          conns.set(id, c);
+          reply(null, id);
+        });
+      } else if (op === "send") {
+        const c = conns.get(a);
+        if (!c || c.error || c.ended) return reply(null, false);
+        c.s.write(Buffer.from(b.map((x) => x & 255)), (e) => reply(null, !e));
+      } else if (op === "receive") {
+        const c = conns.get(a);
+        if (!c) return reply(null, null);
+        const give = () => {
+          if (c.chunks.length) { const d = Buffer.concat(c.chunks); c.chunks = []; return reply(null, Array.from(d)); }
+          if (c.ended) return reply(null, []);
+          if (c.error) return reply("tcp receive failed: " + c.error, null);
+          return false;
+        };
+        if (give()) return;
+        const timer = setTimeout(() => { c.waiting = null; reply(null, null); }, b);
+        c.waiting = () => { if (give()) { clearTimeout(timer); c.waiting = null; } };
+      } else if (op === "close") {
+        const c = conns.get(a);
+        if (c) { c.s.destroy(); conns.delete(a); }
+        reply(null, null);
+      }
+    });
+  }
+  function tcpCall(op, a, b) {
+    if (!isNode || !nodeThreads) panic("tcp needs a computer: a page can't open a connection (run it natively or on Node)");
+    if (!tcpWorker) {
+      const { port1, port2 } = new nodeThreads.MessageChannel();
+      const flag = new Int32Array(new SharedArrayBuffer(4));
+      const w = new nodeThreads.Worker("(" + tcpThread.toString() + ")()", { eval: true, workerData: { port: port2, flag }, transferList: [port2] });
+      w.unref();
+      tcpWorker = { port: port1, flag };
+    }
+    Atomics.store(tcpWorker.flag, 0, 0);
+    tcpWorker.port.postMessage([op, a, b]);
+    Atomics.wait(tcpWorker.flag, 0, 0);
+    const m = nodeThreads.receiveMessageOnPort(tcpWorker.port);
+    const [err, value] = m ? m.message : ["tcp " + op + " failed", null];
+    if (err) writeErr(err + "\n");
+    return value;
+  }
+  const tcp = {
+    connect: (address, wait) => tcpCall("connect", String(address), wait == null ? 10000 : Math.max(1, Number(wait))),
+    send: (conn, bytes) => tcpCall("send", conn, Array.from(bytes || [], Number)),
+    receive: (conn, wait) => tcpCall("receive", conn, wait == null ? 10000 : Math.max(1, Number(wait))),
+    close: (conn) => { if (tcpWorker) tcpCall("close", conn); return null; },
+  };
+
   // i2c: a sensor's bus. Real buses are the native target's (a Raspberry Pi)
   // or the Arduino target's; here ELYSIUM_GPIO=sim writes each transfer as
   // the other targets do (elysium-rt/src/i2c.rs) and reads give zeros.
@@ -3970,7 +4049,7 @@ const __ely = (() => {
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
     console: console_, process: processMod, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen, storage,
-    transport, http, server, gpio, wifi, i2c, mqtt, spi, bits, worker, webworker: worker, game, parent,
+    transport, http, server, gpio, wifi, i2c, mqtt, tcp, spi, bits, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };
 })();

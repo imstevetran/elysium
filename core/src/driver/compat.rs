@@ -179,6 +179,13 @@ const MODULES: &[(&str, &str, &[(&str, Level, &str)])] = {
             ("android", No, "not on phones yet"),
             ("flutter", Partly, "on a computer only"),
         ]),
+        ("tcp", "TCP connections", &[
+            ("web", No, "a page can't open the connection"),
+            ("webgpu", No, "a page can't open the connection"),
+            ("ios", No, "not on phones yet"),
+            ("android", No, "not on phones yet"),
+            ("flutter", Partly, "on a computer only"),
+        ]),
         ("wifi", "Joining a Wi-Fi network", &[
             ("web", Partly, "already online: connect does nothing"),
             ("webgpu", Partly, "already online: connect does nothing"),

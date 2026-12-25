@@ -1,0 +1,348 @@
+/// Summary: Caching: `memcache.local(1000)` keeps values in the program's own memory for a while, and `memcache.connect("127.0.0.1:11211")` talks to a memcached server (its text protocol), so several programs share one cache.
+
+// ---------- a cache in the program's memory ----------
+
+/// Summary: A cache in the program's own memory: each value is kept for some seconds (0: until it's dropped), and the least recently used go when it's full. Make one with `memcache.local(capacity)`.
+class Cache {
+    let capacity: Int
+    let entries: Dict
+    var uses: Int
+    var shift: Int
+
+    /// Summary: Milliseconds now, as the cache counts them.
+    func now() -> Int {
+        datetime.nowMs() + shift
+    }
+
+    /// Summary: Keep a value under a key for `seconds` (0: until it's dropped to make room).
+    func set(key: String, value: Any, seconds: Int) {
+        let expires = if seconds > 0 { now() + seconds * 1000 } else { 0 }
+        uses = uses + 1
+        if !dict.has(entries, key) && dict.length(entries) >= capacity {
+            makeRoom()
+        }
+        dict.set(entries, key, {"value": value, "expires": expires, "used": uses})
+    }
+
+    /// Summary: The value kept under a key, or nil when there's none or it has expired.
+    func get(key: String) -> Any? {
+        if !dict.has(entries, key) { return nil }
+        let e = dict.get(entries, key)
+        let expires: Int = e.expires
+        if expires > 0 && expires <= now() {
+            dict.delete(entries, key)
+            return nil
+        }
+        uses = uses + 1
+        dict.set(entries, key, {"value": e.value, "expires": expires, "used": uses})
+        e.value
+    }
+
+    /// Summary: Whether a key has a value that hasn't expired.
+    func has(key: String) -> Bool {
+        get(key) != nil
+    }
+
+    /// Summary: Drop a key's value; whether it had one.
+    func delete(key: String) -> Bool {
+        dict.delete(entries, key)
+    }
+
+    /// Summary: The value under a key, made with `make()` and kept for `seconds` when there's none yet.
+    func remember(key: String, seconds: Int, make: () -> Any) -> Any {
+        let found = get(key)
+        if found != nil { return found }
+        let value = make()
+        set(key, value, seconds)
+        value
+    }
+
+    /// Summary: How many values it keeps (some may have expired and not yet been dropped).
+    func size() -> Int {
+        dict.length(entries)
+    }
+
+    /// Summary: Drop every value.
+    func clear() {
+        dict.clear(entries)
+    }
+
+    /// Summary: Act as if this many seconds went by (for tests: values expire without waiting).
+    func pass(seconds: Int) {
+        shift = shift + seconds * 1000
+    }
+
+    /// Summary: Room for one more: the expired values go, and if that isn't enough, the least recently used tenth.
+    func makeRoom() {
+        let t = now()
+        var stamps: [Int] = []
+        for k in dict.keys(entries) {
+            let e = dict.get(entries, k)
+            let expires: Int = e.expires
+            if expires > 0 && expires <= t {
+                dict.delete(entries, k)
+            } else {
+                let used: Int = e.used
+                stamps.push(used)
+            }
+        }
+        if dict.length(entries) < capacity { return }
+        stamps.sort()
+        let drop = if capacity / 10 > 1 { capacity / 10 } else { 1 }
+        let cut = stamps[drop - 1]
+        for k in dict.keys(entries) {
+            let e = dict.get(entries, k)
+            let used: Int = e.used
+            if used <= cut { dict.delete(entries, k) }
+        }
+    }
+}
+
+/// Summary: A cache in the program's memory that keeps at most `capacity` values.
+func local(capacity: Int) -> Cache {
+    Cache(if capacity > 0 { capacity } else { 1 }, dict.create(), 0, 0)
+}
+
+// ---------- a memcached server ----------
+
+/// Summary: A memcached server ("host:port"), reached over TCP. Values are text. Make one with `memcache.connect(address)`; each call waits for the server's answer, and nil or false says it failed (with a note on stderr when the server can't be reached).
+class Client {
+    let address: String
+    var conn: Int?
+    var buffer: [Int]
+
+    /// Summary: The connection, opened when first needed (and again after a failure).
+    func open() -> Int? {
+        if conn == nil {
+            conn = tcp.connect(address, 5000)
+            buffer = []
+        }
+        conn
+    }
+
+    /// Summary: Forget the connection (the next call opens a new one).
+    func drop() {
+        let c = conn
+        if c != nil { tcp.close(c ?? 0) }
+        conn = nil
+        buffer = []
+    }
+
+    /// Summary: Send a command's bytes; false when the server can't be reached.
+    func send(bytes: [Int]) -> Bool {
+        let c = open()
+        if c == nil { return false }
+        if !tcp.send(c ?? 0, bytes) {
+            drop()
+            let again = open()
+            if again == nil { return false }
+            if !tcp.send(again ?? 0, bytes) {
+                drop()
+                return false
+            }
+        }
+        true
+    }
+
+    /// Summary: More bytes from the server into the buffer; false when none came.
+    func fill() -> Bool {
+        let c = conn
+        if c == nil { return false }
+        let got = tcp.receive(c ?? 0, 5000)
+        if got == nil {
+            drop()
+            return false
+        }
+        let bytes = got ?? []
+        if bytes.length == 0 {
+            drop()
+            return false
+        }
+        for b in bytes { buffer.push(b) }
+        true
+    }
+
+    /// Summary: The next line the server sent (without its \r\n), or nil.
+    func line() -> String? {
+        while true {
+            var i = 0
+            while i + 1 < buffer.length {
+                if buffer[i] == 13 && buffer[i + 1] == 10 {
+                    var head: [Int] = []
+                    var rest: [Int] = []
+                    var k = 0
+                    while k < buffer.length {
+                        if k < i { head.push(buffer[k]) } else if k >= i + 2 { rest.push(buffer[k]) }
+                        k = k + 1
+                    }
+                    buffer = rest
+                    return string.fromBytes(head) ?? ""
+                }
+                i = i + 1
+            }
+            if !fill() { return nil }
+        }
+        nil
+    }
+
+    /// Summary: The next `n` bytes (and the \r\n after them), or nil.
+    func block(n: Int) -> [Int]? {
+        while buffer.length < n + 2 {
+            if !fill() { return nil }
+        }
+        var data: [Int] = []
+        var rest: [Int] = []
+        var k = 0
+        while k < buffer.length {
+            if k < n { data.push(buffer[k]) } else if k >= n + 2 { rest.push(buffer[k]) }
+            k = k + 1
+        }
+        buffer = rest
+        data
+    }
+
+    /// Summary: A command line and its one-line answer, or nil.
+    func ask(command: String) -> String? {
+        if !send(string.toBytes(command + "\r\n")) { return nil }
+        line()
+    }
+
+    /// Summary: Store a value with a storage command (set, add, replace, append, prepend).
+    func store(verb: String, key: String, value: String, seconds: Int) -> Bool {
+        if !goodKey(key) { return false }
+        let data = string.toBytes(value)
+        var bytes = string.toBytes(verb + " " + key + " 0 " + seconds + " " + data.length + "\r\n")
+        for b in data { bytes.push(b) }
+        bytes.push(13)
+        bytes.push(10)
+        if !send(bytes) { return false }
+        line() == "STORED"
+    }
+
+    /// Summary: Keep a value under a key for `seconds` (0: until the server drops it).
+    func set(key: String, value: String, seconds: Int) -> Bool {
+        store("set", key, value, seconds)
+    }
+
+    /// Summary: Keep a value only when the key has none yet.
+    func add(key: String, value: String, seconds: Int) -> Bool {
+        store("add", key, value, seconds)
+    }
+
+    /// Summary: Keep a value only when the key already has one.
+    func replace(key: String, value: String, seconds: Int) -> Bool {
+        store("replace", key, value, seconds)
+    }
+
+    /// Summary: Add text after a key's value (when it has one).
+    func append(key: String, value: String) -> Bool {
+        store("append", key, value, 0)
+    }
+
+    /// Summary: Add text before a key's value (when it has one).
+    func prepend(key: String, value: String) -> Bool {
+        store("prepend", key, value, 0)
+    }
+
+    /// Summary: The values of some keys, as a record from key to value (the keys with none are left out); nil when the server can't be reached.
+    func getMany(keys: [String]) -> Any? {
+        var good: [String] = []
+        for k in keys { if goodKey(k) { good.push(k) } }
+        let found = dict.create()
+        if good.length == 0 { return json.parse("{}") }
+        if !send(string.toBytes("get " + good.join(" ") + "\r\n")) { return nil }
+        var out: [String] = []
+        while true {
+            let l = line()
+            if l == nil { return nil }
+            let text = l ?? ""
+            if text == "END" { break }
+            let parts = string.split(text, " ")
+            if parts.length < 4 || parts[0] != "VALUE" {
+                drop()
+                return nil
+            }
+            let data = block(string.toInt(parts[3]) ?? 0)
+            if data == nil { return nil }
+            dict.set(found, parts[1], string.fromBytes(data ?? []) ?? "")
+        }
+        // A record (its keys in the order asked).
+        var pairs: [String] = []
+        for k in good {
+            if dict.has(found, k) {
+                let v: String = dict.get(found, k)
+                pairs.push(json.stringify(k) + ":" + json.stringify(v))
+            }
+        }
+        json.parse("{" + pairs.join(",") + "}")
+    }
+
+    /// Summary: The value kept under a key, or nil when there's none (or the server can't be reached).
+    func get(key: String) -> String? {
+        if !goodKey(key) { return nil }
+        let all = getMany([key])
+        if all == nil { return nil }
+        json.get(all, key)
+    }
+
+    /// Summary: Drop a key's value; whether it had one.
+    func delete(key: String) -> Bool {
+        if !goodKey(key) { return false }
+        ask("delete " + key) == "DELETED"
+    }
+
+    /// Summary: Add to a key's number (its value is digits); the new number, or nil when the key has no value.
+    func incr(key: String, by: Int) -> Int? {
+        if !goodKey(key) { return nil }
+        let reply = ask("incr " + key + " " + by)
+        if reply == nil { return nil }
+        string.toInt(reply ?? "")
+    }
+
+    /// Summary: Take from a key's number (it stops at 0); the new number, or nil when the key has no value.
+    func decr(key: String, by: Int) -> Int? {
+        if !goodKey(key) { return nil }
+        let reply = ask("decr " + key + " " + by)
+        if reply == nil { return nil }
+        string.toInt(reply ?? "")
+    }
+
+    /// Summary: Keep a key's value for `seconds` from now; whether it had one.
+    func touch(key: String, seconds: Int) -> Bool {
+        if !goodKey(key) { return false }
+        ask("touch " + key + " " + seconds) == "TOUCHED"
+    }
+
+    /// Summary: Drop every value on the server.
+    func flush() -> Bool {
+        ask("flush_all") == "OK"
+    }
+
+    /// Summary: The server's version, or nil when it can't be reached.
+    func version() -> String? {
+        let reply = ask("version")
+        if reply == nil { return nil }
+        let text = reply ?? ""
+        if string.startsWith(text, "VERSION ") { string.substring(text, 8) } else { nil }
+    }
+
+    /// Summary: Close the connection.
+    func close() {
+        drop()
+    }
+}
+
+/// Summary: Whether memcached takes a key: 1 to 250 bytes, no spaces or control characters.
+func goodKey(key: String) -> Bool {
+    let bytes = string.toBytes(key)
+    if bytes.length == 0 || bytes.length > 250 { return false }
+    for b in bytes {
+        if b <= 32 || b == 127 { return false }
+    }
+    true
+}
+
+/// Summary: A memcached server at "host:port" (memcached listens on port 11211). It connects when first used.
+func connect(address: String) -> Client {
+    Client(address, nil, [])
+}

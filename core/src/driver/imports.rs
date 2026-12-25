@@ -13,7 +13,7 @@ use super::source::read_source;
 /// Elysium's own modules that are written in Elysium. A program has them
 /// with no import: using `input.` loads `input` (unless the program has a
 /// name `input` of its own). `import "std/input" as input` works too.
-pub const STD_MODULES: &[(&str, &str)] = &[("input", include_str!("../std/input.ely")), ("ease", include_str!("../std/ease.ely")), ("image", include_str!("../std/image.ely")), ("py", include_str!("../std/py.ely")), ("big", include_str!("../std/big.ely")), ("compress", include_str!("../std/compress.ely"))];
+pub const STD_MODULES: &[(&str, &str)] = &[("input", include_str!("../std/input.ely")), ("ease", include_str!("../std/ease.ely")), ("image", include_str!("../std/image.ely")), ("py", include_str!("../std/py.ely")), ("big", include_str!("../std/big.ely")), ("compress", include_str!("../std/compress.ely")), ("memcache", include_str!("../std/memcache.ely"))];
 
 /// The standard modules a file's source uses (`input.x`, not after a dot)
 /// and doesn't name itself (`let input`, a parameter `input:`, `as input`).

@@ -36,7 +36,7 @@ pub enum StdType {
 pub const COMPLETE_MODULES: &[&str] = &[
     "console", "fs", "string", "regex", "datetime", "math", "json", "set", "dict", "env", "exception",
     "worker", "game", "js", "parent", "process", "http", "transport", "server", "gpio", "i2c", "spi",
-    "mqtt", "wifi", "bits", "auth", "screen", "storage",
+    "mqtt", "wifi", "bits", "auth", "screen", "storage", "tcp",
 ];
 
 const TABLE: &[(&str, &str, &str)] = &[
@@ -399,6 +399,11 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("gpio", "pwm", "(Int, Float) -> Nil"),
     ("mqtt", "publish", "(String, String, String, Bool=, Int=) -> Bool"),
     ("mqtt", "receive", "(String, String, Int=) -> String?"),
+    // tcp: a connection to another program ("host:port"), its bytes as [Int]
+    ("tcp", "connect", "(String, Int=) -> Int?"),
+    ("tcp", "send", "(Int, [Int]) -> Bool"),
+    ("tcp", "receive", "(Int, Int=) -> [Int]?"),
+    ("tcp", "close", "(Int) -> Nil"),
     ("bits", "and", "(Int, Int) -> Int"),
     ("bits", "or", "(Int, Int) -> Int"),
     ("bits", "xor", "(Int, Int) -> Int"),

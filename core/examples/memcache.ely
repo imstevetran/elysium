@@ -1,0 +1,47 @@
+// Caching. memcache.local keeps values in the program's own memory, each
+// for some seconds, dropping the least recently used when it's full.
+// memcache.connect talks to a memcached server, so several programs (or
+// several copies of one service) share a cache.
+
+var slowCalls = 0
+
+/// Summary: A stand-in for slow work (a database query, a web request).
+func price(item: String) -> Int {
+    slowCalls = slowCalls + 1
+    item.length * 100
+}
+
+func main() {
+    let cache = memcache.local(3)
+    cache.set("a", 1, 0)
+    cache.set("b", 2, 60)
+    print(cache.get("a") ?? "nil")
+    print(cache.get("missing") ?? "nil")
+
+    // A value kept for 60 seconds is gone once they've passed.
+    cache.pass(61)
+    print(cache.get("b") ?? "expired")
+
+    // Full: the least recently used value makes room.
+    cache.set("c", 3, 0)
+    cache.set("d", 4, 0)
+    print(cache.get("a") ?? "nil")
+    cache.set("e", 5, 0)
+    print(cache.has("c"))
+    print(cache.size())
+
+    // remember: work done once, then served from the cache.
+    let first = cache.remember("price:apple", 30, () -> price("apple"))
+    let again = cache.remember("price:apple", 30, () -> price("apple"))
+    print(first + " " + again + " after " + slowCalls + " slow call")
+
+    // A memcached server: set MEMCACHED=host:port to use one.
+    let address = env.get("MEMCACHED")
+    if address != nil {
+        let mc = memcache.connect(address ?? "")
+        mc.set("visits", "0", 0)
+        print("visits: " + (mc.incr("visits", 1) ?? -1))
+        mc.close()
+    }
+    print(memcache.goodKey("user:42") + " " + memcache.goodKey("has space"))
+}

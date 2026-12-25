@@ -1805,6 +1805,7 @@ final Map<String, Map<String, Fn>> modules = {
   'gpio': _gpio,
   'i2c': _i2c,
   'mqtt': _mqtt,
+  'tcp': _tcp,
   'spi': _spi,
   'bits': _bits,
   // A computer is on its own network already; an ESP32 joins one (--target arduino).
@@ -5169,6 +5170,70 @@ T _mqttWith<T>(String broker, T Function(io.RawSynchronousSocket) f) {
     }
   }
 }
+
+// tcp: a connection to another program, through a synchronous socket (on a
+// computer; not in a page or on a phone).
+final Map<int, io.RawSynchronousSocket> _tcpConns = {};
+var _tcpNext = 1;
+final Map<String, dynamic Function(List<dynamic>)> _tcp = {
+  'connect': (a) {
+    final address = show(a[0]);
+    final colon = address.lastIndexOf(':');
+    final port = colon > 0 ? int.tryParse(address.substring(colon + 1)) : null;
+    if (port == null) {
+      writeErr('tcp connect to $address failed: an address is host:port\n');
+      return null;
+    }
+    var host = address.substring(0, colon);
+    if (host.startsWith('[') && host.endsWith(']')) host = host.substring(1, host.length - 1);
+    try {
+      final s = io.RawSynchronousSocket.connectSync(host, port);
+      final id = _tcpNext++;
+      _tcpConns[id] = s;
+      return id;
+    } catch (e) {
+      writeErr('tcp connect to $address failed: $e\n');
+      return null;
+    }
+  },
+  'send': (a) {
+    final s = _tcpConns[(a[0] as num).toInt()];
+    if (s == null) return false;
+    try {
+      s.writeFromSync([for (final x in a[1] as List) (x as num).toInt() & 255]);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  },
+  'receive': (a) {
+    final s = _tcpConns[(a[0] as num).toInt()];
+    if (s == null) return null;
+    final wait = _arg(a, 1) == null ? 10000 : (a[1] as num).toInt();
+    final until = DateTime.now().add(Duration(milliseconds: wait < 1 ? 1 : wait));
+    for (;;) {
+      final int ready;
+      try {
+        ready = s.available();
+      } catch (_) {
+        return <dynamic>[];
+      }
+      if (ready > 0) {
+        final b = s.readSync(ready);
+        return <dynamic>[...?b];
+      }
+      if (!DateTime.now().isBefore(until)) return null;
+      io.sleep(const Duration(milliseconds: 1));
+    }
+  },
+  'close': (a) {
+    final s = _tcpConns.remove((a[0] as num).toInt());
+    try {
+      s?.closeSync();
+    } catch (_) {}
+    return null;
+  },
+};
 
 final Map<String, dynamic Function(List<dynamic>)> _mqtt = {
   'publish': (a) {

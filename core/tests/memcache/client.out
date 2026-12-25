@@ -1,0 +1,24 @@
+1.6.0-test
+true
+true
+héllo, wörld
+false
+true
+false
+true
+true
+> héllo, wörld!
+{"greeting":"> héllo, wörld!","fresh":"new"}
+true
+42
+0
+true
+true
+true
+false
+true
+false
+true
+true
+> héllo, wörld!
+true
