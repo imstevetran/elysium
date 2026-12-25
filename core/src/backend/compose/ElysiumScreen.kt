@@ -36,6 +36,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.toggleableState
@@ -430,6 +432,7 @@ private fun NodeBody(node: Node, screen: Screen) {
                     modifier = m,
                 )
             }
+            "Svg" -> SvgView(node, m, LocalContentColor.current)
             "Image" -> {
                 val src = node.text("src") ?: node.values.firstOrNull() ?: ""
                 val assets = LocalContext.current.assets
@@ -693,6 +696,42 @@ class MainActivity : ComponentActivity() {
             systemDark = dark
             MaterialTheme(colorScheme = schemeOf(dark)) {
                 Surface(Modifier.fillMaxSize()) { ScreenRoot() }
+            }
+        }
+    }
+}
+
+/** An Svg view: its path drawn in the room its viewBox (or the path's own
+ * bounds) gives, scaled to fit its width and height, its line scaled too. */
+@Composable
+fun SvgView(node: Node, m: Modifier, text: Color) {
+    val d = node.text("path") ?: ""
+    val path = remember(d) {
+        runCatching { androidx.compose.ui.graphics.vector.PathParser().parsePathString(d).toPath() }.getOrElse { androidx.compose.ui.graphics.Path() }
+    }
+    val line = color(node.text("stroke"))
+    val sw = (node.number("strokeWidth") ?: 1.0).toFloat()
+    val fill = when {
+        node.text("fill") == "none" -> null
+        node.text("fill") != null -> color(node.text("fill"))
+        line == null -> color(node.text("color")) ?: text
+        else -> null
+    }
+    val given = node.text("viewBox")?.trim()?.split(Regex("[\\s,]+"))?.mapNotNull { it.toFloatOrNull() }
+    val box = if (given != null && given.size == 4) androidx.compose.ui.geometry.Rect(given[0], given[1], given[0] + given[2], given[1] + given[3])
+    else path.getBounds().inflate(if (line == null) 0f else sw / 2)
+    val ratio = if (box.height > 0f) box.width / box.height else 1f
+    val w = node.number("width")?.toFloat()
+    val h = node.number("height")?.toFloat()
+    val width = w ?: h?.let { it * ratio } ?: box.width
+    val height = h ?: w?.let { it / ratio } ?: box.height
+    androidx.compose.foundation.Canvas(m.size(width.dp, height.dp)) {
+        if (box.width <= 0f || box.height <= 0f) return@Canvas
+        val k = minOf(size.width / box.width, size.height / box.height)
+        translate((size.width - box.width * k) / 2 - box.left * k, (size.height - box.height * k) / 2 - box.top * k) {
+            scale(k, k, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+                fill?.let { drawPath(path, it) }
+                line?.let { drawPath(path, it, style = androidx.compose.ui.graphics.drawscope.Stroke(width = sw, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)) }
             }
         }
     }

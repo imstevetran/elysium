@@ -131,6 +131,23 @@ pub const VIEWS: &[ViewSpec] = &[
     ViewSpec { name: "Switch", positional: None, named: &[("on", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
     ViewSpec { name: "Slider", positional: None, named: &[("value", ArgType::Float, true), ("min", ArgType::Num, false), ("max", ArgType::Num, false)], events: &[("onChange", Some(ArgType::Float))], children: false },
     ViewSpec { name: "Image", positional: Some((ArgType::String, false)), named: &[("src", ArgType::String, false)], events: &[], children: false },
+    // A vector drawing: SVG path data ("M24 96 120 20 216 96"), drawn with a
+    // line (stroke, strokeWidth) and filled (fill, or the text colour when it
+    // has neither), scaled to fit its width and height. viewBox ("0 0 24 24")
+    // is the path's room; without one it's the path's own bounds.
+    ViewSpec {
+        name: "Svg",
+        positional: None,
+        named: &[
+            ("path", ArgType::String, false),
+            ("stroke", ArgType::String, false),
+            ("strokeWidth", ArgType::Num, false),
+            ("fill", ArgType::String, false),
+            ("viewBox", ArgType::String, false),
+        ],
+        events: &[],
+        children: false,
+    },
     ViewSpec { name: "Spacer", positional: None, named: &[("size", ArgType::Num, false)], events: &[], children: false },
     ViewSpec { name: "Column", positional: None, named: &[("spacing", ArgType::Num, false), ("align", ArgType::String, false), ("justify", ArgType::String, false)], events: &[], children: true },
     // wrap={true}: children that don't fit go on to the next line.

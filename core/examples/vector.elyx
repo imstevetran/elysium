@@ -1,0 +1,27 @@
+// Vector drawing: a logo's roof drawn as a line, an icon filled in its own
+// 24 by 24 room, and a progress ring whose arc is worked out from the state.
+
+/// Summary: An SVG arc from the top of a circle round to `fraction` of it.
+func ring(fraction: Float) -> String {
+    let angle = fraction * 2.0 * 3.14159265
+    let x = 20.0 + 16.0 * math.sin(angle)
+    let y = 20.0 - 16.0 * math.cos(angle)
+    let large = if fraction > 0.5 { 1 } else { 0 }
+    "M20 4 A16 16 0 " + large + " 1 " + x + " " + y
+}
+
+component Vector {
+    state done = 0.75
+
+    render {
+        <Row spacing={16} padding={16} align="center">
+            <Svg path="M24 96.8 120 20 216 96.8" stroke="#1f3a5f" strokeWidth={12} width={64} />
+            <Svg path="M12 2l3 7h7l-5.5 4.5 2 7.5-6.5-4.5-6.5 4.5 2-7.5L2 9h7z" viewBox="0 0 24 24" fill="#e9a23b" width={32} height={32} />
+            <Stack>
+                <Svg path="M20 4a16 16 0 1 1 0 32a16 16 0 1 1 0-32" viewBox="0 0 40 40" stroke="#dfe5ee" strokeWidth={4} width={48} height={48} />
+                <Svg path={ring(done)} viewBox="0 0 40 40" stroke="#1f3a5f" strokeWidth={4} width={48} height={48} />
+            </Stack>
+            <Button label="More" onClick={done = if done >= 0.95 { 0.1 } else { done + 0.1 }} />
+        </Row>
+    }
+}

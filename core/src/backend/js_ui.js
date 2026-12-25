@@ -112,8 +112,10 @@ const __ui = (() => {
     // heading={1..6}: an <h1>..<h6>, for screen readers and the page's outline.
     const level = headingOf(v);
     const tag = level ? "h" + level : TAG[v.name] || "div";
-    const dom = document.createElement(tag);
-    dom.className = "ely-" + v.name.toLowerCase();
+    // An Svg is an <svg> holding one <path>.
+    const dom = v.name === "Svg" ? document.createElementNS(SVG, "svg") : document.createElement(tag);
+    if (v.name === "Svg") dom.appendChild(document.createElementNS(SVG, "path"));
+    dom.setAttribute("class", "ely-" + v.name.toLowerCase());
     const rec = { v, dom, kids: [] };
     listen(rec);
     // onAppear: once, after the draw that first shows it.
@@ -230,6 +232,9 @@ const __ui = (() => {
     for (const k of ["top", "left", "right", "bottom"]) s[k] = pinned ? px(a[k]) || "" : "";
     const gap = px(a.spacing) || "";
     switch (v.name) {
+      case "Svg":
+        drawSvg(d, a, s);
+        break;
       case "Text":
         set(d, "textContent", v.values.map(text).join(""));
         s.fontSize = px(a.size) || "";
@@ -307,6 +312,41 @@ const __ui = (() => {
 
   function same(a, b) {
     return a.t === b.t && (a.t === "comp" ? a.cls === b.cls : a.name === b.name && headingOf(a) === headingOf(b));
+  }
+  const SVG = "http://www.w3.org/2000/svg";
+  // An Svg: its path, line and fill, in the room its viewBox (or the path's
+  // own bounds) gives, scaled to fit its width and height.
+  function drawSvg(d, a, s) {
+    const p = d.firstChild;
+    const attr = (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
+    attr(p, "d", typeof a.path === "string" ? a.path : "");
+    const line = a.stroke != null ? color(a.stroke) : null;
+    const sw = typeof a.strokeWidth === "number" ? a.strokeWidth : 1;
+    attr(p, "stroke", line || "none");
+    attr(p, "stroke-width", String(sw));
+    attr(p, "stroke-linecap", "round");
+    attr(p, "stroke-linejoin", "round");
+    attr(p, "fill", a.fill === "none" ? "none" : a.fill != null ? color(a.fill) : line ? "none" : "currentColor");
+    const fit = (box) => {
+      d._box = box;
+      attr(d, "viewBox", box.join(" "));
+      const w = typeof a.width === "number" ? a.width : null, h = typeof a.height === "number" ? a.height : null;
+      const ratio = box[3] > 0 ? box[2] / box[3] : 1;
+      s.width = (w ?? (h != null ? h * ratio : box[2])) + "px";
+      s.height = (h ?? (w != null ? w / ratio : box[3])) + "px";
+    };
+    const given = typeof a.viewBox === "string" ? a.viewBox.trim().split(/[\s,]+/).map(Number) : null;
+    if (given && given.length === 4 && given.every((n) => Number.isFinite(n))) fit(given);
+    // The path's own bounds, with room for half its line, once it's on the page
+    // (the last ones meanwhile, so it doesn't jump).
+    else {
+      if (d._box) fit(d._box);
+      queueMicrotask(() => {
+      if (!p.isConnected) return;
+      const b = p.getBBox(), m = line ? sw / 2 : 0;
+      fit([b.x - m, b.y - m, b.width + 2 * m, b.height + 2 * m]);
+      });
+    }
   }
   function aria(d, name, value) {
     if (value == null) { if (d.hasAttribute(name)) d.removeAttribute(name); }
@@ -692,6 +732,7 @@ const __ui = (() => {
     .ely-row > .ely-row { width: auto; }
     .ely-screen-body > .ely-row, .ely-screen-body > .ely-wide { align-self: stretch; }
     .ely-text { margin: 0; font-size: inherit; font-weight: inherit; }
+    .ely-svg { display: block; flex-shrink: 0; overflow: visible; }
     .ely-button { font: inherit; border: 0; border-radius: var(--ely-radius, 20px); padding: 10px 24px; background: var(--ely-primary, #4f5b92); color: var(--ely-on-primary, #fff); cursor: pointer; }
     .ely-button:disabled { opacity: .38; cursor: default; }
     .ely-button, .ely-card { transition: filter .12s; }

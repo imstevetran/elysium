@@ -370,6 +370,16 @@ struct NodeView: View {
                 ),
                 in: (node.args["min"]?.number ?? 0)...(max(node.args["max"]?.number ?? 1, (node.args["min"]?.number ?? 0) + 0.0001))
             )
+        case "Svg":
+            SvgView(
+                d: node.text("path") ?? "",
+                stroke: color(node.text("stroke")),
+                fill: svgFill,
+                lineWidth: node.number("strokeWidth") ?? 1,
+                viewBox: node.text("viewBox"),
+                width: node.number("width"),
+                height: node.number("height")
+            )
         case "Image":
             let src = node.text("src") ?? node.values.first ?? ""
             if src.hasPrefix("http://") || src.hasPrefix("https://") {
@@ -427,6 +437,14 @@ struct NodeView: View {
             // Any view this host doesn't know: its children in a column.
             VStack(alignment: .leading, spacing: spacing) { kids }
         }
+    }
+
+    /// An Svg's fill: its own, none, or (with no line either) the text colour.
+    private var svgFill: Color? {
+        if node.text("fill") == "none" { return nil }
+        if let own = color(node.text("fill")) { return own }
+        if node.text("stroke") != nil { return nil }
+        return color(node.text("color")) ?? role("text") ?? .primary
     }
 
     /// A Text sits at its `align` in a frame wider than it; other views in the middle.
@@ -541,6 +559,208 @@ extension View {
     /// The view changed by `apply` when there's a value, else as it is.
     @ViewBuilder func given<T, R: View>(_ value: T?, _ apply: (Self, T) -> R) -> some View {
         if let v = value { apply(self, v) } else { self }
+    }
+}
+
+/// An Svg view: its path drawn in the room its viewBox (or the path's own
+/// bounds) gives, scaled to fit its width and height, its line scaled too.
+struct SvgView: View {
+    let d: String
+    let stroke: Color?
+    let fill: Color?
+    let lineWidth: CGFloat
+    let viewBox: String?
+    let width: CGFloat?
+    let height: CGFloat?
+
+    private var path: CGPath { svgPath(d) }
+
+    private var box: CGRect {
+        let parts: [Double] = (viewBox ?? "").split(whereSeparator: { $0 == " " || $0 == "," }).compactMap { Double($0) }
+        if parts.count == 4 {
+            return CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
+        }
+        let margin: CGFloat = stroke == nil ? 0 : lineWidth / 2
+        return path.boundingBoxOfPath.insetBy(dx: -margin, dy: -margin)
+    }
+
+    private var size: CGSize {
+        let b = box
+        let ratio: CGFloat = b.height > 0 ? b.width / b.height : 1
+        let w: CGFloat = width ?? (height.map { $0 * ratio } ?? b.width)
+        let h: CGFloat = height ?? (width.map { $0 / ratio } ?? b.height)
+        return CGSize(width: w, height: h)
+    }
+
+    var body: some View {
+        let b = box
+        let s = size
+        let k: CGFloat = b.width > 0 && b.height > 0 ? min(s.width / b.width, s.height / b.height) : 1
+        let shape = SvgShape(drawn: Path(path), box: b)
+        let style = StrokeStyle(lineWidth: lineWidth * k, lineCap: .round, lineJoin: .round)
+        ZStack {
+            if let f = fill { shape.fill(f) }
+            if let l = stroke { shape.stroke(l, style: style) }
+        }
+        .frame(width: s.width, height: s.height)
+    }
+}
+
+/// A path in its box, scaled to fit the room it's given, in the middle.
+struct SvgShape: Shape {
+    let drawn: Path
+    let box: CGRect
+
+    func path(in rect: CGRect) -> Path {
+        guard box.width > 0, box.height > 0 else { return Path() }
+        let k: CGFloat = min(rect.width / box.width, rect.height / box.height)
+        let dx: CGFloat = rect.minX + (rect.width - box.width * k) / 2 - box.minX * k
+        let dy: CGFloat = rect.minY + (rect.height - box.height * k) / 2 - box.minY * k
+        return drawn.applying(CGAffineTransform(translationX: dx, y: dy).scaledBy(x: k, y: k))
+    }
+}
+
+/// SVG path data ("M24 96 L120 20 Z": every command, absolute and relative,
+/// arcs too) as a path. What it can't read ends the path there.
+func svgPath(_ d: String) -> CGPath {
+    let path = CGMutablePath()
+    let pattern = try! NSRegularExpression(pattern: "[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?")
+    let text = d as NSString
+    let tokens: [String] = pattern.matches(in: d, range: NSRange(location: 0, length: text.length)).map { text.substring(with: $0.range) }
+    func isCmd(_ t: String) -> Bool { t.count == 1 && t.first!.isLetter }
+    var i = 0
+    var cmd = "M"
+    var last = ""
+    var x: CGFloat = 0, y: CGFloat = 0, startX: CGFloat = 0, startY: CGFloat = 0, ctrlX: CGFloat = 0, ctrlY: CGFloat = 0
+    func n() -> CGFloat? {
+        guard i < tokens.count, let v = Double(tokens[i]) else { return nil }
+        i += 1
+        return CGFloat(v)
+    }
+    while i < tokens.count {
+        if isCmd(tokens[i]) { cmd = tokens[i]; i += 1 }
+        let rel = cmd == cmd.lowercased()
+        let c = cmd.uppercased()
+        let ox: CGFloat = rel ? x : 0
+        let oy: CGFloat = rel ? y : 0
+        switch c {
+        case "M":
+            guard let a = n(), let b = n() else { return path }
+            x = ox + a; y = oy + b
+            path.move(to: CGPoint(x: x, y: y))
+            startX = x; startY = y
+            // More pairs after a move are lines.
+            cmd = rel ? "l" : "L"
+        case "L":
+            guard let a = n(), let b = n() else { return path }
+            x = ox + a; y = oy + b
+            path.addLine(to: CGPoint(x: x, y: y))
+        case "H":
+            guard let a = n() else { return path }
+            x = ox + a
+            path.addLine(to: CGPoint(x: x, y: y))
+        case "V":
+            guard let b = n() else { return path }
+            y = oy + b
+            path.addLine(to: CGPoint(x: x, y: y))
+        case "C", "S":
+            let smooth = last == "C" || last == "S"
+            var x1: CGFloat = smooth ? 2 * x - ctrlX : x
+            var y1: CGFloat = smooth ? 2 * y - ctrlY : y
+            if c == "C" {
+                guard let a = n(), let b = n() else { return path }
+                x1 = ox + a; y1 = oy + b
+            }
+            guard let a2 = n(), let b2 = n(), let a = n(), let b = n() else { return path }
+            let x2: CGFloat = ox + a2, y2: CGFloat = oy + b2
+            x = ox + a; y = oy + b
+            path.addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: x1, y: y1), control2: CGPoint(x: x2, y: y2))
+            ctrlX = x2; ctrlY = y2
+        case "Q", "T":
+            let smooth = last == "Q" || last == "T"
+            var qx: CGFloat = smooth ? 2 * x - ctrlX : x
+            var qy: CGFloat = smooth ? 2 * y - ctrlY : y
+            if c == "Q" {
+                guard let a = n(), let b = n() else { return path }
+                qx = ox + a; qy = oy + b
+            }
+            guard let a = n(), let b = n() else { return path }
+            x = ox + a; y = oy + b
+            path.addQuadCurve(to: CGPoint(x: x, y: y), control: CGPoint(x: qx, y: qy))
+            ctrlX = qx; ctrlY = qy
+        case "A":
+            guard let rx = n(), let ry = n(), let turn = n(), let large = n(), let sweep = n(), let a = n(), let b = n() else { return path }
+            let from = CGPoint(x: x, y: y)
+            x = ox + a; y = oy + b
+            addSvgArc(path, from: from, to: CGPoint(x: x, y: y), rx: rx, ry: ry, degrees: turn, large: large != 0, sweep: sweep != 0)
+        case "Z":
+            path.closeSubpath()
+            x = startX; y = startY
+            if i < tokens.count && !isCmd(tokens[i]) { i += 1 }
+        default:
+            i += 1
+        }
+        last = c
+    }
+    return path
+}
+
+/// An SVG arc (its two ends, radii, turn and flags) as cubic curves, as the
+/// SVG specification works out its centre.
+func addSvgArc(_ path: CGMutablePath, from p0: CGPoint, to p1: CGPoint, rx rx0: CGFloat, ry ry0: CGFloat, degrees: CGFloat, large: Bool, sweep: Bool) {
+    var rx: CGFloat = abs(rx0)
+    var ry: CGFloat = abs(ry0)
+    if rx == 0 || ry == 0 || p0 == p1 {
+        path.addLine(to: p1)
+        return
+    }
+    let phi: CGFloat = degrees * .pi / 180
+    let cosP: CGFloat = cos(phi)
+    let sinP: CGFloat = sin(phi)
+    let dx: CGFloat = (p0.x - p1.x) / 2
+    let dy: CGFloat = (p0.y - p1.y) / 2
+    let x1: CGFloat = cosP * dx + sinP * dy
+    let y1: CGFloat = cosP * dy - sinP * dx
+    let lambda: CGFloat = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry)
+    if lambda > 1 {
+        rx *= sqrt(lambda)
+        ry *= sqrt(lambda)
+    }
+    let rxx: CGFloat = rx * rx
+    let ryy: CGFloat = ry * ry
+    let top: CGFloat = rxx * ryy - rxx * y1 * y1 - ryy * x1 * x1
+    let bottom: CGFloat = rxx * y1 * y1 + ryy * x1 * x1
+    var coef: CGFloat = bottom > 0 ? sqrt(max(0, top / bottom)) : 0
+    if large == sweep { coef = -coef }
+    let cxp: CGFloat = coef * rx * y1 / ry
+    let cyp: CGFloat = -coef * ry * x1 / rx
+    let cx: CGFloat = cosP * cxp - sinP * cyp + (p0.x + p1.x) / 2
+    let cy: CGFloat = sinP * cxp + cosP * cyp + (p0.y + p1.y) / 2
+    func angle(_ ux: CGFloat, _ uy: CGFloat, _ vx: CGFloat, _ vy: CGFloat) -> CGFloat {
+        atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+    }
+    let ux: CGFloat = (x1 - cxp) / rx
+    let uy: CGFloat = (y1 - cyp) / ry
+    let vx: CGFloat = (-x1 - cxp) / rx
+    let vy: CGFloat = (-y1 - cyp) / ry
+    let start: CGFloat = angle(1, 0, ux, uy)
+    var turnBy: CGFloat = angle(ux, uy, vx, vy)
+    if !sweep && turnBy > 0 { turnBy -= 2 * .pi }
+    if sweep && turnBy < 0 { turnBy += 2 * .pi }
+    let count: Int = max(1, Int(ceil(abs(turnBy) / (.pi / 2))))
+    let step: CGFloat = turnBy / CGFloat(count)
+    let k: CGFloat = 4 / 3 * tan(step / 4)
+    func point(_ ex: CGFloat, _ ey: CGFloat) -> CGPoint {
+        let px: CGFloat = cx + cosP * rx * ex - sinP * ry * ey
+        let py: CGFloat = cy + sinP * rx * ex + cosP * ry * ey
+        return CGPoint(x: px, y: py)
+    }
+    var t: CGFloat = start
+    for _ in 0..<count {
+        let c1: CGFloat = cos(t), s1: CGFloat = sin(t)
+        let c2: CGFloat = cos(t + step), s2: CGFloat = sin(t + step)
+        path.addCurve(to: point(c2, s2), control1: point(c1 - k * s1, s1 + k * c1), control2: point(c2 + k * s2, s2 - k * c2))
+        t += step
     }
 }
 

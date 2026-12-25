@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'dart:convert' as cv;
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -1189,6 +1190,138 @@ void theme(dynamic light, dynamic dark) {
   };
 }
 
+/// An Svg view: its path drawn in the room its viewBox (or the path's own
+/// bounds) gives, scaled to fit its width and height.
+Widget _svg(Map<String, dynamic> a, Color text) {
+  final path = _svgPath('${a['path'] ?? ''}');
+  final line = a['stroke'] == null ? null : _color(a['stroke']);
+  final sw = _num(a['strokeWidth']) ?? 1.0;
+  final fill = a['fill'] == 'none' ? null : a['fill'] != null ? _color(a['fill']) : line == null ? text : null;
+  final given = a['viewBox'] is String ? (a['viewBox'] as String).trim().split(RegExp(r'[\s,]+')).map(double.tryParse).toList() : const <double?>[];
+  Rect box;
+  if (given.length == 4 && given.every((n) => n != null)) {
+    box = Rect.fromLTWH(given[0]!, given[1]!, given[2]!, given[3]!);
+  } else {
+    final m = line == null ? 0.0 : sw / 2;
+    box = path.getBounds().inflate(m);
+  }
+  final ratio = box.height > 0 ? box.width / box.height : 1.0;
+  final w = _num(a['width']), h = _num(a['height']);
+  final size = Size(w ?? (h != null ? h * ratio : box.width), h ?? (w != null ? w / ratio : box.height));
+  return CustomPaint(size: size, painter: _SvgPainter(path, box, fill, line, sw));
+}
+
+class _SvgPainter extends CustomPainter {
+  final Path path;
+  final Rect box;
+  final Color? fill, line;
+  final double width;
+  _SvgPainter(this.path, this.box, this.fill, this.line, this.width);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (box.width <= 0 || box.height <= 0) return;
+    final k = math.min(size.width / box.width, size.height / box.height);
+    canvas.save();
+    canvas.translate((size.width - box.width * k) / 2 - box.left * k, (size.height - box.height * k) / 2 - box.top * k);
+    canvas.scale(k);
+    if (fill != null) canvas.drawPath(path, Paint()..color = fill!..style = PaintingStyle.fill..isAntiAlias = true);
+    if (line != null) {
+      canvas.drawPath(path, Paint()..color = line!..style = PaintingStyle.stroke..strokeWidth = width..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round..isAntiAlias = true);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_SvgPainter old) => old.path != path || old.box != box || old.fill != fill || old.line != line || old.width != width;
+}
+
+/// SVG path data ("M24 96 L120 20 Z": every command, absolute and relative,
+/// arcs too) as a Path. What it can't read ends the path there.
+Path _svgPath(String d) {
+  final path = Path();
+  final tokens = RegExp(r'[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?').allMatches(d).map((m) => m.group(0)!).toList();
+  bool isCmd(String t) => RegExp(r'^[A-Za-z]$').hasMatch(t);
+  var i = 0;
+  var cmd = 'M';
+  double x = 0, y = 0, startX = 0, startY = 0, ctrlX = 0, ctrlY = 0;
+  var last = '';
+  try {
+    double n() => double.parse(tokens[i++]);
+    while (i < tokens.length) {
+      if (isCmd(tokens[i])) cmd = tokens[i++];
+      final rel = cmd == cmd.toLowerCase();
+      final c = cmd.toUpperCase();
+      final ox = rel ? x : 0.0, oy = rel ? y : 0.0;
+      switch (c) {
+        case 'M':
+          x = ox + n();
+          y = oy + n();
+          path.moveTo(x, y);
+          startX = x;
+          startY = y;
+          // More pairs after a move are lines.
+          cmd = rel ? 'l' : 'L';
+        case 'L':
+          x = ox + n();
+          y = oy + n();
+          path.lineTo(x, y);
+        case 'H':
+          x = ox + n();
+          path.lineTo(x, y);
+        case 'V':
+          y = oy + n();
+          path.lineTo(x, y);
+        case 'C':
+        case 'S':
+          final double x1, y1;
+          if (c == 'C') {
+            x1 = ox + n();
+            y1 = oy + n();
+          } else {
+            x1 = last == 'C' || last == 'S' ? 2 * x - ctrlX : x;
+            y1 = last == 'C' || last == 'S' ? 2 * y - ctrlY : y;
+          }
+          final x2 = ox + n(), y2 = oy + n();
+          x = ox + n();
+          y = oy + n();
+          path.cubicTo(x1, y1, x2, y2, x, y);
+          ctrlX = x2;
+          ctrlY = y2;
+        case 'Q':
+        case 'T':
+          final double qx, qy;
+          if (c == 'Q') {
+            qx = ox + n();
+            qy = oy + n();
+          } else {
+            qx = last == 'Q' || last == 'T' ? 2 * x - ctrlX : x;
+            qy = last == 'Q' || last == 'T' ? 2 * y - ctrlY : y;
+          }
+          x = ox + n();
+          y = oy + n();
+          path.quadraticBezierTo(qx, qy, x, y);
+          ctrlX = qx;
+          ctrlY = qy;
+        case 'A':
+          final rx = n(), ry = n(), turn = n(), large = n() != 0, sweep = n() != 0;
+          x = ox + n();
+          y = oy + n();
+          path.arcToPoint(Offset(x, y), radius: Radius.elliptical(rx.abs(), ry.abs()), rotation: turn, largeArc: large, clockwise: sweep);
+        case 'Z':
+          path.close();
+          x = startX;
+          y = startY;
+          if (i < tokens.length && !isCmd(tokens[i])) i++;
+        default:
+          i++;
+      }
+      last = c;
+    }
+  } catch (_) {}
+  return path;
+}
+
 /// weight 100..900: the nearest of Flutter's nine weights.
 FontWeight _weight(double w) => FontWeight.values[((w / 100).round() - 1).clamp(0, 8)];
 
@@ -1577,6 +1710,8 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
         height: h ?? (box.hasBoundedHeight ? box.maxHeight : 300),
         child: GameView(onFrame: frame),
       ));
+    case 'Svg':
+      w = _svg(a, color ?? _role('text') ?? const Color(0xFF1C1B1F));
     case 'Image':
       final src = '${a['src'] ?? first() ?? ''}';
       w = src.startsWith('http') ? Image.network(src) : Image.asset(src);

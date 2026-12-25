@@ -150,6 +150,8 @@ component SubmitButton {
 
 Views take attributes for their look: `color`, `background`, `padding`, `width`, `height`, `spacing`, and for text `size` and `bold`. A `Text` also takes `weight` (100 to 900; bold is 700), `font` (a family, or `"heading"` and `"body"` for the theme's `headingFont` and `font`), `letterSpacing` (in points), `lineHeight` (a multiple of the size), `align` (`"start"`, `"center"`, `"end"`: where its lines go in its box, so give one line a `width` to see it) and `tabular={true}` (every digit as wide, for figures that line up).
 
+**Vector drawing.** `<Svg path="M24 96.8 120 20 216 96.8" stroke="#1f3a5f" strokeWidth={12} width={64} />` draws SVG path data (every command, arcs too) on every target, for a logo, an icon, a progress ring or a small chart. `stroke` and `strokeWidth` draw its line (with round ends) and `fill` fills it; with neither it's filled in the text colour. `viewBox="0 0 24 24"` is the room its coordinates are in, as in an SVG file; without one it's the path's own bounds. It's scaled to fit its `width` and `height`, keeping its shape, and given one of them the other follows. A path can be worked out in code (`path={ring(done)}`), and a `Stack` lays several over each other. See `examples/vector.elyx`.
+
 **For screen readers.** `<Text heading={1}>` is a heading, 1 (the page's title) to 6: an `<h1>` on the web, a header with its level in Flutter, SwiftUI and Compose. It doesn't change how the text looks. Any view takes `description="Close"`, which is what a screen reader says for it (give one to a button that shows only an icon), `pressed={starred}` for a toggle that's on, and `expanded={open}` for something that opens, such as a menu or a section. See `examples/access.elyx`. `radius={8}` rounds the corners, `border="1 #e4e4e7"` draws a line around the view (its width, then its colour; a colour alone is 1 wide), and `shadow={2}` floats it over what's under it (0 for none, up to 4). These three work on every view and every target, game menus included. A view's `width` and `height` include its padding and border, on every target, so a padded view stays inside the room it's given. See `examples/cards.elyx`.
 
 ```elysium
@@ -290,6 +292,7 @@ See `examples/styles.elyx` and `examples/styles/app.scss`.
 
 | View         | Description                 | Common Attributes             |
 | ------------ | --------------------------- | ----------------------------- |
+| `Svg`        | A vector drawing            | `path` (SVG path data), `stroke`, `strokeWidth`, `fill`, `viewBox` |
 | `Text`       | Simple text label           | its text, `size`, `bold`, `weight`, `font`, `letterSpacing`, `lineHeight`, `align`, `tabular`, `heading`, `color` |
 | `Button`     | Clickable button            | `label`, `onClick`, `variant` (a theme role) |
 | `TextField`  | Text input                  | `value` (two‑way), `onChange` |
