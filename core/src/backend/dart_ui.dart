@@ -65,7 +65,10 @@ void start(dynamic Function() setup, Widget Function()? root) {
     final at = ely.where(details.stack);
     if (at.isNotEmpty) debugPrint('In the Elysium source:\n${at.trimRight()}');
   };
-  ely.modules['game'] = _game.module();
+  // Each call goes to the game drawing now: the app's, or a <Game> view's.
+  ely.modules['game'] = {
+    for (final k in _mainGame.api.keys) k: (List<dynamic> a) => _game.api[k]!(a),
+  };
   // game.ui sizes an Image view by its picture, once it has loaded.
   ely.gameImageSize = (name) {
     if (!_game.images.containsKey(name)) _game._load(name);
@@ -355,6 +358,9 @@ class _Game {
     drawn.add('3d ${tris.length} triangles');
   }
 
+  /// The game module's functions, working on this game.
+  late final Map<String, dynamic Function(List<dynamic>)> api = module();
+
   Map<String, dynamic Function(List<dynamic>)> module() => {
     'run': (a) {
       title = '${a[0]}';
@@ -535,10 +541,18 @@ class _Game {
   };
 }
 
-final _game = _Game();
+final _mainGame = _Game();
+
+/// The game the drawing calls go to: the app's (`game.run`), or a `<Game>`
+/// view's while its frame function runs.
+_Game _game = _mainGame;
 
 /// The game's state, for tests: what the last frame drew.
 List<String> get gameDrawn => List.unmodifiable(_game.drawn);
+
+/// The `<Game>` views on screen, the first first: what the first one's last frame drew, for tests.
+final List<_Game> _viewGames = [];
+List<String> get gameViewDrawn => _viewGames.isEmpty ? const [] : List.unmodifiable(_viewGames.first.drawn);
 
 /// The 3D triangles the last frame drew, far to near, for tests: each is its
 /// corners on the screen (x0, y0, x1, y1, x2, y2), then its red, green and blue as lit (0 to 1).
@@ -571,13 +585,19 @@ String? _keyName(PhysicalKeyboardKey k) {
 }
 
 class GameView extends StatefulWidget {
-  const GameView({super.key});
+  /// A `<Game>` view's frame function: the view then has a game of its own,
+  /// the size of its box. Without one it shows the app's game (`game.run`).
+  final Function? onFrame;
+  const GameView({super.key, this.onFrame});
   @override
   State<GameView> createState() => _GameViewState();
 }
 
 class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin {
   late final Ticker _ticker;
+  /// The game this view shows and runs.
+  late final _Game g = widget.onFrame == null ? _mainGame : (_Game()..frame = (dynamic dt) => widget.onFrame?.call(dt));
+  bool get _embedded => widget.onFrame != null;
   Duration _last = Duration.zero;
   final _focus = FocusNode();
   Size _screen = Size.zero;
@@ -586,10 +606,12 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
   void initState() {
     super.initState();
     _ticker = createTicker(_tick)..start();
+    if (_embedded) _viewGames.add(g);
   }
 
   @override
   void dispose() {
+    _viewGames.remove(g);
     _ticker.dispose();
     _focus.dispose();
     super.dispose();
@@ -598,74 +620,79 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
   void _tick(Duration now) {
     final dt = ((now - _last).inMicroseconds / 1e6).clamp(0.0, 0.1);
     _last = now;
-    _game.time = now.inMicroseconds / 1e6;
-    _game.cursorUi = '';
-    _game.drawing = [];
-    _game.drawn.clear();
+    g.time = now.inMicroseconds / 1e6;
+    g.cursorUi = '';
+    g.drawing = [];
+    g.drawn.clear();
+    // The drawing calls go to this view's game while its frame runs.
+    final saved = _game;
+    _game = g;
     try {
-      _game.frame(dt);
-      _game.flush3();
+      g.frame(dt);
+      g.flush3();
     } on ely.Panic catch (e) {
       _ticker.stop();
       debugPrint('panic: ${e.message}');
       return;
+    } finally {
+      _game = saved;
     }
-    _game.pressed.clear();
-    _game.mousePressed = false;
-    _game.buttonsPressed.clear();
-    _game.padBefore = {..._game.padDown};
-    _game.frames++;
-    _game.wheel = 0;
-    _game.typed = '';
+    g.pressed.clear();
+    g.mousePressed = false;
+    g.buttonsPressed.clear();
+    g.padBefore = {...g.padDown};
+    g.frames++;
+    g.wheel = 0;
+    g.typed = '';
     setState(() {});
   }
 
   /// Screen position → game position (the game is scaled to fit, centred).
   void _pointer(PointerEvent e, {bool? down}) {
     final s = _scale(_screen);
-    final p = Offset((e.localPosition.dx - (_screen.width - _game.width * s) / 2) / s, (e.localPosition.dy - (_screen.height - _game.height * s) / 2) / s);
+    final p = Offset((e.localPosition.dx - (_screen.width - g.width * s) / 2) / s, (e.localPosition.dy - (_screen.height - g.height * s) / 2) / s);
     // Fingers and pens are touches; the mouse follows the first one.
     if (e.kind == ui.PointerDeviceKind.touch || e.kind == ui.PointerDeviceKind.stylus) {
       if (down == false) {
-        _game.touches.remove(e.pointer);
-      } else if (down == true || _game.touches.containsKey(e.pointer)) {
-        _game.touches[e.pointer] = p;
+        g.touches.remove(e.pointer);
+      } else if (down == true || g.touches.containsKey(e.pointer)) {
+        g.touches[e.pointer] = p;
       }
-      if (_game.touches.isNotEmpty && _game.touches.keys.first != e.pointer) return;
+      if (g.touches.isNotEmpty && g.touches.keys.first != e.pointer) return;
     }
-    _game.mouseX = p.dx;
-    _game.mouseY = p.dy;
+    g.mouseX = p.dx;
+    g.mouseY = p.dy;
     if (e.kind == ui.PointerDeviceKind.mouse) {
       // Flutter's button bits: 1 left, 2 right, 4 middle, 8 back, 16 forward.
       const order = [(1, 0), (4, 1), (2, 2), (8, 3), (16, 4)];
       for (final (bit, b) in order) {
         if (e.buttons & bit != 0) {
-          if (_game.buttons.add(b)) _game.buttonsPressed.add(b);
+          if (g.buttons.add(b)) g.buttonsPressed.add(b);
         } else {
-          _game.buttons.remove(b);
+          g.buttons.remove(b);
         }
       }
     }
-    if (down == true) _game.mousePressed = true;
-    if (down != null) _game.mouseDown = down;
+    if (down == true) g.mousePressed = true;
+    if (down != null) g.mouseDown = down;
   }
 
 
   double _scale(Size screen) =>
-      _game.width == 0 ? 1 : (screen.width / _game.width) < (screen.height / _game.height) ? screen.width / _game.width : screen.height / _game.height;
+      g.width == 0 ? 1 : (screen.width / g.width) < (screen.height / g.height) ? screen.width / g.width : screen.height / g.height;
 
   /// The frame: canvas drawing, with each video's picture placed between
   /// what was drawn before it and what was drawn after.
   Widget _layers() {
     final s = _scale(_screen);
-    final ox = (_screen.width - _game.width * s) / 2, oy = (_screen.height - _game.height * s) / 2;
+    final ox = (_screen.width - g.width * s) / 2, oy = (_screen.height - g.height * s) / 2;
     final layers = <Widget>[];
     var part = <void Function(Canvas)>[];
     void paint() {
-      layers.add(CustomPaint(size: Size.infinite, painter: _GamePainter(part, layers.isEmpty ? _game.clear : null, s)));
+      layers.add(CustomPaint(size: Size.infinite, painter: _GamePainter(part, layers.isEmpty ? g.clear : null, s)));
       part = [];
     }
-    for (final op in _game.drawing) {
+    for (final op in g.drawing) {
       if (op is _VideoOp) {
         final picture = gameVideos?.view(op.name), size = gameVideos?.size(op.name);
         if (picture == null || size == null) continue;
@@ -683,64 +710,72 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
     }
     paint();
     if (layers.length == 1) return layers.first;
-    return ClipRect(clipper: _GameArea(Rect.fromLTWH(ox, oy, _game.width * s, _game.height * s)), child: Stack(children: layers));
+    return ClipRect(clipper: _GameArea(Rect.fromLTWH(ox, oy, g.width * s, g.height * s)), child: Stack(children: layers));
   }
 
   @override
   Widget build(BuildContext context) {
     return Focus(
       focusNode: _focus,
-      autofocus: true,
+      autofocus: !_embedded,
       onKeyEvent: (node, e) {
         if (e is KeyDownEvent || e is KeyRepeatEvent) {
           if (e.physicalKey == PhysicalKeyboardKey.backspace) {
-            _game.typed += '\b';
+            g.typed += '\b';
           } else if (e.physicalKey == PhysicalKeyboardKey.enter || e.physicalKey == PhysicalKeyboardKey.numpadEnter) {
-            _game.typed += '\n';
+            g.typed += '\n';
           } else if (e.character != null && e.character!.runes.every((r) => r >= 32 && r != 127)) {
-            _game.typed += e.character!;
+            g.typed += e.character!;
           }
         }
         final button = _padButtons[e.physicalKey];
         if (button != null) {
           if (e is KeyDownEvent) {
-            _game.padSeen = true;
-            _game.padDown.add(button);
+            g.padSeen = true;
+            g.padDown.add(button);
           } else if (e is KeyUpEvent) {
-            _game.padDown.remove(button);
+            g.padDown.remove(button);
           }
           return KeyEventResult.handled;
         }
         final name = _keyName(e.physicalKey);
         if (name == null) return KeyEventResult.ignored;
         if (e is KeyDownEvent) {
-          _game.pressed.add(name);
-          _game.down.add(name);
+          g.pressed.add(name);
+          g.down.add(name);
         } else if (e is KeyUpEvent) {
-          _game.down.remove(name);
+          g.down.remove(name);
         }
         return KeyEventResult.handled;
       },
       child: ColoredBox(
-        color: const Color(0xFF000000),
+        color: _embedded ? const Color(0x00000000) : const Color(0xFF000000),
         child: LayoutBuilder(builder: (context, box) {
           _screen = box.biggest;
+          // A <Game> view's game is the size of its box.
+          if (_embedded) {
+            g.width = _screen.width;
+            g.height = _screen.height;
+          }
           // A filling game takes the screen, as it turns too; any game
           // knows its points per game pixel.
-          if (_game.fill) {
-            _game.fitTo(_screen.width, _screen.height);
+          if (g.fill) {
+            g.fitTo(_screen.width, _screen.height);
           } else {
-            _game.scale = _scale(_screen);
+            g.scale = _scale(_screen);
           }
-          return MouseRegion(cursor: _cursor(_game.cursorUi.isNotEmpty ? _game.cursorUi : _game.cursorName), child: Listener(
-            onPointerDown: (e) => _pointer(e, down: true),
+          return MouseRegion(cursor: _cursor(g.cursorUi.isNotEmpty ? g.cursorUi : g.cursorName), child: Listener(
+            onPointerDown: (e) {
+              if (_embedded) _focus.requestFocus();
+              _pointer(e, down: true);
+            },
             onPointerMove: (e) => _pointer(e),
             onPointerHover: (e) => _pointer(e),
             onPointerUp: (e) => _pointer(e, down: false),
             onPointerCancel: (e) => _pointer(e, down: false),
             // The wheel in lines (about 20 pixels each), down positive.
             onPointerSignal: (e) {
-              if (e is PointerScrollEvent) _game.wheel += e.scrollDelta.dy / 20;
+              if (e is PointerScrollEvent) g.wheel += e.scrollDelta.dy / 20;
             },
             child: _layers(),
           ));
@@ -1400,6 +1435,15 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
         max: _num(a['max']) ?? 1,
         onChanged: c == null ? null : (v) => c(v),
       );
+    case 'Game':
+      // A game in a box of the page; 300 wide where the row leaves it free, 300 tall.
+      final frame = on['onFrame'];
+      final h = _num(a['height']);
+      w = LayoutBuilder(builder: (context, box) => SizedBox(
+        width: box.hasBoundedWidth ? box.maxWidth : 300,
+        height: h ?? (box.hasBoundedHeight ? box.maxHeight : 300),
+        child: GameView(onFrame: frame),
+      ));
     case 'Image':
       final src = '${a['src'] ?? first() ?? ''}';
       w = src.startsWith('http') ? Image.network(src) : Image.asset(src);
