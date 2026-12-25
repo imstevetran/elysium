@@ -629,28 +629,46 @@ impl<'a> RustEmitter<'a> {
                 self.indent -= 1;
                 self.line("}");
                 self.line("");
-                self.line("fn __specs() -> Vec<(&'static str, Vec<Feat>)> {");
-                self.indent += 1;
-                self.line("vec![");
-                self.indent += 1;
-                for s in specs {
-                    self.line(&format!("({}, vec![", rust_str(&s.name)));
-                    self.indent += 1;
+                // Each test is a function of its own, and the table is built in
+                // parts: a file with thousands of tests (a ported package's)
+                // is many small functions for rustc, not one huge one.
+                let mut n = 0;
+                let mut table: Vec<(String, Vec<(String, usize)>)> = Vec::new();
+                for s in &specs {
+                    let mut feats = Vec::new();
                     for feat in &s.feats {
-                        self.line(&format!("({}, Box::new(|| -> R {{", rust_str(&feat.name)));
+                        self.line(&format!("fn __feat_{}() -> R {{", n));
                         self.indent += 1;
                         self.prepare_function(&feat.body);
                         self.push_scope();
                         self.function_body(&[], &feat.body, false);
                         self.pop_scope();
                         self.indent -= 1;
-                        self.line("}) as Box<dyn Fn() -> R>),");
+                        self.line("}");
+                        feats.push((feat.name.clone(), n));
+                        n += 1;
+                    }
+                    table.push((s.name.clone(), feats));
+                }
+                self.line("");
+                let parts: Vec<_> = table.chunks(200).collect();
+                for (i, part) in parts.iter().enumerate() {
+                    self.line(&format!("fn __specs_{}(out: &mut Vec<(&'static str, Vec<Feat>)>) {{", i));
+                    self.indent += 1;
+                    for (name, feats) in part.iter() {
+                        let list: Vec<String> = feats.iter().map(|(f, k)| format!("({}, Box::new(__feat_{}) as Box<dyn Fn() -> R>)", rust_str(f), k)).collect();
+                        self.line(&format!("out.push(({}, vec![{}]));", rust_str(name), list.join(", ")));
                     }
                     self.indent -= 1;
-                    self.line("]),");
+                    self.line("}");
                 }
-                self.indent -= 1;
-                self.line("]");
+                self.line("fn __specs() -> Vec<(&'static str, Vec<Feat>)> {");
+                self.indent += 1;
+                self.line("let mut out = Vec::new();");
+                for i in 0..parts.len() {
+                    self.line(&format!("__specs_{}(&mut out);", i));
+                }
+                self.line("out");
                 self.indent -= 1;
                 self.line("}");
                 self.line("");

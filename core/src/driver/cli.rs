@@ -227,7 +227,7 @@ pub enum Commands {
         /// Target environment for stub resolution (default: test)
         #[arg(long, default_value = "test")]
         env: String,
-        /// What to run the tests on: js (default, Node), dart, or native (checks only, for now)
+        /// What to run the tests on: js (default, Node), dart, or native (compiled through Rust)
         #[arg(long, default_value = "js")]
         target: String,
     },
