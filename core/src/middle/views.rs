@@ -64,8 +64,15 @@ pub const COMMON: &[(&str, ArgType, bool)] = &[
     ("radius", ArgType::Num, false),
     // A line around it: "1 #e4e4e7" (its width, then its colour), or a colour alone (1 wide).
     ("border", ArgType::String, false),
-    // How high it floats over what's under it: 0 none, 1 a little, up to 4.
-    ("shadow", ArgType::Num, false),
+    // How high it floats over what's under it: 0 none, 1 a little, up to 4;
+    // or "0 8 24 #1c191722" (across, down, blur, colour).
+    ("shadow", ArgType::Shown, false),
+    // How much shows through it: 0 (none of it shows) to 1.
+    ("opacity", ArgType::Num, false),
+    // Its background and text colour under the mouse, and its background while pressed.
+    ("hoverBackground", ArgType::String, false),
+    ("hoverColor", ArgType::String, false),
+    ("pressedBackground", ArgType::String, false),
     // How the view comes in when it appears: "fade", "slide" (up from a
     // little below) or "scale" (grows from smaller).
     ("transition", ArgType::String, false),

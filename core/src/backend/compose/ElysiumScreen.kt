@@ -36,6 +36,19 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.semantics.semantics
@@ -268,6 +281,64 @@ fun schemeOf(dark: Boolean): ColorScheme {
     )
 }
 
+/** A grid of dots behind a view: their colour, how far apart and how big (dp), a colour under them. */
+class Dots(val color: Color, val gap: Float, val size: Float, val under: Color?)
+
+/** What a background paints: a colour, a gradient's brush, or dots. */
+class ViewPaint(val color: Color?, val brush: Brush?, val dots: Dots?)
+
+/** A call's arguments, split at the commas outside brackets. */
+fun argsOf(t: String): List<String> {
+    val out = mutableListOf<String>()
+    var depth = 0
+    val cur = StringBuilder()
+    for (ch in t) {
+        if (ch == '(') depth++
+        if (ch == ')') depth--
+        if (ch == ',' && depth == 0) { out.add(cur.toString().trim()); cur.clear() } else cur.append(ch)
+    }
+    if (cur.isNotBlank()) out.add(cur.toString().trim())
+    return out
+}
+
+/** background="gradient(180, #f6f1e7, #efe7d6)" (its angle, as on the web:
+ *  180 goes down, then its colours) or "dots(#d6cfc0, 16, 1.5)"; else a colour. */
+fun paintOf(v: String?): ViewPaint {
+    if (v == null) return ViewPaint(null, null, null)
+    val m = Regex("^(gradient|dots)\\((.*)\\)$").find(v.trim()) ?: return ViewPaint(color(v), null, null)
+    val xs = argsOf(m.groupValues[2])
+    if (m.groupValues[1] == "gradient") {
+        val angle = xs.firstOrNull()?.toDoubleOrNull()
+        var stops = (if (angle == null) xs else xs.drop(1)).map { color(it) ?: Color.Transparent }
+        if (stops.size < 2) stops = stops + stops
+        val t = Math.toRadians(angle ?: 180.0)
+        val brush = object : ShaderBrush() {
+            override fun createShader(size: Size): Shader {
+                // The CSS gradient line: through the middle, long enough to reach the corners.
+                val dx = kotlin.math.sin(t).toFloat()
+                val dy = -kotlin.math.cos(t).toFloat()
+                val half = (kotlin.math.abs(size.width * dx) + kotlin.math.abs(size.height * dy)) / 2
+                val c = Offset(size.width / 2, size.height / 2)
+                return LinearGradientShader(c - Offset(dx * half, dy * half), c + Offset(dx * half, dy * half), stops)
+            }
+        }
+        return ViewPaint(null, brush, null)
+    }
+    return ViewPaint(null, null, Dots(color(xs.getOrNull(0)) ?: Color(0x33000000), xs.getOrNull(1)?.toFloatOrNull() ?: 16f, xs.getOrNull(2)?.toFloatOrNull() ?: 1f, xs.getOrNull(3)?.let { color(it) }))
+}
+
+/** shadow="0 8 24 #1c191722": across, down, blur, colour (a number is a level instead). */
+fun shadowOf(v: String?): androidx.compose.ui.graphics.shadow.Shadow? {
+    if (v == null || v.toDoubleOrNull() != null) return null
+    val parts = v.trim().split(Regex("\\s+")).toMutableList()
+    val nums = mutableListOf<Float>()
+    while (parts.isNotEmpty() && parts.first().toFloatOrNull() != null) nums.add(parts.removeAt(0).toFloat())
+    if (nums.isEmpty()) return null
+    val (x, y, blur) = when (nums.size) { 1 -> listOf(0f, 0f, nums[0]); 2 -> listOf(0f, nums[0], nums[1]); else -> nums }
+    // A CSS blur is twice its sigma; Compose's radius is the same as CSS's blur.
+    return androidx.compose.ui.graphics.shadow.Shadow(radius = blur.dp, color = color(parts.joinToString(" ")) ?: Color(0x33000000), offset = DpOffset(x.dp, y.dp))
+}
+
 fun color(v: String?): Color? {
     if (v == null) return null
     // "surface/50": a colour or role at 50% opacity.
@@ -289,6 +360,8 @@ fun plainColor(v: String): Color? {
     named[v.lowercase()]?.let { return it }
     var hex = v.removePrefix("#")
     if (hex.length == 3) hex = hex.map { "$it$it" }.joinToString("")
+    // #rrggbbaa: its opacity last, as in CSS.
+    if (hex.length == 8) return hex.toLongOrNull(16)?.let { Color(((it and 0xFF) shl 24) or (it ushr 8)) }
     return hex.takeIf { it.length == 6 }?.toLongOrNull(16)?.let { Color(0xFF000000 or it) }
 }
 
@@ -350,17 +423,61 @@ private fun NodeBody(node: Node, screen: Screen) {
     if (node.number("minHeight") != null || node.number("maxHeight") != null) {
         m = m.heightIn(min = node.number("minHeight")?.dp ?: androidx.compose.ui.unit.Dp.Unspecified, max = node.number("maxHeight")?.dp ?: androidx.compose.ui.unit.Dp.Unspecified)
     }
-    val bg = color(node.text("background"))
+    // Colours under the mouse and while pressed: watched without taking
+    // the taps, so a Button or a Card still gets its clicks.
+    val hoverBg = node.text("hoverBackground")
+    val hoverFg = color(node.text("hoverColor"))
+    val pressBg = node.text("pressedBackground")
+    var over by remember { mutableStateOf(false) }
+    var down by remember { mutableStateOf(false) }
+    if (hoverBg != null || hoverFg != null || pressBg != null) {
+        m = m.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    when (e.type) {
+                        PointerEventType.Enter -> over = true
+                        PointerEventType.Exit -> { over = false; down = false }
+                        else -> down = e.changes.any { it.pressed }
+                    }
+                }
+            }
+        }
+    }
+    // background: a colour, a gradient(...) or dots(...).
+    val paint = paintOf(if (down && pressBg != null) pressBg else if (over && hoverBg != null) hoverBg else node.text("background"))
+    val bg = paint.color
     // Rounded corners, a shadow under it, a line around it.
     val shape = RoundedCornerShape((node.number("radius") ?: 0.0).dp)
-    val lift = (node.number("shadow") ?: 0.0).coerceIn(0.0, 4.0)
-    if (lift > 0) m = m.shadow(lift.dp, shape, clip = false)
+    val soft = shadowOf(node.text("shadow"))
+    if (soft != null) {
+        m = m.dropShadow(shape, soft)
+    } else {
+        val lift = (node.number("shadow") ?: 0.0).coerceIn(0.0, 4.0)
+        if (lift > 0) m = m.shadow(lift.dp, shape, clip = false)
+    }
     if (glide) {
         val shown by animateColorAsState(bg ?: Color.Transparent, tween(250))
         m = m.background(shown, shape)
     } else {
         bg?.let { m = m.background(it, shape) }
     }
+    paint.brush?.let { m = m.background(it, shape) }
+    paint.dots?.let { d ->
+        m = m.clip(shape).drawBehind {
+            d.under?.let { drawRect(it) }
+            var y = d.gap / 2
+            while (y < size.height + d.gap) {
+                var x = d.gap / 2
+                while (x < size.width + d.gap) {
+                    drawCircle(d.color, d.size.dp.toPx(), Offset(x.dp.toPx(), y.dp.toPx()))
+                    x += d.gap
+                }
+                y += d.gap
+            }
+        }
+    }
+    node.number("opacity")?.let { m = m.alpha(it.toFloat().coerceIn(0f, 1f)) }
     borderOf(node.text("border"))?.let { (w, c) -> m = m.border(w.dp, c, shape) }
     // Rounded corners clip what's inside (a picture, a game).
     if ((node.number("radius") ?: 0.0) > 0) m = m.clip(shape)
@@ -383,7 +500,7 @@ private fun NodeBody(node: Node, screen: Screen) {
     }
     val gap = node.number("spacing") ?: 8.0
     val spacing = Arrangement.spacedBy(gap.dp)
-    val tint = color(node.text("color"))
+    val tint = (if (over) hoverFg else null) ?: color(node.text("color"))
     CompositionLocalProvider(LocalContentColor provides (tint ?: LocalContentColor.current)) {
         when (node.type) {
             "Text" -> {

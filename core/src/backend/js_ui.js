@@ -154,10 +154,52 @@ const __ui = (() => {
     const w = Number(parts[0]);
     return Number.isFinite(w) ? `${w}px solid ${color(parts[1] || "#000")}` : `1px solid ${color(parts[0])}`;
   }
-  // shadow={n}: how high it floats, 0 to 4.
+  // shadow={n}: how high it floats, 0 to 4; or shadow="0 8 24 #1c191722":
+  // its offset across and down, its blur, then its colour.
   function shadowCss(n) {
+    if (typeof n === "string") {
+      const sh = shadowParts(n);
+      return sh ? `${sh.x}px ${sh.y}px ${sh.blur}px ${color(sh.color)}` : "";
+    }
     const k = Math.min(4, Math.max(0, Number(n) || 0));
     return k > 0 ? `0 ${k}px ${k * 3}px rgba(0, 0, 0, ${0.08 + k * 0.03})` : "";
+  }
+  function shadowParts(t) {
+    const parts = t.trim().split(/\s+/);
+    const nums = [];
+    while (parts.length && Number.isFinite(Number(parts[0]))) nums.push(Number(parts.shift()));
+    if (!nums.length) return null;
+    const [x, y, blur] = nums.length === 1 ? [0, 0, nums[0]] : nums.length === 2 ? [0, nums[0], nums[1]] : nums;
+    return { x, y, blur, color: parts.join(" ") || "rgba(0, 0, 0, .2)" };
+  }
+  // A call's arguments, split at the commas outside brackets.
+  function args(t) {
+    const out = [];
+    let depth = 0, cur = "";
+    for (const ch of t) {
+      if (ch === "(") depth++;
+      if (ch === ")") depth--;
+      if (ch === "," && depth === 0) { out.push(cur.trim()); cur = ""; } else cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+  // background: a colour or role; "gradient(180, #f6f1e7, #efe7d6)" (its
+  // angle, 180 going down, then its colours); or "dots(#d6cfc0, 16, 1.5)",
+  // a grid of dots (their colour, how far apart, how big; a colour under them last).
+  function backgroundCss(v) {
+    if (typeof v !== "string") return "";
+    const m = /^(gradient|dots)\((.*)\)$/.exec(v.trim());
+    if (!m) return color(v) || "";
+    const xs = args(m[2]);
+    if (m[1] === "gradient") {
+      const angle = Number(xs[0]);
+      const stops = (Number.isFinite(angle) ? xs.slice(1) : xs).map(color);
+      return `linear-gradient(${Number.isFinite(angle) ? angle : 180}deg, ${stops.join(", ")})`;
+    }
+    const gap = Number(xs[1]) || 16, size = Number(xs[2]) || 1;
+    const dots = `radial-gradient(circle, ${color(xs[0])} ${size}px, transparent ${size + 0.5}px) 0 0 / ${gap}px ${gap}px`;
+    return xs[3] ? `${dots}, ${color(xs[3])}` : dots;
   }
 
   function fire(rec, event, value) {
@@ -211,7 +253,15 @@ const __ui = (() => {
     const d = rec.dom, a = v.a;
     const s = d.style;
     s.color = color(a.color) || "";
-    s.background = color(a.background) || "";
+    s.background = backgroundCss(a.background);
+    // opacity, and the colours under the mouse and while pressed.
+    s.opacity = typeof a.opacity === "number" ? String(Math.min(1, Math.max(0, a.opacity))) : "";
+    const hover = [["hoverBackground", "--ely-hover-bg", backgroundCss], ["hoverColor", "--ely-hover-fg", color], ["pressedBackground", "--ely-press-bg", backgroundCss]];
+    for (const [k, name, css] of hover) {
+      const has = typeof a[k] === "string";
+      if (has) s.setProperty(name, css(a[k])); else s.removeProperty(name);
+      d.classList.toggle("ely-" + name.slice(6), has);
+    }
     s.padding = px(a.padding) || "";
     s.width = px(a.width) || "";
     s.height = px(a.height) || "";
@@ -756,6 +806,10 @@ const __ui = (() => {
     .ely-row > .ely-row { width: auto; }
     .ely-screen-body > .ely-row, .ely-screen-body > .ely-wide { align-self: stretch; }
     .ely-text { margin: 0; font-size: inherit; font-weight: inherit; }
+    .ely-hover-bg, .ely-hover-fg, .ely-press-bg { transition: background .15s, color .15s; }
+    .ely-hover-bg:hover { background: var(--ely-hover-bg) !important; }
+    .ely-hover-fg:hover { color: var(--ely-hover-fg) !important; }
+    .ely-press-bg:active { background: var(--ely-press-bg) !important; }
     .ely-svg { display: block; flex-shrink: 0; overflow: visible; }
     .ely-link { color: var(--ely-primary, #4f5b92); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
     .ely-button { font: inherit; border: 0; border-radius: var(--ely-radius, 20px); padding: 10px 24px; background: var(--ely-primary, #4f5b92); color: var(--ely-on-primary, #fff); cursor: pointer; }

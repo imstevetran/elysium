@@ -9,7 +9,7 @@
 //!
 //! Sass and SCSS are compiled with grass first; Less is turned into SCSS
 //! (its variables, mixins and `&:extend`) and compiled the same way. What
-//! a view can't show yet (`transform`, `:hover`, a gradient) is left out
+//! a view can't show yet (`transform`, a radial gradient) is left out
 //! with a warning that says so.
 
 use crate::frontend::ast::{self, Expr, Literal, Node, Stmt, ViewArg, ViewChild, ViewNode};
@@ -451,6 +451,12 @@ fn rule(sel: &str, decls: &[(String, String)], dark: bool, sheet: &mut Sheet) {
         if dark { sheet.dark.extend(roles) } else { sheet.light.extend(roles) }
         return;
     }
+    // `.card:hover` and `.card:active`: the colours under the mouse and while pressed.
+    let (sel, state) = match sel.rsplit_once(':') {
+        Some((base, "hover")) => (base, Some("hover")),
+        Some((base, "active")) => (base, Some("active")),
+        _ => (sel, None),
+    };
     let target = if let Some(class) = sel.strip_prefix('.') {
         if class.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
             Some(Sel::Class(class.to_string()))
@@ -478,11 +484,86 @@ fn rule(sel: &str, decls: &[(String, String)], dark: bool, sheet: &mut Sheet) {
     let mut props = Vec::new();
     for (k, v) in decls {
         match prop(k, v) {
-            Ok(mut p) => props.append(&mut p),
+            Ok(p) => {
+                for (name, val) in p {
+                    let renamed = match (state, name.as_str()) {
+                        (None, _) => Some(name),
+                        (Some("hover"), "background") => Some("hoverBackground".to_string()),
+                        (Some("hover"), "color") => Some("hoverColor".to_string()),
+                        (Some("active"), "background") => Some("pressedBackground".to_string()),
+                        _ => None,
+                    };
+                    match renamed {
+                        Some(n) => props.push((n, val)),
+                        None => sheet.warnings.push(format!("`{}:{} {{ {}: {} }}` is left out: under the mouse a view changes its background and colour, and while pressed its background", sel, state.unwrap_or(""), k, v)),
+                    }
+                }
+            }
             Err(why) => sheet.warnings.push(format!("`{} {{ {}: {} }}` is left out: {}", sel, k, v, why)),
         }
     }
     sheet.rules.push(Rule { sel: target, props });
+}
+
+/// Splits at the commas outside brackets.
+fn top_split(v: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0;
+    for c in v.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if c == ',' && depth == 0 {
+            out.push(cur.trim().to_string());
+            cur.clear();
+        } else {
+            cur.push(c);
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+/// `linear-gradient(to right, #fff, #eee 80%)` as `gradient(90, #fff, #eee)`
+/// (its angle, 180 going down, then its colours; their positions are left out).
+fn gradient(v: &str) -> Option<String> {
+    let t = v.trim();
+    let inner = t.get("linear-gradient(".len()..t.len().checked_sub(1)?)?;
+    let mut parts = top_split(inner);
+    let first = parts.first()?.to_ascii_lowercase();
+    let angle = if let Some(d) = first.strip_suffix("deg") {
+        parts.remove(0);
+        d.trim().parse::<f64>().ok()?
+    } else if let Some(to) = first.strip_prefix("to ") {
+        parts.remove(0);
+        match to.trim() {
+            "top" => 0.0,
+            "right" => 90.0,
+            "bottom" => 180.0,
+            "left" => 270.0,
+            "top right" | "right top" => 45.0,
+            "bottom right" | "right bottom" => 135.0,
+            "bottom left" | "left bottom" => 225.0,
+            "top left" | "left top" => 315.0,
+            _ => return None,
+        }
+    } else {
+        180.0
+    };
+    let stops: Vec<String> = parts
+        .iter()
+        .map(|p| words(p).into_iter().find_map(|w| match color(&w) { Some(Val::Str(c)) => Some(c), _ => None }))
+        .collect::<Option<_>>()?;
+    if stops.is_empty() {
+        return None;
+    }
+    let a = if angle.fract() == 0.0 { format!("{}", angle as i64) } else { format!("{}", angle) };
+    Some(format!("gradient({}, {})", a, stops.join(", ")))
 }
 
 fn font(v: &str) -> String {
@@ -666,7 +747,18 @@ fn prop(k: &str, v: &str) -> Result<Vec<(String, Val)>, String> {
             one("radius", length(&ws.first().cloned().unwrap_or_default()).map(Val::Num), "a radius is in px")
         }
         "color" => one("color", color(v), "a colour is #rgb, #rrggbb, rgb(), hsl(), a name or var(--role)"),
-        "background" | "background-color" => one("background", color(v), "a view's background is one colour (gradients and pictures aren't yet)"),
+        "background" | "background-color" | "background-image" if v.trim().to_ascii_lowercase().starts_with("linear-gradient(") => {
+            Ok(vec![("background".into(), Val::Str(gradient(v).ok_or("a gradient here is linear-gradient(an angle or `to bottom`, then its colours)")?))])
+        }
+        "background" | "background-color" => one("background", color(v), "a view's background is a colour or a linear-gradient (pictures aren't yet)"),
+        "opacity" => {
+            let t = v.trim();
+            let n = match t.strip_suffix('%') {
+                Some(p) => p.trim().parse::<f64>().map(|p| p / 100.0),
+                None => t.parse::<f64>(),
+            };
+            Ok(vec![("opacity".into(), Val::Num(n.map_err(|_| "an opacity is 0 to 1 (or a percentage)".to_string())?.clamp(0.0, 1.0)))])
+        }
         "border" => {
             if v.trim() == "none" || v.trim() == "0" {
                 return Ok(vec![]);
@@ -688,11 +780,19 @@ fn prop(k: &str, v: &str) -> Result<Vec<(String, Val)>, String> {
             if v.trim() == "none" {
                 return Ok(vec![("shadow".into(), Val::Num(0.0))]);
             }
-            // Its blur says how high the view floats: 0 to 4.
-            let lens: Vec<f64> = words(v.split(',').next().unwrap_or("")).iter().filter_map(|w| length(w)).collect();
-            let blur = lens.get(2).copied().unwrap_or(0.0);
-            let level = if blur <= 0.0 { 0.0 } else if blur <= 3.0 { 1.0 } else if blur <= 8.0 { 2.0 } else if blur <= 16.0 { 3.0 } else { 4.0 };
-            Ok(vec![("shadow".into(), Val::Num(level))])
+            // The first shadow as it is: across, down, blur, colour.
+            let first = top_split(v).into_iter().next().unwrap_or_default();
+            let ws = words(&first);
+            if ws.iter().any(|w| w == "inset") {
+                return Err("a shadow inside a view (inset) isn't a view style yet".into());
+            }
+            let lens: Vec<f64> = ws.iter().filter_map(|w| length(w)).collect();
+            if lens.len() < 2 {
+                return Err("a shadow here is its offset across and down, its blur, then its colour".into());
+            }
+            let col = ws.iter().find_map(|w| match color(w) { Some(Val::Str(c)) => Some(c), _ => None }).unwrap_or_else(|| "#000000/20".into());
+            let n = |x: f64| if x.fract() == 0.0 { format!("{}", x as i64) } else { format!("{}", x) };
+            Ok(vec![("shadow".into(), Val::Str(format!("{} {} {} {}", n(lens[0]), n(lens[1]), n(lens.get(2).copied().unwrap_or(0.0)), col)))])
         }
         "cursor" => Ok(vec![("cursor".into(), Val::Str(v.trim().trim_matches('"').to_string()))]),
         "transition" => Ok(vec![("animate".into(), Val::Bool(v.trim() != "none"))]),
@@ -970,10 +1070,27 @@ mod tests {
                 ("background".into(), Val::Str("#ffffff/50".into())),
                 ("radius".into(), Val::Num(8.0)),
                 ("border".into(), Val::Str("1 #e4e4e7".into())),
-                ("shadow".into(), Val::Num(2.0)),
+                ("shadow".into(), Val::Str("0 2 8 #000000/10".into())),
             ]
         );
         assert!(s.warnings.iter().any(|w| w.contains("transform")), "{:?}", s.warnings);
+    }
+
+    #[test]
+    fn looks_become_view_props() {
+        let s = from_css(".panel { background: linear-gradient(to right, #1f3a5f, rgba(61, 106, 158, 0.5) 80%); opacity: 60%; box-shadow: 0 8px 24px rgba(28, 25, 23, 0.13), 0 1px 2px #000 }\n.panel:hover { background: #efe7d6; color: var(--primary) }\n.panel:active { background: #e4d9c3; padding: 4px }");
+        assert_eq!(
+            props_of(&s, "panel"),
+            vec![
+                ("background".into(), Val::Str("gradient(90, #1f3a5f, #3d6a9e/50)".into())),
+                ("opacity".into(), Val::Num(0.6)),
+                ("shadow".into(), Val::Str("0 8 24 #1c1917/13".into())),
+                ("hoverBackground".into(), Val::Str("#efe7d6".into())),
+                ("hoverColor".into(), Val::Str("primary".into())),
+                ("pressedBackground".into(), Val::Str("#e4d9c3".into())),
+            ]
+        );
+        assert!(s.warnings.iter().any(|w| w.contains("padding")), "{:?}", s.warnings);
     }
 
     #[test]

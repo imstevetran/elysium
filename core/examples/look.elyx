@@ -1,0 +1,32 @@
+// How views look: a soft shadow (across, down, blur, colour), a gradient or
+// a grid of dots behind them, colours under the mouse and while pressed,
+// and opacity. The same on the web, Flutter, SwiftUI and Compose.
+
+theme {
+    primary: "#1f3a5f"
+    background: "#f6f1e7"
+    surface: "#fffdf8"
+    text: "#1c1917"
+}
+
+component Look {
+    state saved = false
+
+    render {
+        <Column spacing={16} padding={24} background="dots(#d6cfc0, 16, 1.5)">
+            <Column padding={20} radius={14} background="surface" shadow="0 8 24 #1c191722" spacing={8}>
+                <Text size={22} weight={700}>"Oak Lane"</Text>
+                <Text color="#57534e">"A bungalow from 1938."</Text>
+            </Column>
+            <Column padding={20} radius={14} background="gradient(135, #1f3a5f, #3d6a9e)" color="#ffffff">
+                <Text size={18} weight={600}>"Build pack ready"</Text>
+            </Column>
+            <Row spacing={12}>
+                <Card padding={14} radius={10} background="surface" hoverBackground="#efe7d6" pressedBackground="#e4d9c3" onClick={saved = !saved}>
+                    <Text>{if saved { "Saved" } else { "Save" }}</Text>
+                </Card>
+                <Text opacity={0.5}>"Not checked yet"</Text>
+            </Row>
+        </Column>
+    }
+}

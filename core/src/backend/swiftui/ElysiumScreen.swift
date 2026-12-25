@@ -222,6 +222,13 @@ func plainColor(_ v: String) -> Color? {
     if let c = named[v.lowercased()] { return c }
     var hex = v.hasPrefix("#") ? String(v.dropFirst()) : v
     if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
+    // #rrggbbaa: its opacity last, as in CSS.
+    if hex.count == 8, let n = UInt32(hex, radix: 16) {
+        let r = Double((n >> 24) & 255) / 255
+        let g = Double((n >> 16) & 255) / 255
+        let b = Double((n >> 8) & 255) / 255
+        return Color(red: r, green: g, blue: b).opacity(Double(n & 255) / 255)
+    }
     guard hex.count == 6, let n = UInt32(hex, radix: 16) else { return nil }
     return Color(red: Double((n >> 16) & 255) / 255, green: Double((n >> 8) & 255) / 255, blue: Double(n & 255) / 255)
 }
@@ -482,13 +489,17 @@ struct NodeView: View {
             .frame(minWidth: node.number("minWidth"), maxWidth: node.number("maxWidth") ?? (fillsWidth && node.number("width") == nil ? .infinity : nil),
                    minHeight: node.number("minHeight"), maxHeight: node.number("maxHeight") ?? (fillsHeight && node.number("height") == nil ? .infinity : nil),
                    alignment: .topLeading)
-            .modifier(Tint(color: color(node.text("color"))))
             .modifier(Decor(
-                fill: color(node.text("background")),
+                background: node.text("background"),
+                hoverBackground: node.text("hoverBackground"),
+                pressedBackground: node.text("pressedBackground"),
+                tint: color(node.text("color")),
+                hoverTint: color(node.text("hoverColor")),
                 radius: node.number("radius") ?? 0,
                 line: line(node.text("border")),
-                lift: min(4, max(0, node.number("shadow") ?? 0))
+                shadow: shadowOf(node.text("shadow"))
             ))
+            .opacity(Double(min(1, max(0, node.number("opacity") ?? 1))))
             .modifier(Pointer(name: node.text("cursor")))
             .modifier(access)
             // animate={true}: its size, padding and colours glide when they change.
@@ -516,21 +527,163 @@ struct NodeView: View {
 
 /// A view's background with rounded corners, a line around it and a shadow under it.
 struct Decor: ViewModifier {
-    let fill: Color?
+    let background: String?
+    let hoverBackground: String?
+    let pressedBackground: String?
+    let tint: Color?
+    let hoverTint: Color?
     let radius: CGFloat
     let line: (CGFloat, Color)?
-    let lift: CGFloat
+    let shadow: SoftShadow?
+    @State private var over = false
+    @State private var down = false
+
+    /// What it paints now: its background, or the one under the mouse or while pressed.
+    private var paint: ViewPaint {
+        if down, let p = pressedBackground { return paintOf(p) }
+        if over, let h = hoverBackground { return paintOf(h) }
+        return paintOf(background)
+    }
+    private var watches: Bool { hoverBackground != nil || pressedBackground != nil || hoverTint != nil }
+    private var shownTint: Color? { over ? (hoverTint ?? tint) : tint }
 
     func body(content: Content) -> some View {
-        content
+        let p = paint
+        let sh = shadow ?? SoftShadow(x: 0, y: 0, blur: 0, color: .clear)
+        let shape = RoundedRectangle(cornerRadius: radius)
+        return content
+            .modifier(Tint(color: shownTint))
             // Rounded corners clip what's inside (a picture, a game).
             .clipShape(Corners(radius: radius))
             .background(
-                RoundedRectangle(cornerRadius: radius)
-                    .fill(fill ?? .clear)
-                    .shadow(color: .black.opacity(lift > 0 ? 0.08 + lift * 0.03 : 0), radius: lift * 1.5, y: lift)
+                ZStack {
+                    shape.fill(p.color ?? .clear)
+                    if let g = p.gradient { shape.fill(g) }
+                    if let d = p.dots { DotsView(dots: d).clipShape(shape) }
+                }
+                // A CSS blur is twice SwiftUI's shadow radius.
+                .shadow(color: sh.color, radius: sh.blur / 2, x: sh.x, y: sh.y)
             )
-            .overlay(RoundedRectangle(cornerRadius: radius).stroke(line?.1 ?? .clear, lineWidth: line?.0 ?? 0))
+            .overlay(shape.stroke(line?.1 ?? .clear, lineWidth: line?.0 ?? 0))
+            .onHover { inside in if watches { over = inside; if !inside { down = false } } }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in if pressedBackground != nil { down = true } }
+                    .onEnded { _ in down = false },
+                including: pressedBackground != nil ? .all : .subviews
+            )
+    }
+}
+
+/// shadow={n} (0 to 4, how high it floats) or "0 8 24 #1c191722": across,
+/// down, blur (as on the web), colour.
+struct SoftShadow {
+    let x: CGFloat
+    let y: CGFloat
+    let blur: CGFloat
+    let color: Color
+}
+
+func shadowOf(_ v: String?) -> SoftShadow? {
+    guard let v = v?.trimmingCharacters(in: .whitespaces), !v.isEmpty else { return nil }
+    if let k = Double(v) {
+        let lift = CGFloat(min(4, max(0, k)))
+        return lift > 0 ? SoftShadow(x: 0, y: lift, blur: lift * 3, color: .black.opacity(0.08 + Double(lift) * 0.03)) : nil
+    }
+    var parts = v.split(whereSeparator: { $0 == " " }).map(String.init)
+    var nums: [CGFloat] = []
+    while let first = parts.first, let n = Double(first) {
+        nums.append(CGFloat(n))
+        parts.removeFirst()
+    }
+    if nums.isEmpty { return nil }
+    let shade = color(parts.joined(separator: " ")) ?? .black.opacity(0.2)
+    switch nums.count {
+    case 1: return SoftShadow(x: 0, y: 0, blur: nums[0], color: shade)
+    case 2: return SoftShadow(x: 0, y: nums[0], blur: nums[1], color: shade)
+    default: return SoftShadow(x: nums[0], y: nums[1], blur: nums[2], color: shade)
+    }
+}
+
+/// A grid of dots: their colour, how far apart, how big, a colour under them.
+struct Dots {
+    let color: Color
+    let gap: CGFloat
+    let size: CGFloat
+    let under: Color?
+}
+
+/// What a background paints: a colour, a gradient, or dots.
+struct ViewPaint {
+    var color: Color? = nil
+    var gradient: LinearGradient? = nil
+    var dots: Dots? = nil
+}
+
+/// A call's arguments, split at the commas outside brackets.
+func argsOf(_ t: String) -> [String] {
+    var out: [String] = []
+    var depth = 0
+    var cur = ""
+    for ch in t {
+        if ch == "(" { depth += 1 }
+        if ch == ")" { depth -= 1 }
+        if ch == "," && depth == 0 {
+            out.append(cur.trimmingCharacters(in: .whitespaces))
+            cur = ""
+        } else {
+            cur.append(ch)
+        }
+    }
+    let last = cur.trimmingCharacters(in: .whitespaces)
+    if !last.isEmpty { out.append(last) }
+    return out
+}
+
+/// background="gradient(180, #f6f1e7, #efe7d6)" (its angle, as on the web:
+/// 180 goes down, then its colours) or "dots(#d6cfc0, 16, 1.5)"; else a colour.
+func paintOf(_ v: String?) -> ViewPaint {
+    guard let v = v?.trimmingCharacters(in: .whitespaces) else { return ViewPaint() }
+    let isGradient = v.hasPrefix("gradient(") && v.hasSuffix(")")
+    let isDots = v.hasPrefix("dots(") && v.hasSuffix(")")
+    if !isGradient && !isDots { return ViewPaint(color: color(v)) }
+    let inner = String(v[v.index(after: v.firstIndex(of: "(")!)..<v.index(before: v.endIndex)])
+    let xs = argsOf(inner)
+    if isGradient {
+        let angle = xs.first.flatMap { Double($0) }
+        var stops: [Color] = (angle == nil ? xs : Array(xs.dropFirst())).map { color($0) ?? .clear }
+        if stops.count < 2 { stops += stops }
+        let t = (angle ?? 180) * .pi / 180
+        let dx = CGFloat(sin(t)) / 2
+        let dy = CGFloat(-cos(t)) / 2
+        let start = UnitPoint(x: 0.5 - dx, y: 0.5 - dy)
+        let end = UnitPoint(x: 0.5 + dx, y: 0.5 + dy)
+        return ViewPaint(gradient: LinearGradient(colors: stops, startPoint: start, endPoint: end))
+    }
+    let dotColor = xs.first.flatMap { color($0) } ?? .black.opacity(0.2)
+    let gap = CGFloat(xs.count > 1 ? Double(xs[1]) ?? 16 : 16)
+    let size = CGFloat(xs.count > 2 ? Double(xs[2]) ?? 1 : 1)
+    let under = xs.count > 3 ? color(xs[3]) : nil
+    return ViewPaint(dots: Dots(color: dotColor, gap: gap, size: size, under: under))
+}
+
+/// Dots drawn behind a view, one in the middle of each cell, as on the web.
+struct DotsView: View {
+    let dots: Dots
+    var body: some View {
+        Canvas { ctx, size in
+            if let u = dots.under { ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(u)) }
+            var y = dots.gap / 2
+            while y < size.height + dots.gap {
+                var x = dots.gap / 2
+                while x < size.width + dots.gap {
+                    let r = CGRect(x: x - dots.size, y: y - dots.size, width: dots.size * 2, height: dots.size * 2)
+                    ctx.fill(Path(ellipseIn: r), with: .color(dots.color))
+                    x += dots.gap
+                }
+                y += dots.gap
+            }
+        }
     }
 }
 

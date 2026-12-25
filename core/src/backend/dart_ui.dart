@@ -1432,7 +1432,10 @@ Color? _color(dynamic v) {
   };
   final n = names[v.toLowerCase()];
   if (n != null) return n;
+  // As in CSS (and on the web): #rgb, #rrggbb, or #rrggbbaa (its opacity last).
   var hex = v.replaceFirst('#', '');
+  if (hex.length == 3) hex = hex.split('').map((c) => '$c$c').join();
+  if (hex.length == 8) hex = hex.substring(6) + hex.substring(0, 6);
   if (hex.length == 6) hex = 'FF$hex';
   final i = int.tryParse(hex, radix: 16);
   return i == null ? null : Color(i);
@@ -1475,9 +1478,15 @@ Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
       child: w,
     );
   }
+  // Colours under the mouse and while pressed: drawn again with them.
+  if (a['hoverBackground'] is String || a['hoverColor'] is String || a['pressedBackground'] is String) {
+    return _HoverBox(a, w, appear);
+  }
   final cursor = a['cursor'];
   if (cursor is String && cursor.trim().isNotEmpty) w = MouseRegion(cursor: _cursor(cursor.trim().split(RegExp(r'\s+')).first), child: w);
-  final bg = _color(a['background']);
+  // background: a colour, a gradient(...), or dots(...) (drawn behind it).
+  final paint = _Paint.of(a['background']);
+  final bg = paint.color;
   final pad = _num(a['padding']);
   // animate={true}: its size, padding and colours glide when they change.
   final glide = a['animate'] == true;
@@ -1485,21 +1494,30 @@ Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
   // Rounded corners, a line around it, a shadow under it.
   final radius = _num(a['radius']);
   final line = _border(a['border']);
-  final lift = (_num(a['shadow']) ?? 0).clamp(0, 4).toDouble();
-  final decorated = radius != null || line != null || lift > 0;
+  final shadow = _shadow(a['shadow']);
+  final decorated = radius != null || line != null || shadow != null || paint.gradient != null;
   final deco = decorated
       ? BoxDecoration(
           color: bg,
+          gradient: paint.gradient,
           borderRadius: radius == null ? null : BorderRadius.circular(radius),
           border: line,
-          boxShadow: lift > 0 ? [BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.08 + lift * 0.03), offset: Offset(0, lift), blurRadius: lift * 3)] : null,
+          boxShadow: shadow == null ? null : [shadow],
         )
       : null;
+
   if (pad != null || bg != null || glide || decorated) {
     w = glide
         ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, padding: EdgeInsets.all(pad ?? 0), decoration: deco ?? BoxDecoration(color: bg ?? const Color(0x00000000)), clipBehavior: radius != null ? Clip.antiAlias : Clip.none, child: w)
         : Container(padding: pad == null ? null : EdgeInsets.all(pad), color: decorated ? null : bg, decoration: deco, clipBehavior: radius != null && deco != null ? Clip.antiAlias : Clip.none, child: w);
   }
+  // Dots cover the whole box, its padding too, inside its corners.
+  if (paint.dots != null) {
+    w = CustomPaint(painter: paint.dots, child: w);
+    if (radius != null) w = ClipRRect(borderRadius: BorderRadius.circular(radius), child: w);
+  }
+  final opacity = _num(a['opacity']);
+  if (opacity != null) w = Opacity(opacity: opacity.clamp(0, 1).toDouble(), child: w);
   final width = _num(a['width']), height = _num(a['height']);
   if (width != null || height != null) {
     w = glide ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, width: width, height: height, child: w) : SizedBox(width: width, height: height, child: w);
@@ -1518,6 +1536,130 @@ Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
   final grow = _num(a['grow']);
   if (grow != null && grow > 0) return _Grow(grow.round().clamp(1, 1000), w);
   return w;
+}
+
+/// shadow={n} (0 to 4, how high it floats) or "0 8 24 #1c191722" (across,
+/// down, blur, colour), blurred as much as on the web.
+BoxShadow? _shadow(dynamic v) {
+  if (v is num) {
+    final k = v.clamp(0, 4).toDouble();
+    return k > 0 ? BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.08 + k * 0.03), offset: Offset(0, k), blurRadius: _blur(k * 3)) : null;
+  }
+  if (v is! String) return null;
+  final parts = v.trim().split(RegExp(r'\s+'));
+  final nums = <double>[];
+  while (parts.isNotEmpty && double.tryParse(parts.first) != null) {
+    nums.add(double.parse(parts.removeAt(0)));
+  }
+  if (nums.isEmpty) return null;
+  final (x, y, blur) = nums.length == 1 ? (0.0, 0.0, nums[0]) : nums.length == 2 ? (0.0, nums[0], nums[1]) : (nums[0], nums[1], nums[2]);
+  return BoxShadow(color: _color(parts.join(' ')) ?? const Color(0x33000000), offset: Offset(x, y), blurRadius: _blur(blur));
+}
+
+/// A CSS blur (its sigma is half of it) as Flutter's blurRadius.
+double _blur(double css) => css <= 1 ? css : (css / 2 - 0.5) / 0.57735;
+
+/// A call's arguments, split at the commas outside brackets.
+List<String> _args(String t) {
+  final out = <String>[];
+  var depth = 0;
+  var cur = StringBuffer();
+  for (final ch in t.split('')) {
+    if (ch == '(') depth++;
+    if (ch == ')') depth--;
+    if (ch == ',' && depth == 0) {
+      out.add(cur.toString().trim());
+      cur = StringBuffer();
+    } else {
+      cur.write(ch);
+    }
+  }
+  if (cur.toString().trim().isNotEmpty) out.add(cur.toString().trim());
+  return out;
+}
+
+/// What a background paints: a colour, "gradient(180, #f6f1e7, #efe7d6)"
+/// (its angle, as on the web: 180 goes down), or "dots(#d6cfc0, 16, 1.5)"
+/// (a grid of dots: colour, how far apart, how big, a colour under them).
+class _Paint {
+  final Color? color;
+  final Gradient? gradient;
+  final CustomPainter? dots;
+  const _Paint(this.color, this.gradient, this.dots);
+
+  static _Paint of(dynamic v) {
+    if (v is! String) return const _Paint(null, null, null);
+    final m = RegExp(r'^(gradient|dots)\((.*)\)$').firstMatch(v.trim());
+    if (m == null) return _Paint(_color(v), null, null);
+    final xs = _args(m.group(2)!);
+    if (m.group(1) == 'gradient') {
+      final angle = double.tryParse(xs.isEmpty ? '' : xs.first);
+      final stops = (angle == null ? xs : xs.skip(1)).map((c) => _color(c) ?? const Color(0x00000000)).toList();
+      final t = (angle ?? 180) * math.pi / 180;
+      final end = Alignment(math.sin(t), -math.cos(t));
+      return _Paint(null, LinearGradient(begin: -end, end: end, colors: stops.length < 2 ? [...stops, ...stops] : stops), null);
+    }
+    final under = xs.length > 3 ? _color(xs[3]) : null;
+    return _Paint(null, null, _Dots(_color(xs.isEmpty ? '' : xs[0]) ?? const Color(0x33000000), double.tryParse(xs.length > 1 ? xs[1] : '') ?? 16, double.tryParse(xs.length > 2 ? xs[2] : '') ?? 1, under));
+  }
+}
+
+/// A grid of dots behind a view, as the web's: one at the middle of each cell.
+class _Dots extends CustomPainter {
+  final Color color;
+  final double gap, size;
+  final Color? under;
+  _Dots(this.color, this.gap, this.size, this.under);
+  @override
+  void paint(Canvas canvas, Size box) {
+    final p = Paint()..color = color;
+    canvas.save();
+    canvas.clipRect(Offset.zero & box);
+    if (under != null) canvas.drawRect(Offset.zero & box, Paint()..color = under!);
+    for (var y = gap / 2; y < box.height + gap; y += gap) {
+      for (var x = gap / 2; x < box.width + gap; x += gap) {
+        canvas.drawCircle(Offset(x, y), size, p);
+      }
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_Dots old) => old.color != color || old.gap != gap || old.size != size || old.under != under;
+}
+
+/// A view with colours under the mouse (hoverBackground, hoverColor) and
+/// while pressed (pressedBackground): drawn again with them.
+class _HoverBox extends StatefulWidget {
+  final Map<String, dynamic> a;
+  final Widget child;
+  final Function? appear;
+  const _HoverBox(this.a, this.child, this.appear);
+  @override
+  State<_HoverBox> createState() => _HoverBoxState();
+}
+
+class _HoverBoxState extends State<_HoverBox> {
+  bool over = false, down = false;
+  @override
+  Widget build(BuildContext context) {
+    final a = {...widget.a}..remove('hoverBackground')..remove('hoverColor')..remove('pressedBackground');
+    if (over && widget.a['hoverBackground'] is String) a['background'] = widget.a['hoverBackground'];
+    if (down && widget.a['pressedBackground'] is String) a['background'] = widget.a['pressedBackground'];
+    Widget child = widget.child;
+    final fg = over ? _color(widget.a['hoverColor']) : null;
+    if (fg != null) child = DefaultTextStyle.merge(style: TextStyle(color: fg), child: IconTheme.merge(data: IconThemeData(color: fg), child: child));
+    return MouseRegion(
+      onEnter: (_) => setState(() => over = true),
+      onExit: (_) => setState(() { over = false; down = false; }),
+      child: Listener(
+        onPointerDown: (_) => setState(() => down = true),
+        onPointerUp: (_) => setState(() => down = false),
+        onPointerCancel: (_) => setState(() => down = false),
+        child: _common(child, a, widget.appear),
+      ),
+    );
+  }
 }
 
 /// onAppear: runs once, after the frame that first shows the view.
@@ -1685,13 +1827,16 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       // variant="danger": the theme's role for its colour, and `onDanger`
       // (or white) for its text.
       final variant = a['variant'] is String ? a['variant'] as String : null;
-      final fill = _color(a['background']) ?? (variant == null ? null : _role(variant));
+      // A gradient or dots: drawn behind a see-through button.
+      final painted = _Paint.of(a['background']);
+      final behind = painted.gradient != null || painted.dots != null;
+      final fill = behind ? Colors.transparent : _color(a['background']) ?? (variant == null ? null : _role(variant));
       if (variant != null && color == null && fill != null) {
         color = _role('on${variant[0].toUpperCase()}${variant.substring(1)}') ?? Colors.white;
       }
       final radius = _num(a['radius']);
       final line = _border(a['border'])?.top;
-      final lift = _num(a['shadow']);
+      final lift = a['shadow'] is num ? _num(a['shadow']) : (behind ? 0.0 : null);
       final styled = fill != null || color != null || radius != null || line != null || lift != null;
       w = FilledButton(
         onPressed: a['enabled'] == false || click == null ? null : () => click(),
@@ -1706,7 +1851,10 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
             : null,
         child: Text(ely.show(a['label'] ?? first() ?? '')),
       );
-      w = _common(w, {...a}..remove('background')..remove('radius')..remove('border')..remove('shadow'));
+      final rest = {...a}..remove('border');
+      if (!behind) rest..remove('background')..remove('radius');
+      if (a['shadow'] is num) rest.remove('shadow');
+      w = _common(w, rest);
       return w;
     case 'TextField':
       w = _TextFieldView(

@@ -30,10 +30,11 @@ fn an_scss_sheet_styles_the_views_and_the_theme() {
 #[test]
 fn less_and_css_sheets_give_props_and_warn_about_the_rest() {
     let (js, warnings) = built("tests/styles/chips.elyx", "less");
-    for want in ["#ff6600", "#0000ff/50"] {
+    // A colour under the mouse is a prop; a padding under it isn't.
+    for want in ["#ff6600", "#0000ff/50", "hoverColor"] {
         assert!(js.contains(want), "the page has no `{}`", want);
     }
-    assert!(warnings.contains(".chip:hover"), "no warning for :hover: {}", warnings);
+    assert!(warnings.contains(".chip:hover { padding: 2px }"), "no warning for :hover's padding: {}", warnings);
 }
 
 #[test]
