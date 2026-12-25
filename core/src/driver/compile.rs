@@ -313,6 +313,129 @@ pub fn clean_cache() -> error::Result<(PathBuf, u64)> {
     Ok((dir, bytes))
 }
 
+/// How big the shared native build folder may grow (`ELYSIUM_CACHE_MAX_GB`,
+/// 4 GB if unset; 0 for no limit). Every program built adds its own files,
+/// and every change to the runtime builds it again, so without one it only
+/// grows (20 GB on a computer that ran the tests for a few weeks).
+fn cache_cap() -> Option<u64> {
+    let gb = std::env::var("ELYSIUM_CACHE_MAX_GB").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(4.0);
+    (gb > 0.0).then(|| (gb * 1024.0 * 1024.0 * 1024.0) as u64)
+}
+
+/// After a build: remember which compiled files it used (Cargo lists each,
+/// the ones it reused too), then, if the shared folder is past its cap,
+/// take away the files used longest ago until it's at 70% of it. The
+/// libraries every program uses are used by every build, so they stay; what
+/// goes is programs not built for a while and the runtime's old versions.
+/// Cargo builds again whatever it later needs that's gone. A build folder
+/// another build is using (Cargo holds its lock) is left for next time.
+fn note_use_and_trim(stdout: &[u8]) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let index = native_root().join("used.tsv");
+    let mut used: std::collections::HashMap<PathBuf, u64> = fs::read_to_string(&index)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter_map(|(t, p)| Some((PathBuf::from(p), t.parse().ok()?)))
+        .collect();
+    for line in String::from_utf8_lossy(stdout).lines() {
+        let Ok(msg) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        if msg["reason"] != "compiler-artifact" {
+            continue;
+        }
+        let files = msg["filenames"].as_array().into_iter().flatten().chain(msg["executable"].as_str().map(|_| &msg["executable"]));
+        for f in files.filter_map(|f| f.as_str()) {
+            used.insert(PathBuf::from(f), now);
+        }
+    }
+    let target = native_target();
+    used.retain(|p, _| p.exists());
+    if let Some(cap) = cache_cap() {
+        trim_cache(&target, cap, now, &mut used);
+    }
+    // The runtime's sources for other versions of the compiler, untouched for a week.
+    if let Ok(es) = fs::read_dir(native_root()) {
+        let own = native_cache();
+        for e in es.flatten() {
+            let p = e.path();
+            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 7 * 24 * 3600);
+            if p != own && old && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rt-")) {
+                let _ = fs::remove_dir_all(&p);
+            }
+        }
+    }
+    let text: String = used.iter().map(|(p, t)| format!("{}\t{}\n", t, p.display())).collect();
+    let _ = fs::write(&index, text);
+}
+
+/// Take the files used longest ago out of the shared build folder until
+/// it's at 70% of `cap`, if it's past it, in each build folder (a profile,
+/// per target) whose Cargo lock is free, holding that lock meanwhile.
+fn trim_cache(target: &Path, cap: u64, now: u64, used: &mut std::collections::HashMap<PathBuf, u64>) {
+    fn files(dir: &Path, out: &mut Vec<(PathBuf, u64, u64)>) {
+        let Ok(es) = fs::read_dir(dir) else { return };
+        for e in es.flatten() {
+            let p = e.path();
+            let Ok(m) = fs::symlink_metadata(&p) else { continue };
+            if m.is_dir() {
+                files(&p, out);
+            } else if p.file_name().is_some_and(|n| n != ".cargo-lock" && n != "CACHEDIR.TAG") {
+                let when = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+                out.push((p, m.len(), when));
+            }
+        }
+    }
+    let mut all = Vec::new();
+    files(target, &mut all);
+    let total: u64 = all.iter().map(|f| f.1).sum();
+    if total <= cap {
+        return;
+    }
+    // The build folders: target/<profile> and target/<triple>/<profile>,
+    // each with Cargo's lock file in it.
+    let mut folders = Vec::new();
+    for e in fs::read_dir(target).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.join(".cargo-lock").exists() {
+            folders.push(p);
+        } else if p.is_dir() {
+            folders.extend(fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()).filter(|q| q.join(".cargo-lock").exists()));
+        }
+    }
+    let mut locks = Vec::new();
+    for f in &folders {
+        if let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(f.join(".cargo-lock")) {
+            if file.try_lock().is_ok() {
+                locks.push((f.clone(), file));
+            }
+        }
+    }
+    // Oldest use first (a file Cargo never listed: when it was written);
+    // nothing used or written in the last ten minutes.
+    let mut gone: Vec<(PathBuf, u64, u64)> = all
+        .into_iter()
+        .filter(|(p, _, _)| locks.iter().any(|(f, _)| p.starts_with(f)))
+        .map(|(p, len, written)| {
+            let last = used.get(&p).copied().unwrap_or(written).max(written);
+            (p, len, last)
+        })
+        .filter(|f| now.saturating_sub(f.2) > 600)
+        .collect();
+    gone.sort_by_key(|f| f.2);
+    let mut left = total;
+    let goal = cap / 10 * 7;
+    for (p, len, _) in gone {
+        if left <= goal {
+            break;
+        }
+        if fs::remove_file(&p).is_ok() {
+            left = left.saturating_sub(len);
+            used.remove(&p);
+        }
+    }
+    drop(locks);
+}
+
 /// Write a file only when its text changed, so Cargo doesn't rebuild it.
 fn write_if_changed(path: &std::path::Path, text: &str) -> error::Result<()> {
     if fs::read_to_string(path).map_or(false, |old| old == text) {
@@ -653,7 +776,9 @@ fn cargo_build_once(dir: &std::path::Path, triple: Option<&str>, release: bool, 
     if offline {
         cmd.arg("--offline");
     }
-    cmd.args(["--quiet", "--message-format=short"]);
+    // Each compiled file it used goes to stdout as JSON (to keep the cache
+    // under its cap); problems still go to stderr, one line each.
+    cmd.args(["--quiet", "--message-format=json-diagnostic-short,json-render-diagnostics"]);
     if release {
         cmd.arg("--release");
     }
@@ -689,6 +814,7 @@ fn cargo_build_once(dir: &std::path::Path, triple: Option<&str>, release: bool, 
         .output()
         .map_err(|e| error::CompileError::new(format!("couldn't start cargo (is Rust installed?): {}", e)))?;
     if out.status.success() {
+        note_use_and_trim(&out.stdout);
         return Ok(());
     }
     let text = String::from_utf8_lossy(&out.stderr);
