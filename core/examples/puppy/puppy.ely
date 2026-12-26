@@ -1,4 +1,5 @@
-// The puppy is the mouse pointer. Every frame the game works out a mood
+// The puppy is the mouse pointer. Files dropped on the window from the
+// computer (game.drops()) join its desktop. Every frame the game works out a mood
 // from what the mouse is doing, then hands the system that mood's
 // pictures as the cursor:
 //
@@ -61,9 +62,9 @@ var lastDir = 0
 
 // The desktop: files, the ball, and the menu a right click opens.
 var files: [Any] = [
-    {"name": "bone.txt", "x": 90.0, "y": 110.0, "buried": false},
-    {"name": "squeaky.mp3", "x": 90.0, "y": 210.0, "buried": false},
-    {"name": "treats", "x": 600.0, "y": 110.0, "buried": false}
+    {"name": "bone.txt", "x": 90.0, "y": 110.0, "buried": false, "size": 0, "path": ""},
+    {"name": "squeaky.mp3", "x": 90.0, "y": 210.0, "buried": false, "size": 0, "path": ""},
+    {"name": "treats", "x": 600.0, "y": 110.0, "buried": false, "size": 0, "path": ""}
 ]
 var ballX = 470.0
 var ballY = 300.0
@@ -130,7 +131,14 @@ func choose(item: String) {
         said = "Digging a hole for " + files[menuFile].name + "..."
     } else if item == "Get Info" {
         tiltFor = 1.0
-        said = files[menuFile].name + ": 1 KB, smells great."
+        let f = files[menuFile]
+        let size: Int = f.size
+        let from: String = f.path
+        if size > 0 {
+            said = f.name + ": " + sizeText(size) + (if from != "" { ", from " + from } else { "" }) + ". Smells great."
+        } else {
+            said = f.name + ": 1 KB, smells great."
+        }
     } else if item == "Dig up everything" {
         digFor = 1.2
         for f in files {
@@ -252,11 +260,22 @@ func drawFile(f: Any, hot: Bool) {
         game.rect(x - 20.0, y - 26.0, 40.0, 52.0, "#ffffff")
         game.rect(x - 20.0, y - 26.0, 40.0, 2.0, "#c9ced6")
         game.rect(x + 8.0, y - 26.0, 12.0, 12.0, "#dfe3e8")
-        game.text(if name.endsWith(".mp3") { "MP3" } else { "TXT" }, x - 13.0, y + 6.0, 11.0, "#9aa1ab")
+        let kind = kindOf(name)
+        game.text(kind, x - kind.length * 3.3, y + 6.0, 11.0, "#9aa1ab")
     }
-    let w = name.length * 6.6
+    // A long name is cut short under its icon.
+    let shown = if name.length > 16 { name.substring(0, 14) + ".." } else { name }
+    let w = shown.length * 6.6
     game.rect(x - w / 2.0 - 4.0, y + 32.0, w + 8.0, 16.0, if hot { "#2f6fd6" } else { "#f2f3f5" })
-    game.text(name, x - w / 2.0, y + 34.0, 11.0, if hot { "#ffffff" } else { "#1f2430" })
+    game.text(shown, x - w / 2.0, y + 34.0, 11.0, if hot { "#ffffff" } else { "#1f2430" })
+}
+
+/// Summary: What a file's icon says: its extension, up to four letters, in capitals ("FILE" for none).
+func kindOf(name: String) -> String {
+    let dot = name.lastIndexOf(".")
+    if dot <= 0 || dot == name.length - 1 { return "FILE" }
+    let ext = string.toUpper(name.substring(dot + 1, name.length))
+    if ext.length > 4 { ext.substring(0, 4) } else { ext }
 }
 
 /// Summary: The tennis ball.
@@ -328,8 +347,44 @@ func tray() {
     }
 }
 
+/// Summary: A file's size for people: bytes, KB or MB.
+func sizeText(bytes: Int) -> String {
+    if bytes < 1024 { return bytes + " bytes" }
+    if bytes < 1048576 { return (bytes / 1024) + " KB" }
+    (bytes / 1048576) + " MB"
+}
+
+/// Summary: Real files from the computer: the puppy sniffs them while they're held over the window, and each one dropped becomes a file on its desktop.
+func takeDrops() {
+    if game.filesOver() > 0 {
+        wagFor = 0.3
+        said = if game.filesOver() == 1 { "Sniff sniff... a new file?" } else { "Sniff sniff... " + game.filesOver() + " new files?" }
+    }
+    var k = 0
+    for d in game.drops() {
+        // Several at once land in a little pile.
+        files.push({
+            "name": d.name,
+            "x": math.min(math.max(d.x + 110.0 * (k % 5), 40.0), W - 40.0),
+            "y": math.min(math.max(d.y + 100.0 * (k / 5), 84.0), H - 150.0),
+            "buried": false,
+            "size": d.size,
+            "path": d.path
+        })
+        // Room for a dozen: the oldest dropped one makes way.
+        if files.length > 15 {
+            files.remove(3)
+        }
+        wagFor = 0.8
+        barkFor = 0.4
+        said = if k == 0 { "Got " + d.name + "! Woof!" } else { "Got " + (k + 1) + " files! Woof!" }
+        k = k + 1
+    }
+}
+
 /// Summary: The playground: the desktop, its files and ball, and what the mouse does to them.
 func playground(dt: Float) {
+    takeDrops()
     let mx = game.mouseX()
     let my = game.mouseY()
     let hot = fileAt(mx, my)

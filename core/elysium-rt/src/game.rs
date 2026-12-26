@@ -61,6 +61,11 @@ pub(crate) struct State {
     pub pads_before: Vec<Vec<f64>>,
     /// How far the mouse wheel turned this frame, in lines (down is positive).
     pub wheel: f64,
+    /// Files dropped on the window from the computer this frame: their
+    /// paths and where (in game pixels).
+    pub drops: Vec<(String, (f64, f64))>,
+    /// How many files are being held over the window (0 when none).
+    pub files_over: i64,
     /// What was typed this frame, for a TextField ('\u{8}' for Backspace, '\n' for Enter).
     pub typed: String,
     /// Fingers on a touch screen: id and where, in the order they touched.
@@ -956,6 +961,26 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             })
         }
         "wheel" => Ok(V::Float(STATE.with(|s| s.borrow().wheel))),
+        // Files dropped on the window this frame: name, path, size in bytes, where.
+        "drops" => Ok(crate::value::list(
+            STATE
+                .with(|s| s.borrow().drops.clone())
+                .into_iter()
+                .map(|(path, (x, y))| {
+                    let p = std::path::Path::new(&path);
+                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
+                    let size = std::fs::metadata(p).map(|m| m.len() as i64).unwrap_or(0);
+                    crate::value::rec(vec![
+                        ("name", crate::value::string(name)),
+                        ("path", crate::value::string(path)),
+                        ("size", V::Int(size)),
+                        ("x", V::Float(x)),
+                        ("y", V::Float(y)),
+                    ])
+                })
+                .collect(),
+        )),
+        "filesOver" => Ok(V::Int(STATE.with(|s| s.borrow().files_over))),
         "touches" => Ok(V::Int(STATE.with(|s| s.borrow().touches.len()) as i64)),
         "touchX" | "touchY" => {
             let i = num_at(a, 0) as usize;

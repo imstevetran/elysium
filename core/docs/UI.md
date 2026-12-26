@@ -775,6 +775,8 @@ func main() {
 | `game.keyDown(key)`, `game.keyPressed(key)` | A key held down, or pressed since the last frame. Keys use the web's names: `"ArrowLeft"`, `"Space"`, `"KeyA"`, `"Digit1"`, `"Enter"` |
 | `game.mouseX()`, `game.mouseY()`, `game.mouseDown()`, `game.mousePressed()` | The mouse; on phones, the finger |
 | `game.wheel()` | How far the mouse wheel (or a touchpad) turned this frame, in lines; down is positive. For zooming a camera |
+| `game.drops()` | Files dragged from the computer (Finder, Explorer, the desktop) and dropped on the game this frame: each `{name, path, size, x, y}`, where it landed in game pixels. Natively `path` is the file's full path (read it with `fs.readBytes`); a web page isn't told paths, so there it's `""` |
+| `game.filesOver()` | How many files are being held over the game right now (0 when none): to show where they'd land before they're let go |
 | `game.touches()`, `game.touchX(i)`, `game.touchY(i)` | How many fingers are on the screen, and where finger `i` is (0 is the one that touched first). The mouse follows the first finger, so one-finger games need only the mouse |
 | `game.keysDown()`, `game.keysPressed()` | Every key held, and every key pressed since the last frame |
 | `game.mouseButton(b)`, `game.mouseButtonPressed(b)` | A mouse button held or just pressed: 0 left, 1 middle, 2 right, 3 back, 4 forward |

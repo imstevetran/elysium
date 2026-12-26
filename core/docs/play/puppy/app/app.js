@@ -88,6 +88,7 @@ const __ely = (() => {
   const iadd = (a, b) => checkInt(a + b, a, "+", b);
   const isub = (a, b) => checkInt(a - b, a, "-", b);
   function idiv(a, b) { if (b === 0) panic("division by zero"); return Math.trunc(a / b); }
+  function imod(a, b) { if (b === 0) panic("division by zero"); return a % b; }
   function div(a, b) {
     if (Number.isInteger(a) && Number.isInteger(b)) return idiv(a, b);
     return a / b;
@@ -1315,6 +1316,9 @@ const __ely = (() => {
     let down = new Set(), pressed = new Set();
     let mx = 0, my = 0, mdown = false, mpressed = false, wheel = 0;
     let mbuttons = new Set(), mbpressed = new Set();
+    // Files from the computer dropped on the game this frame, and how many
+    // are held over it.
+    let drops = [], filesOver = 0;
     let frames = 0;
     // Game controllers and joysticks, read once a frame (the web's Gamepad
     // API; "standard" ones have their buttons in the standard order), and
@@ -1509,6 +1513,24 @@ const __ely = (() => {
       canvas.addEventListener("pointermove", at);
       canvas.addEventListener("pointerup", up);
       canvas.addEventListener("pointercancel", up);
+      // Files dragged in from the computer: held over it, then dropped
+      // (a page has no paths: a file's name and size, and where it landed).
+      const dropAt = (e) => {
+        const r = canvas.getBoundingClientRect();
+        const s = Math.min(r.width / W, r.height / H) || 1;
+        mx = (e.clientX - (r.left + (r.width - W * s) / 2)) / s;
+        my = (e.clientY - (r.top + (r.height - H * s) / 2)) / s;
+      };
+      const carries = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+      canvas.addEventListener("dragover", (e) => { if (!carries(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; dropAt(e); filesOver = Math.max(1, e.dataTransfer.items?.length || 1); });
+      canvas.addEventListener("dragleave", () => { filesOver = 0; });
+      canvas.addEventListener("drop", (e) => {
+        if (!carries(e)) return;
+        e.preventDefault();
+        dropAt(e);
+        filesOver = 0;
+        for (const f of e.dataTransfer.files) drops.push({ name: f.name, path: "", size: f.size, x: mx, y: my });
+      });
       start = performance.now();
       let last = start;
       const tick = (now) => {
@@ -1532,6 +1554,7 @@ const __ely = (() => {
         mbpressed.clear();
         frames++;
         wheel = 0;
+        drops = [];
         typed = "";
         requestAnimationFrame(tick);
       };
@@ -2826,7 +2849,9 @@ const __ely = (() => {
     const api = {
       run,
       _embed: embed,
-      clear: (c) => { tris3 = []; sky3 = tint(c); if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(0, 0, W, H); } return null; },
+      // A see-through colour ("#FFFFFF/0", "transparent") clears to it: what's
+      // under the game's box (a page's dots) shows through.
+      clear: (c) => { tris3 = []; sky3 = tint(c); if (ctx) { ctx.clearRect(0, 0, W, H); ctx.fillStyle = col(c); ctx.fillRect(0, 0, W, H); } return null; },
       rect: (x, y, w, h, c) => { if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(x, y, w, h); } return null; },
       circle: (x, y, r, c) => {
         if (ctx) { ctx.fillStyle = col(c); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
@@ -2966,7 +2991,7 @@ const __ely = (() => {
       padButton: (i, b) => pads[i]?.buttons[b]?.value ?? 0,
       padAxis: (i, a) => pads[i]?.axes[a] ?? 0,
       padPressed: (i, b) => (pads[i]?.buttons[b]?.value ?? 0) > 0.5 && !((padsBefore[i]?.[b] ?? 0) > 0.5),
-      mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed, wheel: () => wheel,
+      mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed, wheel: () => wheel, drops: () => drops, filesOver: () => filesOver,
       width: () => W, height: () => H,
       // The canvas draws the 3D a triangle at a time: no per-pixel effects.
       gpu: () => false,
@@ -3345,6 +3370,8 @@ const __ely = (() => {
     show,
     iadd,
     isub,
+    idiv,
+    imod,
     add,
     at,
     member,
@@ -3353,6 +3380,7 @@ const __ely = (() => {
     runMain,
     keep,
     globals,
+    string,
     math,
     screen,
     nav,
@@ -3496,7 +3524,7 @@ const __ui = (() => {
   const TAG = {
     Text: "p", Button: "button", TextField: "input", Checkbox: "label", Switch: "label", Slider: "input",
     Image: "img", Spacer: "div", Column: "div", Row: "div", Grid: "div", Stack: "div", ScrollView: "div", ListView: "div",
-    Card: "div", Screen: "div", Game: "canvas", Link: "a",
+    Card: "div", Screen: "div", Game: "canvas", Link: "a", Span: "span",
   };
 
   // A record of what is on screen: its vnode, DOM node, children, and the
@@ -3518,12 +3546,20 @@ const __ui = (() => {
     }
     // heading={1..6}: an <h1>..<h6>, for screen readers and the page's outline.
     const level = headingOf(v);
-    const tag = level ? "h" + level : TAG[v.name] || "div";
+    // A Button or Card that's a heading is the button, in a heading of its own.
+    const held = level && v.name !== "Text";
+    const tag = level && !held ? "h" + level : TAG[v.name] || "div";
     // An Svg is an <svg> holding one <path>.
     const dom = v.name === "Svg" ? document.createElementNS(SVG, "svg") : document.createElement(tag);
     if (v.name === "Svg") dom.appendChild(document.createElementNS(SVG, "path"));
     dom.setAttribute("class", "ely-" + v.name.toLowerCase());
-    const rec = { v, dom, kids: [] };
+    let rec = { v, dom, kids: [] };
+    if (held) {
+      const outer = document.createElement("h" + level);
+      outer.className = "ely-heading-holds";
+      outer.appendChild(dom);
+      rec = { v, dom: outer, el: dom, kids: [] };
+    }
     listen(rec);
     // onAppear: once, after the draw that first shows it.
     if (v.on && typeof v.on.onAppear === "function") queueMicrotask(() => rec.v.on.onAppear && rec.v.on.onAppear());
@@ -3531,13 +3567,13 @@ const __ui = (() => {
     if (v.on && typeof v.on.onLayout === "function" && typeof ResizeObserver === "function") {
       let last = "";
       new ResizeObserver(() => {
-        const r = rec.dom.getBoundingClientRect();
+        const r = (rec.el || rec.dom).getBoundingClientRect();
         const size = { width: Math.round(r.width * 2) / 2, height: Math.round(r.height * 2) / 2 };
         const k = size.width + "x" + size.height;
         if (k === last || !rec.v.on.onLayout) return;
         last = k;
         rec.v.on.onLayout(size);
-      }).observe(rec.dom);
+      }).observe(rec.el || rec.dom);
     }
     if (v.name === "Checkbox" || v.name === "Switch") {
       const box = document.createElement("input");
@@ -3648,7 +3684,7 @@ const __ui = (() => {
 
   // DOM listeners are added once and call the newest handlers.
   function listen(rec) {
-    const d = rec.dom;
+    const d = rec.el || rec.dom;
     switch (rec.v.name) {
       case "Button":
       case "Card":
@@ -3697,7 +3733,7 @@ const __ui = (() => {
 
   function update(rec, v) {
     rec.v = v;
-    const d = rec.dom, a = v.a;
+    const d = rec.el || rec.dom, a = v.a;
     const s = d.style;
     s.color = color(a.color) || "";
     s.background = backgroundCss(a.background);
@@ -3748,6 +3784,12 @@ const __ui = (() => {
     // top, left, right, bottom: pinned to the edges of its Stack.
     const pinned = ["top", "left", "right", "bottom"].some((k) => typeof a[k] === "number");
     d.classList.toggle("ely-pinned", pinned);
+    // Pinned to two opposite edges: it spans between them (a canvas
+    // otherwise keeps its own size).
+    if (d.tagName === "CANVAS" && pinned) {
+      if (typeof a.left === "number" && typeof a.right === "number" && a.width == null) s.width = "calc(100% - " + (a.left + a.right) + "px)";
+      if (typeof a.top === "number" && typeof a.bottom === "number" && a.height == null) { s.height = "calc(100% - " + (a.top + a.bottom) + "px)"; s.minHeight = "0"; }
+    }
     for (const k of ["top", "left", "right", "bottom"]) s[k] = pinned ? px(a[k]) || "" : "";
     const gap = px(a.spacing) || "";
     switch (v.name) {
@@ -3770,8 +3812,17 @@ const __ui = (() => {
         s.textDecoration = a.underline === false ? "none" : a.underline === true ? "underline" : "";
         break;
       }
-      case "Text":
+      case "Span":
         set(d, "textContent", v.values.map(text).join(""));
+        s.fontSize = px(a.size) || "";
+        s.fontWeight = typeof a.weight === "number" ? String(Math.round(a.weight)) : a.bold === true ? "bold" : "";
+        s.fontFamily = fontCss(a.font);
+        s.fontStyle = a.italic === true ? "italic" : "";
+        s.textDecoration = a.underline === true ? "underline" : "";
+        break;
+      case "Text":
+        // Its text, or the Spans it holds (one paragraph).
+        if (!v.children.length) set(d, "textContent", v.values.map(text).join(""));
         s.fontSize = px(a.size) || "";
         s.fontWeight = typeof a.weight === "number" ? String(Math.round(a.weight)) : a.bold === true ? "bold" : "";
         s.fontFamily = fontCss(a.font);
@@ -3810,6 +3861,13 @@ const __ui = (() => {
         s.borderRadius = typeof a.radius === "number" ? a.radius + "px " + a.radius + "px 0 0" : "";
         if (typeof a.handleColor === "string") { d.firstChild.style.setProperty("--ely-handle", color(a.handleColor)); d.firstChild.style.setProperty("--ely-handle-opacity", "1"); }
         else { d.firstChild.style.removeProperty("--ely-handle"); d.firstChild.style.removeProperty("--ely-handle-opacity"); }
+        // handleSize="40 5": the handle's width and height; spacing: between its views.
+        {
+          const hs = typeof a.handleSize === "string" ? a.handleSize.trim().split(/\s+/).map(Number) : [];
+          if (hs.length === 2 && hs.every(Number.isFinite)) { d.firstChild.style.setProperty("--ely-handle-w", hs[0] + "px"); d.firstChild.style.setProperty("--ely-handle-h", hs[1] + "px"); }
+          else { d.firstChild.style.removeProperty("--ely-handle-w"); d.firstChild.style.removeProperty("--ely-handle-h"); }
+          d.lastChild.style.gap = typeof a.spacing === "number" ? a.spacing + "px" : "";
+        }
         break;
       case "Card":
         // A card that answers a click shows the pointer and lightens under it.
@@ -3827,6 +3885,12 @@ const __ui = (() => {
         d.placeholder = a.placeholder ?? "";
         typeCss(s, a);
         if (INPUT_MODE[a.keyboard]) d.inputMode = INPUT_MODE[a.keyboard]; else d.removeAttribute("inputmode");
+        // maxLength: the most characters it takes; autocomplete: what the
+        // browser may fill in ("postal-code", "email", "name", "tel", "one-time-code").
+        if (typeof a.maxLength === "number" && a.maxLength > 0) d.maxLength = Math.round(a.maxLength); else d.removeAttribute("maxlength");
+        if (typeof a.autocomplete === "string") d.autocomplete = a.autocomplete; else d.removeAttribute("autocomplete");
+        // secure: what's typed is hidden (a password).
+        d.type = a.secure === true ? "password" : "text";
         break;
       case "Checkbox":
         d.firstChild.checked = a.checked === true;
@@ -3852,6 +3916,8 @@ const __ui = (() => {
       case "ListView":
       case "ScrollView":
       case "Row":
+        // fill: its views share its height (a component given grow).
+        d.classList.toggle("ely-fill", a.fill === true);
         s.gap = gap;
         s.alignItems = ALIGN[a.align] || "";
         s.justifyContent = JUSTIFY[a.justify] || "";
@@ -4020,7 +4086,7 @@ const __ui = (() => {
     else if (d.getAttribute(name) !== value) d.setAttribute(name, value);
   }
   function headingOf(v) {
-    const h = v.name === "Text" && v.a ? v.a.heading : null;
+    const h = (v.name === "Text" || v.name === "Button" || v.name === "Card") && v.a ? v.a.heading : null;
     return typeof h === "number" && h >= 1 && h <= 6 ? Math.round(h) : 0;
   }
 
@@ -4408,7 +4474,7 @@ const __ui = (() => {
     .ely-stack:has(> .ely-sheet) { align-self: stretch; }
     .ely-sheet { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; background: var(--ely-surface, #fff); color: var(--ely-text, inherit); border-radius: 16px 16px 0 0; box-shadow: 0 -4px 24px rgba(0,0,0,.12); transition: height .25s cubic-bezier(.2,.8,.2,1); overflow: hidden; z-index: 1; }
     .ely-sheet-handle { flex: none; height: 24px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; }
-    .ely-sheet-handle::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--ely-handle, currentColor); opacity: var(--ely-handle-opacity, .25); }
+    .ely-sheet-handle::before { content: ""; width: var(--ely-handle-w, 36px); height: var(--ely-handle-h, 4px); border-radius: 999px; background: var(--ely-handle, currentColor); opacity: var(--ely-handle-opacity, .25); }
     .ely-sheet-body { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 0 16px 16px; }
     .ely-listview > * { content-visibility: auto; contain-intrinsic-size: auto 48px; }
     .ely-scrollview { overflow: auto; }
@@ -4449,7 +4515,9 @@ const __ui = (() => {
     @media (prefers-reduced-motion: reduce) { .ely-in-fade, .ely-in-slide, .ely-in-scale { animation: none; } }
     .ely-textfield { font: inherit; padding: 14px 16px; border: 1px solid var(--ely-border, #77767a); border-radius: var(--ely-radius, 4px); min-width: 0; }
     .ely-checkbox, .ely-switch { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
-    .ely-game { display: block; width: 100%; height: 300px; min-width: 0; touch-action: none; outline: none; }
+    .ely-heading-holds { display: contents; }
+    .ely-game { display: block; width: 100%; height: 300px; min-width: 0; touch-action: none; }
+    .ely-game:focus:not(:focus-visible) { outline: none; }
     /* Stretched across a Row, or growing in a Column: as tall as the room it's given. */
     .ely-row[style*="align-items: stretch"] > .ely-game:not([style*="height:"]), .ely-column > .ely-game[style*="flex: "]:not([style*="height:"]) { height: auto; min-height: 0; align-self: stretch; }
     .ely-card { overflow: hidden; border-radius: var(--ely-radius, 12px); padding: 12px; background: var(--ely-surface, #f3f0f7); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
@@ -4457,6 +4525,9 @@ const __ui = (() => {
     .ely-stack > * { grid-area: 1 / 1; }
     /* Pinned: as big as it needs (a Row too), unless it gives a width or both its sides. */
     .ely-stack > .ely-pinned { position: absolute; width: auto; }
+    .ely-fill > * { flex-grow: 1; min-height: 0; }
+    /* A Game pinned to two opposite edges fills between them (a canvas
+       otherwise keeps its own size). */
     .ely-grid { display: grid; width: 100%; box-sizing: border-box; align-items: start; }
     .ely-timebar { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); display: flex; align-items: center;
       gap: 12px; padding: 6px 12px; border-radius: 24px; background: #2b2930; color: #fff; font: 14px system-ui, sans-serif;
@@ -4583,7 +4654,18 @@ function choose(item) {
       } else {
         if ((item === "Get Info")) {
           tiltFor = 1.0;
-          said = __ely.add(__ely.member(__ely.at(files, menuFile), "name"), ": 1 KB, smells great.", 0, 0);
+          let f = __ely.at(files, menuFile);
+          let size = __ely.member(f, "size");
+          let from = __ely.member(f, "path");
+          if ((size > 0)) {
+            said = (((__ely.add(__ely.member(f, "name"), ": ", 0, 0) + sizeText(size)) + ((from !== "") ? (() => {
+  return (", from " + from);
+})() : (() => {
+  return "";
+})())) + ". Smells great.");
+          } else {
+            said = __ely.add(__ely.member(f, "name"), ": 1 KB, smells great.", 0, 0);
+          }
         } else {
           if ((item === "Dig up everything")) {
             digFor = 1.2;
@@ -4740,23 +4822,37 @@ function drawFile(f, hot) {
     __ely.game.rect((x - 20.0), (y - 26.0), 40.0, 52.0, "#ffffff");
     __ely.game.rect((x - 20.0), (y - 26.0), 40.0, 2.0, "#c9ced6");
     __ely.game.rect((x + 8.0), (y - 26.0), 12.0, 12.0, "#dfe3e8");
-    __ely.game.text((__ely.method(name, "endsWith", ".mp3") ? (() => {
-  return "MP3";
-})() : (() => {
-  return "TXT";
-})()), (x - 13.0), (y + 6.0), 11.0, "#9aa1ab");
+    let kind = kindOf(name);
+    __ely.game.text(kind, (x - (__ely.member(kind, "length") * 3.3)), (y + 6.0), 11.0, "#9aa1ab");
   }
-  let w = (__ely.member(name, "length") * 6.6);
+  let shown = ((__ely.member(name, "length") > 16) ? (() => {
+  return (__ely.method(name, "substring", 0, 14) + "..");
+})() : (() => {
+  return name;
+})());
+  let w = (__ely.member(shown, "length") * 6.6);
   __ely.game.rect(((x - (w / 2.0)) - 4.0), (y + 32.0), (w + 8.0), 16.0, (hot ? (() => {
   return "#2f6fd6";
 })() : (() => {
   return "#f2f3f5";
 })()));
-  return __ely.game.text(name, (x - (w / 2.0)), (y + 34.0), 11.0, (hot ? (() => {
+  return __ely.game.text(shown, (x - (w / 2.0)), (y + 34.0), 11.0, (hot ? (() => {
   return "#ffffff";
 })() : (() => {
   return "#1f2430";
 })()));
+}
+function kindOf(name) {
+  let dot = __ely.method(name, "lastIndexOf", ".");
+  if (((dot <= 0) || (dot === __ely.isub(__ely.member(name, "length"), 1)))) {
+    return "FILE";
+  }
+  let ext = __ely.string.toUpper(__ely.method(name, "substring", __ely.add(dot, 1, 0, 0), __ely.member(name, "length")));
+  if ((__ely.member(ext, "length") > 4)) {
+    return __ely.method(ext, "substring", 0, 4);
+  } else {
+    return ext;
+  }
 }
 function drawBall(x, y) {
   __ely.game.circle((x + 2.0), (y + 14.0), 11.0, "#d9dde2");
@@ -4843,7 +4939,42 @@ function tray() {
   }
   return null;
 }
+function sizeText(bytes) {
+  if ((bytes < 1024)) {
+    return (bytes + " bytes");
+  }
+  if ((bytes < 1048576)) {
+    return (__ely.idiv(bytes, 1024) + " KB");
+  }
+  return (__ely.idiv(bytes, 1048576) + " MB");
+}
+function takeDrops() {
+  if ((__ely.game.filesOver() > 0)) {
+    wagFor = 0.3;
+    said = ((__ely.game.filesOver() === 1) ? (() => {
+  return "Sniff sniff... a new file?";
+})() : (() => {
+  return (("Sniff sniff... " + __ely.game.filesOver()) + " new files?");
+})());
+  }
+  let k = 0;
+  for (const d of __ely.iter(__ely.game.drops())) {
+    __ely.method(files, "push", { "name": __ely.member(d, "name"), "x": __ely.math.min(__ely.math.max((__ely.member(d, "x") + (110.0 * __ely.imod(k, 5))), 40.0), (W - 40.0)), "y": __ely.math.min(__ely.math.max((__ely.member(d, "y") + (100.0 * __ely.idiv(k, 5))), 84.0), (H - 150.0)), "buried": false, "size": __ely.member(d, "size"), "path": __ely.member(d, "path") });
+    if ((__ely.member(files, "length") > 15)) {
+      __ely.method(files, "remove", 3);
+    }
+    wagFor = 0.8;
+    barkFor = 0.4;
+    said = ((k === 0) ? (() => {
+  return (("Got " + __ely.member(d, "name")) + "! Woof!");
+})() : (() => {
+  return (("Got " + __ely.iadd(k, 1)) + " files! Woof!");
+})());
+    k = __ely.iadd(k, 1);
+  }
+}
 function playground(dt) {
+  takeDrops();
   let mx = __ely.game.mouseX();
   let my = __ely.game.mouseY();
   let hot = fileAt(mx, my);
@@ -5035,7 +5166,7 @@ function __init_main() {
   dizzyFor = 0.0;
   turns = [];
   lastDir = 0;
-  files = [{ "name": "bone.txt", "x": 90.0, "y": 110.0, "buried": false }, { "name": "squeaky.mp3", "x": 90.0, "y": 210.0, "buried": false }, { "name": "treats", "x": 600.0, "y": 110.0, "buried": false }];
+  files = [{ "name": "bone.txt", "x": 90.0, "y": 110.0, "buried": false, "size": 0, "path": "" }, { "name": "squeaky.mp3", "x": 90.0, "y": 210.0, "buried": false, "size": 0, "path": "" }, { "name": "treats", "x": 600.0, "y": 110.0, "buried": false, "size": 0, "path": "" }];
   ballX = 470.0;
   ballY = 300.0;
   holding = false;

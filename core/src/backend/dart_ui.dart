@@ -542,6 +542,9 @@ class _Game {
     'mouseDown': (a) => mouseDown,
     'mousePressed': (a) => mousePressed,
     'wheel': (a) => wheel,
+    // Files dropped from the computer: none on Flutter (it needs a plugin for them).
+    'drops': (a) => <dynamic>[],
+    'filesOver': (a) => 0,
     '_typed': (a) {
       final t = typed;
       typed = '';

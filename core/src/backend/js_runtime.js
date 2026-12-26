@@ -2340,6 +2340,9 @@ const __ely = (() => {
     let down = new Set(), pressed = new Set();
     let mx = 0, my = 0, mdown = false, mpressed = false, wheel = 0;
     let mbuttons = new Set(), mbpressed = new Set();
+    // Files from the computer dropped on the game this frame, and how many
+    // are held over it.
+    let drops = [], filesOver = 0;
     let frames = 0;
     // Game controllers and joysticks, read once a frame (the web's Gamepad
     // API; "standard" ones have their buttons in the standard order), and
@@ -2534,6 +2537,24 @@ const __ely = (() => {
       canvas.addEventListener("pointermove", at);
       canvas.addEventListener("pointerup", up);
       canvas.addEventListener("pointercancel", up);
+      // Files dragged in from the computer: held over it, then dropped
+      // (a page has no paths: a file's name and size, and where it landed).
+      const dropAt = (e) => {
+        const r = canvas.getBoundingClientRect();
+        const s = Math.min(r.width / W, r.height / H) || 1;
+        mx = (e.clientX - (r.left + (r.width - W * s) / 2)) / s;
+        my = (e.clientY - (r.top + (r.height - H * s) / 2)) / s;
+      };
+      const carries = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+      canvas.addEventListener("dragover", (e) => { if (!carries(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; dropAt(e); filesOver = Math.max(1, e.dataTransfer.items?.length || 1); });
+      canvas.addEventListener("dragleave", () => { filesOver = 0; });
+      canvas.addEventListener("drop", (e) => {
+        if (!carries(e)) return;
+        e.preventDefault();
+        dropAt(e);
+        filesOver = 0;
+        for (const f of e.dataTransfer.files) drops.push({ name: f.name, path: "", size: f.size, x: mx, y: my });
+      });
       start = performance.now();
       let last = start;
       const tick = (now) => {
@@ -2557,6 +2578,7 @@ const __ely = (() => {
         mbpressed.clear();
         frames++;
         wheel = 0;
+        drops = [];
         typed = "";
         requestAnimationFrame(tick);
       };
@@ -3993,7 +4015,7 @@ const __ely = (() => {
       padButton: (i, b) => pads[i]?.buttons[b]?.value ?? 0,
       padAxis: (i, a) => pads[i]?.axes[a] ?? 0,
       padPressed: (i, b) => (pads[i]?.buttons[b]?.value ?? 0) > 0.5 && !((padsBefore[i]?.[b] ?? 0) > 0.5),
-      mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed, wheel: () => wheel,
+      mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed, wheel: () => wheel, drops: () => drops, filesOver: () => filesOver,
       width: () => W, height: () => H,
       // The canvas draws the 3D a triangle at a time: no per-pixel effects.
       gpu: () => false,

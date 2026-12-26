@@ -2368,6 +2368,7 @@ impl App {
             s.buttons_pressed.clear();
             s.frame += 1;
             s.wheel = 0.0;
+            s.drops.clear();
             s.typed.clear();
             (std::mem::take(&mut s.verts), std::mem::take(&mut s.verts3), std::mem::take(&mut s.runs), std::mem::take(&mut s.runs3), s.clear)
         });
@@ -2698,6 +2699,16 @@ impl ApplicationHandler for App {
                     });
                 }
             }
+            // Files from the computer, held over the window and dropped on it
+            // (where the mouse last was: a drag doesn't move it here).
+            WindowEvent::HoveredFile(_) => STATE.with(|s| s.borrow_mut().files_over += 1),
+            WindowEvent::HoveredFileCancelled => STATE.with(|s| s.borrow_mut().files_over = 0),
+            WindowEvent::DroppedFile(path) => STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                let at = s.mouse;
+                s.drops.push((path.to_string_lossy().to_string(), at));
+                s.files_over = (s.files_over - 1).max(0);
+            }),
             // Lines; a touchpad's pixels at about 20 a line. Down is positive.
             WindowEvent::MouseWheel { delta, .. } => STATE.with(|s| {
                 s.borrow_mut().wheel += match delta {

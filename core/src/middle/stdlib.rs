@@ -337,6 +337,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "mouseDown", "() -> Bool"),
     ("game", "mousePressed", "() -> Bool"),
     ("game", "wheel", "() -> Float"),
+    ("game", "drops", "() -> [{name: String, path: String, size: Int, x: Float, y: Float}]"),
+    ("game", "filesOver", "() -> Int"),
     ("game", "frame", "() -> Int"),
     ("game", "keysDown", "() -> [String]"),
     ("game", "keysPressed", "() -> [String]"),
