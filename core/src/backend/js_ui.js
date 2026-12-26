@@ -227,20 +227,23 @@ const __ui = (() => {
   function shadowCss(n) {
     // shadow={0} or "none": no shadow, a Card's default one too.
     if (n === 0 || n === "none") return "none";
+    // Several, separated by commas (a contact shadow under a wide one); each
+    // across, down, blur, spread, colour, and `inset` for one inside it.
     if (typeof n === "string") {
-      const sh = shadowParts(n);
-      return sh ? `${sh.x}px ${sh.y}px ${sh.blur}px ${color(sh.color)}` : "";
+      return args(n).map(shadowParts).filter(Boolean).map((sh) => `${sh.inset ? "inset " : ""}${sh.x}px ${sh.y}px ${sh.blur}px ${sh.spread}px ${color(sh.color)}`).join(", ");
     }
     const k = Math.min(4, Math.max(0, Number(n) || 0));
     return k > 0 ? `0 ${k}px ${k * 3}px rgba(0, 0, 0, ${0.08 + k * 0.03})` : "";
   }
   function shadowParts(t) {
-    const parts = t.trim().split(/\s+/);
+    let parts = t.trim().split(/\s+/);
+    const inset = parts.includes("inset");
+    parts = parts.filter((p) => p !== "inset");
     const nums = [];
     while (parts.length && Number.isFinite(Number(parts[0]))) nums.push(Number(parts.shift()));
     if (!nums.length) return null;
-    const [x, y, blur] = nums.length === 1 ? [0, 0, nums[0]] : nums.length === 2 ? [0, nums[0], nums[1]] : nums;
-    return { x, y, blur, color: parts.join(" ") || "rgba(0, 0, 0, .2)" };
+    const [x, y, blur, spread] = nums.length === 1 ? [0, 0, nums[0], 0] : nums.length === 2 ? [0, nums[0], nums[1], 0] : [nums[0], nums[1], nums[2], nums[3] || 0];
+    return { x, y, blur, spread, inset, color: parts.join(" ") || "rgba(0, 0, 0, .2)" };
   }
   // A call's arguments, split at the commas outside brackets.
   function args(t) {

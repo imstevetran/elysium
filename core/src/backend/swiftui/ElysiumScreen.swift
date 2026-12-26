@@ -767,7 +767,7 @@ struct NodeView: View {
                 hoverTint: ownFill ? nil : color(node.text("hoverColor")),
                 radius: ownFill || node.type == "Sheet" ? 0 : node.number("radius") ?? 0,
                 line: line(node.text("border")),
-                shadow: shadowOf(node.text("shadow"))
+                shadows: shadowsOf(node.text("shadow"))
             ))
             .opacity(Double(min(1, max(0, node.number("opacity") ?? 1))))
             .modifier(Pointer(name: node.text("cursor")))
@@ -908,7 +908,7 @@ struct Decor: ViewModifier {
     let hoverTint: Color?
     let radius: CGFloat
     let line: (CGFloat, Color)?
-    let shadow: SoftShadow?
+    let shadows: [SoftShadow]
     @State private var over = false
     @State private var down = false
 
@@ -923,7 +923,8 @@ struct Decor: ViewModifier {
 
     func body(content: Content) -> some View {
         let p = paint
-        let sh = shadow ?? SoftShadow(x: 0, y: 0, blur: 0, color: .clear)
+        let outer = shadows.filter { !$0.inset }
+        let inner = shadows.filter { $0.inset }
         let shape = RoundedRectangle(cornerRadius: radius)
         return content
             .modifier(Tint(color: shownTint))
@@ -931,13 +932,27 @@ struct Decor: ViewModifier {
             .clipShape(Corners(radius: radius))
             .background(
                 ZStack {
+                    // Each shadow under it; one with a spread is its shape
+                    // grown by it, blurred. (A CSS blur is twice SwiftUI's radius.)
+                    ForEach(Array(outer.enumerated()), id: \.offset) { _, sh in
+                        if sh.spread != 0 {
+                            RoundedRectangle(cornerRadius: max(0, radius + sh.spread)).fill(sh.color)
+                                .padding(-sh.spread).offset(x: sh.x, y: sh.y).blur(radius: sh.blur / 2)
+                        } else {
+                            shape.fill(p.color ?? .clear).shadow(color: sh.color, radius: sh.blur / 2, x: sh.x, y: sh.y)
+                        }
+                    }
                     shape.fill(p.color ?? .clear)
                     if let g = p.gradient { shape.fill(g) }
                     if let d = p.dots { DotsView(dots: d).clipShape(shape) }
                 }
-                // A CSS blur is twice SwiftUI's shadow radius.
-                .shadow(color: sh.color, radius: sh.blur / 2, x: sh.x, y: sh.y)
             )
+            // An inset shadow: a ring inside the edge, as wide as its spread.
+            .overlay(ZStack {
+                ForEach(Array(inner.enumerated()), id: \.offset) { _, sh in
+                    shape.strokeBorder(sh.color, lineWidth: max(1, sh.spread)).blur(radius: sh.blur / 2).clipShape(shape)
+                }
+            })
             .overlay(shape.stroke(line?.1 ?? .clear, lineWidth: line?.0 ?? 0))
             .onHover { inside in if watches { over = inside; if !inside { down = false } } }
             .simultaneousGesture(
@@ -949,33 +964,48 @@ struct Decor: ViewModifier {
     }
 }
 
-/// shadow={n} (0 to 4, how high it floats) or "0 8 24 #1c191722": across,
-/// down, blur (as on the web), colour.
+/// shadow={n} (0 to 4, how high it floats) or "0 1 2 #0F1E33/6, 0 8 24
+/// #0F1E33/8": several, each across, down, blur (as on the web), spread,
+/// colour, and `inset` for one inside it.
 struct SoftShadow {
     let x: CGFloat
     let y: CGFloat
     let blur: CGFloat
+    var spread: CGFloat = 0
+    var inset = false
     let color: Color
 }
 
-func shadowOf(_ v: String?) -> SoftShadow? {
-    guard let v = v?.trimmingCharacters(in: .whitespaces), !v.isEmpty else { return nil }
+func shadowsOf(_ v: String?) -> [SoftShadow] {
+    guard let v = v?.trimmingCharacters(in: .whitespaces), !v.isEmpty else { return [] }
     if let k = Double(v) {
         let lift = CGFloat(min(4, max(0, k)))
-        return lift > 0 ? SoftShadow(x: 0, y: lift, blur: lift * 3, color: .black.opacity(0.08 + Double(lift) * 0.03)) : nil
+        return lift > 0 ? [SoftShadow(x: 0, y: lift, blur: lift * 3, color: .black.opacity(0.08 + Double(lift) * 0.03))] : []
     }
-    var parts = v.split(whereSeparator: { $0 == " " }).map(String.init)
-    var nums: [CGFloat] = []
-    while let first = parts.first, let n = Double(first) {
-        nums.append(CGFloat(n))
-        parts.removeFirst()
+    // Split at the commas outside brackets.
+    var layers: [String] = [], cur = "", depth = 0
+    for ch in v {
+        if ch == "(" { depth += 1 }
+        if ch == ")" { depth -= 1 }
+        if ch == "," && depth == 0 { layers.append(cur); cur = "" } else { cur.append(ch) }
     }
-    if nums.isEmpty { return nil }
-    let shade = color(parts.joined(separator: " ")) ?? .black.opacity(0.2)
-    switch nums.count {
-    case 1: return SoftShadow(x: 0, y: 0, blur: nums[0], color: shade)
-    case 2: return SoftShadow(x: 0, y: nums[0], blur: nums[1], color: shade)
-    default: return SoftShadow(x: nums[0], y: nums[1], blur: nums[2], color: shade)
+    layers.append(cur)
+    return layers.compactMap { layer in
+        var parts = layer.split(whereSeparator: { $0 == " " }).map(String.init)
+        let inset = parts.contains("inset")
+        parts.removeAll { $0 == "inset" }
+        var nums: [CGFloat] = []
+        while let first = parts.first, let n = Double(first) {
+            nums.append(CGFloat(n))
+            parts.removeFirst()
+        }
+        if nums.isEmpty { return nil }
+        let shade = color(parts.joined(separator: " ")) ?? .black.opacity(0.2)
+        switch nums.count {
+        case 1: return SoftShadow(x: 0, y: 0, blur: nums[0], inset: inset, color: shade)
+        case 2: return SoftShadow(x: 0, y: nums[0], blur: nums[1], inset: inset, color: shade)
+        default: return SoftShadow(x: nums[0], y: nums[1], blur: nums[2], spread: nums.count > 3 ? nums[3] : 0, inset: inset, color: shade)
+        }
     }
 }
 

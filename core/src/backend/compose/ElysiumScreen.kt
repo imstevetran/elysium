@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.draw.innerShadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shader
@@ -473,16 +474,34 @@ fun paintOf(v: String?): ViewPaint {
     return ViewPaint(null, null, Dots(color(xs.getOrNull(0)) ?: Color(0x33000000), xs.getOrNull(1)?.toFloatOrNull() ?: 16f, xs.getOrNull(2)?.toFloatOrNull() ?: 1f, xs.getOrNull(3)?.let { color(it) }))
 }
 
-/** shadow="0 8 24 #1c191722": across, down, blur, colour (a number is a level instead). */
-fun shadowOf(v: String?): androidx.compose.ui.graphics.shadow.Shadow? {
-    if (v == null || v.toDoubleOrNull() != null) return null
-    val parts = v.trim().split(Regex("\\s+")).toMutableList()
-    val nums = mutableListOf<Float>()
-    while (parts.isNotEmpty() && parts.first().toFloatOrNull() != null) nums.add(parts.removeAt(0).toFloat())
-    if (nums.isEmpty()) return null
-    val (x, y, blur) = when (nums.size) { 1 -> listOf(0f, 0f, nums[0]); 2 -> listOf(0f, nums[0], nums[1]); else -> nums }
-    // A CSS blur is twice its sigma; Compose's radius is the same as CSS's blur.
-    return androidx.compose.ui.graphics.shadow.Shadow(radius = blur.dp, color = color(parts.joinToString(" ")) ?: Color(0x33000000), offset = DpOffset(x.dp, y.dp))
+/**
+ * shadow="0 1 2 #0F1E33/6, 0 8 24 #0F1E33/8": several, each across, down,
+ * blur, spread, colour, and `inset` for one inside it (true with it). A
+ * number is a level instead.
+ */
+fun shadowsOf(v: String?): List<Pair<androidx.compose.ui.graphics.shadow.Shadow, Boolean>> {
+    if (v == null || v.toDoubleOrNull() != null) return emptyList()
+    // Split at the commas outside brackets.
+    val layers = mutableListOf<String>()
+    var depth = 0
+    val cur = StringBuilder()
+    for (ch in v) {
+        if (ch == '(') depth++
+        if (ch == ')') depth--
+        if (ch == ',' && depth == 0) { layers.add(cur.toString()); cur.clear() } else cur.append(ch)
+    }
+    layers.add(cur.toString())
+    return layers.mapNotNull { layer ->
+        val parts = layer.trim().split(Regex("\\s+")).toMutableList()
+        val inset = parts.remove("inset")
+        val nums = mutableListOf<Float>()
+        while (parts.isNotEmpty() && parts.first().toFloatOrNull() != null) nums.add(parts.removeAt(0).toFloat())
+        if (nums.isEmpty()) return@mapNotNull null
+        val (x, y, blur) = when (nums.size) { 1 -> listOf(0f, 0f, nums[0]); 2 -> listOf(0f, nums[0], nums[1]); else -> nums }
+        val spread = nums.getOrNull(3) ?: 0f
+        // A CSS blur is twice its sigma; Compose's radius is the same as CSS's blur.
+        androidx.compose.ui.graphics.shadow.Shadow(radius = blur.dp, color = color(parts.joinToString(" ")) ?: Color(0x33000000), spread = spread.dp, offset = DpOffset(x.dp, y.dp)) to inset
+    }
 }
 
 fun color(v: String?): Color? {
@@ -625,9 +644,9 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
     val bg = paint.color
     // Rounded corners, a shadow under it, a line around it.
     val shape = RoundedCornerShape((node.number("radius") ?: 0.0).dp)
-    val soft = shadowOf(node.text("shadow"))
-    if (soft != null) {
-        m = m.dropShadow(shape, soft)
+    val soft = shadowsOf(node.text("shadow"))
+    if (soft.isNotEmpty()) {
+        for ((sh, inset) in soft) if (!inset) m = m.dropShadow(shape, sh)
     } else {
         val lift = (node.number("shadow") ?: 0.0).coerceIn(0.0, 4.0)
         if (lift > 0 && node.type != "Card") m = m.shadow(lift.dp, shape, clip = false)
@@ -657,6 +676,7 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
             }
         }
     }
+    for ((sh, inset) in soft) if (inset) m = m.innerShadow(shape, sh)
     node.number("opacity")?.let { m = m.alpha(it.toFloat().coerceIn(0f, 1f)) }
     borderOf(node.text("border"))?.let { (w, c) -> m = m.border(w.dp, c, shape) }
     // Rounded corners clip what's inside (a picture, a game).

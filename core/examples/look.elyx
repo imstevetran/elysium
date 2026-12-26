@@ -1,4 +1,5 @@
-// How views look: a soft shadow (across, down, blur, colour), a gradient or
+// How views look: a soft shadow (across, down, blur, colour; several,
+// separated by commas, a spread ring, an inset one), a gradient or
 // a grid of dots behind them, colours under the mouse and while pressed,
 // and opacity. The same on the web, Flutter, SwiftUI and Compose.
 
@@ -26,6 +27,17 @@ component Look {
                     <Text>{if saved { "Saved" } else { "Save" }}</Text>
                 </Card>
                 <Text opacity={0.5}>"Not checked yet"</Text>
+            </Row>
+            <Row spacing={12}>
+                <Column padding={14} radius={10} background="surface" shadow="0 1 2 #0F1E33/6, 0 8 24 #0F1E33/8">
+                    <Text>"Two layers"</Text>
+                </Column>
+                <Column padding={14} radius={10} background="surface" shadow="0 0 0 1 #0F1E33/8">
+                    <Text>"A ring"</Text>
+                </Column>
+                <Column padding={14} radius={10} background="surface" shadow="inset 0 0 0 2 primary">
+                    <Text>"Inset"</Text>
+                </Column>
             </Row>
         </Column>
     }

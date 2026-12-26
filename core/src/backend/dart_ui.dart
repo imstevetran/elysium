@@ -1717,22 +1717,30 @@ Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
   // Rounded corners, a line around it, a shadow under it.
   final radius = _num(a['radius']);
   final line = _border(a['border']);
-  final shadow = _shadow(a['shadow']);
-  final decorated = radius != null || line != null || shadow != null || paint.gradient != null;
+  final shadows = _shadows(a['shadow'], inset: false);
+  final insets = _shadows(a['shadow'], inset: true);
+  final decorated = radius != null || line != null || shadows.isNotEmpty || insets.isNotEmpty || paint.gradient != null;
   final deco = decorated
       ? BoxDecoration(
           color: bg,
           gradient: paint.gradient,
           borderRadius: radius == null ? null : BorderRadius.circular(radius),
           border: line,
-          boxShadow: shadow == null ? null : [shadow],
+          boxShadow: shadows.isEmpty ? null : shadows,
         )
       : null;
+  // An inset shadow: a ring inside the edge, as wide as its spread.
+  final inner = insets.isEmpty
+      ? null
+      : BoxDecoration(
+          borderRadius: radius == null ? null : BorderRadius.circular(radius),
+          border: Border.all(color: insets.first.color, width: insets.first.spreadRadius > 0 ? insets.first.spreadRadius : 1),
+        );
 
   if (pad != null || bg != null || glide || decorated) {
     w = glide
-        ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, padding: pad ?? EdgeInsets.zero, decoration: deco ?? BoxDecoration(color: bg ?? const Color(0x00000000)), clipBehavior: radius != null ? Clip.antiAlias : Clip.none, child: w)
-        : Container(padding: pad, color: decorated ? null : bg, decoration: deco, clipBehavior: radius != null && deco != null ? Clip.antiAlias : Clip.none, child: w);
+        ? AnimatedContainer(duration: time, curve: Curves.easeOutCubic, padding: pad ?? EdgeInsets.zero, decoration: deco ?? BoxDecoration(color: bg ?? const Color(0x00000000)), foregroundDecoration: inner, clipBehavior: radius != null ? Clip.antiAlias : Clip.none, child: w)
+        : Container(padding: pad, color: decorated ? null : bg, decoration: deco, foregroundDecoration: inner, clipBehavior: radius != null && deco != null ? Clip.antiAlias : Clip.none, child: w);
   }
   // Dots cover the whole box, its padding too, inside its corners.
   if (paint.dots != null) {
@@ -1796,22 +1804,46 @@ TextStyle? _typeStyle(Map<String, dynamic> a) {
   );
 }
 
-/// shadow={n} (0 to 4, how high it floats) or "0 8 24 #1c191722" (across,
-/// down, blur, colour), blurred as much as on the web.
-BoxShadow? _shadow(dynamic v) {
+/// shadow={n} or "0 1 2 #0F1E33/6, 0 8 24 #0F1E33/8": several, each across,
+/// down, blur, spread, colour, and `inset` for one inside (these: `inset`).
+List<BoxShadow> _shadows(dynamic v, {required bool inset}) {
   if (v is num) {
     final k = v.clamp(0, 4).toDouble();
-    return k > 0 ? BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.08 + k * 0.03), offset: Offset(0, k), blurRadius: _blur(k * 3)) : null;
+    return k > 0 && !inset ? [BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.08 + k * 0.03), offset: Offset(0, k), blurRadius: _blur(k * 3))] : const [];
   }
-  if (v is! String) return null;
-  final parts = v.trim().split(RegExp(r'\s+'));
-  final nums = <double>[];
-  while (parts.isNotEmpty && double.tryParse(parts.first) != null) {
-    nums.add(double.parse(parts.removeAt(0)));
+  if (v is! String) return const [];
+  final out = <BoxShadow>[];
+  for (final layer in _topLevel(v)) {
+    final parts = layer.trim().split(RegExp(r'\s+'));
+    final inner = parts.remove('inset');
+    if (inner != inset) continue;
+    final nums = <double>[];
+    while (parts.isNotEmpty && double.tryParse(parts.first) != null) {
+      nums.add(double.parse(parts.removeAt(0)));
+    }
+    if (nums.isEmpty) continue;
+    final (x, y, blur, spread) = nums.length == 1 ? (0.0, 0.0, nums[0], 0.0) : nums.length == 2 ? (0.0, nums[0], nums[1], 0.0) : (nums[0], nums[1], nums[2], nums.length > 3 ? nums[3] : 0.0);
+    out.add(BoxShadow(color: _color(parts.join(' ')) ?? const Color(0x33000000), offset: Offset(x, y), blurRadius: _blur(blur), spreadRadius: spread));
   }
-  if (nums.isEmpty) return null;
-  final (x, y, blur) = nums.length == 1 ? (0.0, 0.0, nums[0]) : nums.length == 2 ? (0.0, nums[0], nums[1]) : (nums[0], nums[1], nums[2]);
-  return BoxShadow(color: _color(parts.join(' ')) ?? const Color(0x33000000), offset: Offset(x, y), blurRadius: _blur(blur));
+  return out;
+}
+
+/// The parts of a list split at the commas outside brackets.
+List<String> _topLevel(String t) {
+  final out = <String>[];
+  var depth = 0, cur = StringBuffer();
+  for (final ch in t.split('')) {
+    if (ch == '(') depth++;
+    if (ch == ')') depth--;
+    if (ch == ',' && depth == 0) {
+      out.add(cur.toString());
+      cur = StringBuffer();
+    } else {
+      cur.write(ch);
+    }
+  }
+  if (cur.toString().trim().isNotEmpty) out.add(cur.toString());
+  return out;
 }
 
 /// A CSS blur (its sigma is half of it) as Flutter's blurRadius.
