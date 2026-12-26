@@ -2483,7 +2483,8 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       return w;
     case 'TextField':
       // problem: what's wrong with what was typed, for screen readers.
-      final problem = a['problem'] is String ? a['problem'] as String : null;
+      // note: the hint under it, while nothing's wrong.
+      final problem = a['problem'] is String ? a['problem'] as String : a['note'] is String ? a['note'] as String : null;
       w = _TextFieldView(
         value: '${a['value'] ?? ''}',
         placeholder: a['placeholder'] as String?,

@@ -607,7 +607,8 @@ struct NodeView: View {
             .textFieldStyle(.roundedBorder)
             .modifier(Autofill(kind: node.text("autocomplete")))
             // problem: what's wrong with what was typed, for VoiceOver.
-            .accessibilityHint(node.text("problem") ?? "")
+            // note: the hint under it, while nothing's wrong.
+            .accessibilityHint(node.text("problem") ?? node.text("note") ?? "")
             .font(typeFont)
             .kerning(CGFloat(node.number("letterSpacing") ?? 0))
             .modifier(KeyboardKind(kind: node.text("keyboard")))

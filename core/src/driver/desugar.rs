@@ -1002,9 +1002,9 @@ pub fn desugar_forms(program: &mut ast::Program) {
             ast::ViewChild::Splice { .. } => {}
         }
     }
-    fn node(v: &mut ast::ViewNode, danger: bool) {
+    fn node(v: &mut ast::ViewNode, danger: bool, muted: bool) {
         for c in &mut v.children {
-            child(c, danger);
+            child(c, danger, muted);
         }
         if v.name == "Form" {
             v.name = "Column".into();
@@ -1018,7 +1018,7 @@ pub fn desugar_forms(program: &mut ast::Program) {
                 }
             }
         }
-        if v.name == "TextField" && (!v.children.is_empty() || v.args.iter().any(|a| matches!(a.name.as_deref(), Some("label") | Some("error")))) {
+        if v.name == "TextField" && (!v.children.is_empty() || v.args.iter().any(|a| matches!(a.name.as_deref(), Some("label") | Some("error") | Some("hint")))) {
             // Views inside it (Spans) are its label, in their own type.
             let runs = std::mem::take(&mut v.children);
             let label = take(v, "label");
@@ -1031,6 +1031,12 @@ pub fn desugar_forms(program: &mut ast::Program) {
             let error_size = take(v, "errorSize").unwrap_or_else(|| lit(ast::Literal::Int(13)));
             let error_color = take(v, "errorColor").unwrap_or_else(|| lit(ast::Literal::String(if danger { "danger" } else { "#b3261e" }.into())));
             let error_weight = take(v, "errorWeight");
+            // A note under the field while there's no error (help, a format),
+            // in hintSize, hintColor and hintWeight.
+            let hint = take(v, "hint");
+            let hint_size = take(v, "hintSize").unwrap_or_else(|| lit(ast::Literal::Int(13)));
+            let hint_color = take(v, "hintColor").unwrap_or_else(|| lit(ast::Literal::String(if muted { "muted" } else { "#6b7280" }.into())));
+            let hint_weight = take(v, "hintWeight");
             // The room between the label, the field and the error.
             let spacing = take(v, "fieldSpacing").unwrap_or_else(|| lit(ast::Literal::Int(4)));
             let mut field = std::mem::replace(v, ast::ViewNode { name: "Column".into(), args: Vec::new(), children: Vec::new(), handlers: Vec::new() });
@@ -1081,7 +1087,21 @@ pub fn desugar_forms(program: &mut ast::Program) {
             if let Some(e) = &error {
                 field.args.push(arg("problem", e.clone()));
             }
+            // And its note, as what describes it (not as an error).
+            if let Some(h) = &hint {
+                field.args.push(arg("note", h.clone()));
+            }
             v.children.push(ast::ViewChild::View(field));
+            let hint_text = hint.map(|h| {
+                let mut args = vec![ast::ViewArg { name: None, value: h, binding: false, span: None }, arg("size", hint_size), arg("color", hint_color)];
+                if let Some(w) = hint_weight {
+                    args.push(arg("weight", w));
+                }
+                ast::ViewChild::View(ast::ViewNode { name: "Text".into(), args, children: Vec::new(), handlers: Vec::new() })
+            });
+            if error.is_none() {
+                v.children.extend(hint_text.clone());
+            }
             if let Some(e) = error {
                 let cond = ast::Expr::BinaryOp { op: ast::BinaryOpKind::Ne, left: Box::new(ast::Node::new(e.clone(), at())), right: Box::new(ast::Node::new(lit(ast::Literal::Nil), at())) };
                 let text = ast::Expr::BinaryOp { op: ast::BinaryOpKind::Coalesce, left: Box::new(ast::Node::new(e, at())), right: Box::new(ast::Node::new(lit(ast::Literal::String(String::new())), at())) };
@@ -1090,24 +1110,27 @@ pub fn desugar_forms(program: &mut ast::Program) {
                     args.push(arg("weight", w));
                 }
                 let shown = ast::ViewNode { name: "Text".into(), args, children: Vec::new(), handlers: Vec::new() };
-                v.children.push(ast::ViewChild::If { cond, then: vec![ast::ViewChild::View(shown)], els: Vec::new(), at: None });
+                // The error in place of the note while there is one.
+                v.children.push(ast::ViewChild::If { cond, then: vec![ast::ViewChild::View(shown)], els: hint_text.into_iter().collect(), at: None });
             }
         }
     }
-    fn child(c: &mut ast::ViewChild, danger: bool) {
+    fn child(c: &mut ast::ViewChild, danger: bool, muted: bool) {
         match c {
-            ast::ViewChild::View(v) => node(v, danger),
-            ast::ViewChild::If { then, els, .. } => then.iter_mut().chain(els.iter_mut()).for_each(|c| child(c, danger)),
-            ast::ViewChild::For { body, .. } => body.iter_mut().for_each(|c| child(c, danger)),
+            ast::ViewChild::View(v) => node(v, danger, muted),
+            ast::ViewChild::If { then, els, .. } => then.iter_mut().chain(els.iter_mut()).for_each(|c| child(c, danger, muted)),
+            ast::ViewChild::For { body, .. } => body.iter_mut().for_each(|c| child(c, danger, muted)),
             ast::ViewChild::Splice { .. } => {}
         }
     }
     // An error is in the theme's `danger` colour when it has one.
     let danger = program.items.iter().any(|i| matches!(&i.value, ast::Item::Function(f) if f.name.starts_with("theme_") && format!("{:?}", f.body).contains("\"danger\"")));
+    // A note is in the theme's `muted` colour when it has one.
+    let muted = program.items.iter().any(|i| matches!(&i.value, ast::Item::Function(f) if f.name.starts_with("theme_") && format!("{:?}", f.body).contains("\"muted\"")));
     for item in &mut program.items {
         if let ast::Item::Component(c) = &mut item.value {
             if let Some(v) = &mut c.view {
-                node(v, danger);
+                node(v, danger, muted);
             }
         }
     }

@@ -1,6 +1,6 @@
 // A Form's other parts: a component of yours given submit, Enter with no
 // submit button, a label and error styled by their props, and a Span kept
-// on one line (gaps 108, 109, 110).
+// on one line (gaps 108, 109, 110), and a hint under a field (gap 118).
 
 // A button of your own: given submit, it's the form's submit button (its
 // own Button takes the prop on).
@@ -24,7 +24,7 @@ component App {
                 sent = sent + 1
                 problem = if code.length == 5 { nil } else { "Five digits" }
             }>
-                <TextField label="ZIP" value=code labelSize={12} labelWeight={700} labelColor="#1f3a5f" errorColor="#9a3412" errorSize={12} error={problem} />
+                <TextField label="ZIP" value=code labelSize={12} labelWeight={700} labelColor="#1f3a5f" errorColor="#9a3412" errorSize={12} error={problem} hint="Five digits, or leave it out" hintWeight={500} />
                 <TextField value=email fieldSpacing={10} errorWeight={700} error={if email == "x" { "Not an email" } else { nil }}>
                     <Span>"Email "</Span>
                     <Span color="#6b7280" weight={400}>"(optional)"</Span>

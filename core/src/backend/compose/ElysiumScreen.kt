@@ -837,7 +837,8 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
                 // maxLength: what's typed past it is left out.
                 onValueChange = { t -> screen.sendText(node, "onChange", node.number("maxLength")?.let { t.take(it.toInt().coerceAtLeast(0)) } ?: t) },
                 // problem: what's wrong with what was typed, for TalkBack.
-                modifier = m.fillMaxWidth().then(node.text("problem")?.let { p -> Modifier.semantics { error(p) } } ?: Modifier),
+                // note: the hint under it, while nothing's wrong.
+                modifier = m.fillMaxWidth().then(node.text("problem")?.let { p -> Modifier.semantics { error(p) } } ?: node.text("note")?.let { n -> Modifier.semantics { stateDescription = n } } ?: Modifier),
                 isError = node.text("problem") != null,
                 placeholder = { Text(node.text("placeholder") ?: "") },
                 singleLine = true,

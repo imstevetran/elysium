@@ -516,7 +516,8 @@ const __ui = (() => {
         d.type = a.secure === true ? "password" : "text";
         // problem: what's wrong with what was typed (shown under it), said by screen readers.
         aria(d, "aria-invalid", typeof a.problem === "string" ? "true" : null);
-        aria(d, "aria-description", typeof a.problem === "string" ? a.problem : null);
+        // note: the hint under it, said as what describes it while nothing's wrong.
+        aria(d, "aria-description", typeof a.problem === "string" ? a.problem : typeof a.note === "string" ? a.note : null);
         break;
       case "Checkbox":
         d.firstChild.checked = a.checked === true;

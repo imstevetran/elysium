@@ -7,6 +7,11 @@ export default async (t) => {
   const label = document.querySelector("label.ely-text");
   t.eq([label.textContent, label.style.fontSize, label.style.fontWeight, getComputedStyle(label).color], ["ZIP", "12px", "700", "rgb(31, 58, 95)"], "the label's own look");
   t.eq(t.button("Go").type, "submit", "a component given submit is a submit button");
+  // A hint under the field while nothing's wrong, said as what describes it.
+  const hintOf = () => [...document.querySelectorAll("p.ely-text")].find((p) => p.textContent === "Five digits, or leave it out");
+  t.eq([hintOf().style.fontSize, hintOf().style.fontWeight, getComputedStyle(hintOf()).color], ["13px", "500", "rgb(107, 114, 128)"], "a hint, in grey");
+  t.eq(hintOf().parentElement === field.parentElement, true, "in the field's own column (fieldSpacing apart)");
+  t.eq([field.getAttribute("aria-description"), field.getAttribute("aria-invalid")], ["Five digits, or leave it out", null], "said by screen readers, not as an error");
   let submits = 0;
   document.querySelector("form").addEventListener("submit", () => submits++);
   t.click("Go");
@@ -15,6 +20,8 @@ export default async (t) => {
   t.eq(submits, 1, "once, through the form's own submit");
   const error = [...document.querySelectorAll("p.ely-text")].find((p) => p.textContent === "Five digits");
   t.eq([error.style.fontSize, getComputedStyle(error).color], ["12px", "rgb(154, 52, 18)"], "the error's own look");
+  t.eq(hintOf(), undefined, "the error takes the hint's place");
+  t.eq(field.getAttribute("aria-description"), "Five digits", "and screen readers hear the error");
   t.type(field, "78704");
   // Enter in a form with a submit button: the browser presses it.
   field.form.requestSubmit(t.button("Go"));
