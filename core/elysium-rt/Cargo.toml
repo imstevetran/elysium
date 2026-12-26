@@ -8,7 +8,7 @@ description = "Runtime library for Elysium 2.0 - ARC, async scheduler, channels,
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 # JavaScript's regular expressions (lookaround) for ported code (`js.*`).
 fancy-regex = { version = "0.19", default-features = false, features = ["std", "unicode", "variable-lookbehinds"] }
-sha2 = "0.10"
+sha2 = "0.11"
 # Layout for a game's components (game.ui): flexbox only.
 taffy = { version = "0.16", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 hmac = "0.12"
