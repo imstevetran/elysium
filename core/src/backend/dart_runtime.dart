@@ -1732,6 +1732,21 @@ final Map<String, Map<String, Fn>> modules = {
       return null;
     },
   },
+  'share': {
+    'file': (a) {
+      var n = '${a[0]}'.split(RegExp(r'[/\\]')).last.trim().replaceFirst(RegExp(r'^\.+'), '');
+      if (n.isEmpty) n = 'file';
+      return shareFile(n, _bytesOf(a[1]));
+    },
+  },
+  'clipboard': {
+    'copy': (a) => copyText(show(a[0])),
+    'copyPicture': (a) {
+      final png = _bytesOf(a[0]);
+      if (png.length < 8 || png[0] != 0x89 || png[1] != 0x50) return false;
+      return copyPicture(png);
+    },
+  },
   'storage': {
     'get': (a) => _store['${a[0]}'],
     'set': (a) {
@@ -5217,6 +5232,71 @@ void _timerRun(dynamic f) {
   }
   uiRedraw?.call();
 }
+/// Numbers from 0 to 255 as bytes (a number past that keeps its lowest 8 bits).
+Uint8List _bytesOf(dynamic v) => Uint8List.fromList(v is List ? [for (final n in v) (n as num).toInt() & 255] : const <int>[]);
+
+/// share.file: the file in the Downloads folder, and its path (a Flutter
+/// app on a phone shows the share sheet instead, and gives nil).
+String? Function(String name, Uint8List bytes) shareFile = (name, bytes) {
+  try {
+    final home = io.Platform.environment['HOME'] ?? io.Platform.environment['USERPROFILE'] ?? '.';
+    var dir = io.Directory('$home${io.Platform.pathSeparator}Downloads');
+    if (!dir.existsSync()) dir = io.Directory('.');
+    final dot = name.lastIndexOf('.');
+    final stem = dot > 0 ? name.substring(0, dot) : name, ext = dot > 0 ? name.substring(dot) : '';
+    var file = io.File('${dir.path}${io.Platform.pathSeparator}$name');
+    for (var k = 2; file.existsSync(); k++) {
+      file = io.File('${dir.path}${io.Platform.pathSeparator}$stem ($k)$ext');
+    }
+    file.writeAsBytesSync(bytes);
+    return file.path;
+  } catch (_) {
+    return null;
+  }
+};
+
+/// Run a shell line with the bytes in a file it names as \$1 (the
+/// system's tools read the clipboard's text or picture from it); whether it
+/// worked. It waits, so a program that ends right after has still copied.
+bool _withFile(List<int> bytes, String ext, String line) {
+  final file = io.File('${io.Directory.systemTemp.path}${io.Platform.pathSeparator}elysium-copy-${io.pid}$ext');
+  try {
+    file.writeAsBytesSync(bytes);
+    final p = file.path;
+    final r = io.Platform.isWindows
+        ? io.Process.runSync('powershell', ['-NoProfile', '-STA', '-Command', line.replaceAll(r'$1', "'${p.replaceAll("'", "''")}'")])
+        : io.Process.runSync('/bin/sh', ['-c', line, 'sh', p]);
+    return r.exitCode == 0;
+  } catch (_) {
+    return false;
+  } finally {
+    try {
+      file.deleteSync();
+    } catch (_) {}
+  }
+}
+
+/// clipboard.copy on a computer: the system's tool (a Flutter app uses
+/// Flutter's clipboard).
+bool Function(String text) copyText = (text) => _withFile(
+    cv.utf8.encode(text),
+    '.txt',
+    io.Platform.isMacOS
+        ? r'pbcopy < "$1"'
+        : io.Platform.isWindows
+            ? r'Get-Content -Raw -Encoding UTF8 -Path $1 | Set-Clipboard'
+            : r'wl-copy < "$1" 2>/dev/null || xclip -selection clipboard < "$1" 2>/dev/null || xsel --clipboard --input < "$1"');
+
+/// clipboard.copyPicture on a computer: the system's tool.
+bool Function(Uint8List png) copyPicture = (png) => _withFile(
+    png,
+    '.png',
+    io.Platform.isMacOS
+        ? r"""osascript -e "set the clipboard to (read (POSIX file \"$1\") as «class PNGf»)" """
+        : io.Platform.isWindows
+            ? r'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile($1))'
+            : r'wl-copy --type image/png < "$1" 2>/dev/null || xclip -selection clipboard -t image/png < "$1"');
+
 /// Open a web address in the browser: the computer's own opener on a desktop.
 void Function(String) openUrl = (url) {
   try {

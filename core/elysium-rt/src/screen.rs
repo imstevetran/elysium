@@ -434,7 +434,13 @@ fn answer(f: impl FnOnce() -> Result<String, Ctl>) -> String {
     let printed = json_quote(&out.borrow());
     // `section`: nav.go("/pricing#plans") asked for this one, for the host
     // to scroll to once it has drawn the tree.
-    let section = crate::nav::take_section().map(|s| format!(",\"section\":{}", json_quote(&s))).unwrap_or_default();
+    let mut section = crate::nav::take_section().map(|s| format!(",\"section\":{}", json_quote(&s))).unwrap_or_default();
+    // `effects`: a file to offer (share.file) or something to copy, for the
+    // host to do (crate::share).
+    let effects = crate::share::take_effects();
+    if !effects.is_empty() {
+        section.push_str(&format!(",\"effects\":[{}]", effects.join(",")));
+    }
     match result {
         Ok(Ok(tree)) => match tree.split_once('\u{0}') {
             // `back`: whether there's a screen to go back to (`nav`), so the
@@ -464,6 +470,7 @@ pub fn start(init: fn() -> R, root: &'static str, time_travel: bool) -> String {
 }
 
 fn start_tree(init: fn() -> R, root: &'static str, time_travel: bool) -> String {
+    crate::share::set_host();
     answer(|| {
         finish(init())?;
         let history = if time_travel { Some(History::default()) } else { None };

@@ -1,13 +1,17 @@
 import AVFoundation
 #if os(iOS)
 import Flutter
+import UIKit
 #else
 import FlutterMacOS
+import AppKit
 #endif
 
 /// Sound for Elysium games: `load` keeps a sound's samples under an id,
 /// `play` plays it once. The Dart side makes the samples (tones and WAV
-/// files), so every platform plays the same ones.
+/// files), so every platform plays the same ones. Also `share` {name,
+/// bytes}: the share sheet with that file (iOS), and `copyPicture` {bytes}:
+/// a PNG on the clipboard.
 public class ElysiumGamePlugin: NSObject, FlutterPlugin {
   private let engine = AVAudioEngine()
   private var clips: [String: AVAudioPCMBuffer] = [:]
@@ -47,6 +51,37 @@ public class ElysiumGamePlugin: NSObject, FlutterPlugin {
         play(buffer, volume: (a["volume"] as? NSNumber)?.floatValue ?? 1)
       }
       result(nil)
+    case "share":
+      #if os(iOS)
+      if let name = a["name"] as? String, let data = (a["bytes"] as? FlutterStandardTypedData)?.data {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        if (try? data.write(to: url)) != nil {
+          let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+          if var top = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController ?? scene?.windows.first?.rootViewController {
+            while let shown = top.presentedViewController { top = shown }
+            let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            // On an iPad the sheet points at the middle of the screen.
+            sheet.popoverPresentationController?.sourceView = top.view
+            sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+            sheet.popoverPresentationController?.permittedArrowDirections = []
+            top.present(sheet, animated: true)
+          }
+        }
+      }
+      #endif
+      result(nil)
+    case "copyPicture":
+      guard let data = (a["bytes"] as? FlutterStandardTypedData)?.data else {
+        result(false)
+        return
+      }
+      #if os(iOS)
+      UIPasteboard.general.setData(data, forPasteboardType: "public.png")
+      #else
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setData(data, forType: .png)
+      #endif
+      result(true)
     default:
       result(FlutterMethodNotImplemented)
     }

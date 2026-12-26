@@ -56,7 +56,9 @@ fn bool_v(x: bool) -> R {
 pub fn try_call(module: &str, name: &str, a: Vec<V>) -> Option<R> {
     match module {
         "console" => console(name, &a),
+        "share" => crate::share::file(name, &a),
         "fs" => fs(name, &a),
+        "clipboard" => crate::share::clipboard(name, &a),
         "string" => string_mod(name, &a),
         "regex" => regex_mod(name, &a),
         "datetime" => datetime(name, &a),

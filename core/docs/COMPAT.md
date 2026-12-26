@@ -20,6 +20,8 @@ One source runs on every platform, and the standard modules work on each as far 
 | `auth` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | `fs` | — | — | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | — |
 | `storage` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| `share` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| `clipboard` | ✅ | ✅ | 🟡 | 🟡 | 🟡 | ✅ | ✅ | 🟡 | — |
 | `env` | 🟡 | 🟡 | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 |
 | `process` | — | — | ✅ | ✅ | ✅ | — | — | 🟡 | — |
 | `http` | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
@@ -115,6 +117,28 @@ The platforms are built with:
 - ✅ iOS app: a file in Application Support
 - ✅ Android app: a file in the app's files folder
 - ✅ Flutter: shared_preferences
+- — ESP32: not on a board yet
+
+**`share`**: Giving the user a file.
+- ✅ Web page: a download
+- ✅ WebGPU page: a download
+- ✅ Node: the Downloads folder
+- ✅ Desktop: the Downloads folder
+- ✅ Raspberry Pi: the Downloads folder
+- ✅ iOS app: the share sheet
+- ✅ Android app: the share sheet
+- ✅ Flutter: the share sheet on phones, the Downloads folder on computers
+- — ESP32: not on a board yet
+
+**`clipboard`**: Copying text and pictures.
+- ✅ Web page: the browser's clipboard, from a click
+- ✅ WebGPU page: the browser's clipboard, from a click
+- 🟡 Node: the system's tool: pbcopy, wl-copy or xclip, Set-Clipboard
+- 🟡 Desktop: the system's tool: pbcopy, wl-copy or xclip, Set-Clipboard
+- 🟡 Raspberry Pi: wl-copy or xclip, when installed
+- ✅ iOS app: the pasteboard
+- ✅ Android app: the clipboard
+- 🟡 Flutter: text everywhere; pictures on iOS, Android and macOS
 - — ESP32: not on a board yet
 
 **`env`**: Environment variables and arguments.

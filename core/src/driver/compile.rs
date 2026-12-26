@@ -1392,8 +1392,9 @@ pub fn build_flutter(file: &PathBuf, dir: &std::path::Path, env: &str) -> error:
             write_file(&pubspec_path, &pubspec)?;
         }
     }
-    // A game gets its sound from a small plugin in the project (decision 28).
-    if code.contains("$ely.call(\"game\"") {
+    // A game gets its sound from a small plugin in the project (decision 28),
+    // and an app that shares a file or copies a picture its platform code.
+    if code.contains("$ely.call(\"game\"") || code.contains("$ely.call(\"share\"") || code.contains("$ely.call(\"clipboard\"") {
         flutter_game_plugin(dir)?;
     }
     Ok(dir.to_path_buf())
@@ -1427,6 +1428,11 @@ fn flutter_game_plugin(dir: &Path) -> error::Result<()> {
         let _ = fs::remove_file(plugin.join("android/src/main/kotlin/dev/elysium/elysium_game/Messages.g.kt"));
     }
     write_file(&plugin.join("lib/elysium_game.dart"), include_str!("../backend/flutter_game/elysium_game.dart"))?;
+    // Its file provider (ElysiumFiles), for share.file and clipboard.copyPicture.
+    write_file(
+        &plugin.join("android/src/main/AndroidManifest.xml"),
+        "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n  package=\"dev.elysium.elysium_game\">\n  <application>\n    <provider\n      android:name=\"dev.elysium.elysium_game.ElysiumFiles\"\n      android:authorities=\"${applicationId}.elysium.files\"\n      android:exported=\"false\"\n      android:grantUriPermissions=\"true\" />\n  </application>\n</manifest>\n",
+    )?;
     write_file(
         &plugin.join("android/src/main/kotlin/dev/elysium/elysium_game/ElysiumGamePlugin.kt"),
         include_str!("../backend/flutter_game/ElysiumGamePlugin.kt"),

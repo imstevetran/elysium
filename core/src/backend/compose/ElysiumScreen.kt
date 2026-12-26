@@ -148,6 +148,77 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** The app's core: the C functions of the native screen, through JNI. */
+/** The app, for the clipboard and the share sheet (set as it starts). */
+var appContext: Context? = null
+
+/** Do what the core asked (share.file, clipboard): the share sheet with a
+ *  file (its name and bytes in base64), or text or a PNG on the clipboard. */
+fun perform(e: JSONObject) {
+    val ctx = appContext ?: return
+    val board = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    if (e.has("copy")) board.setPrimaryClip(android.content.ClipData.newPlainText("text", e.getString("copy")))
+    if (e.has("copyPicture")) {
+        val uri = ElysiumFiles.keep(ctx, "picture.png", android.util.Base64.decode(e.getString("copyPicture"), android.util.Base64.DEFAULT))
+        board.setPrimaryClip(android.content.ClipData.newUri(ctx.contentResolver, "picture", uri))
+    }
+    if (e.has("share")) {
+        val name = e.getString("share")
+        val uri = ElysiumFiles.keep(ctx, name, android.util.Base64.decode(e.optString("bytes"), android.util.Base64.DEFAULT))
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = ElysiumFiles.typeOf(name)
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            clipData = android.content.ClipData.newRawUri(name, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(android.content.Intent.createChooser(send, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }
+}
+
+/** The files the app hands to other apps (a shared file, a copied picture),
+ *  kept in its cache folder and read through content:// addresses. */
+class ElysiumFiles : android.content.ContentProvider() {
+    companion object {
+        private fun folder(ctx: Context) = java.io.File(ctx.cacheDir, "elysium-shared").also { it.mkdirs() }
+
+        /** Keep the bytes under name (a plain name) and give its address. */
+        fun keep(ctx: Context, name: String, bytes: ByteArray): android.net.Uri {
+            val plain = java.io.File(name).name.ifEmpty { "file" }
+            java.io.File(folder(ctx), plain).writeBytes(bytes)
+            return android.net.Uri.Builder().scheme("content").authority(ctx.packageName + ".elysium.files").appendPath(plain).build()
+        }
+
+        fun typeOf(name: String): String =
+            android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+    }
+
+    private fun fileOf(uri: android.net.Uri): java.io.File? {
+        val ctx = context ?: return null
+        val f = java.io.File(folder(ctx), java.io.File(uri.lastPathSegment ?: return null).name)
+        return if (f.isFile) f else null
+    }
+
+    override fun onCreate() = true
+
+    override fun getType(uri: android.net.Uri): String = typeOf(uri.lastPathSegment ?: "")
+
+    override fun openFile(uri: android.net.Uri, mode: String): android.os.ParcelFileDescriptor? =
+        fileOf(uri)?.let { android.os.ParcelFileDescriptor.open(it, android.os.ParcelFileDescriptor.MODE_READ_ONLY) }
+
+    override fun query(uri: android.net.Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): android.database.Cursor? {
+        val f = fileOf(uri) ?: return null
+        val cols = projection ?: arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE)
+        return android.database.MatrixCursor(cols, 1).apply {
+            addRow(cols.map { if (it == android.provider.OpenableColumns.SIZE) f.length() else if (it == android.provider.OpenableColumns.DISPLAY_NAME) f.name else null })
+        }
+    }
+
+    override fun insert(uri: android.net.Uri, values: android.content.ContentValues?): android.net.Uri? = null
+
+    override fun delete(uri: android.net.Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+
+    override fun update(uri: android.net.Uri, values: android.content.ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+}
+
 object Core {
     init {
         System.loadLibrary("elysium_app")
@@ -226,6 +297,7 @@ class Screen {
         }
         if (answer.has("error")) error = answer.getString("error")
         answer.optString("section").takeIf { it.isNotEmpty() }?.let { seek = it to ++seeks }
+        answer.optJSONArray("effects")?.let { list -> for (i in 0 until list.length()) perform(list.getJSONObject(i)) }
         history = answer.optJSONObject("history")?.let { Triple(it.getInt("at"), it.getInt("of"), it.getString("label")) }
     }
 }
@@ -976,6 +1048,7 @@ class MainActivity : ComponentActivity() {
         android.system.Os.setenv("ELYSIUM_DATA_DIR", filesDir.path, true)
         // Font files in the app's assets folder.
         appAssets = assets
+        appContext = applicationContext
         enableEdgeToEdge()
         setContent {
             val dark = isSystemInDarkTheme()

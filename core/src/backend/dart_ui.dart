@@ -5,7 +5,7 @@
 // ignore_for_file: non_constant_identifier_names
 library;
 
-import 'package:flutter/foundation.dart' show kDebugMode, listEquals;
+import 'package:flutter/foundation.dart' show kDebugMode, listEquals, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'dart:convert' as cv;
@@ -13,7 +13,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/services.dart' show KeyDownEvent, KeyRepeatEvent, KeyUpEvent, MethodChannel, MissingPluginException, PhysicalKeyboardKey, rootBundle, FontLoader;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, KeyDownEvent, KeyRepeatEvent, KeyUpEvent, MethodChannel, MissingPluginException, PhysicalKeyboardKey, rootBundle, FontLoader;
 import 'package:material_ui/material_ui.dart';
 
 import 'elysium_rt.dart' as ely;
@@ -58,6 +58,29 @@ void start(dynamic Function() setup, Widget Function()? root) {
     }
   };
   ely.errWriter = (s) => debugPrint(s.trimRight());
+  // The clipboard is Flutter's; on a phone a shared file goes to the share
+  // sheet and a picture to the clipboard through the app's plugin (a
+  // computer keeps the runtime's: the Downloads folder, the system's tool).
+  ely.copyText = (t) {
+    Clipboard.setData(ClipboardData(text: t));
+    return true;
+  };
+  final phone = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android;
+  if (phone) {
+    ely.shareFile = (name, bytes) {
+      _sound.invokeMethod<void>('share', {'name': name, 'bytes': bytes}).catchError((Object e) => debugPrint('the file could not be shared: $e'));
+      return null;
+    };
+  }
+  if (phone || defaultTargetPlatform == TargetPlatform.macOS) {
+    ely.copyPicture = (png) {
+      _sound.invokeMethod<bool>('copyPicture', {'bytes': png}).catchError((Object e) {
+        debugPrint('the picture could not be copied: $e');
+        return false;
+      });
+      return true;
+    };
+  }
   // An error in a handler or a frame: Flutter shows it as always, then
   // where it was in the Elysium source.
   final shown = FlutterError.onError;
@@ -742,7 +765,7 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
     final layers = <Widget>[];
     var part = <void Function(Canvas)>[];
     void paint() {
-      layers.add(CustomPaint(size: Size.infinite, painter: _GamePainter(part, layers.isEmpty ? g.clear : null, s)));
+      layers.add(CustomPaint(size: Size.infinite, painter: _GamePainter(g, part, layers.isEmpty ? g.clear : null, s)));
       part = [];
     }
     for (final op in g.drawing) {
@@ -852,15 +875,17 @@ class _GamePainter extends CustomPainter {
   /// The background, for the bottom layer only.
   final Color? clear;
   final double scale;
-  _GamePainter(this.drawing, this.clear, this.scale);
+  /// The game it draws (a `<Game>` view's own, not the app's).
+  final _Game game;
+  _GamePainter(this.game, this.drawing, this.clear, this.scale);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final w = _game.width * scale, h = _game.height * scale;
+    final w = game.width * scale, h = game.height * scale;
     canvas.translate((size.width - w) / 2, (size.height - h) / 2);
     canvas.clipRect(Rect.fromLTWH(0, 0, w, h));
     canvas.scale(scale);
-    if (clear != null) canvas.drawRect(Rect.fromLTWH(0, 0, _game.width, _game.height), Paint()..color = clear!);
+    if (clear != null) canvas.drawRect(Rect.fromLTWH(0, 0, game.width, game.height), Paint()..color = clear!);
     for (final d in drawing) {
       d(canvas);
     }

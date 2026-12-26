@@ -17,6 +17,8 @@ struct Screen {
     theme: Value,
     // The section the last answer asked the host to scroll to.
     section: Option<String>,
+    // What the last answer asked the host to do (share.file, clipboard).
+    effects: Value,
     exe: std::path::PathBuf,
 }
 
@@ -39,7 +41,7 @@ impl Screen {
         let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
-        let mut s = Screen { child, input, output, tree: Value::Null, history: Value::Null, theme: Value::Null, section: None, exe };
+        let mut s = Screen { child, input, output, tree: Value::Null, history: Value::Null, theme: Value::Null, section: None, effects: Value::Null, exe };
         s.send("start");
         s
     }
@@ -53,6 +55,7 @@ impl Screen {
         self.tree = v["tree"].clone();
         self.history = v["history"].clone();
         self.section = v["section"].as_str().map(String::from);
+        self.effects = v["effects"].clone();
         if !v["theme"].is_null() {
             self.theme = v["theme"].clone();
         }
@@ -399,6 +402,20 @@ fn a_link_to_a_section_asks_the_screen_to_scroll() {
     s.event("Link", "Pricing", "onClick", "null");
     assert_eq!(s.section.as_deref(), Some("pricing"));
     assert_eq!(s.words().last().map(String::as_str), Some("At /"));
+}
+
+/// share.file and clipboard.copy under a phone's UI: the host is asked to
+/// show the share sheet with the file and to fill the clipboard.
+#[test]
+fn sharing_and_copying_ask_the_host() {
+    let mut s = Screen::start("share_notes.elyx");
+    s.event("TextField", "", "onChange", "\"hi\"");
+    s.event("Button", "Share notes", "onClick", "null");
+    assert_eq!(s.effects, serde_json::json!([{"share": "notes.txt", "bytes": "aGk="}]));
+    assert_eq!(s.words().last().map(String::as_str), Some("Shared"));
+    s.event("Button", "Copy link", "onClick", "null");
+    assert_eq!(s.effects, serde_json::json!([{"copy": "https://example.com/house/3"}]));
+    assert_eq!(s.words().last().map(String::as_str), Some("Link copied"));
 }
 
 #[test]

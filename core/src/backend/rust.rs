@@ -15,7 +15,7 @@ pub const MODULES: &[&str] = &[
     "console", "fs", "transport", "string", "regex", "datetime", "auth", "dict", "set", "json", "js", "math", "env", "http",
     "worker", "webworker", "exception", "process", "unique", "jsobject", "jsreflect", "langchain", "langgraph", "game", "screen", "parent", "server",
     "gpio", "wifi", "i2c", "mqtt", "spi", "bits", "tcp", "sqlite", "timer", "nav",
- "storage",
+ "storage", "share", "clipboard",
 ];
 
 /// The runtime crate, written next to each generated program.
@@ -53,6 +53,7 @@ pub const RUNTIME_FILES: &[(&str, &str)] = &[
     ("src/ui.rs", include_str!("../../elysium-rt/src/ui.rs")),
     ("src/screen.rs", include_str!("../../elysium-rt/src/screen.rs")),
     ("src/storage.rs", include_str!("../../elysium-rt/src/storage.rs")),
+    ("src/share.rs", include_str!("../../elysium-rt/src/share.rs")),
     ("src/server.rs", include_str!("../../elysium-rt/src/server.rs")),
 ];
 

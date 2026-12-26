@@ -37,6 +37,7 @@ pub const COMPLETE_MODULES: &[&str] = &[
     "console", "fs", "string", "regex", "datetime", "math", "json", "set", "dict", "env", "exception",
     "worker", "game", "js", "parent", "process", "http", "transport", "server", "gpio", "i2c", "spi",
     "mqtt", "wifi", "bits", "auth", "screen", "storage", "tcp", "sqlite", "timer", "nav",
+    "share", "clipboard",
 ];
 
 const TABLE: &[(&str, &str, &str)] = &[
@@ -130,6 +131,9 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("datetime", "second", "(Int) -> Int"),
     ("datetime", "weekday", "(Int) -> Int"),
     ("datetime", "nextRun", "(String, Int) -> Int?"),
+    ("share", "file", "(String, [Int]) -> String?"),
+    ("clipboard", "copy", "(String) -> Bool"),
+    ("clipboard", "copyPicture", "([Int]) -> Bool"),
     ("storage", "get", "(String) -> String?"),
     ("storage", "set", "(String, String) -> Nil"),
     ("storage", "remove", "(String) -> Nil"),

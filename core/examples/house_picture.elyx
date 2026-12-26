@@ -1,0 +1,31 @@
+// A picture of a game view, downloaded or copied: game.snapshot gives the
+// frame as PNG bytes, share.file offers them (a download on a page, the
+// share sheet on a phone) and clipboard.copyPicture copies them.
+
+component App {
+    state said = ""
+
+    render {
+        <Column spacing={12} padding={24}>
+            <Game width={300} height={200} onFrame={(dt) -> {
+                game.clear("#ecefea")
+                game.rect(100.0, 90.0, 100.0, 80.0, "#1f3a5f")
+                game.circle(150.0, 70.0, 30.0, "#c8553d")
+            }} />
+            <Row spacing={8}>
+                <Button label="Download picture" onClick={
+                    game.snapshot((png) -> {
+                        let path = share.file("house.png", png)
+                        said = if path != nil { "Saved in " + path } else { "A picture of " + png.length + " bytes" }
+                    })
+                } />
+                <Button label="Copy picture" variant="secondary" onClick={
+                    game.snapshot((png) -> {
+                        said = if clipboard.copyPicture(png) { "Picture copied" } else { "Couldn't copy the picture" }
+                    })
+                } />
+            </Row>
+            <Text>{said}</Text>
+        </Column>
+    }
+}

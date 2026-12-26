@@ -981,6 +981,76 @@ const __ely = (() => {
   // `storage`: texts an app keeps between runs. In a page: localStorage. On
   // Node: a JSON file in the app's data folder (ELYSIUM_DATA_DIR names
   // another), the same file the native target uses.
+  // share.file(name, bytes): a page offers it as a download; Node puts it
+  // in the Downloads folder and gives its path.
+  const toBytes = (b) => Uint8Array.from(Array.isArray(b) ? b : [], (n) => Number(n) & 255);
+  const share = {
+    file: (name, bytes) => {
+      let n = String(name ?? "").split(/[\/\\]/).pop().trim().replace(/^\.+/, "");
+      if (!n) n = "file";
+      const data = toBytes(bytes);
+      if (typeof document !== "undefined") {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([data]));
+        a.download = n;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        return null;
+      }
+      needNode("share.file");
+      const path = nodeRequire("path"), os = nodeRequire("os");
+      let dir = path.join(os.homedir(), "Downloads");
+      if (!nodeFs.existsSync(dir)) dir = ".";
+      const dot = n.lastIndexOf("."), stem = dot > 0 ? n.slice(0, dot) : n, ext = dot > 0 ? n.slice(dot) : "";
+      let p = path.join(dir, n);
+      for (let k = 2; nodeFs.existsSync(p); k++) p = path.join(dir, `${stem} (${k})${ext}`);
+      try { nodeFs.writeFileSync(p, data); return p; } catch { return null; }
+    },
+  };
+  // clipboard.copy(text) and clipboard.copyPicture(png): a page asks the
+  // browser (from a click); Node, the system's tool.
+  const clipboard = (() => {
+    const run = (cmd, args, input) => {
+      try { return nodeRequire("child_process").spawnSync(cmd, args, { input, stdio: ["pipe", "ignore", "ignore"] }).status === 0; } catch { return false; }
+    };
+    const copyText = (t) => process.platform === "darwin" ? run("pbcopy", [], t)
+      : process.platform === "win32" ? run("powershell", ["-NoProfile", "-Command", "$input | Out-String -Stream | Set-Clipboard"], t)
+      : run("wl-copy", [], t) || run("xclip", ["-selection", "clipboard"], t) || run("xsel", ["--clipboard", "--input"], t);
+    const copyPng = (png) => {
+      if (process.platform !== "darwin" && process.platform !== "win32") return run("wl-copy", ["--type", "image/png"], png) || run("xclip", ["-selection", "clipboard", "-t", "image/png"], png);
+      const path = nodeRequire("path"), os = nodeRequire("os");
+      const file = path.join(os.tmpdir(), `elysium-copy-${process.pid}.png`);
+      try { nodeFs.writeFileSync(file, png); } catch { return false; }
+      const ok = process.platform === "darwin"
+        ? run("osascript", ["-e", `set the clipboard to (read (POSIX file "${file.replace(/"/g, '\\"')}") as «class PNGf»)`], "")
+        : run("powershell", ["-NoProfile", "-STA", "-Command", `Add-Type -AssemblyName System.Windows.Forms, System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile('${file.replace(/'/g, "''")}'))`], "");
+      try { nodeFs.unlinkSync(file); } catch {}
+      return ok;
+    };
+    return {
+      copy: (text) => {
+        const t = show(text);
+        if (typeof document !== "undefined") {
+          if (!navigator.clipboard) return false;
+          navigator.clipboard.writeText(t).catch((e) => console.warn("the text could not be copied: " + e));
+          return true;
+        }
+        return nodeFs ? copyText(t) : false;
+      },
+      copyPicture: (png) => {
+        const data = toBytes(png);
+        if (data.length < 8 || data[0] !== 0x89 || data[1] !== 0x50) return false;
+        if (typeof document !== "undefined") {
+          if (!navigator.clipboard || typeof ClipboardItem !== "function") return false;
+          navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([data], { type: "image/png" }) })]).catch((e) => console.warn("the picture could not be copied: " + e));
+          return true;
+        }
+        return nodeFs ? copyPng(Buffer.from(data)) : false;
+      },
+    };
+  })();
   const storage = (() => {
     const PREFIX = "elysium:";
     let kept = null, file = null;
@@ -4271,7 +4341,7 @@ const __ely = (() => {
     floor: Math.floor, ceil: Math.ceil, round: Math.round,
     sum: (...xs) => (xs.length === 1 && Array.isArray(xs[0]) ? xs[0] : xs).reduce((a, b) => a + b, 0),
     assert: (c, m) => { if (c !== true) panic("assertion failed" + (m ? ": " + m : "")); return null; },
-    console: console_, process: processMod, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen, storage,
+    console: console_, process: processMod, fs, string, regex, datetime, math, json, js: jsm, set, dict, env, exception, unique, jsobject, jsreflect, auth, screen, storage, share, clipboard,
     transport, http, server, gpio, wifi, i2c, mqtt, tcp, sqlite, timer, nav, setRedraw, assetUrl, spi, bits, worker, webworker: worker, game, parent,
     langchain: notYet("langchain"), langgraph: notYet("langgraph"),
   };

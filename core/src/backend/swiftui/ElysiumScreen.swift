@@ -6,6 +6,8 @@ import SwiftUI
 import CoreText
 #if os(iOS)
 import UIKit
+#else
+import AppKit
 #endif
 
 @_silgen_name("ely_ui_start")
@@ -64,6 +66,62 @@ private struct Answer: Decodable {
     let out: String?
     let history: History?
     let section: String?
+    let effects: [Effect]?
+}
+
+/// Something the core asks the host to do (share.file, clipboard): a file
+/// to share (its name and bytes in base64), text or a PNG to copy.
+private struct Effect: Decodable {
+    let share: String?
+    let bytes: String?
+    let copy: String?
+    let copyPicture: String?
+}
+
+/// Do what the core asked: on a phone the share sheet and the pasteboard;
+/// on a Mac the Downloads folder and the pasteboard.
+private func perform(_ e: Effect) {
+    if let text = e.copy {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+    if let b64 = e.copyPicture, let png = Data(base64Encoded: b64) {
+        #if os(iOS)
+        UIPasteboard.general.setData(png, forPasteboardType: "public.png")
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(png, forType: .png)
+        #endif
+    }
+    if let name = e.share, let data = Data(base64Encoded: e.bytes ?? "") {
+        #if os(iOS)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        guard (try? data.write(to: url)) != nil else { return }
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        guard var top = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController ?? scene?.windows.first?.rootViewController else { return }
+        while let shown = top.presentedViewController { top = shown }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        // On an iPad the sheet points at the middle of the screen.
+        sheet.popoverPresentationController?.sourceView = top.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+        sheet.popoverPresentationController?.permittedArrowDirections = []
+        top.present(sheet, animated: true)
+        #else
+        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        let stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var url = dir.appendingPathComponent(name)
+        var n = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = dir.appendingPathComponent(ext.isEmpty ? "\(stem) (\(n))" : "\(stem) (\(n)).\(ext)")
+            n += 1
+        }
+        try? data.write(to: url)
+        #endif
+    }
 }
 
 /// One of a theme's values: a colour or a font's name, or a number (its corners).
@@ -205,6 +263,9 @@ final class Screen: ObservableObject {
         if let s = answer.section {
             seeks += 1
             seek = Seek(name: s, n: seeks)
+        }
+        for e in answer.effects ?? [] {
+            perform(e)
         }
     }
 }

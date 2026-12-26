@@ -1,0 +1,24 @@
+// Giving the user a file and copying: share.file offers the notes (a
+// download on a page, the Downloads folder on a computer, the share sheet
+// on a phone) and clipboard.copy puts the link on the clipboard.
+
+component App {
+    state notes = "Oak Lane: two floors, the attic needs a ladder."
+    state said = ""
+
+    render {
+        <Column spacing={12} padding={24}>
+            <TextField value={notes} onChange={(t) -> { notes = t }} />
+            <Row spacing={8}>
+                <Button label="Share notes" onClick={
+                    let path = share.file("notes.txt", string.toBytes(notes))
+                    said = if path != nil { "Saved in " + path } else { "Shared" }
+                } />
+                <Button label="Copy link" variant="secondary" onClick={
+                    said = if clipboard.copy("https://example.com/house/3") { "Link copied" } else { "Couldn't copy" }
+                } />
+            </Row>
+            <Text>{said}</Text>
+        </Column>
+    }
+}

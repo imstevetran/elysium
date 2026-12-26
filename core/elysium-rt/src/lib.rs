@@ -37,6 +37,7 @@ pub mod screen;
 pub mod server;
 pub mod spawn;
 pub mod storage;
+pub mod share;
 pub mod jscompat;
 pub mod task;
 pub mod theme;

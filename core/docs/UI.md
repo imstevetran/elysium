@@ -545,6 +545,48 @@ Writes go to the disk at once (a new file put in place, so a crash keeps the
 old values). It's for small things, settings and drafts, not a database:
 a browser gives a site about 5 MB.
 
+### Giving the user a file, and the clipboard
+
+`share.file(name, bytes)` hands a file to the user, and `clipboard.copy(text)`
+and `clipboard.copyPicture(png)` copy (no import). With `game.snapshot` they
+download or copy a picture of a game view:
+
+```elysium
+component App {
+    state said = ""
+
+    render {
+        <Column spacing={8}>
+            <Game width={300} height={200} onFrame={(dt) -> {
+                game.clear("#ecefea")
+                game.circle(150.0, 100.0, 40.0, "#1f3a5f")
+            }} />
+            <Button label="Download picture" onClick={
+                game.snapshot((png) -> {
+                    let path = share.file("house.png", png)
+                    said = path ?? "shared"
+                })
+            } />
+            <Button label="Copy link" onClick={
+                said = if clipboard.copy("https://example.com/house/3") { "copied" } else { "couldn't copy" }
+            } />
+            <Text>{said}</Text>
+        </Column>
+    }
+}
+```
+
+| Platform | `share.file` | The clipboard |
+| --- | --- | --- |
+| Web and WebGPU pages | A download (`nil`) | The browser's, from a click |
+| iOS (SwiftUI, Flutter) | The share sheet (`nil`) | The pasteboard |
+| Android (Compose, Flutter) | The share sheet (`nil`) | The clipboard |
+| Native, Node and Dart programs, Flutter on a computer | The Downloads folder (its path; a taken name gets a number: `house (2).png`) | The system's tool: `pbcopy`, `Set-Clipboard`, `wl-copy` or `xclip` |
+
+`copy` and `copyPicture` give `false` when there's nothing to copy with (no
+tool installed, not a PNG); a page and a phone are only asked, so they say
+`true`. A browser copies only from a click, and may ask the user first.
+
 ### How It Fits the Elysium Philosophy
 
 - **Human‑friendly** – UI code reads like English sentences.
