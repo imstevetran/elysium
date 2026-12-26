@@ -45,6 +45,22 @@ pub const TEMPLATES: &[Template] = &[
         entry: "src/game.ely",
         files: &[file!("games/arena", "src/game.ely"), file!("games/arena", "README.md")],
     },
+    Template {
+        category: "games",
+        name: "runner",
+        about: "an endless runner: jump the crates, duck the birds, faster and faster; the best distance kept",
+        kind: "game",
+        entry: "src/game.ely",
+        files: &[file!("games/runner", "src/game.ely"), file!("games/runner", "README.md")],
+    },
+    Template {
+        category: "games",
+        name: "match",
+        about: "a tile-matching puzzle: swap neighbours to line up three, clear, fall and refill, in 30 moves",
+        kind: "game",
+        entry: "src/game.ely",
+        files: &[file!("games/match", "src/game.ely"), file!("games/match", "README.md")],
+    },
 ];
 
 /// The category a word names (`game` and `games` are the same).

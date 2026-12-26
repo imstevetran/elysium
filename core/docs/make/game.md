@@ -36,7 +36,8 @@ elysium dev src/game.elyx    # the browser, reloading when you save
 To start from a whole game of a genre instead, take one from the template
 gallery (`elysium new --list`): `elysium new games platformer my-game` (run,
 jump, coins, a flag) or `elysium new games arena my-game` (top-down: move,
-aim and fire at waves). Each runs, passes its specs, and says in its README
+aim and fire at waves), `runner` (jump and duck, faster and faster) or
+`match` (swap tiles to line up three). Each runs, passes its specs, and says in its README
 where to change the level, the feel and the rules.
 
 The starter is a bouncing ball with a score bar and a clickable menu. Its

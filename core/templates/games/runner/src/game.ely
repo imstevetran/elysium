@@ -1,0 +1,208 @@
+/// Summary: {Title}: an endless runner. The ground scrolls faster and
+/// faster; jump over the crates, duck under the birds, and go as far as
+/// you can. The rules are plain functions (`play`, `addObstacle`, `hit`), so the
+/// specs below play the game without a window.
+
+/// Summary: Something coming toward the player: where it is, its size, and whether it flies (duck under it) or sits on the ground (jump over it).
+class Obstacle {
+    var x: Float
+    var w: Float
+    var h: Float
+    var flies: Bool
+}
+
+let groundY = 260.0
+let playerX = 80.0
+let playerW = 24.0
+let standH = 40.0
+let duckH = 22.0
+let gravity = 1900.0
+let jumpSpeed = 640.0
+let startSpeed = 260.0
+
+var y = 0.0
+var vy = 0.0
+var ducking = false
+var speed = startSpeed
+var distance = 0.0
+var best = 0.0
+var obstacles: [Obstacle] = []
+var untilNext = 1.0
+var seed = 7
+var over = false
+
+/// Summary: The controls: Space, Up or a controller's A to jump; Down or a controller's B to duck.
+func setUp() {
+    input.bind("jump", ["Space", "Up", "W", "pad:A"])
+    input.bind("duck", ["Down", "S", "pad:B"])
+}
+
+/// Summary: A new run: on the ground, at the starting speed, nothing coming.
+func restart() {
+    y = 0.0
+    vy = 0.0
+    ducking = false
+    speed = startSpeed
+    distance = 0.0
+    obstacles = []
+    untilNext = 1.0
+    over = false
+}
+
+/// Summary: The next number of a small repeatable random sequence, from 0 to 1 (the same run each time for the same seed, which the specs rely on).
+func next() -> Float {
+    // Park and Miller's generator: its products stay well inside an exact Int.
+    seed = (seed * 16807) % 2147483647
+    seed.toFloat() / 2147483647.0
+}
+
+/// Summary: Put a new obstacle at the right edge: a bird one time in four, else a crate of some size.
+func addObstacle() {
+    if next() < 0.25 {
+        obstacles.push(Obstacle(700.0, 34.0, 18.0, true))
+    } else {
+        obstacles.push(Obstacle(700.0, 18.0 + next() * 22.0, 24.0 + next() * 20.0, false))
+    }
+    // The faster the run, the closer they come, but never too close to clear.
+    untilNext = 0.7 + next() * 0.9
+}
+
+/// Summary: How tall the player is now (ducking makes them shorter).
+func height() -> Float {
+    if ducking { duckH } else { standH }
+}
+
+/// Summary: Whether the player touches an obstacle. y is how high the player is above the ground.
+func hit(o: Obstacle) -> Bool {
+    let overlapX = o.x < playerX + playerW && o.x + o.w > playerX
+    if !overlapX {
+        return false
+    }
+    if o.flies {
+        // A bird flies at standing head height: ducking clears it.
+        y < 30.0 && height() > 28.0
+    } else {
+        y < o.h
+    }
+}
+
+/// Summary: One frame of the run: jump or duck, fall, scroll the obstacles, speed up, and end on a hit.
+func play(dt: Float) {
+    if over {
+        if input.pressed("jump") {
+            restart()
+        }
+        return
+    }
+    let onGround = y <= 0.0
+    if input.pressed("jump") && onGround {
+        vy = jumpSpeed
+    }
+    ducking = input.down("duck") && onGround
+    vy = vy - gravity * dt
+    y = math.max(0.0, y + vy * dt)
+    if y == 0.0 && vy < 0.0 {
+        vy = 0.0
+    }
+    speed = speed + 6.0 * dt
+    distance = distance + speed * dt / 10.0
+    untilNext = untilNext - dt
+    if untilNext <= 0.0 {
+        addObstacle()
+    }
+    for o in obstacles {
+        o.x = o.x - speed * dt
+        if hit(o) {
+            over = true
+            best = math.max(best, distance)
+        }
+    }
+    obstacles = obstacles.filter((o) -> o.x + o.w > 0.0)
+}
+
+/// Summary: Draw the sky, the ground, the obstacles, the player and the distance.
+func draw() {
+    game.clear("#fdf6e3")
+    game.rect(0.0, groundY, 640.0, 100.0, "#d6c7a1")
+    // Ground marks scroll with the run, so speed shows.
+    let shift = (distance * 10.0) % 40.0
+    for i in 0..18 {
+        game.rect(i.toFloat() * 40.0 - shift, groundY + 12.0, 16.0, 3.0, "#b8a77d")
+    }
+    for o in obstacles {
+        if o.flies {
+            game.rect(o.x, groundY - 46.0, o.w, o.h, "#6c5b7b")
+        } else {
+            game.rect(o.x, groundY - o.h, o.w, o.h, "#c06c84")
+        }
+    }
+    let h = height()
+    game.rect(playerX, groundY - y - h, playerW, h, "#355c7d")
+    game.text("" + distance.toInt() + " m", 12.0, 12.0, 20.0, "#355c7d")
+    game.text("best " + best.toInt() + " m", 520.0, 12.0, 20.0, "#355c7d")
+    if over {
+        game.text("Crash! Press jump to run again", 170.0, 140.0, 22.0, "#355c7d")
+    }
+}
+
+func main() {
+    setUp()
+    restart()
+    game.run("{Title}", 640, 360, (dt) -> {
+        play(dt)
+        draw()
+    })
+}
+
+spec "the runner" {
+    it "jumps and lands" {
+        setUp()
+        restart()
+        input.simulate("Space", 1.0)
+        play(1.0 / 60.0)
+        input.simulate("Space", 0.0)
+        input.tick(1.0 / 60.0)
+        expect y > 0.0
+        for i in 0..90 {
+            play(1.0 / 60.0)
+        }
+        expect y == 0.0
+    }
+    it "clears a crate by jumping and hits it standing" {
+        setUp()
+        restart()
+        let crate = Obstacle(playerX, 20.0, 30.0, false)
+        expect hit(crate)
+        y = 40.0
+        expect !hit(crate)
+    }
+    it "ducks under a bird" {
+        setUp()
+        restart()
+        let bird = Obstacle(playerX, 34.0, 18.0, true)
+        expect hit(bird)
+        ducking = true
+        expect !hit(bird)
+    }
+    it "speeds up and counts the distance" {
+        setUp()
+        restart()
+        obstacles = []
+        untilNext = 100.0
+        for i in 0..120 {
+            play(1.0 / 60.0)
+        }
+        expect speed > startSpeed
+        expect distance > 40.0
+    }
+    it "ends on a hit and keeps the best" {
+        setUp()
+        restart()
+        distance = 123.0
+        obstacles = [Obstacle(playerX + 2.0, 20.0, 30.0, false)]
+        untilNext = 100.0
+        play(1.0 / 60.0)
+        expect over
+        expect best >= 123.0
+    }
+}

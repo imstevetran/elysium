@@ -1,0 +1,266 @@
+/// Summary: {Title}: a tile-matching puzzle. Swap two neighbouring tiles
+/// to line up three or more of a colour; they clear, the tiles above
+/// fall, and new ones drop in. Score as much as you can in 30 moves. The
+/// rules are plain functions (`swap`, `matches`, `clear`, `fall`), so the
+/// specs below play the game without a window.
+
+let size = 8
+let colours = 5
+let cell = 48.0
+let top = 56.0
+let movesPerGame = 30
+let palette = ["#e63946", "#f4a261", "#2a9d8f", "#457b9d", "#9d4edd"]
+
+/// The board, row by row: each tile is a colour from 0 to colours - 1, or -1 for empty.
+var board: [[Int]] = []
+var picked: [Int] = []
+var score = 0
+var moves = 0
+var seed = 11
+
+/// Summary: The next number of a small repeatable random sequence, from 0 to 1.
+func next() -> Float {
+    seed = (seed * 16807) % 2147483647
+    seed.toFloat() / 2147483647.0
+}
+
+/// Summary: A random colour.
+func randomColour() -> Int {
+    (next() * colours.toFloat()).toInt() % colours
+}
+
+/// Summary: A new game: a full board with no lines already made, no moves used.
+func restart() {
+    board = []
+    for r in 0..size {
+        var row: [Int] = []
+        for c in 0..size {
+            row.push(0)
+        }
+        board.push(row)
+    }
+    for r in 0..size {
+        for c in 0..size {
+            // Pick again while this tile would finish a line on its own.
+            var colour = randomColour()
+            while (c >= 2 && board[r][c - 1] == colour && board[r][c - 2] == colour) || (r >= 2 && board[r - 1][c] == colour && board[r - 2][c] == colour) {
+                colour = randomColour()
+            }
+            board[r][c] = colour
+        }
+    }
+    picked = []
+    score = 0
+    moves = movesPerGame
+}
+
+/// Summary: Every tile that is part of a line of three or more, as [row, column] pairs.
+func matches() -> [[Int]] {
+    var found: [[Int]] = []
+    for r in 0..size {
+        for c in 0..size {
+            let t = board[r][c]
+            if t < 0 {
+                continue
+            }
+            let across = c + 2 < size && board[r][c + 1] == t && board[r][c + 2] == t
+            let down = r + 2 < size && board[r + 1][c] == t && board[r + 2][c] == t
+            if across {
+                for k in 0..3 {
+                    found.push([r, c + k])
+                }
+            }
+            if down {
+                for k in 0..3 {
+                    found.push([r + k, c])
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Summary: Empty the matched tiles and score them; gives how many were cleared.
+func clear(found: [[Int]]) -> Int {
+    var cleared = 0
+    for p in found {
+        if board[p[0]][p[1]] >= 0 {
+            board[p[0]][p[1]] = -1
+            cleared = cleared + 1
+        }
+    }
+    score = score + cleared * 10
+    cleared
+}
+
+/// Summary: Let the tiles fall into the gaps below them, and drop new ones in at the top.
+func fall() {
+    for c in 0..size {
+        var write = size - 1
+        var r = size - 1
+        while r >= 0 {
+            if board[r][c] >= 0 {
+                board[write][c] = board[r][c]
+                write = write - 1
+            }
+            r = r - 1
+        }
+        while write >= 0 {
+            board[write][c] = randomColour()
+            write = write - 1
+        }
+    }
+}
+
+/// Summary: Whether two tiles are side by side or one above the other.
+func neighbours(a: [Int], b: [Int]) -> Bool {
+    (a[0] - b[0]).abs() + (a[1] - b[1]).abs() == 1
+}
+
+/// Summary: Swap two neighbouring tiles. A swap that makes no line is undone; one that does clears, falls and clears again until the board is still. Gives whether it counted.
+func swap(a: [Int], b: [Int]) -> Bool {
+    if moves <= 0 || !neighbours(a, b) {
+        return false
+    }
+    let t = board[a[0]][a[1]]
+    board[a[0]][a[1]] = board[b[0]][b[1]]
+    board[b[0]][b[1]] = t
+    if matches().length == 0 {
+        board[b[0]][b[1]] = board[a[0]][a[1]]
+        board[a[0]][a[1]] = t
+        return false
+    }
+    moves = moves - 1
+    var found = matches()
+    while found.length > 0 {
+        clear(found)
+        fall()
+        found = matches()
+    }
+    true
+}
+
+/// Summary: One frame: a click picks a tile, a click on its neighbour swaps them; after the last move a click starts again.
+func play() {
+    if !game.mousePressed() {
+        return
+    }
+    if moves <= 0 {
+        restart()
+        return
+    }
+    let c = ((game.mouseX() - 16.0) / cell).toInt()
+    let r = ((game.mouseY() - top) / cell).toInt()
+    if game.mouseX() < 16.0 || game.mouseY() < top || c >= size || r >= size {
+        picked = []
+        return
+    }
+    if picked.length == 2 && neighbours(picked, [r, c]) {
+        swap(picked, [r, c])
+        picked = []
+    } else {
+        picked = [r, c]
+    }
+}
+
+/// Summary: Draw the board, the picked tile, the score and the moves left.
+func draw() {
+    game.clear("#1d1b2f")
+    for r in 0..size {
+        for c in 0..size {
+            let x = 16.0 + c.toFloat() * cell
+            let y = top + r.toFloat() * cell
+            game.rect(x + 2.0, y + 2.0, cell - 4.0, cell - 4.0, "#2b2944")
+            let t = board[r][c]
+            if t >= 0 {
+                game.circle(x + cell / 2.0, y + cell / 2.0, cell * 0.36, palette[t])
+            }
+            if picked.length == 2 && picked[0] == r && picked[1] == c {
+                game.rect(x + 2.0, y + 2.0, cell - 4.0, 4.0, "#ffffff")
+            }
+        }
+    }
+    game.text("Score " + score, 16.0, 16.0, 22.0, "#f1faee")
+    game.text("Moves " + moves, 300.0, 16.0, 22.0, "#f1faee")
+    if moves <= 0 {
+        game.text("Out of moves! Click to play again", 40.0, top + 8.0 * cell + 10.0, 20.0, "#f1faee")
+    }
+}
+
+func main() {
+    restart()
+    game.run("{Title}", 416, 480, (dt) -> {
+        play()
+        draw()
+    })
+}
+
+spec "the board" {
+    it "starts full, with no lines made" {
+        restart()
+        expect matches().length == 0
+        expect board.length == size
+        expect board[0].length == size
+    }
+    it "finds a line of three" {
+        restart()
+        board[0][0] = 9
+        board[0][1] = 9
+        board[0][2] = 9
+        expect matches().length == 3
+    }
+    it "clears, scores and refills" {
+        restart()
+        board[7][0] = 9
+        board[7][1] = 9
+        board[7][2] = 9
+        expect clear(matches()) == 3
+        expect score == 30
+        fall()
+        for r in 0..size {
+            for c in 0..size {
+                expect board[r][c] >= 0
+            }
+        }
+    }
+}
+
+spec "a move" {
+    it "undoes a swap that makes no line" {
+        restart()
+        let before = json.stringify(board)
+        // Find a neighbouring pair whose swap makes no line, and try it.
+        var tried = false
+        for c in 0..(size - 1) {
+            if !tried {
+                let t = board[0][c]
+                board[0][c] = board[0][c + 1]
+                board[0][c + 1] = t
+                let none = matches().length == 0
+                board[0][c + 1] = board[0][c]
+                board[0][c] = t
+                if none {
+                    expect !swap([0, c], [0, c + 1])
+                    tried = true
+                }
+            }
+        }
+        expect tried
+        expect json.stringify(board) == before
+        expect moves == movesPerGame
+    }
+    it "counts a swap that makes a line" {
+        restart()
+        board[3][0] = 9
+        board[3][1] = 9
+        board[2][2] = 9
+        board[3][2] = 8
+        expect swap([2, 2], [3, 2])
+        expect moves == movesPerGame - 1
+        expect score >= 30
+    }
+    it "only swaps neighbours" {
+        restart()
+        expect !swap([0, 0], [2, 0])
+    }
+}
