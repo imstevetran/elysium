@@ -3,10 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>puppy</title>
+<title>ellysium-pl</title>
+<style>#ely-launch{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:#ffffff;color:#1c1917;font:600 28px/1.2 system-ui, sans-serif;transition:opacity .25s}#ely-launch img{max-width:40vw;max-height:40vh}</style>
 </head>
 <body>
+<div id="ely-launch" aria-hidden="true"><div>ellysium-pl</div></div>
 <div id="app"></div>
-<script type="module" src="./app.js"></script>
+<script type="module" src="./app.js?v=9c4a90c2b1"></script>
+<script type="module">const l=document.getElementById("ely-launch");if(l){l.style.opacity="0";setTimeout(()=>l.remove(),260)}</script>
 </body>
 </html>

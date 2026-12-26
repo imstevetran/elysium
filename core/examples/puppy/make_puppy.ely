@@ -182,8 +182,30 @@ func ball(g: [String], x: Int, y: Int) {
     dot(g, x + 1, y + 1, "#ffffff")
 }
 
+/// Summary: A file held in the mouth: a little page, its corner folded, with lines of text, from x, y.
+func page(g: [String], x: Int, y: Int) {
+    box(g, x, y, 5, 6, "#ffffff")
+    box(g, x - 1, y - 1, 7, 1, "#2b1d14")
+    box(g, x - 1, y + 6, 7, 1, "#2b1d14")
+    box(g, x - 1, y, 1, 6, "#2b1d14")
+    box(g, x + 5, y, 1, 6, "#2b1d14")
+    dot(g, x + 4, y, "#c9ced6")
+    box(g, x + 1, y + 2, 3, 1, "#9aa1ab")
+    box(g, x + 1, y + 4, 3, 1, "#9aa1ab")
+}
+
 /// Summary: The puppy standing or trotting: `gait` moves its legs (0 to 3), `bob` lifts its body.
 func standing(col: Any, p: Any) -> [String] {
+    var g = standingBody(col, p)
+    let y0 = 16 + p.bob
+    let ty: Int = p.tilt
+    box(g, 18, y0 - 1 + ty, 2, 4, col.collar)
+    head(g, 17.0, y0 - 8.0 + ty, col, p)
+    g
+}
+
+/// Summary: The standing puppy without its collar and head: legs, tail and body.
+func standingBody(col: Any, p: Any) -> [String] {
     var g = blank()
     let fur: String = col.fur
     let patch: String = col.patch
@@ -203,10 +225,21 @@ func standing(col: Any, p: Any) -> [String] {
     // Near legs, then the collar and head.
     box(g, 7 + swing, y0 + 5, 2, 5 - bob, fur)
     box(g, 15 - swing, y0 + 5 - lift, 2, 5 - bob, fur)
-    let ty: Int = p.tilt
-    box(g, 18, y0 - 1 + ty, 2, 4, col.collar)
-    head(g, 17.0, y0 - 8.0 + ty, col, p)
     g
+}
+
+/// Summary: A picture turned upside down and moved down by `down` rows.
+func flipped(g: [String], down: Int) -> [String] {
+    var out = blank()
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let from = SIZE - 1 - y + down
+            if from >= 0 && from < SIZE {
+                out[y * SIZE + x] = g[from * SIZE + x]
+            }
+        }
+    }
+    out
 }
 
 /// Summary: The puppy sitting, its front legs straight and its head up.
@@ -242,23 +275,65 @@ func lying(col: Any, p: Any) -> [String] {
     g
 }
 
-/// Summary: The puppy on its back, paws in the air (`frame` wiggles them), looking happy.
+/// Summary: The puppy rolled onto its back: the standing puppy turned upside down, its pale belly up and its paws in the air (`frame` wiggles them), looking happy.
 func belly(col: Any, p: Any, frame: Int) -> [String] {
-    var g = blank()
-    let fur: String = col.fur
-    let patch: String = col.patch
-    let light: String = col.light
     let w = frame % 2
-    box(g, 8, 15 + w, 2, 7, fur)
-    box(g, 11, 16 - w, 2, 6, patch)
-    box(g, 15, 15 - w, 2, 7, fur)
-    box(g, 18, 16 + w, 2, 6, patch)
-    tail(g, 6, 25, 2, patch)
-    oval(g, 13.5, 24.5, 7.4, 3.6, fur)
-    oval(g, 13.5, 23.2, 5.0, 2.0, light)
-    box(g, 20, 21, 2, 4, col.collar)
-    head(g, 20.0, 18.0, col, p)
+    let p = {"gait": if w == 0 { 0 } else { 2 }, "bob": 0, "lift": w, "tail": 2, "eyes": "happy", "mouth": true, "ear": "up", "tilt": 0, "paw": 0}
+    let up = standingBody(col, p)
+    // Its belly, the underside of the body, is pale.
+    oval(up, 13.0, 21.0, 5.4, 1.6, col.light)
+    // The body upside down, its back on the ground and its paws in the air.
+    var g = flipped(up, 11)
+    // The head upside down too, beside it on the ground, chin up.
+    var h = blank()
+    head(h, 17.0, 8.0, col, p)
+    let hh = flipped(h, 5)
+    for i in 0..(SIZE * SIZE) {
+        if hh[i] != "" {
+            g[i] = hh[i]
+        }
+    }
+    box(g, 18, 23, 2, 4, col.collar)
     g
+}
+
+/// Summary: A soft shadow on the ground under the puppy (only on clear pixels): as wide as its lowest rows, a little under them.
+func shadow(g: [String]) {
+    var bottom = -1
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            if g[y * SIZE + x] != "" {
+                bottom = y
+            }
+        }
+    }
+    if bottom < 0 {
+        return
+    }
+    var left = SIZE
+    var right = -1
+    for y in (bottom - 5)..(bottom + 1) {
+        for x in 0..SIZE {
+            if y >= 0 && g[y * SIZE + x] != "" {
+                left = math.min(left, x)
+                right = math.max(right, x)
+            }
+        }
+    }
+    let cy = math.min(bottom + 1.0, SIZE - 1.0)
+    let cx = (left + right + 1) / 2.0
+    let rx = (right - left + 1) / 2.0 + 1.0
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = (x + 0.5 - cx) / rx
+            let dy = (y + 0.5 - cy) / 1.6
+            let d = dx * dx + dy * dy
+            if d <= 1.0 && g[y * SIZE + x] == "" {
+                // Darker in the middle, fading to its edge.
+                g[y * SIZE + x] = if d < 0.45 { "#1f243040" } else { "#1f243022" }
+            }
+        }
+    }
 }
 
 /// Summary: Pixels around the puppy for its mood: sound lines, a question mark, stars, water, dirt, or z's.
@@ -299,6 +374,8 @@ func extras(g: [String], kind: String, frame: Int) {
         }
     } else if kind == "carry" {
         ball(g, 28, 13)
+    } else if kind == "fetch" {
+        page(g, 26, 13)
     } else if kind == "wag" {
         // A little heart: a happy puppy.
         box(g, 24, 4, 2, 1, "#e8708a")
@@ -313,8 +390,8 @@ func extras(g: [String], kind: String, frame: Int) {
 func picture(mood: String, frame: Int, col: Any) -> [String] {
     let still = {"gait": 1, "bob": 0, "lift": 0, "tail": 0, "eyes": "open", "mouth": false, "ear": "down", "tilt": 0, "paw": 0}
     var g = blank()
-    if mood == "trot" || mood == "carry" {
-        g = standing(col, {"gait": frame, "bob": frame % 2, "lift": 0, "tail": frame % 2, "eyes": "open", "mouth": mood == "carry", "ear": if frame % 2 == 1 { "up" } else { "down" }, "tilt": 0, "paw": 0})
+    if mood == "trot" || mood == "carry" || mood == "fetch" {
+        g = standing(col, {"gait": frame, "bob": frame % 2, "lift": 0, "tail": frame % 2, "eyes": "open", "mouth": mood != "trot", "ear": if frame % 2 == 1 { "up" } else { "down" }, "tilt": 0, "paw": 0})
     } else if mood == "stand" {
         g = standing(col, still)
     } else if mood == "bark" {
@@ -338,6 +415,7 @@ func picture(mood: String, frame: Int, col: Any) -> [String] {
     }
     // The outline goes round the puppy only: its stars, z's and drops float free.
     let out = outline(g, "#2b1d14")
+    shadow(out)
     extras(out, mood, frame)
     out
 }
@@ -365,6 +443,7 @@ func moods() -> [Any] {
         {"name": "tilt", "frames": 2},
         {"name": "roll", "frames": 2},
         {"name": "carry", "frames": 4},
+        {"name": "fetch", "frames": 4},
         {"name": "dig", "frames": 4},
         {"name": "wag", "frames": 3},
         {"name": "shake", "frames": 2},

@@ -1,3 +1,4 @@
+globalThis.__elyV={"assets/biscuit-bark-left-0.png":"1db1ab123a","assets/biscuit-bark-left-1.png":"a3f8872870","assets/biscuit-bark-right-0.png":"d01e509786","assets/biscuit-bark-right-1.png":"39423169b4","assets/biscuit-carry-left-0.png":"c33997098d","assets/biscuit-carry-left-1.png":"c10a56b5d2","assets/biscuit-carry-left-2.png":"a412cbaa20","assets/biscuit-carry-left-3.png":"c10a56b5d2","assets/biscuit-carry-right-0.png":"1fcacd6d48","assets/biscuit-carry-right-1.png":"4ea9b608e3","assets/biscuit-carry-right-2.png":"a5d474c466","assets/biscuit-carry-right-3.png":"4ea9b608e3","assets/biscuit-dig-left-0.png":"b2faf8e88b","assets/biscuit-dig-left-1.png":"349a9693cc","assets/biscuit-dig-left-2.png":"1e4338cb96","assets/biscuit-dig-left-3.png":"64b66e7973","assets/biscuit-dig-right-0.png":"361caa62df","assets/biscuit-dig-right-1.png":"d196b46af9","assets/biscuit-dig-right-2.png":"c4d6c3b942","assets/biscuit-dig-right-3.png":"97e468ed5e","assets/biscuit-dizzy-left-0.png":"4981a74024","assets/biscuit-dizzy-left-1.png":"a080c516b3","assets/biscuit-dizzy-left-2.png":"4981a74024","assets/biscuit-dizzy-left-3.png":"a080c516b3","assets/biscuit-dizzy-right-0.png":"93179db0f5","assets/biscuit-dizzy-right-1.png":"94c755745a","assets/biscuit-dizzy-right-2.png":"93179db0f5","assets/biscuit-dizzy-right-3.png":"94c755745a","assets/biscuit-fetch-left-0.png":"b2d9855fbb","assets/biscuit-fetch-left-1.png":"9b01386a5c","assets/biscuit-fetch-left-2.png":"413c1f5483","assets/biscuit-fetch-left-3.png":"9b01386a5c","assets/biscuit-fetch-right-0.png":"b927c659e9","assets/biscuit-fetch-right-1.png":"dc8f43c2f3","assets/biscuit-fetch-right-2.png":"cf66c5704e","assets/biscuit-fetch-right-3.png":"dc8f43c2f3","assets/biscuit-roll-left-0.png":"e2f3b70bf8","assets/biscuit-roll-left-1.png":"75132d2ecb","assets/biscuit-roll-right-0.png":"c715bc984a","assets/biscuit-roll-right-1.png":"c9cbaede85","assets/biscuit-shake-left-0.png":"1e1ecbc495","assets/biscuit-shake-left-1.png":"bba1e0504d","assets/biscuit-shake-right-0.png":"0fd584943b","assets/biscuit-shake-right-1.png":"e9648a2d28","assets/biscuit-sit-left-0.png":"6c62d38171","assets/biscuit-sit-left-1.png":"ef13eda219","assets/biscuit-sit-right-0.png":"031ae8bb11","assets/biscuit-sit-right-1.png":"9db8c2a6a5","assets/biscuit-sleep-left-0.png":"dbde94c292","assets/biscuit-sleep-left-1.png":"56b7138466","assets/biscuit-sleep-right-0.png":"b609f07923","assets/biscuit-sleep-right-1.png":"1b62153f9a","assets/biscuit-stand-left-0.png":"7a6e500f2d","assets/biscuit-stand-right-0.png":"e8e0d663a3","assets/biscuit-tilt-left-0.png":"f34859179f","assets/biscuit-tilt-left-1.png":"af1fb76f03","assets/biscuit-tilt-right-0.png":"c075c3b5c3","assets/biscuit-tilt-right-1.png":"f54eece090","assets/biscuit-trot-left-0.png":"753d5388ec","assets/biscuit-trot-left-1.png":"b31f11b0b4","assets/biscuit-trot-left-2.png":"5a1a1fd7fd","assets/biscuit-trot-left-3.png":"b31f11b0b4","assets/biscuit-trot-right-0.png":"9abc43e9ba","assets/biscuit-trot-right-1.png":"fbe9f7872e","assets/biscuit-trot-right-2.png":"339ebd2b04","assets/biscuit-trot-right-3.png":"fbe9f7872e","assets/biscuit-wag-left-0.png":"ae2a54bef3","assets/biscuit-wag-left-1.png":"a52a9f4ca6","assets/biscuit-wag-left-2.png":"608b261394","assets/biscuit-wag-right-0.png":"3aca068c07","assets/biscuit-wag-right-1.png":"6181b605d1","assets/biscuit-wag-right-2.png":"395d6db391","assets/golden-bark-left-0.png":"dd72935127","assets/golden-bark-left-1.png":"fc005ff68f","assets/golden-bark-right-0.png":"1a17bc7ac9","assets/golden-bark-right-1.png":"29515c2c6c","assets/golden-carry-left-0.png":"ea51e4eeca","assets/golden-carry-left-1.png":"a068adfdf6","assets/golden-carry-left-2.png":"9999cf80e0","assets/golden-carry-left-3.png":"a068adfdf6","assets/golden-carry-right-0.png":"8985f71977","assets/golden-carry-right-1.png":"93342eed53","assets/golden-carry-right-2.png":"73b0a2b7ec","assets/golden-carry-right-3.png":"93342eed53","assets/golden-dig-left-0.png":"52e4786b09","assets/golden-dig-left-1.png":"86e108b821","assets/golden-dig-left-2.png":"4f5b811a43","assets/golden-dig-left-3.png":"c35fa03c20","assets/golden-dig-right-0.png":"839b8e27bb","assets/golden-dig-right-1.png":"7d3d24dc24","assets/golden-dig-right-2.png":"92a06bcf01","assets/golden-dig-right-3.png":"e2e7fcf2ae","assets/golden-dizzy-left-0.png":"1218d6f9e0","assets/golden-dizzy-left-1.png":"a1c5a7f315","assets/golden-dizzy-left-2.png":"1218d6f9e0","assets/golden-dizzy-left-3.png":"a1c5a7f315","assets/golden-dizzy-right-0.png":"15b4826931","assets/golden-dizzy-right-1.png":"70ed8a5dd1","assets/golden-dizzy-right-2.png":"15b4826931","assets/golden-dizzy-right-3.png":"70ed8a5dd1","assets/golden-fetch-left-0.png":"c5fe59137b","assets/golden-fetch-left-1.png":"6fbf3534bf","assets/golden-fetch-left-2.png":"3d27d8d478","assets/golden-fetch-left-3.png":"6fbf3534bf","assets/golden-fetch-right-0.png":"da74e17b37","assets/golden-fetch-right-1.png":"a8070894b3","assets/golden-fetch-right-2.png":"c190650cdb","assets/golden-fetch-right-3.png":"a8070894b3","assets/golden-roll-left-0.png":"8613936e09","assets/golden-roll-left-1.png":"607d1b4bc7","assets/golden-roll-right-0.png":"82d58ef04b","assets/golden-roll-right-1.png":"42f30a178b","assets/golden-shake-left-0.png":"f2cf6b7d0f","assets/golden-shake-left-1.png":"387ff93374","assets/golden-shake-right-0.png":"aaa30769c6","assets/golden-shake-right-1.png":"00c7689a28","assets/golden-sit-left-0.png":"95850d9acb","assets/golden-sit-left-1.png":"7747af4936","assets/golden-sit-right-0.png":"fdff59c018","assets/golden-sit-right-1.png":"dc0b87b1b4","assets/golden-sleep-left-0.png":"0cd2c27eab","assets/golden-sleep-left-1.png":"5f64c42f1d","assets/golden-sleep-right-0.png":"0e91f3dd71","assets/golden-sleep-right-1.png":"d0bb6e39c0","assets/golden-stand-left-0.png":"14faa57e9c","assets/golden-stand-right-0.png":"299f79c94b","assets/golden-tilt-left-0.png":"ce8d498f3c","assets/golden-tilt-left-1.png":"197040623d","assets/golden-tilt-right-0.png":"c674d4211c","assets/golden-tilt-right-1.png":"ac49d978a9","assets/golden-trot-left-0.png":"8e8fb7a013","assets/golden-trot-left-1.png":"5fbee204ca","assets/golden-trot-left-2.png":"761f863258","assets/golden-trot-left-3.png":"5fbee204ca","assets/golden-trot-right-0.png":"eb61e13b32","assets/golden-trot-right-1.png":"51089f06ed","assets/golden-trot-right-2.png":"740467ac68","assets/golden-trot-right-3.png":"51089f06ed","assets/golden-wag-left-0.png":"898c3768bc","assets/golden-wag-left-1.png":"91daf38d5c","assets/golden-wag-left-2.png":"12ec9b88e5","assets/golden-wag-right-0.png":"0218382665","assets/golden-wag-right-1.png":"6da7ec0fb5","assets/golden-wag-right-2.png":"d68f27541b"};
 // Generated by the Elysium compiler (JavaScript backend).
 // ==== Elysium runtime for JavaScript (Node and browsers) ====
 const __ely = (() => {
@@ -823,6 +824,93 @@ const __ely = (() => {
     }
     return out;
   }
+  // `storage`: texts an app keeps between runs. In a page: localStorage. On
+  // Node: a JSON file in the app's data folder (ELYSIUM_DATA_DIR names
+  // another), the same file the native target uses.
+  // share.file(name, bytes): a page offers it as a download; Node puts it
+  // in the Downloads folder and gives its path.
+  const toBytes = (b) => Uint8Array.from(Array.isArray(b) ? b : [], (n) => Number(n) & 255);
+  const share = {
+    file: (name, bytes) => {
+      let n = String(name ?? "").split(/[\/\\]/).pop().trim().replace(/^\.+/, "");
+      if (!n) n = "file";
+      const data = toBytes(bytes);
+      if (typeof document !== "undefined") {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([data]));
+        a.download = n;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        return null;
+      }
+      needNode("share.file");
+      const path = nodeRequire("path"), os = nodeRequire("os");
+      let dir = path.join(os.homedir(), "Downloads");
+      if (!nodeFs.existsSync(dir)) dir = ".";
+      const dot = n.lastIndexOf("."), stem = dot > 0 ? n.slice(0, dot) : n, ext = dot > 0 ? n.slice(dot) : "";
+      let p = path.join(dir, n);
+      for (let k = 2; nodeFs.existsSync(p); k++) p = path.join(dir, `${stem} (${k})${ext}`);
+      try { nodeFs.writeFileSync(p, data); return p; } catch { return null; }
+    },
+  };
+  const storage = (() => {
+    const PREFIX = "elysium:";
+    let kept = null, file = null;
+    const local = () => { try { return globalThis.localStorage ?? null; } catch (e) { return null; } };
+    const folder = () => {
+      const path = nodeRequire("path"), os = nodeRequire("os");
+      if (process.env.ELYSIUM_DATA_DIR) return process.env.ELYSIUM_DATA_DIR;
+      // `elysium run` names it after the source file; a built program goes
+      // by its own file's name.
+      const app = process.env.ELYSIUM_APP || path.parse(process.argv[1] ?? "app").name || "app";
+      const home = os.homedir();
+      const base = process.platform === "win32" ? (process.env.APPDATA || home)
+        : process.platform === "darwin" ? path.join(home, "Library", "Application Support")
+        : (process.env.XDG_DATA_HOME && path.isAbsolute(process.env.XDG_DATA_HOME) ? process.env.XDG_DATA_HOME : path.join(home, ".local", "share"));
+      return path.join(base, "Elysium", app);
+    };
+    const load = () => {
+      if (kept) return kept;
+      kept = new Map();
+      const ls = !isNode ? local() : null;
+      if (ls) {
+        for (let i = 0; i < ls.length; i++) {
+          const k = ls.key(i);
+          if (k && k.startsWith(PREFIX)) kept.set(k.slice(PREFIX.length), ls.getItem(k));
+        }
+      } else if (isNode) {
+        file = nodeRequire("path").join(folder(), "storage.json");
+        try {
+          const o = JSON.parse(nodeRequire("fs").readFileSync(file, "utf8"));
+          for (const [k, v] of Object.entries(o)) if (typeof v === "string") kept.set(k, v);
+        } catch (e) { /* nothing kept yet */ }
+      }
+      return kept;
+    };
+    const put = (key, value) => {
+      const ls = !isNode ? local() : null;
+      if (ls) {
+        try { value === null ? ls.removeItem(PREFIX + key) : ls.setItem(PREFIX + key, value); } catch (e) { /* full or blocked */ }
+      } else if (isNode) {
+        const fs = nodeRequire("fs"), path = nodeRequire("path");
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        // A new file put in place, so a crash mid-write keeps the old values.
+        fs.writeFileSync(file + ".new", JSON.stringify(Object.fromEntries([...kept].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))), null, 2));
+        fs.renameSync(file + ".new", file);
+      }
+    };
+    return {
+      get: (key) => load().get(String(key)) ?? null,
+      set: (key, value) => { const k = String(key), v = show(value); load().set(k, v); put(k, v); return null; },
+      remove: (key) => { const k = String(key); if (load().delete(k)) put(k, null); return null; },
+      has: (key) => load().has(String(key)),
+      keys: () => [...load().keys()].sort(),
+      clear: () => { for (const k of [...load().keys()]) { kept.delete(k); put(k, null); } return null; },
+    };
+  })();
+
   const env = {
     get: (k) => (isNode ? process.env[k] ?? null : null),
     has: (k) => (isNode ? k in process.env : false),
@@ -979,8 +1067,160 @@ const __ely = (() => {
     base64urlEncode: (s) => toB64(bytesOf(s)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
     base64urlDecode: (s) => { const b = fromB64(s); return b ? fromBytes(b) : null; },
     pbkdf2: (password, salt, iterations) => { needNode("hashing"); crypto = crypto || nodeRequire("crypto"); return crypto.pbkdf2Sync(String(password), String(salt), iterations ?? 100000, 32, "sha256").toString("hex"); },
+    toBytes: (s) => Array.from(bytesOf(s)),
+    fromBytes: (xs) => { try { return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(xs, (x) => x & 255)); } catch { return null; } },
     uuid: () => (globalThis.crypto && globalThis.crypto.randomUUID ? globalThis.crypto.randomUUID() : (nodeRequire ? nodeRequire("crypto").randomUUID() : panic("no random source"))) });
-  for (const k of ["sha256", "md5", "base64Encode", "base64Decode", "base64urlEncode", "base64urlDecode", "hexEncode", "hexDecode", "hmac", "uuid"]) stringMethods[k] = string[k];
+  for (const k of ["sha256", "md5", "base64Encode", "base64Decode", "base64urlEncode", "base64urlDecode", "hexEncode", "hexDecode", "hmac", "uuid", "toBytes", "fromBytes"]) stringMethods[k] = string[k];
+
+  // timer: a function later (after) or again and again (every), on
+  // setTimeout/setInterval. In a page, the app draws again after each run,
+  // as after an event, so a timer can change what it shows.
+  let uiRedraw = null;
+  const timers = new Map();
+  let timerNext = 1;
+  const timerRun = (f) => {
+    try { f(); } catch (e) { report(e); }
+    if (uiRedraw) uiRedraw();
+  };
+  // A file the page carries ("assets/oak.png"), named with its content's
+  // hash (the build's globalThis.__elyV), so a rebuilt page never draws an
+  // old copy from the browser's cache.
+  const assetUrl = (p) => {
+    const key = String(p).replace(/^\.\//, "");
+    const v = globalThis.__elyV && globalThis.__elyV[key];
+    return v ? key + "?v=" + v : p;
+  };
+  const timer = {
+    after: (ms, f) => {
+      const id = timerNext++;
+      timers.set(id, setTimeout(() => { timers.delete(id); timerRun(f); }, Math.max(0, Number(ms) || 0)));
+      return id;
+    },
+    every: (ms, f) => {
+      const id = timerNext++;
+      timers.set(id, setInterval(() => timerRun(f), Math.max(1, Number(ms) || 0)));
+      return id;
+    },
+    cancel: (id) => {
+      const t = timers.get(id);
+      if (t !== undefined) { clearTimeout(t); clearInterval(t); timers.delete(id); }
+      return null;
+    },
+  };
+  const setRedraw = (f) => { uiRedraw = f; };
+
+  // nav: which screen an app shows, as a path, with a history to go back
+  // through. On a page it's the address's hash ("#/house/3"), so a screen can
+  // be linked to, reloaded and gone back from on any static host; elsewhere
+  // (Node) a list.
+  const navPage = typeof window !== "undefined" && typeof history !== "undefined" && typeof location !== "undefined";
+  const navStack = ["/"];
+  const navTidy = (p) => {
+    let t = String(p == null ? "" : p).trim();
+    if (t.startsWith("#")) t = t.slice(1);
+    if (!t.startsWith("/")) t = "/" + t;
+    return t.length > 1 ? t.replace(/\/+$/, "") : t;
+  };
+  // "/pricing#plans": a screen and a section of it (a view with anchor="plans");
+  // "#plans": a section of this screen. (A "#/house/3" is the address's form of a path.)
+  const navSplit = (p) => {
+    let t = String(p == null ? "" : p).trim();
+    if (t.startsWith("#/")) t = t.slice(1);
+    const i = t.indexOf("#");
+    if (i < 0) return { path: t, section: null };
+    return { path: i === 0 ? null : t.slice(0, i), section: t.slice(i + 1) || null };
+  };
+  // The section to scroll to, {name, smooth}: kept until a view with that
+  // anchor is drawn (a launch screen may come first), or the screen changes.
+  // A page that opens at one jumps straight there.
+  // elysium.json's ui.browser.paths: the path is the address's own
+  // (example.com/house/3, through the history API) and a section its hash
+  // (example.com/#pricing); otherwise both are in the hash (#/house/3#plans).
+  const navPaths = navPage && typeof document !== "undefined" && typeof document.querySelector === "function" && !!document.querySelector('meta[name="ely-paths"]');
+  const navAddress = (to, section) => (navPaths ? "" : "#") + to + (section ? "#" + section : "");
+  const navHashSection = () => (navPaths ? decodeURI(location.hash || "").slice(1) || null : navSplit(decodeURI(location.hash || "")).section);
+  // (The address's own is read when the UI first asks, not as the page
+  // loads: a first draw that doesn't read the address is the same for all.)
+  let navSeek = null;
+  let navOpening = navPage;
+  // Off the web, the section the address would hold (nav.section()).
+  let navShown = null;
+  const navDepth = () => (navPage && history.state && typeof history.state.elyDepth === "number" ? history.state.elyDepth : 0);
+  if (navPage) window.addEventListener("popstate", () => { const s = navHashSection(); navSeek = s ? { name: s, smooth: true } : null; if (uiRedraw) uiRedraw(); });
+  const nav = {
+    path: () => (navPaths ? navTidy(decodeURI(location.pathname || "/")) : navPage ? navTidy(navSplit(decodeURI(location.hash || "#/")).path ?? "/") : navStack[navStack.length - 1]),
+    // A Link's href: the address that `to` goes to.
+    _href: (to) => {
+      const { path, section } = navSplit(to);
+      return navAddress(path == null ? nav.path() : navTidy(path), section);
+    },
+    go: (p) => {
+      // A web address opens in the browser.
+      if (/^[a-z][a-z0-9+.-]*:/i.test(String(p))) {
+        if (navPage) window.open(String(p), "_blank", "noopener");
+        return null;
+      }
+      const { path, section } = navSplit(p);
+      const to = path == null ? nav.path() : navTidy(path);
+      const here = to === nav.path();
+      if (here && !section) return null;
+      if (navPage) {
+        const address = navAddress(to, section);
+        if (here) history.replaceState({ elyDepth: navDepth() }, "", address);
+        else history.pushState({ elyDepth: navDepth() + 1 }, "", address);
+        // A new screen starts at its top (or at its section).
+        if (!here && !section) window.scrollTo(0, 0);
+      } else if (!here) navStack.push(to);
+      navShown = section;
+      if (section) navSeek = { name: section, smooth: true };
+      else if (!here) navSeek = null;
+      if (uiRedraw) uiRedraw();
+      return null;
+    },
+    // The section in the address ("/#plans" → "plans"), or nil.
+    section: () => (navPage ? navHashSection() : navShown),
+    // Scroll to the view with anchor=name once it's drawn, smoothly
+    // (scrollTo) or at once (jumpTo). The address stays as it is.
+    scrollTo: (name) => { navSeek = { name: String(name), smooth: true }; if (uiRedraw) uiRedraw(); return null; },
+    jumpTo: (name) => { navSeek = { name: String(name), smooth: false }; if (uiRedraw) uiRedraw(); return null; },
+    // For the UI: the section waiting to be scrolled to, and that it was.
+    _seek: () => {
+      if (navOpening) {
+        navOpening = false;
+        const s = navHashSection();
+        if (s && !navSeek) navSeek = { name: s, smooth: false };
+      }
+      return navSeek;
+    },
+    _seeked: () => { navSeek = null; return null; },
+    // In place of this address (Back skips it), with its section if it has one.
+    replace: (p) => {
+      const { path, section } = navSplit(p);
+      const to = navTidy(path ?? nav.path());
+      if (to !== nav.path() && !section) navSeek = null;
+      if (navPage) history.replaceState({ elyDepth: navDepth() }, "", navAddress(to, section));
+      else navStack[navStack.length - 1] = to;
+      navShown = section;
+      if (section) navSeek = { name: section, smooth: true };
+      if (uiRedraw) uiRedraw();
+      return null;
+    },
+    back: () => {
+      if (navPage) {
+        if (navDepth() === 0) return false;
+        history.back();
+        return true;
+      }
+      if (navStack.length < 2) return false;
+      navStack.pop();
+      navShown = null;
+      navSeek = null;
+      if (uiRedraw) uiRedraw();
+      return true;
+    },
+    canGoBack: () => (navPage ? navDepth() > 0 : navStack.length > 1),
+    match: (pattern) => serverRoute(String(pattern), nav.path()),
+  };
 
   // bits: a 64-bit Int's bits, as natively. JavaScript's own operators work
   // on 32 bits, so these go through BigInt.
@@ -1007,6 +1247,19 @@ const __ely = (() => {
     },
   };
 
+  const serverDecode = (t) => { try { return decodeURIComponent(String(t).replace(/\+/g, " ")); } catch (_) { return String(t).replace(/\+/g, " "); } };
+  function serverRoute(pattern, path) {
+    const ps = String(pattern).replace(/^\/+|\/+$/g, "").split("/");
+    const xs = String(path).split("?")[0].replace(/^\/+|\/+$/g, "").split("/");
+    const out = {};
+    for (let i = 0; i < ps.length; i++) {
+      if (ps[i] === "*" && i === ps.length - 1) { out["*"] = xs.slice(i).join("/"); return out; }
+      if (i >= xs.length) return null;
+      if (ps[i].startsWith(":")) { if (xs[i] === "") return null; out[ps[i].slice(1)] = serverDecode(xs[i]); }
+      else if (ps[i] !== xs[i]) return null;
+    }
+    return ps.length === xs.length ? out : null;
+  }
   // worker: the portable worker API. Each worker echoes what it's sent.
   const workers = new Map();
   let workerCount = 0;
@@ -1050,7 +1303,7 @@ const __ely = (() => {
       if (!img) {
         img = new Image();
         img.onerror = () => writeErr(`can't load the image assets/${name}\n`);
-        img.src = "assets/" + name;
+        img.src = assetUrl("assets/" + name);
         images.set(name, img);
       }
       return img.complete && img.naturalWidth ? img : null;
@@ -1059,9 +1312,9 @@ const __ely = (() => {
     const sounds = new Map();
     // Videos by name: a <video> element, never added to the page.
     const videos = new Map();
-    const down = new Set(), pressed = new Set();
+    let down = new Set(), pressed = new Set();
     let mx = 0, my = 0, mdown = false, mpressed = false, wheel = 0;
-    const mbuttons = new Set(), mbpressed = new Set();
+    let mbuttons = new Set(), mbpressed = new Set();
     let frames = 0;
     // Game controllers and joysticks, read once a frame (the web's Gamepad
     // API; "standard" ones have their buttons in the standard order), and
@@ -1085,13 +1338,56 @@ const __ely = (() => {
     // `theme { ... }`: a game draws with its roles (`"primary"`), in the mode the system shows.
     let themeLight = null, themeDark = null;
     const darkMode = () => typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
+    // The font game.text draws with (game.font): null is bold monospace.
+    let gameFont = null, measurer = null;
+    // The functions waiting for a frame's picture (game.snapshot).
+    let snapshots = [];
+    const giveSnapshot = (canvas) => {
+      if (!snapshots.length) return;
+      const fs = snapshots;
+      snapshots = [];
+      let bytes = [];
+      try {
+        const bin = atob(canvas.toDataURL("image/png").split(",")[1]);
+        bytes = new Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      } catch (e) { console.warn("the game's picture could not be read: " + e); }
+      // After the frame, as a timer runs (the page then shows what they changed).
+      setTimeout(() => { for (const f of fs) timerRun(() => f(bytes.slice())); }, 0);
+    };
+    const gameFontFiles = new Set();
+    const fontCss = (size) => (gameFont ? `${gameFont.weight} ${size}px ${gameFont.family}, system-ui, sans-serif` : `bold ${size}px ui-monospace, Menlo, Consolas, monospace`);
     const themeValue = (k) => {
       const d = darkMode() && themeDark && themeDark[k] !== undefined && themeDark[k] !== null ? themeDark[k] : undefined;
       const v = d !== undefined ? d : themeLight ? themeLight[k] : undefined;
       return v === undefined || v === null ? null : v;
     };
     const role = (c) => (typeof c === "string" && c[0] !== "#" && (themeLight || themeDark) && typeof themeValue(c) === "string" ? themeValue(c) : null);
-    const col = (c) => { c = role(c) ?? c; return typeof c === "string" ? named[c.toLowerCase()] || (c[0] === "#" ? c : "#" + c) : "#fff"; };
+    // A colour as "#rrggbb(aa)": a role, a name or hex; `"surface/50"` at 50% opacity.
+    const unknownSaid = new Set();
+    const col = (c) => {
+      if (typeof c !== "string") return "#fff";
+      const slash = c.lastIndexOf("/");
+      if (slash > 0) {
+        const pct = parseFloat(c.slice(slash + 1));
+        if (!Number.isNaN(pct)) {
+          let h = col(c.slice(0, slash).trim()).slice(1);
+          if (h.length === 3 || h.length === 4) h = [...h].map((x) => x + x).join("");
+          const a = (h.length === 8 ? parseInt(h.slice(6), 16) / 255 : 1) * Math.min(Math.max(pct / 100, 0), 1);
+          return "#" + h.slice(0, 6) + Math.round(a * 255).toString(16).padStart(2, "0");
+        }
+      }
+      const r = role(c) ?? c;
+      const v = named[r.toLowerCase()] || (r[0] === "#" ? r : "#" + r);
+      if (!/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) {
+        if (!unknownSaid.has(c)) {
+          unknownSaid.add(c);
+          console.warn("warning: `" + c + "` is neither a colour (\"#rrggbb\", a name) nor a role of the theme" + (themeLight || themeDark ? " (a see-through role is written \"surface/50\")" : ""));
+        }
+        return "#fff";
+      }
+      return v;
+    };
     // A colour lighter (k > 0, toward white) or darker (k < 0, toward black), as hex.
     const shade = (c, k) => {
       let h = col(c).slice(1);
@@ -1224,6 +1520,7 @@ const __ely = (() => {
         try {
           frame(dt);
           flush3();
+          giveSnapshot(canvas);
         } catch (e) {
           if (e instanceof Panic) { writeErr("panic: " + e.message + "\n"); return; }
           throw e;
@@ -1240,6 +1537,90 @@ const __ely = (() => {
       };
       requestAnimationFrame(tick);
       return null;
+    }
+    // ---------- a game in a box of a page (<Game frame={...}>) ----------
+    // Each <Game> view has its own canvas, size and input; while its frame
+    // function runs they are the game's (game.width() is its box's width,
+    // game.mouseX() is over it), so every game.* call works inside it. One
+    // loop draws every <Game> on the page.
+    const embeds = new Set();
+    let embedLoop = false;
+    function embed(canvas, frame) {
+      const st = {
+        canvas, ctx: canvas.getContext("2d"), frame, W: 1, H: 1, last: performance.now(), cursor: "",
+        choice: { name: "default", pictures: [], hot: [0, 0], fps: 0 },
+        mx: 0, my: 0, mdown: false, mpressed: false, wheel: 0, mbuttons: new Set(), mbpressed: new Set(),
+        down: new Set(), pressed: new Set(), typed: "",
+      };
+      canvas.tabIndex = 0;
+      const at = (e) => { const r = canvas.getBoundingClientRect(); st.mx = e.clientX - r.left; st.my = e.clientY - r.top; };
+      canvas.addEventListener("pointerdown", (e) => {
+        at(e); st.mdown = true; st.mpressed = true;
+        if (e.pointerType === "mouse") { if (!st.mbuttons.has(e.button)) st.mbpressed.add(e.button); st.mbuttons.add(e.button); }
+        canvas.focus({ preventScroll: true });
+        try { canvas.setPointerCapture(e.pointerId); } catch {}
+      });
+      canvas.addEventListener("pointermove", at);
+      const up = (e) => { st.mdown = false; if (e.pointerType === "mouse") st.mbuttons.delete(e.button); };
+      canvas.addEventListener("pointerup", up);
+      canvas.addEventListener("pointercancel", up);
+      canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+      canvas.addEventListener("wheel", (e) => { e.preventDefault(); st.wheel += e.deltaMode === 1 ? e.deltaY : e.deltaMode === 2 ? e.deltaY * 20 : e.deltaY / 20; }, { passive: false });
+      // Keys while it has the focus (a click gives it).
+      const key = (e) => e.code || e.key;
+      canvas.addEventListener("keydown", (e) => {
+        if (e.key === "Backspace") st.typed += "\b";
+        else if (e.key === "Enter") st.typed += "\n";
+        else if ([...e.key].length === 1 && !e.ctrlKey && !e.metaKey) st.typed += e.key;
+        if (!st.down.has(key(e))) st.pressed.add(key(e));
+        st.down.add(key(e));
+        if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
+      });
+      canvas.addEventListener("keyup", (e) => st.down.delete(key(e)));
+      canvas.addEventListener("blur", () => st.down.clear());
+      embeds.add(st);
+      if (!start) start = performance.now();
+      if (!embedLoop) { embedLoop = true; requestAnimationFrame(embedTick); }
+      return st;
+    }
+    function embedTick(now) {
+      for (const st of [...embeds]) {
+        // A view taken off the page stops.
+        if (!st.canvas.isConnected) { if (st.seen) embeds.delete(st); continue; }
+        st.seen = true;
+        const r = st.canvas.getBoundingClientRect(), ratio = globalThis.devicePixelRatio || 1;
+        st.W = Math.max(1, Math.round(r.width)); st.H = Math.max(1, Math.round(r.height));
+        const pw = Math.round(st.W * ratio), ph = Math.round(st.H * ratio);
+        if (st.canvas.width !== pw || st.canvas.height !== ph) {
+          st.canvas.width = pw; st.canvas.height = ph;
+          st.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+          st.ctx.imageSmoothingEnabled = false;
+        }
+        const dt = Math.min((now - st.last) / 1000, 0.1);
+        st.last = now;
+        // The game's state becomes this view's while its frame runs.
+        const saved = [ctx, W, H, scale, fill, cursor, mx, my, mdown, mpressed, wheel, mbuttons, mbpressed, down, pressed, typed];
+        [ctx, W, H, scale, fill, cursor] = [st.ctx, st.W, st.H, 1, false, st.choice];
+        [mx, my, mdown, mpressed, wheel, mbuttons, mbpressed, down, pressed, typed] = [st.mx, st.my, st.mdown, st.mpressed, st.wheel, st.mbuttons, st.mbpressed, st.down, st.pressed, st.typed];
+        cursorUi = "";
+        try {
+          readPads();
+          st.frame(dt);
+          flush3();
+          giveSnapshot(st.canvas);
+        } catch (e) {
+          if (e instanceof Panic) { writeErr("panic: " + e.message + "\n"); embeds.delete(st); } else { report(e); }
+        } finally {
+          const want = cursorAt((now - start) / 1000);
+          if (want !== st.cursor) { st.canvas.style.cursor = want; st.cursor = want; }
+          // What the frame changed: its cursor, and a click a menu used up.
+          st.choice = cursor; st.mpressed = mpressed;
+          [ctx, W, H, scale, fill, cursor, mx, my, mdown, mpressed, wheel, mbuttons, mbpressed, down, pressed, typed] = saved;
+        }
+        st.pressed.clear(); st.mpressed = false; st.mbpressed.clear(); st.wheel = 0; st.typed = "";
+      }
+      frames++;
+      if (embeds.size) requestAnimationFrame(embedTick); else embedLoop = false;
     }
     // ---------- 3D (decision 35) ----------
     // The same sums as the native runtime (elysium-rt/src/game3d.rs): each
@@ -2304,20 +2685,20 @@ const __ely = (() => {
         models.set(name, null);
         const fail = () => writeErr(`can't load the model assets/${name}\n`);
         if (/\.(gltf|glb)$/i.test(name)) {
-          fetch("assets/" + name).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))).then(async (bytes) => {
+          fetch(assetUrl("assets/" + name)).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))).then(async (bytes) => {
             // Buffers in files beside it are fetched first.
             const dir = name.includes("/") ? name.slice(0, name.lastIndexOf("/") + 1) : "", side = new Map();
             const u8 = new Uint8Array(bytes);
             if (!(u8[0] === 0x67 && u8[1] === 0x6c)) {
               for (const b of JSON.parse(new TextDecoder().decode(u8)).buffers || []) {
-                if (b.uri && !b.uri.startsWith("data:")) { const f = dir + decodeURIComponent(b.uri), r = await fetch("assets/" + f); side.set(f, new Uint8Array(await r.arrayBuffer())); }
+                if (b.uri && !b.uri.startsWith("data:")) { const f = dir + decodeURIComponent(b.uri), r = await fetch(assetUrl("assets/" + f)); side.set(f, new Uint8Array(await r.arrayBuffer())); }
               }
             }
             const model = loadGltf(name, bytes, (f) => side.get(f) || null);
             models.set(name, { rest: poseGltf(model, null), model });
           }).catch(fail);
         } else {
-          fetch("assets/" + name).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => models.set(name, { rest: [{ tris: parseObj(t), rgba: [204, 204, 204, 255], picture: null }], model: null }), fail);
+          fetch(assetUrl("assets/" + name)).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => models.set(name, { rest: [{ tris: parseObj(t), rgba: [204, 204, 204, 255], picture: null }], model: null }), fail);
         }
       }
     }
@@ -2444,6 +2825,7 @@ const __ely = (() => {
 
     const api = {
       run,
+      _embed: embed,
       clear: (c) => { tris3 = []; sky3 = tint(c); if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(0, 0, W, H); } return null; },
       rect: (x, y, w, h, c) => { if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(x, y, w, h); } return null; },
       circle: (x, y, r, c) => {
@@ -2454,10 +2836,42 @@ const __ely = (() => {
         if (ctx) { ctx.strokeStyle = col(c); ctx.lineWidth = w ?? 2; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
         return null;
       },
-      // `size` is the line height; letters are monospace, 0.6 of it wide.
+      // `size` is the line height; letters are monospace, 0.6 of it wide,
+      // unless game.font chose a font.
       text: (t, x, y, size, c) => {
-        if (ctx) { ctx.fillStyle = col(c); ctx.textBaseline = "top"; ctx.font = `bold ${size}px ui-monospace, Menlo, Consolas, monospace`; ctx.fillText(show(t), x, y + size * 0.1); }
+        if (ctx) { ctx.fillStyle = col(c); ctx.textBaseline = "top"; ctx.font = fontCss(size); ctx.fillText(show(t), x, y + size * 0.1); }
         return null;
+      },
+      // game.font("Georgia"), a font file of the assets ("fonts/Geist.ttf"),
+      // or the theme's "heading" or "body" font, at a weight; "" is the default.
+      font: (name, weight) => {
+        let n = String(name ?? "").trim();
+        if (n === "heading") n = String(themeValue("headingFont") ?? themeValue("font") ?? "");
+        else if (n === "body") n = String(themeValue("font") ?? "");
+        if (!n) { gameFont = null; return null; }
+        const w = Math.round(Math.min(1000, Math.max(1, Number(weight ?? 400) || 400)));
+        let family = n;
+        if (/\.(ttf|otf|woff2?)$/i.test(n)) {
+          const path = n.startsWith("assets/") ? n : "assets/" + n;
+          family = n.split("/").pop().replace(/\.[^.]+$/, "");
+          if (!gameFontFiles.has(path) && typeof FontFace === "function" && typeof document !== "undefined") {
+            gameFontFiles.add(path);
+            const face = new FontFace(family, `url("${assetUrl(path)}")`, { weight: "1 1000" });
+            face.load().then((f) => document.fonts.add(f), (e) => console.warn("the font " + path + " could not load: " + e));
+          }
+        }
+        const generic = ["serif", "sans-serif", "monospace", "system-ui", "cursive"].includes(family);
+        gameFont = { family: generic ? family : JSON.stringify(family), weight: w };
+        return null;
+      },
+      // How wide text is at a size, in the font game.text draws with.
+      textWidth: (t, size) => {
+        const s = show(t), n = Number(size) || 0;
+        // (Before the game's canvas, a canvas of its own measures.)
+        const m = ctx ?? (typeof document !== "undefined" && document.createElement ? (measurer ??= document.createElement("canvas").getContext("2d")) : null);
+        if (!gameFont || !m) return [...s].length * n * 0.6;
+        m.font = fontCss(n);
+        return m.measureText(s).width;
       },
       image: (name, x, y, w, h) => {
         if (!ctx) return null;
@@ -2485,7 +2899,7 @@ const __ely = (() => {
           v.playsInline = true;
           v.preload = "auto";
           v.onerror = () => writeErr(`can't play the video assets/${name}\n`);
-          v.src = "assets/" + name;
+          v.src = assetUrl("assets/" + name);
           videos.set(name, v);
           const on = audio && audio.state === "running";
           v.muted = !on;
@@ -2503,7 +2917,7 @@ const __ely = (() => {
         const on = audio.state === "running";
         let clip = sounds.get(name);
         if (!clip) {
-          clip = fetch("assets/" + name)
+          clip = fetch(assetUrl("assets/" + name))
             .then((r) => { if (!r.ok) throw new Error(r.status + " " + r.statusText); return r.arrayBuffer(); })
             .then((b) => audio.decodeAudioData(b))
             .catch((e) => { writeErr(`can't play the sound assets/${name}: ${e.message}\n`); return null; });
@@ -2557,6 +2971,9 @@ const __ely = (() => {
       // The canvas draws the 3D a triangle at a time: no per-pixel effects.
       gpu: () => false,
       minSize: (w, h) => { minW = Math.max(0, Number(w) || 0); minH = Math.max(0, Number(h) || 0); return null; },
+      // game.snapshot((png) -> ...): the picture of this frame once it's drawn
+      // (in a page, the next game view to draw), as the bytes of a PNG file.
+      snapshot: (f) => { if (typeof f === "function") snapshots.push(f); return null; },
       scale: () => scale,
       time: () => (start ? (performance.now() - start) / 1000 : 0),
       ui: (name, x, y, w, h, props) => gameUi.ui(name, x, y, w, h, props),
@@ -2575,7 +2992,7 @@ const __ely = (() => {
       ...three,
     };
     // 3D goes under 2D: the triangles so far are drawn before any 2D drawing.
-    const queries = new Set(["run", "clear", "keyDown", "keyPressed", "keysDown", "keysPressed", "frame", "mouseButton", "mouseButtonPressed", "pads", "padName", "padButton", "padAxis", "padPressed", "mouseX", "mouseY", "mouseDown", "mousePressed", "wheel", "touches", "touchX", "touchY", "width", "height", "time", "videoTime", "videoDone", "uiLayout", "component", "sound", "tone", "_draw", ...Object.keys(three)]);
+    const queries = new Set(["run", "clear", "keyDown", "keyPressed", "keysDown", "keysPressed", "frame", "mouseButton", "mouseButtonPressed", "pads", "padName", "padButton", "padAxis", "padPressed", "mouseX", "mouseY", "mouseDown", "mousePressed", "wheel", "touches", "touchX", "touchY", "width", "height", "time", "videoTime", "videoDone", "uiLayout", "component", "sound", "tone", "_draw", "_embed", ...Object.keys(three)]);
     for (const k of Object.keys(api)) {
       if (queries.has(k)) continue;
       const f = api[k];
@@ -2650,17 +3067,21 @@ const __ely = (() => {
     function lines(v) {
       const t = v.values.map(txt).join(""), s = textSize(v), w = num(v.a.width);
       if (w === null) return [t];
-      const fit = Math.max(1, Math.floor((w - 2 * pad(v)) / (s * 0.6) + 1e-6)), out = [];
+      // As wide as the font draws it (game.font), with a hair to spare.
+      const room = w - 2 * pad(v) + s * 0.6e-6, fits = (x) => game.textWidth(x, s) <= room, out = [];
       for (const para of t.split("\n")) {
         let line = "";
         for (let word of para.split(" ")) {
-          while (letters(word) > fit) {
+          while (!fits(word) && letters(word) > 1) {
             if (line) { out.push(line); line = ""; }
-            out.push([...word].slice(0, fit).join(""));
-            word = [...word].slice(fit).join("");
+            const cs = [...word];
+            let n = 1;
+            while (n < cs.length && fits(cs.slice(0, n + 1).join(""))) n++;
+            out.push(cs.slice(0, n).join(""));
+            word = cs.slice(n).join("");
           }
           const next = line ? line + " " + word : word;
-          if (letters(next) <= fit) line = next;
+          if (fits(next) || !line) line = next;
           else { out.push(line); line = word; }
         }
         out.push(line);
@@ -2671,9 +3092,9 @@ const __ely = (() => {
     function content(v) {
       if (v.name === "Text") {
         const s = textSize(v), ls = lines(v);
-        return [Math.max(...ls.map(letters)) * s * 0.6, s + (ls.length - 1) * lineGap(s)];
+        return [Math.max(...ls.map((l) => game.textWidth(l, s))), s + (ls.length - 1) * lineGap(s)];
       }
-      if (v.name === "Button") return [letters(label(v)) * 16 * 0.6 + 32, 36];
+      if (v.name === "Button") return [game.textWidth(label(v), 16) + 32, 36];
       if (v.name === "Slider") return [160, 20];
       if (v.name === "Switch") return [44, 24];
       if (v.name === "TextField") return [160, 32];
@@ -2802,11 +3223,19 @@ const __ely = (() => {
           game.rect(bx, by, bw, bh, colour(v.a.background) ?? themed("surface", "#1f2230"));
           game.rect(bx, by + bh - 2, bw, 2, focused === id ? themed("primary", "#3b82f6") : themed("border", "#4b5563"));
           // What fits: the end of the text, so the caret's side shows.
-          const fit = Math.max(1, Math.floor((bw - 16) / (16 * 0.6))), chars = [...value];
-          const shown = chars.length > fit - 1 ? chars.slice(chars.length - fit + 1).join("") : value;
+          // (One letter's room is kept for the caret.)
+          const room = bw - 16 - game.textWidth("M", 16) + 16 * 0.6e-6, chars = [...value];
+          let from = chars.length;
+          while (from > 0 && game.textWidth(chars.slice(from - 1).join(""), 16) <= room) from--;
+          const shown = chars.slice(from).join("");
           if (shown) game.text(shown, bx + 8, by + 8, 16, colour(v.a.color) ?? themed("text", "#e8e6f0"));
-          else if (v.a.placeholder !== undefined && v.a.placeholder !== null) game.text([...txt(v.a.placeholder)].slice(0, fit).join(""), bx + 8, by + 8, 16, "#6b7280");
-          if (focused === id) game.rect(bx + 8 + letters(shown) * 16 * 0.6, by + 7, 2, 18, "#e8e6f0");
+          else if (v.a.placeholder !== undefined && v.a.placeholder !== null) {
+            const all = [...txt(v.a.placeholder)];
+            let n = 0;
+            while (n < all.length && game.textWidth(all.slice(0, n + 1).join(""), 16) <= bw - 16 + 16 * 0.6e-6) n++;
+            game.text(all.slice(0, n).join(""), bx + 8, by + 8, 16, "#6b7280");
+          }
+          if (focused === id) game.rect(bx + 8 + game.textWidth(shown, 16), by + 7, 2, 18, "#e8e6f0");
           return;
         }
         let bg = colour(v.a.background) ??
@@ -2829,7 +3258,7 @@ const __ely = (() => {
         if (v.name === "Text") lines(v).forEach((l, k) => game.text(l, bx + p, by + p + k * lineGap(textSize(v)), textSize(v), colour(v.a.color) ?? themed("text", "#e8e6f0")));
         if (v.name === "Button") {
           const t = label(v);
-          game.text(t, bx + (bw - letters(t) * 16 * 0.6) / 2, by + (bh - 16) / 2, 16, colour(v.a.color) ?? themed(onRole(variantOf(v)), "#ffffff"));
+          game.text(t, bx + (bw - game.textWidth(t, 16)) / 2, by + (bh - 16) / 2, 16, colour(v.a.color) ?? themed(onRole(variantOf(v)), "#ffffff"));
         }
         if (v.name === "Image") game.image(imageName(v), bx + p, by + p, bw - 2 * p, bh - 2 * p);
       });
@@ -2855,8 +3284,10 @@ const __ely = (() => {
   // Views as data, for components a game draws (`game.ui`).
   // The window's size in CSS pixels (0 without one: a program on Node), and
   // its kind: "phone" under 600 wide, "tablet" under 1024, else "desktop".
-  const screenW = () => (typeof window !== "undefined" && window.innerWidth) || 0;
-  const screenH = () => (typeof window !== "undefined" && window.innerHeight) || 0;
+  // The layout viewport (the device's width with width=device-width), not
+  // innerWidth: on a phone that grows when the page is wider than the screen.
+  const screenW = () => (typeof window !== "undefined" && ((document.documentElement && document.documentElement.clientWidth) || window.innerWidth)) || 0;
+  const screenH = () => (typeof window !== "undefined" && ((document.documentElement && document.documentElement.clientHeight) || window.innerHeight)) || 0;
   // What the notch, camera, home bar and corners cover: CSS's
   // env(safe-area-inset-*), read off a hidden element padded by it.
   let safeProbe = null;
@@ -2898,6 +3329,14 @@ const __ely = (() => {
     size: () => { const w = screenW(); return w <= 0 ? "none" : w < 600 ? "phone" : w < 1024 ? "tablet" : "desktop"; },
     orientation: () => { const w = screenW(), h = screenH(); return w <= 0 ? "none" : w > h ? "landscape" : "portrait"; },
     safeArea, keyboardHeight, fold,
+    // An installed web app (added to the home screen, or installed from the
+    // browser) rather than a page in a tab. Off the web, a program is an app.
+    installed: () => {
+      if (typeof window === "undefined" || typeof document === "undefined") return true;
+      if (navigator.standalone === true) return true;
+      const m = (q) => window.matchMedia && window.matchMedia("(display-mode: " + q + ")").matches;
+      return m("standalone") || m("fullscreen") || m("minimal-ui") || m("window-controls-overlay");
+    },
     flat: (xs) => [...iter(xs)].flatMap((x) => (Array.isArray(x) ? x : x === null || x === undefined ? [] : [x])),
     each: (xs, f) => [...iter(xs)].flatMap((x) => { const r = f(x); return Array.isArray(r) ? r : [r]; }),
   };
@@ -2916,6 +3355,9 @@ const __ely = (() => {
     globals,
     math,
     screen,
+    nav,
+    setRedraw,
+    assetUrl,
     game
   };
 })();
@@ -2947,14 +3389,93 @@ const __ui = (() => {
   // follows the system.
   const roles = new Set();
   const roleVar = (name) => "--ely-" + name.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
-  const color = (v) => (typeof v !== "string" ? null : roles.has(v) ? "var(" + roleVar(v) + ")" : named[v.toLowerCase()] || v);
+  // `"surface/50"`: a colour or role at 50% opacity.
+  const color = (v) => {
+    if (typeof v !== "string") return null;
+    const slash = v.lastIndexOf("/");
+    if (slash > 0) {
+      const pct = parseFloat(v.slice(slash + 1));
+      const base = color(v.slice(0, slash).trim());
+      if (!Number.isNaN(pct) && base) return "color-mix(in srgb, " + base + " " + Math.min(Math.max(pct, 0), 100) + "%, transparent)";
+    }
+    return roles.has(v) ? "var(" + roleVar(v) + ")" : named[v.toLowerCase()] || v;
+  };
+  // font="heading" or "body": the theme's fonts; any other name is a family.
+  const fontCss = (f) => {
+    if (typeof f !== "string" || f === "") return "";
+    if (f === "heading") return "var(--ely-heading-font, var(--ely-font, inherit))";
+    if (f === "body") return "var(--ely-font, inherit)";
+    return family(f) + ", var(--ely-font, system-ui, sans-serif)";
+  };
+  // A family's name in CSS: quoted, except the generic ones (serif, system-ui...).
+  const generic = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji"]);
+  function family(f) {
+    const s = String(f).trim();
+    if (generic.has(s)) return s;
+    // "assets/fonts/Geist.ttf": a font file the page carries, named by its file name.
+    if (/\.(ttf|otf|woff2?)$/i.test(s)) {
+      const name = s.split("/").pop().replace(/\.[^.]+$/, "");
+      // (A family the page's first draw already declares is loading with the page.)
+      const declared = typeof document !== "undefined" && document.fonts && typeof document.fonts[Symbol.iterator] === "function" && [...document.fonts].some((f) => f.family.replace(/^"|"$/g, "") === name);
+      if (!fontFiles.has(s) && !declared && typeof FontFace === "function" && typeof document !== "undefined" && typeof fetch === "function") {
+        // A variable font (one file for every weight) is loaded for the
+        // whole range, so weight={650} draws at 650; a font of one weight
+        // is made bolder by the browser.
+        fetch(__ely.assetUrl(s))
+          .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status)))
+          .then((bytes) => {
+            const face = new FontFace(name, bytes, variable(new DataView(bytes)) ? { weight: "1 1000" } : {});
+            document.fonts.add(face);
+            return face.load();
+          })
+          .catch((e) => console.warn("the font " + s + " could not load: " + e));
+      }
+      fontFiles.add(s);
+      return JSON.stringify(name);
+    }
+    return JSON.stringify(s);
+  }
+  const fontFiles = new Set();
+  // Whether a font file has an `fvar` table (it's variable): TrueType and
+  // OpenType, WOFF, and WOFF2's packed table list (fvar is its tag 47).
+  function variable(d) {
+    try {
+      const sig = d.getUint32(0);
+      if (sig === 0x774f4632) {
+        const n = d.getUint16(12);
+        let at = 48;
+        const base128 = () => { let v = 0; for (let i = 0; i < 5; i++) { const b = d.getUint8(at++); v = v * 128 + (b & 127); if (!(b & 128)) break; } return v; };
+        for (let i = 0; i < n; i++) {
+          const flags = d.getUint8(at++);
+          const tag = flags & 63;
+          let name = tag;
+          if (tag === 63) { name = d.getUint32(at); at += 4; }
+          if (tag === 47 || name === 0x66766172) return true;
+          base128();
+          const version = (flags >> 6) & 3;
+          // glyf and loca (tags 10, 11) carry a second length unless left
+          // as they are (3); every other table only when transformed.
+          const transformed = tag === 10 || tag === 11 ? version !== 3 : version !== 0;
+          if (transformed) base128();
+        }
+        return false;
+      }
+      const woff = sig === 0x774f4646;
+      const n = d.getUint16(woff ? 12 : 4);
+      const size = woff ? 20 : 16;
+      for (let i = 0, at = woff ? 44 : 12; i < n; i++, at += size) if (d.getUint32(at) === 0x66766172) return true;
+    } catch (e) {}
+    return false;
+  }
   function theme(light, dark) {
     const block = (t) => {
       if (!t || typeof t !== "object") return "";
       let out = "";
       for (const [k, v] of Object.entries(t)) {
-        if (k === "font") out += "--ely-font: " + JSON.stringify(String(v)) + ", system-ui, -apple-system, \"Segoe UI\", sans-serif;";
+        if (k === "font") out += "--ely-font: " + family(v) + ", system-ui, -apple-system, \"Segoe UI\", sans-serif;";
+        else if (k === "headingFont") out += "--ely-heading-font: " + family(v) + ", var(--ely-font, system-ui, -apple-system, \"Segoe UI\", sans-serif);";
         else if (k === "radius") out += "--ely-radius: " + (typeof v === "number" ? v + "px" : String(v)) + ";";
+        else if (k === "focusWidth") out += "--ely-focus-width: " + (typeof v === "number" ? v + "px" : String(v)) + ";";
         else if (typeof v === "string") { roles.add(k); out += roleVar(k) + ": " + (named[v.toLowerCase()] || v) + ";"; }
       }
       return out;
@@ -2964,16 +3485,18 @@ const __ui = (() => {
     let el = document.getElementById("ely-theme");
     if (!el) { el = document.createElement("style"); el.id = "ely-theme"; document.head.appendChild(el); }
     el.textContent = css;
+    // A <Game> in the page draws with the same roles.
+    if (__ely.game && __ely.game.theme) __ely.game.theme(light, dark);
   }
   const px = (v) => (typeof v === "number" ? v + "px" : null);
   const text = (v) => (typeof v === "string" ? v : __ely.show(v));
   const first = (v) => (v.values.length ? v.values[0] : null);
-  const CONTAINERS = new Set(["Column", "Row", "Stack", "ScrollView", "ListView", "Card", "Screen"]);
+  const CONTAINERS = new Set(["Column", "Row", "Grid", "Stack", "ScrollView", "ListView", "Card", "Screen", "Sheet"]);
   const WIDE = new Set(["TextField", "Checkbox", "Switch", "Slider"]);
   const TAG = {
     Text: "p", Button: "button", TextField: "input", Checkbox: "label", Switch: "label", Slider: "input",
-    Image: "img", Spacer: "div", Column: "div", Row: "div", Stack: "div", ScrollView: "div", ListView: "div",
-    Card: "div", Screen: "div",
+    Image: "img", Spacer: "div", Column: "div", Row: "div", Grid: "div", Stack: "div", ScrollView: "div", ListView: "div",
+    Card: "div", Screen: "div", Game: "canvas", Link: "a",
   };
 
   // A record of what is on screen: its vnode, DOM node, children, and the
@@ -2993,11 +3516,29 @@ const __ui = (() => {
       rec.dom = rec.kid.dom;
       return rec;
     }
-    const tag = TAG[v.name] || "div";
-    const dom = document.createElement(tag);
-    dom.className = "ely-" + v.name.toLowerCase();
+    // heading={1..6}: an <h1>..<h6>, for screen readers and the page's outline.
+    const level = headingOf(v);
+    const tag = level ? "h" + level : TAG[v.name] || "div";
+    // An Svg is an <svg> holding one <path>.
+    const dom = v.name === "Svg" ? document.createElementNS(SVG, "svg") : document.createElement(tag);
+    if (v.name === "Svg") dom.appendChild(document.createElementNS(SVG, "path"));
+    dom.setAttribute("class", "ely-" + v.name.toLowerCase());
     const rec = { v, dom, kids: [] };
     listen(rec);
+    // onAppear: once, after the draw that first shows it.
+    if (v.on && typeof v.on.onAppear === "function") queueMicrotask(() => rec.v.on.onAppear && rec.v.on.onAppear());
+    // onLayout: its size after layout ({width, height}), each time it changes.
+    if (v.on && typeof v.on.onLayout === "function" && typeof ResizeObserver === "function") {
+      let last = "";
+      new ResizeObserver(() => {
+        const r = rec.dom.getBoundingClientRect();
+        const size = { width: Math.round(r.width * 2) / 2, height: Math.round(r.height * 2) / 2 };
+        const k = size.width + "x" + size.height;
+        if (k === last || !rec.v.on.onLayout) return;
+        last = k;
+        rec.v.on.onLayout(size);
+      }).observe(rec.dom);
+    }
     if (v.name === "Checkbox" || v.name === "Switch") {
       const box = document.createElement("input");
       box.type = "checkbox";
@@ -3009,6 +3550,8 @@ const __ui = (() => {
       const main = document.createElement("div");
       main.className = "ely-screen-body";
       dom.append(h, main);
+    } else if (v.name === "Sheet") {
+      sheet(rec);
     }
     update(rec, v);
     // How it comes in (transition="fade" | "slide" | "scale").
@@ -3022,7 +3565,7 @@ const __ui = (() => {
   function cursorCss(c) {
     if (c === undefined || c === null || c === "") return "";
     const [name, x, y] = String(c).trim().split(/\s+/);
-    return name.includes(".") ? `url("${name}") ${Number(x) || 0} ${Number(y) || 0}, auto` : name;
+    return name.includes(".") ? `url("${__ely.assetUrl(name)}") ${Number(x) || 0} ${Number(y) || 0}, auto` : name;
   }
 
   // border="1 #e4e4e7": its width, then its colour (a colour alone: 1 wide).
@@ -3032,10 +3575,69 @@ const __ui = (() => {
     const w = Number(parts[0]);
     return Number.isFinite(w) ? `${w}px solid ${color(parts[1] || "#000")}` : `1px solid ${color(parts[0])}`;
   }
-  // shadow={n}: how high it floats, 0 to 4.
+  // shadow={n}: how high it floats, 0 to 4; or shadow="0 8 24 #1c191722":
+  // its offset across and down, its blur, then its colour.
+  // lines={1}: on one line, never wrapped; lines={n}: at most n lines; the
+  // rest ends in "…".
+  function linesCss(s, n) {
+    const k = typeof n === "number" && n >= 1 ? Math.floor(n) : 0;
+    s.whiteSpace = k === 1 ? "nowrap" : "";
+    s.textOverflow = k ? "ellipsis" : "";
+    s.overflow = k ? "hidden" : s.overflow;
+    s.display = k > 1 ? "-webkit-box" : "";
+    s.webkitBoxOrient = k > 1 ? "vertical" : "";
+    s.webkitLineClamp = k > 1 ? String(k) : "";
+    s.minWidth = k ? "0" : s.minWidth;
+  }
   function shadowCss(n) {
+    // shadow={0} or "none": no shadow, a Card's default one too.
+    if (n === 0 || n === "none") return "none";
+    // Several, separated by commas (a contact shadow under a wide one); each
+    // across, down, blur, spread, colour, and `inset` for one inside it.
+    if (typeof n === "string") {
+      return args(n).map(shadowParts).filter(Boolean).map((sh) => `${sh.inset ? "inset " : ""}${sh.x}px ${sh.y}px ${sh.blur}px ${sh.spread}px ${color(sh.color)}`).join(", ");
+    }
     const k = Math.min(4, Math.max(0, Number(n) || 0));
     return k > 0 ? `0 ${k}px ${k * 3}px rgba(0, 0, 0, ${0.08 + k * 0.03})` : "";
+  }
+  function shadowParts(t) {
+    let parts = t.trim().split(/\s+/);
+    const inset = parts.includes("inset");
+    parts = parts.filter((p) => p !== "inset");
+    const nums = [];
+    while (parts.length && Number.isFinite(Number(parts[0]))) nums.push(Number(parts.shift()));
+    if (!nums.length) return null;
+    const [x, y, blur, spread] = nums.length === 1 ? [0, 0, nums[0], 0] : nums.length === 2 ? [0, nums[0], nums[1], 0] : [nums[0], nums[1], nums[2], nums[3] || 0];
+    return { x, y, blur, spread, inset, color: parts.join(" ") || "rgba(0, 0, 0, .2)" };
+  }
+  // A call's arguments, split at the commas outside brackets.
+  function args(t) {
+    const out = [];
+    let depth = 0, cur = "";
+    for (const ch of t) {
+      if (ch === "(") depth++;
+      if (ch === ")") depth--;
+      if (ch === "," && depth === 0) { out.push(cur.trim()); cur = ""; } else cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+  // background: a colour or role; "gradient(180, #f6f1e7, #efe7d6)" (its
+  // angle, 180 going down, then its colours); or "dots(#d6cfc0, 16, 1.5)",
+  // a grid of dots (their colour, how far apart, how big; a colour under them last).
+  function backgroundCss(v) {
+    if (typeof v !== "string") return "";
+    const m = /^(gradient|dots)\((.*)\)$/.exec(v.trim());
+    if (!m) return color(v) || "";
+    const xs = args(m[2]);
+    if (m[1] === "gradient") {
+      const angle = Number(xs[0]);
+      const stops = (Number.isFinite(angle) ? xs.slice(1) : xs).map(color);
+      return `linear-gradient(${Number.isFinite(angle) ? angle : 180}deg, ${stops.join(", ")})`;
+    }
+    const gap = Number(xs[1]) || 16, size = Number(xs[2]) || 1;
+    const dots = `radial-gradient(circle, ${color(xs[0])} ${size}px, transparent ${size + 0.5}px) 0 0 / ${gap}px ${gap}px`;
+    return xs[3] ? `${dots}, ${color(xs[3])}` : dots;
   }
 
   function fire(rec, event, value) {
@@ -3051,6 +3653,24 @@ const __ui = (() => {
       case "Button":
       case "Card":
         d.addEventListener("click", () => rec.v.on.onClick && rec.v.on.onClick());
+        // A card that answers a click is a button for the keyboard too.
+        if (rec.v.name === "Card") {
+          d.addEventListener("keydown", (e) => {
+            if ((e.key === "Enter" || e.key === " ") && rec.v.on.onClick && e.target === d) {
+              e.preventDefault();
+              rec.v.on.onClick();
+            }
+          });
+        }
+        break;
+      // A link to a screen goes there here; a web address, or a click that
+      // asks for a new tab, is the browser's.
+      case "Link":
+        d.addEventListener("click", (e) => {
+          if (external(rec.v.a.to) || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          e.preventDefault();
+          if (rec.v.on.onClick) rec.v.on.onClick();
+        });
         break;
       case "TextField":
         d.type = "text";
@@ -3058,6 +3678,10 @@ const __ui = (() => {
         d.addEventListener("keydown", (e) => {
           if (e.key === "Enter" && rec.v.on.onSubmit) rec.v.on.onSubmit(d.value);
         });
+        break;
+      case "Game":
+        // A game in this box: its frame function runs each frame (the newest one).
+        __ely.game._embed(d, (dt) => rec.v.on.onFrame && rec.v.on.onFrame(dt));
         break;
       case "Slider":
         d.type = "range";
@@ -3067,30 +3691,103 @@ const __ui = (() => {
     }
   }
 
+  // align and justify, as flexbox says them.
+  const ALIGN = { start: "flex-start", center: "center", end: "flex-end", stretch: "stretch" };
+  const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end", between: "space-between", around: "space-around", evenly: "space-evenly" };
+
   function update(rec, v) {
     rec.v = v;
     const d = rec.dom, a = v.a;
     const s = d.style;
     s.color = color(a.color) || "";
-    s.background = color(a.background) || "";
-    s.padding = px(a.padding) || "";
+    s.background = backgroundCss(a.background);
+    // opacity, and the colours under the mouse and while pressed.
+    s.opacity = typeof a.opacity === "number" ? String(Math.min(1, Math.max(0, a.opacity))) : "";
+    const hover = [["hoverBackground", "--ely-hover-bg", backgroundCss], ["hoverColor", "--ely-hover-fg", color], ["pressedBackground", "--ely-press-bg", backgroundCss]];
+    for (const [k, name, css] of hover) {
+      const has = typeof a[k] === "string";
+      if (has) s.setProperty(name, css(a[k])); else s.removeProperty(name);
+      d.classList.toggle("ely-" + name.slice(6), has);
+    }
+    // padding={12}, or by side as in CSS: "12 20", "12 20 8", "12 20 8 4".
+    s.padding = typeof a.padding === "string" ? a.padding.trim().split(/\s+/).slice(0, 4).map((n) => px(Number(n.replace(/px$/, "")))).join(" ") : px(a.padding) || "";
     s.width = px(a.width) || "";
     s.height = px(a.height) || "";
     s.cursor = cursorCss(a.cursor);
+    // What a screen reader says: description="Close" (an icon-only button),
+    // and the state of a toggle (pressed) or of something that opens (expanded).
+    aria(d, "aria-label", typeof a.description === "string" ? a.description : null);
+    aria(d, "aria-pressed", typeof a.pressed === "boolean" ? String(a.pressed) : null);
+    aria(d, "aria-expanded", typeof a.expanded === "boolean" ? String(a.expanded) : null);
     s.borderRadius = px(a.radius) || "";
+    // Rounded corners clip what's inside (a picture, a <Game>), as a phone's do.
+    const clips = a.radius != null && a.radius !== 0;
+    s.overflow = clips ? "hidden" : "";
+    d.classList.toggle("ely-clips", clips);
+    // focusRing="3 #2e7d32": the ring the keyboard's focus draws (width,
+    // then colour); "none" draws none.
+    const ring = typeof a.focusRing === "string" ? a.focusRing.trim() : "";
+    const ringParts = ring.split(/\s+/), ringW = Number(ringParts[0]);
+    s.setProperty("--ely-focus-width", ring && ring !== "none" && Number.isFinite(ringW) ? ringW + "px" : ring === "none" ? "0px" : "");
+    const ringC = Number.isFinite(ringW) ? ringParts[1] : ringParts[0];
+    if (ring && ring !== "none" && ringC) s.setProperty("--ely-focus", color(ringC)); else s.removeProperty("--ely-focus");
+    if (!ring) s.removeProperty("--ely-focus-width");
     s.border = borderCss(a.border);
     s.boxShadow = shadowCss(a.shadow);
     // animate={true}: its size, padding and colours glide when they change.
     s.transition = a.animate === true ? "all .25s cubic-bezier(.33, 1, .68, 1)" : "";
+    // grow: its share of the room its Row or Column leaves over.
+    const grow = typeof a.grow === "number" && a.grow > 0;
+    s.flex = grow ? a.grow + " 1 0" : "";
+    s.minWidth = px(a.minWidth) || (grow ? "0" : "");
+    s.maxWidth = px(a.maxWidth) || "";
+    s.minHeight = px(a.minHeight) || "";
+    // anchor="pricing": the place nav.go("/#pricing") scrolls to.
+    if (d.setAttribute) aria(d, "data-ely-anchor", a.anchor == null ? null : String(a.anchor));
+    s.maxHeight = px(a.maxHeight) || "";
+    // top, left, right, bottom: pinned to the edges of its Stack.
+    const pinned = ["top", "left", "right", "bottom"].some((k) => typeof a[k] === "number");
+    d.classList.toggle("ely-pinned", pinned);
+    for (const k of ["top", "left", "right", "bottom"]) s[k] = pinned ? px(a[k]) || "" : "";
     const gap = px(a.spacing) || "";
     switch (v.name) {
+      case "Svg":
+        drawSvg(d, a, s);
+        break;
+      case "Link": {
+        // Its text, or the views it holds (a picture, a pill: not underlined).
+        if (!v.children.length) set(d, "textContent", v.values.map(text).join(""));
+        d.classList.toggle("ely-link-views", v.children.length > 0);
+        const to = typeof a.to === "string" ? a.to : "";
+        // "#plans": a section of this screen.
+        const href = external(to) ? to : __ely.nav._href(to);
+        if (d.getAttribute("href") !== href) d.setAttribute("href", href);
+        if (external(to)) { d.target = "_blank"; d.rel = "noopener"; } else { d.removeAttribute("target"); d.removeAttribute("rel"); }
+        s.fontSize = px(a.size) || "";
+        s.fontWeight = typeof a.weight === "number" ? String(Math.round(a.weight)) : a.bold === true ? "bold" : "";
+        s.fontFamily = fontCss(a.font);
+        s.letterSpacing = px(a.letterSpacing) || "";
+        s.textDecoration = a.underline === false ? "none" : a.underline === true ? "underline" : "";
+        break;
+      }
       case "Text":
         set(d, "textContent", v.values.map(text).join(""));
         s.fontSize = px(a.size) || "";
-        s.fontWeight = a.bold === true ? "bold" : "";
+        s.fontWeight = typeof a.weight === "number" ? String(Math.round(a.weight)) : a.bold === true ? "bold" : "";
+        s.fontFamily = fontCss(a.font);
+        s.letterSpacing = px(a.letterSpacing) || "";
+        s.lineHeight = typeof a.lineHeight === "number" ? String(a.lineHeight) : "";
+        s.textAlign = a.align === "center" || a.align === "end" || a.align === "start" ? a.align : "";
+        s.fontVariantNumeric = a.tabular === true ? "tabular-nums" : "";
+        linesCss(s, a.lines);
         break;
       case "Button":
-        set(d, "textContent", text(a.label ?? first(v) ?? ""));
+        // Its label, or the views it holds (an icon and a label).
+        if (!v.children.length) set(d, "textContent", text(a.label ?? first(v) ?? ""));
+        // The views it holds are laid out as in a Row: text from the start.
+        d.classList.toggle("ely-button-views", v.children.length > 0);
+        if (!v.children.length) linesCss(s, a.lines);
+        typeCss(s, a);
         // variant="danger": the theme's role for its colour (white text on it,
         // or the theme's `onDanger`).
         if (typeof a.variant === "string" && a.background == null) {
@@ -3099,13 +3796,37 @@ const __ui = (() => {
         }
         d.disabled = a.enabled === false || !v.on.onClick;
         break;
+      case "Sheet":
+        // The app holds whether it's open (open={...}), or it does.
+        if (typeof a.open === "boolean") d._open = a.open;
+        else if (d._open === undefined) d._open = false;
+        d._peek = typeof a.peek === "number" ? a.peek : 96;
+        d._height = typeof a.height === "number" ? a.height : null;
+        if (!d._dragging) sheetAt(d, d._open);
+        // description names its handle; radius rounds its top corners only;
+        // handleColor colours the handle.
+        d.firstChild.setAttribute("aria-label", typeof a.description === "string" ? a.description : "Sheet");
+        d.removeAttribute("aria-label");
+        s.borderRadius = typeof a.radius === "number" ? a.radius + "px " + a.radius + "px 0 0" : "";
+        if (typeof a.handleColor === "string") { d.firstChild.style.setProperty("--ely-handle", color(a.handleColor)); d.firstChild.style.setProperty("--ely-handle-opacity", "1"); }
+        else { d.firstChild.style.removeProperty("--ely-handle"); d.firstChild.style.removeProperty("--ely-handle-opacity"); }
+        break;
       case "Card":
         // A card that answers a click shows the pointer and lightens under it.
         d.classList.toggle("ely-clickable", typeof v.on.onClick === "function");
+        // ...and a button for the keyboard and screen readers.
+        if (typeof v.on.onClick === "function") {
+          if (d.getAttribute("role") !== "button") { d.setAttribute("role", "button"); d.tabIndex = 0; }
+        } else if (d.hasAttribute("role")) {
+          d.removeAttribute("role");
+          d.removeAttribute("tabindex");
+        }
         break;
       case "TextField":
         set(d, "value", String(a.value ?? ""));
         d.placeholder = a.placeholder ?? "";
+        typeCss(s, a);
+        if (INPUT_MODE[a.keyboard]) d.inputMode = INPUT_MODE[a.keyboard]; else d.removeAttribute("inputmode");
         break;
       case "Checkbox":
         d.firstChild.checked = a.checked === true;
@@ -3121,7 +3842,7 @@ const __ui = (() => {
         set(d, "value", String(a.value ?? 0));
         break;
       case "Image":
-        set(d, "src", String(a.src ?? first(v) ?? ""));
+        set(d, "src", __ely.assetUrl(String(a.src ?? first(v) ?? "")));
         break;
       case "Spacer":
         s.flex = a.size == null ? "1" : "";
@@ -3132,22 +3853,175 @@ const __ui = (() => {
       case "ScrollView":
       case "Row":
         s.gap = gap;
+        s.alignItems = ALIGN[a.align] || "";
+        s.justifyContent = JUSTIFY[a.justify] || "";
+        s.flexWrap = a.wrap === true ? "wrap" : "";
+        break;
+      case "Grid":
+        s.gap = gap;
+        s.gridTemplateColumns = "repeat(" + Math.max(1, Math.round(Number(a.columns) || 1)) + ", minmax(0, 1fr))";
+        s.alignItems = ALIGN[a.align] || "";
         break;
       case "Screen":
-        set(d.firstChild, "textContent", a.title == null ? "" : text(a.title));
-        d.firstChild.hidden = a.title == null;
+        // showTitle={false}: the title only names the tab, and the page has
+        // no heading for it (an empty, hidden box keeps its place).
+        const untitled = a.title == null || a.showTitle === false;
+        if (d.firstChild.tagName !== (untitled ? "DIV" : "H1")) d.replaceChild(document.createElement(untitled ? "div" : "h1"), d.firstChild);
+        set(d.firstChild, "textContent", untitled ? "" : text(a.title));
+        d.firstChild.hidden = untitled;
+        // A screen's padding is its views' (16 by default), not around its title.
+        d.lastChild.style.padding = d.style.padding;
+        d.style.padding = "";
+        // A screen's title names the browser's tab too (an inner screen's,
+        // drawn after its parent, wins).
+        if (a.title != null && document.title !== text(a.title)) document.title = text(a.title);
         break;
     }
     // Only containers hold views; the rest keep the text set above.
-    if (CONTAINERS.has(v.name) || v.children.length) children(rec, v.name === "Screen" ? d.lastChild : d, v.children.flat());
+    if (CONTAINERS.has(v.name) || v.children.length) children(rec, v.name === "Screen" || v.name === "Sheet" ? d.lastChild : d, v.children.flat());
   }
 
   function set(d, key, value) {
     if (d[key] !== value) d[key] = value;
   }
 
+  // size, weight and font on a Button or a TextField.
+  function typeCss(s, a) {
+    s.fontSize = px(a.size) || "";
+    s.fontWeight = typeof a.weight === "number" ? String(a.weight) : "";
+    s.fontFamily = fontCss(a.font);
+    s.letterSpacing = px(a.letterSpacing) || "";
+    s.fontVariantNumeric = a.tabular === true ? "tabular-nums" : "";
+  }
+  // keyboard="number": the phone's keyboard for a text field.
+  const INPUT_MODE = { number: "numeric", decimal: "decimal", email: "email", phone: "tel", url: "url" };
+  // A web address ("https://...", "mailto:..."), not a screen of the app.
+  function external(to) { return typeof to === "string" && /^[a-z][a-z0-9+.-]*:/i.test(to); }
   function same(a, b) {
-    return a.t === b.t && (a.t === "comp" ? a.cls === b.cls : a.name === b.name);
+    return a.t === b.t && (a.t === "comp" ? a.cls === b.cls : a.name === b.name && headingOf(a) === headingOf(b));
+  }
+  const SVG = "http://www.w3.org/2000/svg";
+  // An Svg: its path, line and fill, in the room its viewBox (or the path's
+  // own bounds) gives, scaled to fit its width and height.
+  // An Svg's layers: its own path, or each of `paths` (a record of a path and
+  // how it's drawn: stroke, strokeWidth, fill, dash), in order.
+  function svgLayers(a) {
+    const one = (r) => ({ path: typeof r.path === "string" ? r.path : "", stroke: r.stroke, strokeWidth: r.strokeWidth, fill: r.fill, dash: r.dash });
+    return Array.isArray(a.paths) ? a.paths.filter((r) => r && typeof r === "object").map(one) : [one(a)];
+  }
+  function drawSvg(d, a, s) {
+    const attr = (el, k, v) => { if (v == null) { if (el.hasAttribute(k)) el.removeAttribute(k); } else if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
+    const layers = svgLayers(a);
+    while (d.childNodes.length < layers.length) d.appendChild(document.createElementNS(SVG, "path"));
+    while (d.childNodes.length > Math.max(1, layers.length)) d.lastChild.remove();
+    const reach = [];
+    layers.forEach((l, i) => {
+      const p = d.childNodes[i];
+      attr(p, "d", l.path);
+      const line = l.stroke != null ? color(l.stroke) : null;
+      const sw = typeof l.strokeWidth === "number" ? l.strokeWidth : 1;
+      reach[i] = line ? sw / 2 : 0;
+      attr(p, "stroke", line || "none");
+      attr(p, "stroke-width", String(sw));
+      attr(p, "stroke-linecap", "round");
+      attr(p, "stroke-linejoin", "round");
+      attr(p, "stroke-dasharray", typeof l.dash === "string" && l.dash.trim() ? l.dash.trim() : null);
+      attr(p, "fill", l.fill === "none" ? "none" : l.fill != null ? color(l.fill) : line ? "none" : "currentColor");
+    });
+    if (!layers.length) attr(d.firstChild, "d", "");
+    const fit = (box) => {
+      d._box = box;
+      attr(d, "viewBox", box.join(" "));
+      const w = typeof a.width === "number" ? a.width : null, h = typeof a.height === "number" ? a.height : null;
+      const ratio = box[3] > 0 ? box[2] / box[3] : 1;
+      s.width = (w ?? (h != null ? h * ratio : box[2])) + "px";
+      s.height = (h ?? (w != null ? w / ratio : box[3])) + "px";
+    };
+    const given = typeof a.viewBox === "string" ? a.viewBox.trim().split(/[\s,]+/).map(Number) : null;
+    if (given && given.length === 4 && given.every((n) => Number.isFinite(n))) fit(given);
+    // The paths' own bounds, each with room for half its line, once they're
+    // on the page (the last ones meanwhile, so it doesn't jump).
+    else {
+      if (d._box) fit(d._box);
+      queueMicrotask(() => {
+        if (!d.isConnected) return;
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        layers.forEach((_, i) => {
+          const b = d.childNodes[i].getBBox(), m = reach[i];
+          x0 = Math.min(x0, b.x - m); y0 = Math.min(y0, b.y - m);
+          x1 = Math.max(x1, b.x + b.width + m); y1 = Math.max(y1, b.y + b.height + m);
+        });
+        if (Number.isFinite(x0)) fit([x0, y0, x1 - x0, y1 - y0]);
+      });
+    }
+  }
+  // A Sheet: a handle (a button: a tap opens or closes it, a drag moves it),
+  // then a body its views scroll in.
+  function sheet(rec) {
+    const d = rec.dom;
+    const handle = document.createElement("div");
+    handle.className = "ely-sheet-handle";
+    handle.setAttribute("role", "button");
+    handle.tabIndex = 0;
+    handle.setAttribute("aria-label", "Sheet");
+    const body = document.createElement("div");
+    body.className = "ely-sheet-body";
+    d.append(handle, body);
+    const set = (open) => {
+      d._open = open;
+      sheetAt(d, open);
+      fire(rec, "onChange", open);
+    };
+    let start = null, moved = false;
+    handle.addEventListener("pointerdown", (e) => {
+      start = { y: e.clientY, h: d.getBoundingClientRect().height, t: performance.now() };
+      moved = false;
+      handle.setPointerCapture(e.pointerId);
+    });
+    handle.addEventListener("pointermove", (e) => {
+      if (!start) return;
+      const dy = start.y - e.clientY;
+      if (Math.abs(dy) > 4) moved = true;
+      if (!moved) return;
+      d._dragging = true;
+      d.style.transition = "none";
+      start.at = Math.max(d._peek, Math.min(openHeight(d), start.h + dy));
+      d.style.height = start.at + "px";
+    });
+    const end = (e) => {
+      if (!start) return;
+      const s = start;
+      start = null;
+      d._dragging = false;
+      d.style.transition = "";
+      if (!moved) return set(!d._open);
+      // Where it's let go (as the drag last put it: the page may not have
+      // drawn that yet), or which way it was flung.
+      const h = s.at ?? s.h, speed = (s.y - e.clientY) / Math.max(1, performance.now() - s.t);
+      set(Math.abs(speed) > 0.5 ? speed > 0 : h > (d._peek + openHeight(d)) / 2);
+    };
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+    handle.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); set(!d._open); }
+    });
+  }
+  function openHeight(d) {
+    const room = d.offsetParent ? d.offsetParent.getBoundingClientRect().height : innerHeight;
+    return d._height ?? room * 0.85;
+  }
+  function sheetAt(d, open) {
+    d.style.height = (open ? openHeight(d) : d._peek) + "px";
+    aria(d.firstChild, "aria-expanded", open ? "true" : "false");
+    d.classList.toggle("ely-sheet-open", open);
+  }
+  function aria(d, name, value) {
+    if (value == null) { if (d.hasAttribute(name)) d.removeAttribute(name); }
+    else if (d.getAttribute(name) !== value) d.setAttribute(name, value);
+  }
+  function headingOf(v) {
+    const h = v.name === "Text" && v.a ? v.a.heading : null;
+    return typeof h === "number" && h >= 1 && h <= 6 ? Math.round(h) : 0;
   }
 
   // Patch a record to show `v`: the same kind of thing is updated in place.
@@ -3238,6 +4112,19 @@ const __ui = (() => {
     }
     bar.update();
     inspector.draw();
+    seekSection();
+  }
+
+  // After nav.go("/pricing#plans"), nav.scrollTo("plans") or an address
+  // with a section: the view with anchor="plans" scrolls to the top, once
+  // it's drawn (it waits through a launch screen).
+  function seekSection() {
+    const s = __ely.nav && __ely.nav._seek ? __ely.nav._seek() : null;
+    if (s == null || typeof document.querySelector !== "function") return;
+    const at = [...document.querySelectorAll("[data-ely-anchor]")].find((e) => e.getAttribute("data-ely-anchor") === s.name);
+    if (!at) return;
+    __ely.nav._seeked();
+    if (at.scrollIntoView) at.scrollIntoView({ block: "start", behavior: s.smooth ? "smooth" : "auto" });
   }
 
   // ---------- time travel ----------
@@ -3509,21 +4396,49 @@ const __ui = (() => {
   // </debug>
 
   const STYLE = `
+    /* A view's width and height hold its padding and border, as on every other target. */
+    .ely-app, .ely-app * { box-sizing: border-box; }
+    body:has(> .ely-app), body.ely-app { margin: 0; }
+    #app.ely-app { min-height: 100vh; min-height: 100dvh; box-sizing: border-box; display: flex; flex-direction: column; }
     .ely-app { font: 16px/1.4 var(--ely-font, system-ui, -apple-system, "Segoe UI", sans-serif); color: var(--ely-text, #1c1b1f); background: var(--ely-background, transparent); }
     .ely-screen > h1 { font-size: 22px; font-weight: 400; margin: 0; padding: 16px; }
     .ely-screen-body, .ely-column, .ely-listview, .ely-scrollview { display: flex; flex-direction: column; align-items: flex-start; }
     .ely-screen-body { padding: 0 16px 16px; gap: 4px; }
+    .ely-screen > [hidden] + .ely-screen-body { padding-top: 16px; }
+    .ely-stack:has(> .ely-sheet) { align-self: stretch; }
+    .ely-sheet { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; background: var(--ely-surface, #fff); color: var(--ely-text, inherit); border-radius: 16px 16px 0 0; box-shadow: 0 -4px 24px rgba(0,0,0,.12); transition: height .25s cubic-bezier(.2,.8,.2,1); overflow: hidden; z-index: 1; }
+    .ely-sheet-handle { flex: none; height: 24px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; }
+    .ely-sheet-handle::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--ely-handle, currentColor); opacity: var(--ely-handle-opacity, .25); }
+    .ely-sheet-body { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 0 16px 16px; }
     .ely-listview > * { content-visibility: auto; contain-intrinsic-size: auto 48px; }
     .ely-scrollview { overflow: auto; }
-    .ely-row { display: flex; align-items: center; width: 100%; }
+    /* What scrolls keeps its size: a Sheet's and a ScrollView's views aren't squeezed. */
+    .ely-sheet-body > *, .ely-scrollview > * { flex-shrink: 0; }
+    .ely-row { display: flex; align-items: center; width: 100%; box-sizing: border-box; }
     .ely-row > .ely-wide { flex: 1; }
+    /* A Row in a Row is as wide as what it holds, so a group can sit at one end. */
+    .ely-row > .ely-row { width: auto; }
     .ely-screen-body > .ely-row, .ely-screen-body > .ely-wide { align-self: stretch; }
-    .ely-text { margin: 0; }
+    .ely-text { margin: 0; font-size: inherit; font-weight: inherit; }
+    .ely-hover-bg, .ely-hover-fg, .ely-press-bg { transition: background .15s, color .15s; }
+    .ely-hover-bg:hover { background: var(--ely-hover-bg) !important; }
+    .ely-hover-fg:hover { color: var(--ely-hover-fg) !important; }
+    .ely-press-bg:active { background: var(--ely-press-bg) !important; }
+    .ely-svg { display: block; flex-shrink: 0; overflow: visible; }
+    .ely-link { color: var(--ely-primary, #4f5b92); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+    .ely-link.ely-link-views { display: inline-flex; flex-direction: column; color: inherit; text-decoration: none; }
     .ely-button { font: inherit; border: 0; border-radius: var(--ely-radius, 20px); padding: 10px 24px; background: var(--ely-primary, #4f5b92); color: var(--ely-on-primary, #fff); cursor: pointer; }
+    .ely-button-views { text-align: start; }
     .ely-button:disabled { opacity: .38; cursor: default; }
     .ely-button, .ely-card { transition: filter .12s; }
-    .ely-button:not(:disabled):hover, .ely-card.ely-clickable:hover { filter: brightness(1.1); }
-    .ely-button:not(:disabled):active, .ely-card.ely-clickable:active { filter: brightness(.9); }
+    /* Lighter under the mouse, darker while pressed: unless the view gives its own colour for that. */
+    .ely-button:not(:disabled):not(.ely-hover-bg):hover, .ely-card.ely-clickable:not(.ely-hover-bg):hover { filter: brightness(1.1); }
+    /* The keyboard's focus: the theme's focus colour (else primary) and
+       focusWidth, or a view's focusRing. Inside a view that clips (rounded
+       corners, a card, a scrolling view) it's drawn inside, so it isn't cut. */
+    :where(.ely-button, .ely-card.ely-clickable, .ely-link, .ely-textfield, .ely-sheet-handle, input, select, textarea, a, [tabindex]):focus-visible { outline: var(--ely-focus-width, 2px) solid var(--ely-focus, var(--ely-primary, #4f5b92)); outline-offset: 2px; }
+    :where(.ely-clips, .ely-card, .ely-scrollview, .ely-sheet-body, .ely-sheet) :where(.ely-button, .ely-card.ely-clickable, .ely-link, .ely-textfield, .ely-sheet-handle, input, select, textarea, a, [tabindex]):focus-visible { outline-offset: calc(-1 * var(--ely-focus-width, 2px)); }
+    .ely-button:not(:disabled):not(.ely-press-bg):active, .ely-card.ely-clickable:not(.ely-press-bg):active { filter: brightness(.9); }
     .ely-card.ely-clickable { cursor: pointer; }
     .ely-in-fade { animation: ely-fade .25s ease-out; }
     .ely-in-slide { animation: ely-slide .3s cubic-bezier(.33, 1, .68, 1); }
@@ -3534,9 +4449,15 @@ const __ui = (() => {
     @media (prefers-reduced-motion: reduce) { .ely-in-fade, .ely-in-slide, .ely-in-scale { animation: none; } }
     .ely-textfield { font: inherit; padding: 14px 16px; border: 1px solid var(--ely-border, #77767a); border-radius: var(--ely-radius, 4px); min-width: 0; }
     .ely-checkbox, .ely-switch { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
-    .ely-card { border-radius: var(--ely-radius, 12px); padding: 12px; background: var(--ely-surface, #f3f0f7); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
-    .ely-stack { display: grid; }
+    .ely-game { display: block; width: 100%; height: 300px; min-width: 0; touch-action: none; outline: none; }
+    /* Stretched across a Row, or growing in a Column: as tall as the room it's given. */
+    .ely-row[style*="align-items: stretch"] > .ely-game:not([style*="height:"]), .ely-column > .ely-game[style*="flex: "]:not([style*="height:"]) { height: auto; min-height: 0; align-self: stretch; }
+    .ely-card { overflow: hidden; border-radius: var(--ely-radius, 12px); padding: 12px; background: var(--ely-surface, #f3f0f7); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+    .ely-stack { display: grid; position: relative; justify-items: start; align-items: start; }
     .ely-stack > * { grid-area: 1 / 1; }
+    /* Pinned: as big as it needs (a Row too), unless it gives a width or both its sides. */
+    .ely-stack > .ely-pinned { position: absolute; width: auto; }
+    .ely-grid { display: grid; width: 100%; box-sizing: border-box; align-items: start; }
     .ely-timebar { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); display: flex; align-items: center;
       gap: 12px; padding: 6px 12px; border-radius: 24px; background: #2b2930; color: #fff; font: 14px system-ui, sans-serif;
       box-shadow: 0 2px 6px rgba(0,0,0,.3); }
@@ -3565,14 +4486,22 @@ const __ui = (() => {
     style.textContent = STYLE;
     document.head.appendChild(style);
     host = where;
+    // The first draw the build put in the page, while the code loaded: this
+    // draw takes its place.
+    host.textContent = "";
+    for (const pre of document.head.querySelectorAll ? [...document.head.querySelectorAll("style[data-ely-pre]")] : []) pre.remove();
     host.classList.add("ely-app");
+    // A timer's function may change state: draw again after it, as after an event.
+    __ely.setRedraw(() => render());
     root = create(comp(cls, {}));
     host.appendChild(root.dom);
+    // An address with a section (index.html#/pricing#plans): it shows there.
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => seekSection());
     // The window resized or the phone turned: draw again, once a frame, so
     // components that read screen.width() or screen.size() follow it.
     // Also when the keyboard comes up or a foldable folds.
     const sc = __ely.screen;
-    const shape = () => JSON.stringify([innerWidth, innerHeight, sc.safeArea(), sc.keyboardHeight(), sc.fold()]);
+    const shape = () => JSON.stringify([sc.width(), sc.height(), sc.safeArea(), sc.keyboardHeight(), sc.fold()]);
     let size = shape(), waiting = false;
     const changed = () => {
       if (waiting) return;
@@ -3602,10 +4531,10 @@ const __ui = (() => {
 })();
 // ==== end of Elysium UI runtime ====
 
-let W, H, coat, tab, mood, facing, lastX, lastY, still, barkFor, tiltFor, rollFor, wagFor, digFor, shakeFor, dizzyFor, turns, lastDir, files, ballX, ballY, holding, menuOpen, menuX, menuY, menuFile, digging, said;
-__ely.keep(() => ({"W": W, "H": H, "coat": coat, "tab": tab, "mood": mood, "facing": facing, "lastX": lastX, "lastY": lastY, "still": still, "barkFor": barkFor, "tiltFor": tiltFor, "rollFor": rollFor, "wagFor": wagFor, "digFor": digFor, "shakeFor": shakeFor, "dizzyFor": dizzyFor, "turns": turns, "lastDir": lastDir, "files": files, "ballX": ballX, "ballY": ballY, "holding": holding, "menuOpen": menuOpen, "menuX": menuX, "menuY": menuY, "menuFile": menuFile, "digging": digging, "said": said}), (o) => { if ("W" in o) W = o["W"]; if ("H" in o) H = o["H"]; if ("coat" in o) coat = o["coat"]; if ("tab" in o) tab = o["tab"]; if ("mood" in o) mood = o["mood"]; if ("facing" in o) facing = o["facing"]; if ("lastX" in o) lastX = o["lastX"]; if ("lastY" in o) lastY = o["lastY"]; if ("still" in o) still = o["still"]; if ("barkFor" in o) barkFor = o["barkFor"]; if ("tiltFor" in o) tiltFor = o["tiltFor"]; if ("rollFor" in o) rollFor = o["rollFor"]; if ("wagFor" in o) wagFor = o["wagFor"]; if ("digFor" in o) digFor = o["digFor"]; if ("shakeFor" in o) shakeFor = o["shakeFor"]; if ("dizzyFor" in o) dizzyFor = o["dizzyFor"]; if ("turns" in o) turns = o["turns"]; if ("lastDir" in o) lastDir = o["lastDir"]; if ("files" in o) files = o["files"]; if ("ballX" in o) ballX = o["ballX"]; if ("ballY" in o) ballY = o["ballY"]; if ("holding" in o) holding = o["holding"]; if ("menuOpen" in o) menuOpen = o["menuOpen"]; if ("menuX" in o) menuX = o["menuX"]; if ("menuY" in o) menuY = o["menuY"]; if ("menuFile" in o) menuFile = o["menuFile"]; if ("digging" in o) digging = o["digging"]; if ("said" in o) said = o["said"]; }, () => ({}));
+let W, H, coat, tab, mood, facing, lastX, lastY, still, barkFor, tiltFor, rollFor, wagFor, digFor, shakeFor, dizzyFor, turns, lastDir, files, ballX, ballY, holding, fetching, pressX, pressY, menuOpen, menuX, menuY, menuFile, digging, said;
+__ely.keep(() => ({"W": W, "H": H, "coat": coat, "tab": tab, "mood": mood, "facing": facing, "lastX": lastX, "lastY": lastY, "still": still, "barkFor": barkFor, "tiltFor": tiltFor, "rollFor": rollFor, "wagFor": wagFor, "digFor": digFor, "shakeFor": shakeFor, "dizzyFor": dizzyFor, "turns": turns, "lastDir": lastDir, "files": files, "ballX": ballX, "ballY": ballY, "holding": holding, "fetching": fetching, "pressX": pressX, "pressY": pressY, "menuOpen": menuOpen, "menuX": menuX, "menuY": menuY, "menuFile": menuFile, "digging": digging, "said": said}), (o) => { if ("W" in o) W = o["W"]; if ("H" in o) H = o["H"]; if ("coat" in o) coat = o["coat"]; if ("tab" in o) tab = o["tab"]; if ("mood" in o) mood = o["mood"]; if ("facing" in o) facing = o["facing"]; if ("lastX" in o) lastX = o["lastX"]; if ("lastY" in o) lastY = o["lastY"]; if ("still" in o) still = o["still"]; if ("barkFor" in o) barkFor = o["barkFor"]; if ("tiltFor" in o) tiltFor = o["tiltFor"]; if ("rollFor" in o) rollFor = o["rollFor"]; if ("wagFor" in o) wagFor = o["wagFor"]; if ("digFor" in o) digFor = o["digFor"]; if ("shakeFor" in o) shakeFor = o["shakeFor"]; if ("dizzyFor" in o) dizzyFor = o["dizzyFor"]; if ("turns" in o) turns = o["turns"]; if ("lastDir" in o) lastDir = o["lastDir"]; if ("files" in o) files = o["files"]; if ("ballX" in o) ballX = o["ballX"]; if ("ballY" in o) ballY = o["ballY"]; if ("holding" in o) holding = o["holding"]; if ("fetching" in o) fetching = o["fetching"]; if ("pressX" in o) pressX = o["pressX"]; if ("pressY" in o) pressY = o["pressY"]; if ("menuOpen" in o) menuOpen = o["menuOpen"]; if ("menuX" in o) menuX = o["menuX"]; if ("menuY" in o) menuY = o["menuY"]; if ("menuFile" in o) menuFile = o["menuFile"]; if ("digging" in o) digging = o["digging"]; if ("said" in o) said = o["said"]; }, () => ({}));
 function moods() {
-  return [{ "name": "stand", "label": "Stand", "frames": [0], "fps": 0, "hot": [53, 24], "how": "still" }, { "name": "trot", "label": "Move", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 24], "how": "move the mouse" }, { "name": "bark", "label": "Click", "frames": [0, 1], "fps": 8, "hot": [53, 22], "how": "left button" }, { "name": "tilt", "label": "Right", "frames": [0, 1], "fps": 3, "hot": [49, 24], "how": "right button" }, { "name": "roll", "label": "Middle", "frames": [0, 1], "fps": 6, "hot": [59, 44], "how": "middle button" }, { "name": "carry", "label": "Drag", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 24], "how": "drag the ball" }, { "name": "dig", "label": "Busy", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 30], "how": "bury a file" }, { "name": "wag", "label": "Scroll", "frames": [0, 1, 2, 1], "fps": 8, "hot": [49, 24], "how": "scroll" }, { "name": "shake", "label": "Shake", "frames": [0, 1], "fps": 14, "hot": [53, 24], "how": "shake the mouse" }, { "name": "dizzy", "label": "Dizzy", "frames": [0, 1, 2, 3], "fps": 6, "hot": [49, 24], "how": "shake it hard" }, { "name": "sit", "label": "Sit", "frames": [0, 0, 0, 0, 0, 1], "fps": 3, "hot": [49, 24], "how": "wait 2 s" }, { "name": "sleep", "label": "Rest", "frames": [0, 1], "fps": 1.5, "hot": [55, 44], "how": "wait 6 s" }];
+  return [{ "name": "stand", "label": "Stand", "frames": [0], "fps": 0, "hot": [53, 24], "how": "still" }, { "name": "trot", "label": "Move", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 24], "how": "move the mouse" }, { "name": "bark", "label": "Click", "frames": [0, 1], "fps": 8, "hot": [53, 22], "how": "left button" }, { "name": "tilt", "label": "Right", "frames": [0, 1], "fps": 3, "hot": [49, 24], "how": "right button" }, { "name": "roll", "label": "Middle", "frames": [0, 1], "fps": 6, "hot": [54, 46], "how": "middle button" }, { "name": "carry", "label": "Drag", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 24], "how": "drag the ball" }, { "name": "fetch", "label": "Fetch", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 24], "how": "drag a file" }, { "name": "dig", "label": "Busy", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 30], "how": "bury a file" }, { "name": "wag", "label": "Scroll", "frames": [0, 1, 2, 1], "fps": 8, "hot": [49, 24], "how": "scroll" }, { "name": "shake", "label": "Shake", "frames": [0, 1], "fps": 14, "hot": [53, 24], "how": "shake the mouse" }, { "name": "dizzy", "label": "Dizzy", "frames": [0, 1, 2, 3], "fps": 6, "hot": [49, 24], "how": "shake it hard" }, { "name": "sit", "label": "Sit", "frames": [0, 0, 0, 0, 0, 1], "fps": 3, "hot": [49, 24], "how": "wait 2 s" }, { "name": "sleep", "label": "Rest", "frames": [0, 1], "fps": 1.5, "hot": [55, 44], "how": "wait 6 s" }];
 }
 function moodOf(name) {
   let found = __ely.at(moods(), 0);
@@ -3726,6 +4655,9 @@ function pickMood(moving) {
   }
   if (holding) {
     return "carry";
+  }
+  if ((fetching >= 0)) {
+    return "fetch";
   }
   if ((barkFor > 0.0)) {
     return "bark";
@@ -3870,7 +4802,10 @@ function tray() {
   let x = 8.0;
   for (const m of __ely.iter(moods())) {
     let name = __ely.member(m, "name");
-    let lit = (name === mood);
+    if ((name === "fetch")) {
+      continue;
+    }
+    let lit = ((name === mood) || ((name === "carry") && (mood === "fetch")));
     if (lit) {
       __ely.game.rect(x, (H - 88.0), 52.0, 84.0, "#ffe9b8");
     }
@@ -3914,8 +4849,32 @@ function playground(dt) {
   let hot = fileAt(mx, my);
   let i = 0;
   for (const f of __ely.iter(files)) {
-    drawFile(f, ((hot === i) && (!menuOpen)));
+    if ((i !== fetching)) {
+      drawFile(f, ((hot === i) && (!menuOpen)));
+    }
     i = __ely.iadd(i, 1);
+  }
+  if ((((__ely.game.mouseButtonPressed(0) && (hot >= 0)) && (!menuOpen)) && (fetching < 0))) {
+    fetching = hot;
+    pressX = mx;
+    pressY = my;
+  }
+  if (((fetching >= 0) && (!__ely.game.mouseButton(0)))) {
+    let f = __ely.at(files, fetching);
+    if (((__ely.math.abs((mx - pressX)) + __ely.math.abs((my - pressY))) < 6.0)) {
+      barkFor = 0.5;
+      said = (__ely.add("Woof at ", __ely.member(f, "name"), 0, 0) + "!");
+    } else {
+      f.x = __ely.math.min(__ely.math.max(mx, 40.0), (W - 40.0));
+      f.y = __ely.math.min(__ely.math.max(my, 84.0), (H - 150.0));
+      wagFor = 0.6;
+      said = (__ely.add("Dropped ", __ely.member(f, "name"), 0, 0) + " here.");
+    }
+    fetching = (-1);
+  } else {
+    if (((fetching >= 0) && ((__ely.math.abs((mx - pressX)) + __ely.math.abs((my - pressY))) >= 6.0))) {
+      said = (__ely.add("Fetching ", __ely.member(__ely.at(files, fetching), "name"), 0, 0) + "...");
+    }
   }
   let nearBall = ((__ely.math.abs((mx - ballX)) < 18.0) && (__ely.math.abs((my - ballY)) < 18.0));
   if (((__ely.game.mouseButtonPressed(0) && nearBall) && (!menuOpen))) {
@@ -3939,13 +4898,9 @@ function playground(dt) {
     drawBall(ballX, ballY);
   }
   if ((!menuOpen)) {
-    if ((((__ely.game.mouseButtonPressed(0) && (!nearBall)) && (my > 44.0)) && (my < (H - 92.0)))) {
+    if (((((__ely.game.mouseButtonPressed(0) && (!nearBall)) && (hot < 0)) && (my > 44.0)) && (my < (H - 92.0)))) {
       barkFor = 0.5;
-      said = ((hot >= 0) ? (() => {
-  return (__ely.add("Woof at ", __ely.member(__ely.at(files, hot), "name"), 0, 0) + "!");
-})() : (() => {
-  return "Woof!";
-})());
+      said = "Woof!";
     }
     if (((__ely.game.mouseButtonPressed(2) && (my > 44.0)) && (my < (H - 92.0)))) {
       menuOpen = true;
@@ -3973,28 +4928,28 @@ function spriteSheet() {
   let col = 0;
   for (const m of __ely.iter(moods())) {
     let x = (20.0 + (col * 350.0));
-    let y = (58.0 + (row * 54.0));
+    let y = (54.0 + (row * 46.0));
     let label = __ely.member(m, "label");
-    __ely.game.text(label, x, (y + 18.0), 12.0, "#1f2430");
+    __ely.game.text(label, x, (y + 15.0), 12.0, "#1f2430");
     let frames = __ely.member(m, "frames");
     let seen = [];
     let k = 0;
     for (const f of __ely.iter(frames)) {
       if ((!__ely.method(seen, "contains", f))) {
         __ely.method(seen, "push", f);
-        __ely.game.image((((__ely.add((coat + "-"), __ely.member(m, "name"), 0, 0) + "-right-") + f) + ".png"), ((x + 110.0) + (k * 52.0)), y, 48.0, 48.0);
+        __ely.game.image((((__ely.add((coat + "-"), __ely.member(m, "name"), 0, 0) + "-right-") + f) + ".png"), ((x + 90.0) + (k * 46.0)), y, 42.0, 42.0);
         k = __ely.iadd(k, 1);
       }
     }
     row = __ely.iadd(row, 1);
-    if ((row === 6)) {
+    if ((row === 7)) {
       row = 0;
       col = __ely.iadd(col, 1);
     }
   }
 }
 function mechanism() {
-  let lines = ["The pointer is the puppy. Each frame the game picks a mood", "from the mouse, then hands the system its pictures:", "", "    game.cursor(pictures, hotX, hotY, fps)", "", "pictures  the mood's frames, facing the way the mouse went", "hotX, Y   the nose: the pixel that points", "fps       how fast the pictures take turns", "", "Moods, most pressing first: shake hard, shake, dig, roll,", "carry, bark, tilt, wag, trot, then sit after 2 s and", "sleep after 6 s of stillness. A shake is the mouse turning", "back on itself quickly, 4 times (or 7) in 0.7 s.", "", "Every picture is drawn in code: make_puppy.ely."];
+  let lines = ["The pointer is the puppy. Each frame the game picks a mood", "from the mouse, then hands the system its pictures:", "", "    game.cursor(pictures, hotX, hotY, fps)", "", "pictures  the mood's frames, facing the way the mouse went", "hotX, Y   the nose: the pixel that points", "fps       how fast the pictures take turns", "", "Moods, most pressing first: shake hard, shake, dig, roll,", "carry, fetch, bark, tilt, wag, trot, then sit after 2 s and", "sleep after 6 s of stillness. A shake is the mouse turning", "back on itself quickly, 4 times (or 7) in 0.7 s.", "", "Every picture is drawn in code: make_puppy.ely."];
   let y = 62.0;
   for (const l of __ely.iter(lines)) {
     __ely.game.text(l, 24.0, y, 15.0, (__ely.method(l, "startsWith", "    ") ? (() => {
@@ -4084,6 +5039,9 @@ function __init_main() {
   ballX = 470.0;
   ballY = 300.0;
   holding = false;
+  fetching = (-1);
+  pressX = 0.0;
+  pressY = 0.0;
   menuOpen = false;
   menuX = 0.0;
   menuY = 0.0;

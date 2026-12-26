@@ -8,7 +8,8 @@
 // that points) is the puppy's nose. Move and it trots the way you go;
 // click and it barks; right-click and it tilts its head (and a menu opens);
 // a middle click rolls it over; scroll and it wags; drag the ball and it
-// carries it; bury a file and it digs; shake the mouse and it shakes, or
+// carries it; drag a file and it fetches it in its mouth, dropping it where
+// you let go; bury a file and it digs; shake the mouse and it shakes, or
 // gets dizzy; leave it and it sits, then sleeps.
 //
 // The pictures are drawn in code by make_puppy.ely.
@@ -23,8 +24,9 @@ func moods() -> [Any] {
         {"name": "trot", "label": "Move", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 24], "how": "move the mouse"},
         {"name": "bark", "label": "Click", "frames": [0, 1], "fps": 8, "hot": [53, 22], "how": "left button"},
         {"name": "tilt", "label": "Right", "frames": [0, 1], "fps": 3, "hot": [49, 24], "how": "right button"},
-        {"name": "roll", "label": "Middle", "frames": [0, 1], "fps": 6, "hot": [59, 44], "how": "middle button"},
+        {"name": "roll", "label": "Middle", "frames": [0, 1], "fps": 6, "hot": [54, 46], "how": "middle button"},
         {"name": "carry", "label": "Drag", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 24], "how": "drag the ball"},
+        {"name": "fetch", "label": "Fetch", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 24], "how": "drag a file"},
         {"name": "dig", "label": "Busy", "frames": [0, 1, 2, 3], "fps": 10, "hot": [53, 30], "how": "bury a file"},
         {"name": "wag", "label": "Scroll", "frames": [0, 1, 2, 1], "fps": 8, "hot": [49, 24], "how": "scroll"},
         {"name": "shake", "label": "Shake", "frames": [0, 1], "fps": 14, "hot": [53, 24], "how": "shake the mouse"},
@@ -66,6 +68,10 @@ var files: [Any] = [
 var ballX = 470.0
 var ballY = 300.0
 var holding = false
+// A file in the puppy's mouth (its index, or -1), and where the press began.
+var fetching = -1
+var pressX = 0.0
+var pressY = 0.0
 var menuOpen = false
 var menuX = 0.0
 var menuY = 0.0
@@ -175,6 +181,7 @@ func pickMood(moving: Bool) -> String {
     if digFor > 0.0 { return "dig" }
     if rollFor > 0.0 { return "roll" }
     if holding { return "carry" }
+    if fetching >= 0 { return "fetch" }
     if barkFor > 0.0 { return "bark" }
     if tiltFor > 0.0 || menuOpen { return "tilt" }
     if wagFor > 0.0 { return "wag" }
@@ -294,7 +301,11 @@ func tray() {
     var x = 8.0
     for m in moods() {
         let name: String = m.name
-        let lit = name == mood
+        // Fetching lights the Drag chip: carrying, a file instead of the ball.
+        if name == "fetch" {
+            continue
+        }
+        let lit = name == mood || (name == "carry" && mood == "fetch")
         if lit {
             game.rect(x, H - 88.0, 52.0, 84.0, "#ffe9b8")
         }
@@ -324,8 +335,33 @@ func playground(dt: Float) {
     let hot = fileAt(mx, my)
     var i = 0
     for f in files {
-        drawFile(f, hot == i && !menuOpen)
+        // The one in the puppy's mouth is drawn in its picture instead.
+        if i != fetching {
+            drawFile(f, hot == i && !menuOpen)
+        }
         i = i + 1
+    }
+    // A file: picked up with a left press on it, carried while the button is
+    // down, dropped where it's let go (a click without moving barks at it).
+    if game.mouseButtonPressed(0) && hot >= 0 && !menuOpen && fetching < 0 {
+        fetching = hot
+        pressX = mx
+        pressY = my
+    }
+    if fetching >= 0 && !game.mouseButton(0) {
+        let f = files[fetching]
+        if math.abs(mx - pressX) + math.abs(my - pressY) < 6.0 {
+            barkFor = 0.5
+            said = "Woof at " + f.name + "!"
+        } else {
+            f.x = math.min(math.max(mx, 40.0), W - 40.0)
+            f.y = math.min(math.max(my, 84.0), H - 150.0)
+            wagFor = 0.6
+            said = "Dropped " + f.name + " here."
+        }
+        fetching = -1
+    } else if fetching >= 0 && math.abs(mx - pressX) + math.abs(my - pressY) >= 6.0 {
+        said = "Fetching " + files[fetching].name + "..."
     }
     // The ball: picked up with a left press on it, carried while the button is down.
     let nearBall = math.abs(mx - ballX) < 18.0 && math.abs(my - ballY) < 18.0
@@ -348,9 +384,9 @@ func playground(dt: Float) {
     }
     // Clicks on the desktop, when no menu is in the way.
     if !menuOpen {
-        if game.mouseButtonPressed(0) && !nearBall && my > 44.0 && my < H - 92.0 {
+        if game.mouseButtonPressed(0) && !nearBall && hot < 0 && my > 44.0 && my < H - 92.0 {
             barkFor = 0.5
-            said = if hot >= 0 { "Woof at " + files[hot].name + "!" } else { "Woof!" }
+            said = "Woof!"
         }
         if game.mouseButtonPressed(2) && my > 44.0 && my < H - 92.0 {
             menuOpen = true
@@ -381,21 +417,21 @@ func spriteSheet() {
     var col = 0
     for m in moods() {
         let x = 20.0 + col * 350.0
-        let y = 58.0 + row * 54.0
+        let y = 54.0 + row * 46.0
         let label: String = m.label
-        game.text(label, x, y + 18.0, 12.0, "#1f2430")
+        game.text(label, x, y + 15.0, 12.0, "#1f2430")
         let frames: [Int] = m.frames
         var seen: [Int] = []
         var k = 0
         for f in frames {
             if !seen.contains(f) {
                 seen.push(f)
-                game.image(coat + "-" + m.name + "-right-" + f + ".png", x + 110.0 + k * 52.0, y, 48.0, 48.0)
+                game.image(coat + "-" + m.name + "-right-" + f + ".png", x + 90.0 + k * 46.0, y, 42.0, 42.0)
                 k = k + 1
             }
         }
         row = row + 1
-        if row == 6 {
+        if row == 7 {
             row = 0
             col = col + 1
         }
@@ -415,7 +451,7 @@ func mechanism() {
         "fps       how fast the pictures take turns",
         "",
         "Moods, most pressing first: shake hard, shake, dig, roll,",
-        "carry, bark, tilt, wag, trot, then sit after 2 s and",
+        "carry, fetch, bark, tilt, wag, trot, then sit after 2 s and",
         "sleep after 6 s of stillness. A shake is the mouse turning",
         "back on itself quickly, 4 times (or 7) in 0.7 s.",
         "",
