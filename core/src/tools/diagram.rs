@@ -596,6 +596,42 @@ fn fields_of<'a>(
     }
 }
 
+/// The program's components a view places, inside `if`s and `for`s too.
+fn shows(v: &ast::ViewNode, names: &BTreeSet<String>, out: &mut BTreeSet<String>) {
+    if names.contains(&v.name) {
+        out.insert(v.name.clone());
+    }
+    fn kids(cs: &[ast::ViewChild], names: &BTreeSet<String>, out: &mut BTreeSet<String>) {
+        for c in cs {
+            match c {
+                ast::ViewChild::View(v) => shows(v, names, out),
+                ast::ViewChild::If { then, els, .. } => {
+                    kids(then, names, out);
+                    kids(els, names, out);
+                }
+                ast::ViewChild::For { body, .. } => kids(body, names, out),
+                _ => {}
+            }
+        }
+    }
+    kids(&v.children, names, out);
+}
+
+/// The type of a `state` written without one, from its first value.
+fn literal_type(e: &Expr) -> Option<&'static str> {
+    match e {
+        Expr::Literal(l) => Some(match &l.value {
+            ast::Literal::Int(_) => "Int",
+            ast::Literal::Float(_) => "Float",
+            ast::Literal::String(_) => "String",
+            ast::Literal::Bool(_) => "Bool",
+            _ => return None,
+        }),
+        Expr::Array(_) => Some("List"),
+        _ => None,
+    }
+}
+
 fn data(files: &[File]) -> String {
     let mut names: BTreeSet<String> = BTreeSet::new();
     for f in files {
@@ -612,6 +648,9 @@ fn data(files: &[File]) -> String {
                 }
                 Item::TypeAlias(t) if matches!(t.type_expr, TypeExpr::Record(_)) => {
                     names.insert(t.name.clone());
+                }
+                Item::Component(c) => {
+                    names.insert(c.name.clone());
                 }
                 _ => {}
             }
@@ -669,6 +708,33 @@ fn data(files: &[File]) -> String {
                         }
                     }
                     out.push(format!("    class {} {{", e.name));
+                    out.extend(body);
+                    out.push("    }".into());
+                }
+                // A component: its props (public) and its state (its own), the
+                // types they hold, and the components its view shows.
+                Item::Component(c) => {
+                    let mut body = vec!["        <<component>>".to_string()];
+                    fields_of(&names, &c.name, &mut c.params.iter().map(|p| (p.name.as_str(), p.type_ann.as_ref())), &mut body, &mut links);
+                    let mut state = Vec::new();
+                    fields_of(&names, &c.name, &mut c.state_vars.iter().map(|s| (s.name.as_str(), s.type_ann.as_ref())), &mut state, &mut links);
+                    for (line, s) in state.iter_mut().zip(&c.state_vars) {
+                        *line = line.replacen("+", "-", 1);
+                        if s.type_ann.is_none() {
+                            if let Some(t) = s.initial_value.as_ref().and_then(literal_type) {
+                                *line = format!("        -{} {}", t, s.name);
+                            }
+                        }
+                    }
+                    body.extend(state);
+                    let mut shown = BTreeSet::new();
+                    if let Some(v) = &c.view {
+                        shows(v, &names, &mut shown);
+                    }
+                    for to in shown.into_iter().filter(|to| to != &c.name) {
+                        links.insert(format!("    {} ..> {} : shows", c.name, to));
+                    }
+                    out.push(format!("    class {} {{", c.name));
                     out.extend(body);
                     out.push("    }".into());
                 }
@@ -930,6 +996,12 @@ mod tests {
         let data = diagram("data", &main, None).unwrap();
         assert!(data.starts_with("classDiagram") && data.contains("<<enumeration>>") && data.contains("+List~Shape~ shapes"), "{}", data);
         assert!(data.contains("Room \"1\" --> \"*\" Shape : shapes"), "{}", data);
+        // A component: its props, its state, the types they hold, the components it shows.
+        let page = write(&dir, "page.elyx", "class Room {\n    let name: String\n}\n\ncomponent Badge(room: Room) {\n    render {\n        <Text>room.name</Text>\n    }\n}\n\ncomponent Page(rooms: [Room]) {\n    state picked = 0\n\n    render {\n        <Column>\n            for r in rooms {\n                <Badge room={r} />\n            }\n        </Column>\n    }\n}\n");
+        let ui = diagram("data", &page, None).unwrap();
+        for want in ["<<component>>", "class Page {", "+List~Room~ rooms", "-Int picked", "Page \"1\" --> \"*\" Room : rooms", "Badge --> Room : room", "Page ..> Badge : shows"] {
+            assert!(ui.contains(want), "no {} in\n{}", want, ui);
+        }
         assert!(diagram("flow", &main, Some("nope")).unwrap_err().message.contains("grade"));
         assert!(diagram("pie", &main, None).unwrap_err().message.contains("modules"));
         assert!(as_html("t", &flow).contains("class=\"mermaid\""));

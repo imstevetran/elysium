@@ -580,7 +580,7 @@ fn tools() -> Value {
         {
             "name": "elysium_diagram",
             "title": "Draw the program",
-            "description": "A diagram of the program as Mermaid (GitHub, VS Code and docs draw it): flow (a function's flow chart; func names it, main by default), calls (which function calls which), modules (which file imports which) data (a UML class diagram: classes, enums and record types with their fields and links) or infra (what it runs and talks to: servers and routes, scheduled jobs, outside hosts, MQTT, files, settings, programs, pins). Use it to explain or review a program's structure.",
+            "description": "A diagram of the program as Mermaid (GitHub, VS Code and docs draw it): flow (a function's flow chart; func names it, main by default), calls (which function calls which), modules (which file imports which) data (a UML class diagram: classes, enums, record types and components with their fields, props, state and links) or infra (what it runs and talks to: servers and routes, scheduled jobs, outside hosts, MQTT, files, settings, programs, pins). Use it to explain or review a program's structure.",
             "inputSchema": {"type": "object", "properties": with(json!({
                 "kind": {"type": "string", "enum": ["flow", "calls", "modules", "data", "infra"], "default": "calls"},
                 "func": {"type": "string", "description": "For flow: the function (grade, or Room.area)"}
