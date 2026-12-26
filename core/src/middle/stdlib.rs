@@ -394,6 +394,17 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "plane", "(Num, Num, Num, Num, Num, String) -> Nil"),
     ("game", "material", "(String, Any) -> Nil"),
     ("game", "model", "(String, Num, Num, Num, Num=, Num=, String=) -> Nil"),
+    // Where the 3D shapes drawn next go: moved, turned (radians about x, then
+    // y, then z) and sized; game.push keeps where they go now, game.pop
+    // goes back to it.
+    ("game", "push", "() -> Nil"),
+    ("game", "pop", "() -> Nil"),
+    ("game", "translate", "(Num, Num, Num) -> Nil"),
+    ("game", "rotate", "(Num, Num, Num) -> Nil"),
+    ("game", "scaleBy", "(Num, Num=, Num=) -> Nil"),
+    // A shape of triangles: points (x, y, z after each other), triangles
+    // (three point numbers each, counter-clockwise from the side it faces).
+    ("game", "mesh", "([Num], [Int], String) -> Nil"),
     ("game", "uiLayout", "(String, Num=, Num=, Any=) -> [{view: String, x: Float, y: Float, w: Float, h: Float}]"),
     // server: answer HTTP requests (the handler gets {method, path, query, headers, body})
     // with a third function, requests that ask for a WebSocket become sockets

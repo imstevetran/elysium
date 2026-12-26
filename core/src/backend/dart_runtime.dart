@@ -1919,7 +1919,7 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
 // is lit flat and put through the camera here. Flutter's canvas has no depth
 // buffer, so a frame's triangles are drawn far to near.
 
-const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'spot', 'shadows', 'shadowArea', 'fog', 'occlusion', 'bounce', 'skyLight', 'antialias', 'decal', 'filtering', 'grade', 'volumetric', 'probe', 'sky', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model'];
+const scene3dNames = ['viewport', 'camera', 'light', 'addLight', 'lamp', 'spot', 'shadows', 'shadowArea', 'fog', 'occlusion', 'bounce', 'skyLight', 'antialias', 'decal', 'filtering', 'grade', 'volumetric', 'probe', 'sky', 'bloom', 'tonemap', 'exposure', 'pose', 'animations', 'material', 'cube', 'box', 'sphere', 'plane', 'model', 'mesh', 'push', 'pop', 'translate', 'rotate', 'scaleBy'];
 
 /// A triangle on the screen: its corners (x, y, x, y, x, y), how far it is
 /// (0 near to 1 far), its lit colour (0–1; twelve numbers, a colour for each
@@ -2366,6 +2366,10 @@ class Scene3D {
     _w = w;
     _h = h;
     final m = _matrix(w, h);
+    // Faces are drawn far to near, whole (there's no depth buffer here): a
+    // closed shape's big faces are cut into pieces under a metre and a half,
+    // so a roof drawn over a wall's top sorts in front of it everywhere.
+    if (mid != null) tris = _pieces(tris);
     for (final face in tris) {
       final t = face.p;
       final n = _norm(_cross(_sub(t[1], t[0]), _sub(t[2], t[0])));
@@ -2580,6 +2584,95 @@ class Scene3D {
     return false;
   }
 
+  // game.push, game.translate, game.rotate, game.scaleBy and game.pop: where
+  // the shapes drawn next go. A 3-by-4 matrix (rows x, y, z; the last column
+  // is the move), and the ones game.push kept.
+  static const _same3 = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+  List<double> _xf = _same3;
+  List<List<double>> _xfKept = [];
+
+  static List<double> _then3(List<double> m, List<double> by) => [
+        for (var r = 0; r < 3; r++)
+          for (var c = 0; c < 4; c++)
+            (c == 3 ? m[r * 4 + 3] : 0.0) + m[r * 4] * by[c] + m[r * 4 + 1] * by[4 + c] + m[r * 4 + 2] * by[8 + c],
+      ];
+
+  bool get _turned3 {
+    for (var i = 0; i < 12; i++) {
+      if (_xf[i] != _same3[i]) return true;
+    }
+    return false;
+  }
+
+  P3 _at3(P3 p) => [for (var r = 0; r < 3; r++) _xf[r * 4] * p[0] + _xf[r * 4 + 1] * p[1] + _xf[r * 4 + 2] * p[2] + _xf[r * 4 + 3]];
+
+  /// Triangles where the transform puts them; normals turn by the inverse
+  /// transpose, and a mirror keeps the faces' order outward.
+  List<Face3> _placed3(List<Face3> tris) {
+    if (!_turned3) return tris;
+    double e(int r, int c) => _xf[r * 4 + c];
+    final co = [
+      [e(1, 1) * e(2, 2) - e(1, 2) * e(2, 1), e(1, 2) * e(2, 0) - e(1, 0) * e(2, 2), e(1, 0) * e(2, 1) - e(1, 1) * e(2, 0)],
+      [e(0, 2) * e(2, 1) - e(0, 1) * e(2, 2), e(0, 0) * e(2, 2) - e(0, 2) * e(2, 0), e(0, 1) * e(2, 0) - e(0, 0) * e(2, 1)],
+      [e(0, 1) * e(1, 2) - e(0, 2) * e(1, 1), e(0, 2) * e(1, 0) - e(0, 0) * e(1, 2), e(0, 0) * e(1, 1) - e(0, 1) * e(1, 0)],
+    ];
+    final det = e(0, 0) * co[0][0] + e(0, 1) * co[0][1] + e(0, 2) * co[0][2];
+    final sg = det < 0 ? -1.0 : 1.0;
+    P3 turn(P3 v) => _norm([for (var r = 0; r < 3; r++) (co[r][0] * v[0] + co[r][1] * v[1] + co[r][2] * v[2]) * sg]);
+    List<T> flip<T>(List<T> xs) => det < 0 ? [xs[0], xs[2], xs[1]] : xs;
+    return [for (final t in tris) Face3(flip([for (final p in t.p) _at3(p)]), flip(t.uv), t.n == null ? null : flip([for (final v in t.n!) turn(v)]))];
+  }
+
+  static List<Face3> _pieces(List<Face3> tris) {
+    double len(P3 a, P3 b) => math_.sqrt(math_.pow(a[0] - b[0], 2) + math_.pow(a[1] - b[1], 2) + math_.pow(a[2] - b[2], 2));
+    List<double> half(List<double> a, List<double> b) => [for (var k = 0; k < a.length; k++) (a[k] + b[k]) / 2];
+    final out = <Face3>[];
+    void cut(Face3 f, int depth) {
+      final p = f.p;
+      if (depth == 0 || math_.max(len(p[0], p[1]), math_.max(len(p[1], p[2]), len(p[2], p[0]))) <= 1.5) {
+        out.add(f);
+        return;
+      }
+      final n = f.n;
+      final pm = [half(p[0], p[1]), half(p[1], p[2]), half(p[2], p[0])];
+      final um = [half(f.uv[0], f.uv[1]), half(f.uv[1], f.uv[2]), half(f.uv[2], f.uv[0])];
+      final nm = n == null ? null : [_norm(half(n[0], n[1])), _norm(half(n[1], n[2])), _norm(half(n[2], n[0]))];
+      Face3 part(List<int> ks) => Face3(
+            [for (final k in ks) k < 3 ? p[k] : pm[k - 3]],
+            [for (final k in ks) k < 3 ? f.uv[k] : um[k - 3]],
+            n == null ? null : [for (final k in ks) k < 3 ? n[k] : nm![k - 3]],
+          );
+      for (final ks in const [[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]]) {
+        cut(part(ks), depth - 1);
+      }
+    }
+    for (final f in tris) {
+      cut(f, 3);
+    }
+    return out;
+  }
+
+  void _transform3(String name, List a) {
+    double n(int i, double d) => i < a.length && a[i] != null ? (a[i] as num).toDouble() : d;
+    switch (name) {
+      case 'push':
+        _xfKept.add(_xf);
+        return;
+      case 'pop':
+        _xf = _xfKept.isEmpty ? _same3 : _xfKept.removeLast();
+        return;
+      case 'translate':
+        _xf = _then3(_xf, [1, 0, 0, n(0, 0), 0, 1, 0, n(1, 0), 0, 0, 1, n(2, 0)]);
+      case 'scaleBy':
+        final x = n(0, 1), y = a.length > 1 ? n(1, 1) : x, z = a.length > 2 ? n(2, 1) : x;
+        _xf = _then3(_xf, [x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0]);
+      case 'rotate':
+        // About x, then y, then z (radians); y turns it as a shape's spin does.
+        final sx = math_.sin(n(0, 0)), cx = math_.cos(n(0, 0)), sy = math_.sin(n(1, 0)), cy = math_.cos(n(1, 0)), sz = math_.sin(n(2, 0)), cz = math_.cos(n(2, 0));
+        _xf = _then3(_xf, _then3([cz, -sz, 0, 0, sz, cz, 0, 0, 0, 0, 1, 0], _then3([cy, 0, sy, 0, 0, 1, 0, 0, -sy, 0, cy, 0], [1, 0, 0, 0, 0, cx, -sx, 0, 0, sx, cx, 0])));
+    }
+  }
+
   void _shadows() {
     final ps = _planes, cs = _casters, bs = _blockers;
     _planes = [];
@@ -2705,6 +2798,9 @@ class Scene3D {
   /// The frame's triangles so far, far to near; none are left.
   List<Tri3> take() {
     _shadows();
+    // Each frame starts where nothing is moved.
+    _xf = _same3;
+    _xfKept = [];
     final out = pending..sort((a, b) => b.depth.compareTo(a.depth));
     pending = [];
     return out;
@@ -2990,6 +3086,27 @@ class Scene3D {
     // (And soft shadows from other lights: 8 pieces a side.)
     int g(int i) => lamps.isNotEmpty ? 16 : shadows && lights.isNotEmpty ? 8 : pic(i) != null ? 4 : 1;
     switch (name) {
+      case 'push' || 'pop' || 'translate' || 'rotate' || 'scaleBy':
+        _transform3(name, a);
+      case 'mesh':
+        // game.mesh(points, triangles, colour): points are x, y, z after each
+        // other; each three of triangles are one's points, counter-clockwise
+        // from the side it faces. A picture is laid on it from above.
+        final ps = a.isNotEmpty && a[0] is List ? [for (final v in a[0] as List) (v as num).toDouble()] : <double>[];
+        final ix = a.length > 1 && a[1] is List ? [for (final v in a[1] as List) (v as num).toInt()] : <int>[];
+        P3? corner(int i) => i >= 0 && i * 3 + 2 < ps.length ? [ps[i * 3], ps[i * 3 + 1], ps[i * 3 + 2]] : null;
+        final t = <Face3>[];
+        for (var k = 0; k + 2 < ix.length; k += 3) {
+          final p = [corner(ix[k]), corner(ix[k + 1]), corner(ix[k + 2])];
+          if (p.contains(null)) continue;
+          final q = p.cast<P3>();
+          t.add(Face3(q, [for (final c in q) [_times(c[0], rep(2)), _times(c[2], rep(2))]]));
+        }
+        // (Cut in pieces, as a closed shape's faces are, to sort among them.)
+        final moved = _pieces(_placed3(t));
+        cast(moved);
+        _surface = surf(2);
+        emit(moved, col(2), pic(2), w, h);
       case 'viewport':
         viewport = n(2, 0) > 0 && n(3, 0) > 0 ? [n(0, 0), n(1, 0), n(2, 0), n(3, 0)] : null;
       case 'camera':
@@ -3058,16 +3175,16 @@ class Scene3D {
       case 'cube':
         final s = n(3, 1);
         final mid = [n(0, 0), n(1, 0), n(2, 0)];
-        final t = boxTris(mid, [s, s, s], n(5, 0), g(4), rep(4));
-        cast(t, mid);
+        final t = _placed3(boxTris(mid, [s, s, s], n(5, 0), g(4), rep(4))), at = _at3(mid);
+        cast(t, at);
         _surface = surf(4);
-        emit(t, col(4), pic(4), w, h, mid);
+        emit(t, col(4), pic(4), w, h, at);
       case 'box':
         final mid = [n(0, 0), n(1, 0), n(2, 0)];
-        final t = boxTris(mid, [n(3, 1), n(4, 1), n(5, 1)], n(7, 0), g(6), rep(6));
-        cast(t, mid);
+        final t = _placed3(boxTris(mid, [n(3, 1), n(4, 1), n(5, 1)], n(7, 0), g(6), rep(6))), at = _at3(mid);
+        cast(t, at);
         _surface = surf(6);
-        emit(t, col(6), pic(6), w, h, mid);
+        emit(t, col(6), pic(6), w, h, at);
       case 'sphere':
         final mid = [n(0, 0), n(1, 0), n(2, 0)];
         final r = n(3, 1);
@@ -3077,9 +3194,11 @@ class Scene3D {
           final su = _times(2 * math_.pi * r, rep(4)), sv = _times(math_.pi * r, rep(4));
           t = [for (final f in t) Face3(f.p, [for (final q in f.uv) [q[0] * su, q[1] * sv]], f.n)];
         }
-        cast(t, mid);
+        t = _placed3(t);
+        final at = _at3(mid);
+        cast(t, at);
         _surface = surf(4);
-        emit(t, col(4), pic(4), w, h, mid);
+        emit(t, col(4), pic(4), w, h, at);
       case 'plane':
         final x = n(0, 0), y = n(1, 0), z = n(2, 0), hw = n(3, 10) / 2, hd = n(4, 10) / 2;
         // The picture's top is the far side (towards -z).
@@ -3090,6 +3209,14 @@ class Scene3D {
         final gp = math_.max(g(5), f == null ? 1 : (2 * math_.max(hw, hd) / ((f.$3 - f.$2) / 3)).ceil().clamp(1, 8));
         quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], gp, out, rep(5));
         _surface = surf(5);
+        // Tilted or moved by game.rotate and the rest: a flat shape like any
+        // other (it casts a shadow; the ground's shadows don't fall on it).
+        if (_turned3) {
+          final t = _pieces(_placed3(out));
+          cast(t);
+          emit(t, col(5), pic(5), w, h);
+          break;
+        }
         emit(out, col(5), pic(5), w, h);
         if (shadows && hw > 0 && hd > 0) _planes.add(_Plane3([x, y, z], [hw, hd], col(5), pic(5), gp, [_times(2 * hw, rep(5)), _times(2 * hd, rep(5))], surf(5)));
       case 'pose':
@@ -3113,7 +3240,7 @@ class Scene3D {
         final given = a.length > 6 && a[6] != null;
         for (final part in parts) {
           P3 turn(P3 v) => [v[0] * cs + v[2] * sn, v[1], -v[0] * sn + v[2] * cs];
-          final moved = [for (final t in part.tris) Face3([for (final p in t.p) place(p)], t.uv, t.n == null ? null : [for (final v in t.n!) turn(v)])];
+          final moved = _placed3([for (final t in part.tris) Face3([for (final p in t.p) place(p)], t.uv, t.n == null ? null : [for (final v in t.n!) turn(v)])]);
           cast(moved);
           if (given) {
             _surface = surf(6);

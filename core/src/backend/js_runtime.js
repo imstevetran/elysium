@@ -2705,6 +2705,51 @@ const __ely = (() => {
       const x = Math.max(0.00005, -1.04 * a004 + r[2]), y = Math.max(0.00005, 1.04 * a004 + r[3]);
       return f0.map((f) => f * x + y);
     }
+    // game.push, game.translate, game.rotate, game.scaleBy and game.pop: where
+    // the shapes drawn next go. A 3-by-4 matrix (rows x, y, z; the last
+    // column is the move), and the ones game.push kept.
+    const SAME3 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+    let xf = SAME3, xfKept = [];
+    const then3 = (m, by) => {
+      const o = new Array(12).fill(0);
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) {
+        let v = c === 3 ? m[r * 4 + 3] : 0;
+        for (let k = 0; k < 3; k++) v += m[r * 4 + k] * by[k * 4 + c];
+        o[r * 4 + c] = v;
+      }
+      return o;
+    };
+    const turned3 = () => xf.some((v, i) => v !== SAME3[i]);
+    const at3 = (p) => [0, 1, 2].map((r) => xf[r * 4] * p[0] + xf[r * 4 + 1] * p[1] + xf[r * 4 + 2] * p[2] + xf[r * 4 + 3]);
+    // Triangles where the transform puts them; normals turn by the inverse
+    // transpose (a shape stretched one way stays lit rightly), and a mirror
+    // keeps the faces' order outward.
+    function placed3(tris) {
+      if (!turned3()) return tris;
+      const e = (r, c) => xf[r * 4 + c];
+      const co = [
+        [e(1, 1) * e(2, 2) - e(1, 2) * e(2, 1), e(1, 2) * e(2, 0) - e(1, 0) * e(2, 2), e(1, 0) * e(2, 1) - e(1, 1) * e(2, 0)],
+        [e(0, 2) * e(2, 1) - e(0, 1) * e(2, 2), e(0, 0) * e(2, 2) - e(0, 2) * e(2, 0), e(0, 1) * e(2, 0) - e(0, 0) * e(2, 1)],
+        [e(0, 1) * e(1, 2) - e(0, 2) * e(1, 1), e(0, 2) * e(1, 0) - e(0, 0) * e(1, 2), e(0, 0) * e(1, 1) - e(0, 1) * e(1, 0)],
+      ];
+      const det = e(0, 0) * co[0][0] + e(0, 1) * co[0][1] + e(0, 2) * co[0][2], sg = Math.sign(det) || 1;
+      const turn = (v) => norm3([0, 1, 2].map((r) => (co[r][0] * v[0] + co[r][1] * v[1] + co[r][2] * v[2]) * sg));
+      const flip = (xs) => (det < 0 ? [xs[0], xs[2], xs[1]] : xs);
+      return tris.map((t) => ({ ...t, p: flip(t.p.map(at3)), uv: t.uv ? flip(t.uv) : t.uv, n: t.n ? flip(t.n.map(turn)) : t.n }));
+    }
+    function transform3(name, a) {
+      let by;
+      if (name === "push") { xfKept.push(xf); return; }
+      if (name === "pop") { xf = xfKept.pop() || SAME3; return; }
+      if (name === "translate") by = [1, 0, 0, num(a[0], 0), 0, 1, 0, num(a[1], 0), 0, 0, 1, num(a[2], 0)];
+      if (name === "scaleBy") { const x = num(a[0], 1), y = a.length > 1 ? num(a[1], 1) : x, z = a.length > 2 ? num(a[2], 1) : x; by = [x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0]; }
+      if (name === "rotate") {
+        // About x, then y, then z (radians); y turns it as a shape's spin does.
+        const [sx, cx, sy, cy, sz, cz] = [Math.sin(num(a[0], 0)), Math.cos(num(a[0], 0)), Math.sin(num(a[1], 0)), Math.cos(num(a[1], 0)), Math.sin(num(a[2], 0)), Math.cos(num(a[2], 0))];
+        by = then3([cz, -sz, 0, 0, sz, cz, 0, 0, 0, 0, 1, 0], then3([cy, 0, sy, 0, 0, 1, 0, 0, -sy, 0, cy, 0], [1, 0, 0, 0, 0, cx, -sx, 0, 0, sx, cx, 0]));
+      }
+      xf = then3(xf, by);
+    }
     function norm3(a) { const l = Math.hypot(a[0], a[1], a[2]); return l === 0 ? [0, 1, 0] : [a[0] / l, a[1] / l, a[2] / l]; }
     const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -3136,6 +3181,8 @@ const __ely = (() => {
       }
       raster(tris3);
       tris3 = [];
+      // Each frame starts where nothing is moved.
+      xf = SAME3; xfKept = [];
     }
     // The 3D drawing, a pixel at a time with a depth buffer (each pixel shows
     // the nearest face there, whatever the faces' sizes): solid faces first,
@@ -3837,21 +3884,44 @@ const __ely = (() => {
         materials.set(String(name), { rgba, picture, repeat: Math.max(0, num(f.repeat, 0)), roughness: clamp(f.roughness, 0.5), metalness: clamp(f.metalness, 0), emissive });
         return null;
       },
-      cube: (x, y, z, s, c, spin) => { const t = boxTris([x, y, z], [s, s, s], num(spin, 0), grid(c, num(s, 1), false, [num(x, 0), num(y, 0), num(z, 0)]), repeatOf(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
-      box: (x, y, z, w, h, d, c, spin) => { const t = boxTris([x, y, z], [w, h, d], num(spin, 0), grid(c, Math.max(num(w, 1), num(h, 1), num(d, 1)), false, [num(x, 0), num(y, 0), num(z, 0)]), repeatOf(c)); cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
+      cube: (x, y, z, s, c, spin) => { const t = placed3(boxTris([x, y, z], [s, s, s], num(spin, 0), grid(c, num(s, 1), false, [num(x, 0), num(y, 0), num(z, 0)]), repeatOf(c))), mid = at3([x, y, z]); cast(t, mid); emit(t, c, mid); return null; },
+      box: (x, y, z, w, h, d, c, spin) => { const t = placed3(boxTris([x, y, z], [w, h, d], num(spin, 0), grid(c, Math.max(num(w, 1), num(h, 1), num(d, 1)), false, [num(x, 0), num(y, 0), num(z, 0)]), repeatOf(c))), mid = at3([x, y, z]); cast(t, mid); emit(t, c, mid); return null; },
       sphere: (x, y, z, r, c) => {
         const t = sphereTris([x, y, z], r), rep = repeatOf(c);
         // A repeating picture goes round it by its circumference, and over it by half that.
-        if (rep > 0) { const su = times(2 * Math.PI * r, rep), sv = times(Math.PI * r, rep); for (const tri of t) tri.uv = tri.uv.map(([u, v]) => [u * su, v * sv]); } cast(t, [x, y, z]); emit(t, c, [x, y, z]); return null; },
+        if (rep > 0) { const su = times(2 * Math.PI * r, rep), sv = times(Math.PI * r, rep); for (const tri of t) tri.uv = tri.uv.map(([u, v]) => [u * su, v * sv]); }
+        const moved = placed3(t), mid = at3([x, y, z]); cast(moved, mid); emit(moved, c, mid); return null; },
       plane: (x, y, z, w, d, c) => {
         const hw = w / 2, hd = d / 2;
         // The picture's top is the far side (towards -z).
         const g = grid(c, 2 * Math.max(hw, hd), true, [x, y, z]);
+        // Tilted or moved by game.rotate and the rest: a flat shape like any
+        // other (it casts a shadow; the ground's shadows don't fall on it).
+        if (turned3()) { const t = placed3(quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g, [], repeatOf(c))); cast(t, null); emit(t, c, null); return null; }
         emit(quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g, [], repeatOf(c)), c, null, null, { flat: y });
         scene.flats.push([y, x - hw, x + hw, z - hd, z + hd]);
         if (scene.shadows && hw > 0 && hd > 0) scene.planes.push({ at: [x, y, z], half: [hw, hd], c, g, rk: [times(2 * hw, repeatOf(c)), times(2 * hd, repeatOf(c))] });
         return null;
       },
+      // game.mesh(points, triangles, colour): points are x, y, z after each
+      // other; each three of triangles are one's points, counter-clockwise
+      // from the side it faces. A picture is laid on it from above.
+      mesh: (points, triangles, c) => {
+        const ps = Array.isArray(points) ? points.map((v) => num(v, 0)) : [], ix = Array.isArray(triangles) ? triangles : [], rep = repeatOf(c);
+        const corner = (i) => (i * 3 + 2 < ps.length ? [ps[i * 3], ps[i * 3 + 1], ps[i * 3 + 2]] : null);
+        const t = [];
+        for (let k = 0; k + 2 < ix.length; k += 3) {
+          const p = [corner(num(ix[k], 0)), corner(num(ix[k + 1], 0)), corner(num(ix[k + 2], 0))];
+          if (p.some((q) => !q)) continue;
+          t.push({ p, uv: p.map((q) => [times(q[0], rep), times(q[2], rep)]), n: null });
+        }
+        const moved = placed3(t); cast(moved, null); emit(moved, c, null); return null;
+      },
+      push: () => { transform3("push", []); return null; },
+      pop: () => { transform3("pop", []); return null; },
+      translate: (...a) => { transform3("translate", a); return null; },
+      rotate: (...a) => { transform3("rotate", a); return null; },
+      scaleBy: (...a) => { transform3("scaleBy", a); return null; },
       // A model from the assets (Wavefront OBJ, or glTF in parts with their
       // own colours and pictures); drawn once it has loaded.
       model: (name, x, y, z, scale, spin, c) => {
@@ -3864,7 +3934,7 @@ const __ely = (() => {
         const place = (p) => { const px = p[0] * k, py = p[1] * k, pz = p[2] * k; return [x + px * cs + pz * sn, y + py, z - px * sn + pz * cs]; };
         for (const part of parts) {
           const turn = (v) => [v[0] * cs + v[2] * sn, v[1], -v[0] * sn + v[2] * cs];
-          const moved = part.tris.map((t) => ({ p: t.p.map(place), uv: t.uv, n: t.n ? t.n.map(turn) : null }));
+          const moved = placed3(part.tris.map((t) => ({ p: t.p.map(place), uv: t.uv, n: t.n ? t.n.map(turn) : null })));
           cast(moved, null);
           // A colour (or picture) in the call is the whole model's.
           if (c != null) { emit(moved, c); continue; }

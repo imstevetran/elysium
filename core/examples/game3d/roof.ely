@@ -1,0 +1,33 @@
+// A house with a gable roof: each slope is a box tilted by game.rotate,
+// each gable end a triangle made with game.mesh, and a chimney stretched
+// by game.scaleBy. game.push and game.pop keep each change to its shape.
+
+let pitch = math.atan(0.7)   // the roof rises 0.7 for each 1 across
+
+func main() {
+    game.run("Roof", 640, 400, (dt) -> {
+        game.clear("#9fd3ff")
+        game.camera(5.0, 4.5, 8.0, 0.0, 1.6, 0.0)
+        game.light(0.3, 1.0, 0.8)
+        game.plane(0.0, 0.0, 0.0, 20.0, 20.0, "#4f8a3c")
+        // The walls: 4 wide, 2 high, 3 deep.
+        game.box(0.0, 1.0, 0.0, 4.0, 2.0, 3.0, "#f2efe8")
+        // The two slopes meet over the middle at 2 + 0.7 * 2, resting on
+        // the walls (raised by half their thickness).
+        for side in [-1.0, 1.0] {
+            game.push()
+            game.translate(side, 2.78, 0.0)
+            game.rotate(0.0, 0.0, -side * pitch)
+            game.box(0.0, 0.0, 0.0, 2.6, 0.12, 3.4, "#b3412e")
+            game.pop()
+        }
+        // The gable ends, front (facing the camera) and back.
+        game.mesh([-2.0, 2.0, 1.5, 2.0, 2.0, 1.5, 0.0, 3.4, 1.5, -2.0, 2.0, -1.5, 2.0, 2.0, -1.5, 0.0, 3.4, -1.5], [0, 1, 2, 3, 5, 4], "#e8c547")
+        // A chimney: a cube stretched up.
+        game.push()
+        game.translate(1.2, 3.2, -0.6)
+        game.scaleBy(0.4, 1.4, 0.4)
+        game.cube(0.0, 0.0, 0.0, 1.0, "#5b4b44")
+        game.pop()
+    })
+}

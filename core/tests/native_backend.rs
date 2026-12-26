@@ -360,6 +360,28 @@ fn a_3d_scene_draws_with_depth_and_a_hud() {
     assert!(gg > 110 && sg > 35 && (sg as u32) < gg as u32 * 3 / 5 && sg > sr && sg > sb, "the shadow {:?}, the ground {:?}", (sr, sg, sb), (gr, gg, gb));
 }
 
+/// game.rotate, game.translate, game.scaleBy, game.push/pop and game.mesh
+/// (examples/game3d/roof.ely): a gable roof of two tilted boxes, triangles
+/// for its gable ends, and a chimney a stretched cube.
+#[test]
+fn shapes_turn_and_meshes_draw() {
+    if !have_cargo() {
+        return;
+    }
+    let Some(px) = capture("game3d/roof", 2, 640, 400) else { return };
+    let (r, g, b) = px(330, 160);
+    assert!(r > 120 && g < 90 && b < 80, "the near slope {:?}", (r, g, b));
+    let (r, g, b) = px(275, 185);
+    assert!(r > 140 && g > 120 && b < 90, "the gable, a mesh {:?}", (r, g, b));
+    let (r, g, b) = px(368, 140);
+    assert!(r < 110 && g < 100 && b < 90, "the stretched chimney {:?}", (r, g, b));
+    // Over the ridge, the sky: the slopes meet there, tilted.
+    let (r, g, b) = px(320, 110);
+    assert!(b > 200 && r < 190, "over the ridge {:?}", (r, g, b));
+    // The lit front wall is brighter than the side turned from the light.
+    assert!(px(290, 240).0 > px(380, 240).0 + 30, "{:?} {:?}", px(290, 240), px(380, 240));
+}
+
 /// game.addLight: more lights besides game.light's, in colours. The
 /// sphere's right side faces away from the main light (from the upper
 /// left), so only the added warm light from the right can light it; its underside faces

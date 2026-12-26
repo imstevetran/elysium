@@ -877,6 +877,14 @@ fn camera_matrix(eye: V3, look: V3, fov: f32, aspect: f32) -> [[f32; 4]; 4] {
 /// middle: faces turned away from the eye are left out (targets without a
 /// depth buffer would show them).
 fn emit(tris: &[Tri], p: Paint, closed: Option<V3>) {
+    // Moved, turned and sized by game.translate, game.rotate and game.scaleBy.
+    let moved;
+    let (tris, closed) = if turned() {
+        moved = tris.iter().map(placed).collect::<Vec<_>>();
+        (&moved[..], closed.map(at_now))
+    } else {
+        (tris, closed)
+    };
     RECORD.with(|r| {
         if let Some(parts) = r.borrow_mut().as_mut() {
             parts.push((tris.to_vec(), p, closed));
@@ -921,6 +929,8 @@ fn shape_key(name: &str, a: &[V]) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     name.hash(&mut h);
+    // Where game.translate, game.rotate and game.scaleBy put it.
+    XFORM.with(|x| x.borrow().0.iter().for_each(|f| f.to_bits().hash(&mut h)));
     for v in a {
         match v {
             V::Nil => 0u8.hash(&mut h),
@@ -947,6 +957,115 @@ fn shape_key(name: &str, a: &[V]) -> Option<u64> {
 
 /// Draw a still shape from what's kept, or keep it if it was drawn the
 /// same way last frame; `draw` draws it the long way.
+/// game.push, game.translate, game.rotate, game.scaleBy and game.pop: where the
+/// shapes drawn next go. A 3-by-4 matrix (rows: x, y, z; the last column is
+/// the move), and the ones game.push kept.
+type Xform = [f32; 12];
+const SAME: Xform = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+thread_local! {
+    static XFORM: RefCell<(Xform, Vec<Xform>)> = const { RefCell::new((SAME, Vec::new())) };
+}
+
+/// `m` then `by` (by's change happens first, to the shape).
+fn then(m: &Xform, by: &Xform) -> Xform {
+    let mut o = [0.0; 12];
+    for r in 0..3 {
+        for c in 0..4 {
+            let mut v = if c == 3 { m[r * 4 + 3] } else { 0.0 };
+            for k in 0..3 {
+                v += m[r * 4 + k] * by[k * 4 + c];
+            }
+            o[r * 4 + c] = v;
+        }
+    }
+    o
+}
+
+fn turned() -> bool {
+    XFORM.with(|x| x.borrow().0 != SAME)
+}
+
+fn at_now(p: V3) -> V3 {
+    XFORM.with(|x| {
+        let m = x.borrow().0;
+        [0, 1, 2].map(|r| m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3])
+    })
+}
+
+/// A triangle where the transform puts it; its normals turn with it (by the
+/// inverse transpose, so a shape stretched one way stays lit rightly).
+fn placed(t: &Tri) -> Tri {
+    let m = XFORM.with(|x| x.borrow().0);
+    let at = |p: V3| [0, 1, 2].map(|r| m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3]);
+    let e = |r: usize, c: usize| m[r * 4 + c];
+    // The cofactors: the inverse transpose, up to its size.
+    let co = [
+        [e(1, 1) * e(2, 2) - e(1, 2) * e(2, 1), e(1, 2) * e(2, 0) - e(1, 0) * e(2, 2), e(1, 0) * e(2, 1) - e(1, 1) * e(2, 0)],
+        [e(0, 2) * e(2, 1) - e(0, 1) * e(2, 2), e(0, 0) * e(2, 2) - e(0, 2) * e(2, 0), e(0, 1) * e(2, 0) - e(0, 0) * e(2, 1)],
+        [e(0, 1) * e(1, 2) - e(0, 2) * e(1, 1), e(0, 2) * e(1, 0) - e(0, 0) * e(1, 2), e(0, 0) * e(1, 1) - e(0, 1) * e(1, 0)],
+    ];
+    let det = e(0, 0) * co[0][0] + e(0, 1) * co[0][1] + e(0, 2) * co[0][2];
+    let turn = |v: V3| norm([0, 1, 2].map(|r| (co[r][0] * v[0] + co[r][1] * v[1] + co[r][2] * v[2]) * det.signum()));
+    // A mirror (a negative scale) turns the faces inside out: keep their order outward.
+    let mut p = t.p.map(at);
+    let mut uv = t.uv;
+    let mut n = t.n.map(|n| n.map(turn));
+    if det < 0.0 {
+        p.swap(1, 2);
+        uv.swap(1, 2);
+        if let Some(n) = &mut n {
+            n.swap(1, 2);
+        }
+    }
+    Tri { p, uv, n }
+}
+
+/// game.push and the rest; true when `name` is one of them.
+fn transform(name: &str, a: &[V]) -> bool {
+    let by: Xform = match name {
+        "push" => {
+            XFORM.with(|x| {
+                let mut x = x.borrow_mut();
+                let now = x.0;
+                x.1.push(now);
+            });
+            return true;
+        }
+        "pop" => {
+            XFORM.with(|x| {
+                let mut x = x.borrow_mut();
+                x.0 = x.1.pop().unwrap_or(SAME);
+            });
+            return true;
+        }
+        "translate" => [1.0, 0.0, 0.0, n(a, 0, 0.0), 0.0, 1.0, 0.0, n(a, 1, 0.0), 0.0, 0.0, 1.0, n(a, 2, 0.0)],
+        "scaleBy" => {
+            let x = n(a, 0, 1.0);
+            let (y, z) = (if a.len() > 1 { n(a, 1, 1.0) } else { x }, if a.len() > 2 { n(a, 2, 1.0) } else { x });
+            [x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, z, 0.0]
+        }
+        "rotate" => {
+            // Turned about x, then y, then z (radians); y as a shape's spin turns it.
+            let ((sx, cx), (sy, cy), (sz, cz)) = (n(a, 0, 0.0).sin_cos(), n(a, 1, 0.0).sin_cos(), n(a, 2, 0.0).sin_cos());
+            let rx: Xform = [1.0, 0.0, 0.0, 0.0, 0.0, cx, -sx, 0.0, 0.0, sx, cx, 0.0];
+            let ry: Xform = [cy, 0.0, sy, 0.0, 0.0, 1.0, 0.0, 0.0, -sy, 0.0, cy, 0.0];
+            let rz: Xform = [cz, -sz, 0.0, 0.0, sz, cz, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+            then(&rz, &then(&ry, &rx))
+        }
+        _ => return false,
+    };
+    XFORM.with(|x| {
+        let mut x = x.borrow_mut();
+        x.0 = then(&x.0, &by);
+    });
+    true
+}
+
+/// Each frame starts where nothing is moved.
+fn unmoved() {
+    XFORM.with(|x| *x.borrow_mut() = (SAME, Vec::new()));
+}
+
 fn keep(name: &str, a: &[V], draw: impl FnOnce() -> R) -> R {
     // ELYSIUM_NO_KEEP=1 draws every shape the long way (to compare).
     thread_local! {
@@ -1126,6 +1245,7 @@ pub fn forget_frame() {
 
 /// Draw the frame's shadows (before its triangles go to the GPU).
 pub fn finish_frame() {
+    unmoved();
     finish_planes();
     let decals = SCENE.with(|s| std::mem::take(&mut s.borrow_mut().decals));
     if !decals.is_empty() {
@@ -1764,6 +1884,9 @@ fn posed(name: &str, loaded: &Loaded) -> Result<Vec<crate::gltf::Part>, Ctl> {
 }
 
 pub fn call(name: &str, a: &[V]) -> Option<R> {
+    if transform(name, a) {
+        return Some(Ok(V::Nil));
+    }
     // A plane is kept too while there are no shadows (with them, it takes
     // the shadows of whatever moves above it).
     let still = matches!(name, "box" | "cube" | "sphere" | "model") || (name == "plane" && !SCENE.with(|s| s.borrow().shadows));
@@ -2076,6 +2199,12 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
             // Lamps are lit at each pixel, unless their shadows fall here.
             let g = if lamps && p.lamps_done { LAMP_GRID } else if soft { SOFT_GRID } else if image >= 0 { GRID } else { 1 };
             quad([x - hw, y, z + hd], [x + hw, y, z + hd], [x + hw, y, z - hd], [x - hw, y, z - hd], g, p.repeat, &mut tris);
+            // Tilted or moved by game.rotate and the rest: a flat shape like
+            // any other (it casts a shadow, and the ground's shadows skip it).
+            if turned() {
+                emit(&tris, p, None);
+                return Some(Ok(V::Nil));
+            }
             RECORD.with(|r| {
                 if let Some(parts) = r.borrow_mut().as_mut() {
                     parts.push((tris.clone(), p, None));
@@ -2088,6 +2217,38 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
                     s.planes.push(Plane { at: [x, y, z], half: [hw, hd], g, rk: [times(hw * 2.0, p.repeat), times(hd * 2.0, p.repeat)], paint: p });
                 }
             });
+            Ok(V::Nil)
+        }
+        "mesh" => {
+            // game.mesh(points, triangles, colour): points are x, y, z after
+            // each other; each three of triangles are the points of one,
+            // counter-clockwise from the side it faces.
+            let num = |v: &V| match v {
+                V::Int(i) => *i as f32,
+                V::Float(f) => *f as f32,
+                _ => 0.0,
+            };
+            let list = |v: Option<&V>| match v {
+                Some(V::List(l)) => l.borrow().iter().map(num).collect::<Vec<f32>>(),
+                _ => Vec::new(),
+            };
+            let (pts, idx) = (list(a.first()), list(a.get(1)));
+            let p = match paint(a, 2) { Ok(p) => p, Err(e) => return Some(Err(e)) };
+            let corner = |i: f32| -> Option<V3> {
+                let i = i as usize * 3;
+                (i + 2 < pts.len()).then(|| [pts[i], pts[i + 1], pts[i + 2]])
+            };
+            let mut tris = Vec::new();
+            for t in idx.chunks(3) {
+                if let [a, b, c] = t {
+                    if let (Some(a), Some(b), Some(c)) = (corner(*a), corner(*b), corner(*c)) {
+                        // A picture is laid on it from above, a metre at a time.
+                        let uv = |q: V3| [times(q[0], p.repeat), times(q[2], p.repeat)];
+                        tris.push(Tri { p: [a, b, c], uv: [uv(a), uv(b), uv(c)], n: None });
+                    }
+                }
+            }
+            emit(&tris, p, None);
             Ok(V::Nil)
         }
         "pose" => {
