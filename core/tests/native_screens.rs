@@ -382,6 +382,15 @@ fn a_screen_title_can_only_name_the_app() {
 }
 
 #[test]
+fn a_link_holds_views_and_takes_type() {
+    let mut s = Screen::start("links.elyx");
+    let how = s.find("Link", "How it works");
+    assert_eq!((how["args"]["weight"].clone(), how["args"]["underline"].clone()), (500.into(), false.into()));
+    s.event("Link", "/start", "onClick", "null");
+    assert_eq!(s.words().last().map(String::as_str), Some("At /start"));
+}
+
+#[test]
 fn time_travel_steps_through_changes() {
     let mut s = Screen::start("../tests/screens/keyed.elyx");
     s.event("Button", "Like Bo", "onClick", "null");

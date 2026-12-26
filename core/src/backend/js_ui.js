@@ -348,13 +348,18 @@ const __ui = (() => {
         drawSvg(d, a, s);
         break;
       case "Link": {
-        set(d, "textContent", v.values.map(text).join(""));
+        // Its text, or the views it holds (a picture, a pill: not underlined).
+        if (!v.children.length) set(d, "textContent", v.values.map(text).join(""));
+        d.classList.toggle("ely-link-views", v.children.length > 0);
         const to = typeof a.to === "string" ? a.to : "";
         const href = external(to) ? to : "#" + (to.startsWith("/") ? to : "/" + to);
         if (d.getAttribute("href") !== href) d.setAttribute("href", href);
         if (external(to)) { d.target = "_blank"; d.rel = "noopener"; } else { d.removeAttribute("target"); d.removeAttribute("rel"); }
         s.fontSize = px(a.size) || "";
-        s.fontWeight = a.bold === true ? "bold" : "";
+        s.fontWeight = typeof a.weight === "number" ? String(Math.round(a.weight)) : a.bold === true ? "bold" : "";
+        s.fontFamily = fontCss(a.font);
+        s.letterSpacing = px(a.letterSpacing) || "";
+        s.textDecoration = a.underline === false ? "none" : a.underline === true ? "underline" : "";
         break;
       }
       case "Text":
@@ -979,6 +984,7 @@ const __ui = (() => {
     .ely-press-bg:active { background: var(--ely-press-bg) !important; }
     .ely-svg { display: block; flex-shrink: 0; overflow: visible; }
     .ely-link { color: var(--ely-primary, #4f5b92); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+    .ely-link.ely-link-views { display: inline-flex; flex-direction: column; color: inherit; text-decoration: none; }
     .ely-button { font: inherit; border: 0; border-radius: var(--ely-radius, 20px); padding: 10px 24px; background: var(--ely-primary, #4f5b92); color: var(--ely-on-primary, #fff); cursor: pointer; }
     .ely-button:disabled { opacity: .38; cursor: default; }
     .ely-button, .ely-card { transition: filter .12s; }

@@ -1,0 +1,24 @@
+// Links in a page's own type: a header's links at 500 without an underline,
+// a picture that goes home, and a pill that goes to another screen (each one
+// a link, so it opens in a new tab with a middle click).
+
+component App {
+    render {
+        <Column spacing={16}>
+            <Row spacing={20} align="center">
+                <Link to="/">
+                    <Svg path="M4 20 12 4 20 20Z" fill="primary" viewBox="0 0 24 24" width={28} description="Acme home" />
+                </Link>
+                <Link to="/how" size={15} weight={500} underline={false} letterSpacing={0.2}>"How it works"</Link>
+                <Link to="/pricing" size={15} weight={600} underline={false}>"Pricing"</Link>
+            </Row>
+            <Link to="/start">
+                <Row padding="10 18" radius={999} background="primary">
+                    <Text color="white" weight={600}>"Start free"</Text>
+                </Row>
+            </Link>
+            <Link to="/terms">"Terms"</Link>
+            <Text>{"At " + nav.path()}</Text>
+        </Column>
+    }
+}

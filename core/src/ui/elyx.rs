@@ -271,9 +271,9 @@ pub fn to_view(node: &ElyxNode) -> Result<ViewNode> {
                     v.handlers.push(ViewHandler { event: "onClick".into(), param: None, body: Block { statements: stmts } });
                 }
             }
-            // A Button holds views when it's given some (an icon and a label);
-            // text alone, or a `{value}`, is its label.
-            let holds_views = if tag == "Button" {
+            // A Button or a Link holds views when it's given some (an icon and
+            // a label, a picture); text alone, or a `{value}`, is its label.
+            let holds_views = if tag == "Button" || tag == "Link" {
                 children.iter().any(|c| matches!(c, ElyxNode::Element { .. } | ElyxNode::For { .. } | ElyxNode::If { .. } | ElyxNode::Fragment(_)))
             } else {
                 crate::type_checker::views::view_spec(tag).map_or(true, |s| s.children)

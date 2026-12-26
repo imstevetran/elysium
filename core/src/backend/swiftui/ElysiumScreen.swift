@@ -331,6 +331,20 @@ struct NodeView: View {
         styled(content)
     }
 
+    /// A Link's text (in Text's type, underlined unless underline={false}),
+    /// or the views it holds (a picture, a pill).
+    @ViewBuilder private var linkLabel: some View {
+        if node.children.isEmpty {
+            Text(node.shown)
+                .font(textFont)
+                .kerning(CGFloat(node.number("letterSpacing") ?? 0))
+                .underline(node.bool("underline") != false)
+                .foregroundStyle(color(node.text("color")) ?? role("primary") ?? .accentColor)
+        } else {
+            VStack(alignment: .leading, spacing: 0) { kids }
+        }
+    }
+
     /// A Button's label, or the views it holds (an icon and a label).
     @ViewBuilder private var buttonLabel: some View {
         if node.children.isEmpty {
@@ -405,15 +419,12 @@ struct NodeView: View {
         // which the system opens.
         case "Link":
             if let to = node.text("to"), to.range(of: "^[a-zA-Z][a-zA-Z0-9+.-]*:", options: .regularExpression) != nil, let url = URL(string: to) {
-                SwiftUI.Link(node.shown, destination: url)
-                    .font(.system(size: node.number("size") ?? 17, weight: node.bool("bold") == true ? .bold : .regular))
+                SwiftUI.Link(destination: url) { linkLabel }
                     .tint(role("primary"))
             } else {
-                Text(node.shown)
-                    .font(.system(size: node.number("size") ?? 17, weight: node.bool("bold") == true ? .bold : .regular))
-                    .underline()
-                    .foregroundStyle(role("primary") ?? .accentColor)
-                    .onTapGesture { screen.send(node, "onClick") }
+                Button { screen.send(node, "onClick") } label: { linkLabel }
+                    .buttonStyle(.plain)
+                    .accessibilityRemoveTraits(.isButton)
                     .accessibilityAddTraits(.isLink)
             }
         case "Button":

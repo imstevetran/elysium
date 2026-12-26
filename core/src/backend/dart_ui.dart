@@ -1917,22 +1917,25 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       );
     case 'Link':
       final tap = on['onClick'];
+      final spacing = _num(a['letterSpacing']);
+      final type = _typeStyle(a);
+      // Its text (underlined unless underline: false), or the views it holds.
+      final Widget shown = children.isNotEmpty
+          ? (children.length == 1 ? children.first : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: children))
+          : Text(
+              values.map((v) => ely.show(v)).join(),
+              style: (type ?? const TextStyle()).copyWith(
+                color: color ?? _role('primary') ?? const Color(0xFF4F5B92),
+                decoration: a['underline'] == false ? TextDecoration.none : TextDecoration.underline,
+                fontWeight: type?.fontWeight ?? (a['bold'] == true ? FontWeight.bold : null),
+                letterSpacing: spacing,
+              ),
+            );
       w = Semantics(
         link: true,
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            onTap: tap == null ? null : () => tap(),
-            child: Text(
-              values.map((v) => ely.show(v)).join(),
-              style: TextStyle(
-                color: color ?? _role('primary') ?? const Color(0xFF4F5B92),
-                decoration: TextDecoration.underline,
-                fontSize: _num(a['size']),
-                fontWeight: a['bold'] == true ? FontWeight.bold : null,
-              ),
-            ),
-          ),
+          child: GestureDetector(onTap: tap == null ? null : () => tap(), child: shown),
         ),
       );
     case 'Button':

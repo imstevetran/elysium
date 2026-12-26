@@ -590,16 +590,25 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
             "Link" -> {
                 val to = node.text("to") ?: ""
                 val uri = LocalUriHandler.current
-                Text(
-                    node.shown,
-                    modifier = m.clickable {
-                        if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(to)) uri.openUri(to) else screen.send(node, "onClick")
-                    },
-                    color = role("primary") ?: MaterialTheme.colorScheme.primary,
-                    textDecoration = TextDecoration.Underline,
-                    fontSize = (node.number("size") ?: 16.0).sp,
-                    fontWeight = if (node.bool("bold") == true) FontWeight.Bold else FontWeight.Normal,
-                )
+                val go = m.clickable {
+                    if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(to)) uri.openUri(to) else screen.send(node, "onClick")
+                }
+                if (node.children.isNotEmpty()) {
+                    // The views it holds (a picture, a pill).
+                    Column(go) { Kids(node, screen) }
+                } else {
+                    Text(
+                        node.shown,
+                        modifier = go,
+                        color = color(node.text("color")) ?: role("primary") ?: MaterialTheme.colorScheme.primary,
+                        textDecoration = if (node.bool("underline") == false) TextDecoration.None else TextDecoration.Underline,
+                        fontSize = (node.number("size") ?: 16.0).sp,
+                        fontWeight = node.number("weight")?.let { FontWeight(it.toInt().coerceIn(1, 1000)) }
+                            ?: if (node.bool("bold") == true) FontWeight.Bold else FontWeight.Normal,
+                        fontFamily = typeFamily(node),
+                        letterSpacing = (node.number("letterSpacing") ?: 0.0).sp,
+                    )
+                }
             }
             "Button" -> Button(
                 onClick = { screen.send(node, "onClick") },
