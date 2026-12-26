@@ -34,6 +34,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
@@ -661,6 +662,15 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
     // Rounded corners clip what's inside (a picture, a game).
     // (A Sheet's radius rounds only its top corners, in SheetView.)
     if ((node.number("radius") ?: 0.0) > 0 && node.type != "Sheet") m = m.clip(shape)
+    // onLayout: its size after layout, {width, height} in dp, each time it changes.
+    if ("onLayout" in node.events) {
+        val density = androidx.compose.ui.platform.LocalDensity.current.density
+        m = m.onSizeChanged { s ->
+            val w = Math.round(s.width / density * 2) / 2.0
+            val h = Math.round(s.height / density * 2) / 2.0
+            screen.send(node, "onLayout", "{\"width\":$w,\"height\":$h}")
+        }
+    }
     // The ring the keyboard's focus draws: focusRing ("3 #2e7d32", or
     // "none"), else the theme's focus colour (or primary) and focusWidth.
     // Drawn inside the view, so a rounded parent doesn't cut it.

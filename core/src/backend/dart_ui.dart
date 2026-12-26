@@ -8,6 +8,7 @@ library;
 import 'package:flutter/foundation.dart' show kDebugMode, listEquals, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'dart:convert' as cv;
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -1753,6 +1754,8 @@ Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
   final how = a['transition'];
   if (how == 'fade' || how == 'slide' || how == 'scale') w = _Appear(how as String, w);
   if (appear != null) w = _OnAppear(appear, w);
+  final layout = a[r'$layout'];
+  if (layout is Function) w = _OnLayout(layout, w);
   // anchor: "pricing": the place nav.go('/#pricing') scrolls to.
   if (a['anchor'] is String) w = _Anchor(a['anchor'] as String, w);
   // What its parent reads: its share of the room left over, or where it's pinned in a Stack.
@@ -1993,6 +1996,31 @@ class _OnAppearState extends State<_OnAppear> {
   Widget build(BuildContext context) => widget.child;
 }
 
+/// onLayout: its size after layout, `{width, height}`, each time it changes.
+class _OnLayout extends SingleChildRenderObjectWidget {
+  final Function report;
+  const _OnLayout(this.report, Widget child) : super(child: child);
+  @override
+  RenderObject createRenderObject(BuildContext context) => _SizeReporter(report);
+  @override
+  void updateRenderObject(BuildContext context, _SizeReporter r) => r.report = report;
+}
+
+class _SizeReporter extends RenderProxyBox {
+  Function report;
+  Size? _last;
+  _SizeReporter(this.report);
+  @override
+  void performLayout() {
+    super.performLayout();
+    if (size == _last) return;
+    _last = size;
+    final s = size;
+    // After the frame: the app may change its state, which builds again.
+    WidgetsBinding.instance.addPostFrameCallback((_) => report(<String, dynamic>{'width': s.width, 'height': s.height}));
+  }
+}
+
 /// A child with `grow`: its Row or Column gives it this share of the room left over.
 class _Grow extends StatelessWidget {
   final int flex;
@@ -2147,6 +2175,8 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
 }
 
 Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widget> children, Map<String, Function> on) {
+  // onLayout travels with its attributes to where the box is drawn.
+  if (on['onLayout'] != null) a = {...a, r'$layout': on['onLayout']};
   var color = _color(a['color']);
   final spacing = _num(a['spacing']) ?? 0;
   dynamic first() => values.isNotEmpty ? values.first : null;

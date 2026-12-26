@@ -17,6 +17,8 @@ pub enum ArgType {
     Shown,
     /// A list (an Svg's `paths`: records of a path and how it's drawn).
     List,
+    /// A view's size after layout: `{width, height}` in points (onLayout).
+    Size,
 }
 
 impl ArgType {
@@ -28,6 +30,7 @@ impl ArgType {
             ArgType::Float => "a Float",
             ArgType::Shown => "a String, number or Bool",
             ArgType::List => "a list",
+            ArgType::Size => "a size",
         }
     }
     fn state_type(self) -> Type {
@@ -37,6 +40,7 @@ impl ArgType {
             ArgType::Float | ArgType::Num => Type::Float,
             ArgType::Shown => Type::String,
             ArgType::List => Type::Array(Box::new(Type::Unknown)),
+            ArgType::Size => Type::Record([("width".to_string(), Type::Float), ("height".to_string(), Type::Float)].into_iter().collect()),
         }
     }
 }
@@ -113,7 +117,9 @@ pub const COMMON: &[(&str, ArgType, bool)] = &[
 
 /// Events every view has: `onAppear` runs once, when the view is first
 /// shown (to start a timer, or load what it shows).
-pub const COMMON_EVENTS: &[(&str, Option<ArgType>)] = &[("onAppear", None)];
+/// `onLayout`: its size after layout, `{width, height}` in points, each
+/// time it changes (the first layout too).
+pub const COMMON_EVENTS: &[(&str, Option<ArgType>)] = &[("onAppear", None), ("onLayout", Some(ArgType::Size))];
 
 /// `align` of a Row, Column or Grid: where children go across it.
 pub const ALIGN: &[&str] = &["start", "center", "end", "stretch"];

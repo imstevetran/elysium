@@ -1,0 +1,21 @@
+// A view's size after layout: onLayout gives {width, height} in points each
+// time it changes, so the app can place things from measured sizes instead
+// of numbers written in by hand.
+
+component Measured {
+    state cardHeight = 0.0
+    state long = false
+
+    render {
+        <Column spacing={12} padding={24} width={320}>
+            <Card onLayout={(size) -> { cardHeight = size.height }}>
+                <Text weight={600}>"Maple Street house"</Text>
+                if long {
+                    <Text>"Three bedrooms, a loft over the garage, and a garden that runs down to the creek."</Text>
+                }
+            </Card>
+            <Text>"The card is " + cardHeight + " points tall"</Text>
+            <Button label={if long { "Shorter" } else { "Longer" }} onClick={long = !long} />
+        </Column>
+    }
+}

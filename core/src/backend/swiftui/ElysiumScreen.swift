@@ -568,7 +568,7 @@ struct NodeView: View {
             .textFieldStyle(.roundedBorder)
             .font(typeFont)
             .kerning(CGFloat(node.number("letterSpacing") ?? 0))
-            .modifier(Keyboard(kind: node.text("keyboard")))
+            .modifier(KeyboardKind(kind: node.text("keyboard")))
             .onSubmit { screen.send(node, "onSubmit", text: node.text("value") ?? "") }
         case "Checkbox":
             let on = node.bool("checked") == true
@@ -768,6 +768,7 @@ struct NodeView: View {
             // animate={true}: its size, padding and colours glide when they change.
             .animation(node.bool("animate") == true ? .easeOut(duration: 0.25) : nil, value: looks)
             .modifier(Appear(how: node.text("transition") ?? ""))
+            .modifier(LayoutReport(node: node, screen: screen))
             // What its Row, Column or Stack reads: its share of the room, its pins.
             .layoutValue(key: GrowKey.self, value: node.number("grow") ?? 0)
             // A Sheet covers its whole Stack (and draws its panel at the bottom).
@@ -789,8 +790,31 @@ struct NodeView: View {
     }
 }
 
+/// onLayout: the view's size after layout, `{width, height}` in points,
+/// each time it changes.
+struct LayoutReport: ViewModifier {
+    let node: Node
+    let screen: Screen
+
+    func body(content: Content) -> some View {
+        if node.events.contains("onLayout") {
+            content.background(GeometryReader { g in
+                Color.clear
+                    .onAppear { report(g.size) }
+                    .onChange(of: g.size) { _, s in report(s) }
+            })
+        } else {
+            content
+        }
+    }
+
+    private func report(_ s: CGSize) {
+        screen.send(node, "onLayout", "{\"width\":\((s.width * 2).rounded() / 2),\"height\":\((s.height * 2).rounded() / 2)}")
+    }
+}
+
 /// keyboard="number": the phone's keyboard for a text field.
-struct Keyboard: ViewModifier {
+struct KeyboardKind: ViewModifier {
     let kind: String?
     func body(content: Content) -> some View {
         #if os(iOS)

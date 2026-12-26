@@ -162,6 +162,18 @@ const __ui = (() => {
     listen(rec);
     // onAppear: once, after the draw that first shows it.
     if (v.on && typeof v.on.onAppear === "function") queueMicrotask(() => rec.v.on.onAppear && rec.v.on.onAppear());
+    // onLayout: its size after layout ({width, height}), each time it changes.
+    if (v.on && typeof v.on.onLayout === "function" && typeof ResizeObserver === "function") {
+      let last = "";
+      new ResizeObserver(() => {
+        const r = rec.dom.getBoundingClientRect();
+        const size = { width: Math.round(r.width * 2) / 2, height: Math.round(r.height * 2) / 2 };
+        const k = size.width + "x" + size.height;
+        if (k === last || !rec.v.on.onLayout) return;
+        last = k;
+        rec.v.on.onLayout(size);
+      }).observe(rec.dom);
+    }
     if (v.name === "Checkbox" || v.name === "Switch") {
       const box = document.createElement("input");
       box.type = "checkbox";
