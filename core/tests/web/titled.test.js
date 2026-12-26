@@ -2,6 +2,7 @@
 // the page's own heading is the only one, from the screen's edge.
 export default async (t) => {
   t.eq(document.title, "Pricing · Acme", "the tab's title");
+  t.eq(document.querySelectorAll("h1").length, 1, "showTitle={false} writes no heading for the title");
   const shown = [...document.querySelectorAll("h1")].filter((h) => !h.hidden);
   t.eq(shown.map((h) => h.textContent), ["Free to plan. Pay once to build."], "one heading, the page's own");
   const screen = document.querySelector(".ely-screen").getBoundingClientRect();

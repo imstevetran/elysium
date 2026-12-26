@@ -461,9 +461,12 @@ const __ui = (() => {
         s.alignItems = ALIGN[a.align] || "";
         break;
       case "Screen":
-        set(d.firstChild, "textContent", a.title == null ? "" : text(a.title));
-        // showTitle={false}: the title only names the tab.
-        d.firstChild.hidden = a.title == null || a.showTitle === false;
+        // showTitle={false}: the title only names the tab, and the page has
+        // no heading for it (an empty, hidden box keeps its place).
+        const untitled = a.title == null || a.showTitle === false;
+        if (d.firstChild.tagName !== (untitled ? "DIV" : "H1")) d.replaceChild(document.createElement(untitled ? "div" : "h1"), d.firstChild);
+        set(d.firstChild, "textContent", untitled ? "" : text(a.title));
+        d.firstChild.hidden = untitled;
         // A screen's padding is its views' (16 by default), not around its title.
         d.lastChild.style.padding = d.style.padding;
         d.style.padding = "";
@@ -992,7 +995,7 @@ const __ui = (() => {
     .ely-screen > h1 { font-size: 22px; font-weight: 400; margin: 0; padding: 16px; }
     .ely-screen-body, .ely-column, .ely-listview, .ely-scrollview { display: flex; flex-direction: column; align-items: flex-start; }
     .ely-screen-body { padding: 0 16px 16px; gap: 4px; }
-    .ely-screen > h1[hidden] + .ely-screen-body { padding-top: 16px; }
+    .ely-screen > [hidden] + .ely-screen-body { padding-top: 16px; }
     .ely-stack:has(> .ely-sheet) { align-self: stretch; }
     .ely-sheet { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; background: var(--ely-surface, #fff); color: var(--ely-text, inherit); border-radius: 16px 16px 0 0; box-shadow: 0 -4px 24px rgba(0,0,0,.12); transition: height .25s cubic-bezier(.2,.8,.2,1); overflow: hidden; z-index: 1; }
     .ely-sheet-handle { flex: none; height: 24px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; }
