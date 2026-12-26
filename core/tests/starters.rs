@@ -1,6 +1,6 @@
 //! What people and AI assistants are shown must work: every project
 //! `elysium new` makes type-checks and passes its specs, and every Elysium
-//! block in the guides for them (`docs/ai.md`, `docs/build.md`,
+//! block in the guides for them (`docs/ai.md`, `docs/build.md`, `docs/SYNTAX.md`, `docs/UI.md`,
 //! `docs/make/*.md`) type-checks.
 
 use std::path::Path;
@@ -61,7 +61,8 @@ fn the_guides_code_type_checks() {
     }
     copy(&root.parent().unwrap().join("packages/@elysium"), &work.join("packages/@elysium"));
     let mut n = 0;
-    let mut guides = vec!["docs/ai.md".to_string(), "docs/build.md".to_string()];
+    // (A block fenced ```elysium no-run, a sketch or a wrong way, isn't checked.)
+    let mut guides = vec!["docs/ai.md".to_string(), "docs/build.md".to_string(), "docs/SYNTAX.md".to_string(), "docs/UI.md".to_string()];
     for e in std::fs::read_dir(root.join("docs/make")).unwrap() {
         guides.push(format!("docs/make/{}", e.unwrap().file_name().to_string_lossy()));
     }
