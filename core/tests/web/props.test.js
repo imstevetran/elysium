@@ -19,4 +19,6 @@ export default async (t) => {
   t.eq([Math.round(stack.right - chip("Pinned").right), Math.round(chip("Pinned").top - stack.top)], [8, 8], "a component pinned in a Stack");
   const row = [...document.querySelectorAll("p")].find((p) => p.textContent === "end").parentElement.getBoundingClientRect();
   t.eq(chip("Grows").width > 200, true, "a component that grows in a Row");
+  const go = [...document.querySelectorAll("button.ely-button")].find((b) => b.textContent === "Continue");
+  t.eq(Math.round(go.getBoundingClientRect().width), 300, "a render that is an if is stretched by its parent");
 };

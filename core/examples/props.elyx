@@ -14,6 +14,18 @@ component Chip(label: String, size: Int = 14, tone: String = "#1f3a5f", on: Bool
     }
 }
 
+// A component whose render is an if: what it gives sits as if nothing were
+// around it, stretched where its parent stretches.
+component Actions(children: Views, stacked: Bool) {
+    render {
+        if stacked {
+            <Column align="stretch">{children}</Column>
+        } else {
+            <Row spacing={8}>{children}</Row>
+        }
+    }
+}
+
 component Props {
     state on: Bool? = nil
 
@@ -28,6 +40,9 @@ component Props {
             <Stack height={120} background="#f6f1e7">
                 <Chip label="Pinned" top={8} right={8} />
             </Stack>
+            <Column align="stretch" width={300}>
+                <Actions stacked={true}><Button label="Continue" /></Actions>
+            </Column>
             <Row width={300}>
                 <Chip label="Grows" grow={1} />
                 <Text>"end"</Text>

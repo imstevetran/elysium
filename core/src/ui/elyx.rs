@@ -309,9 +309,12 @@ pub fn to_view(node: &ElyxNode) -> Result<ViewNode> {
             }
             Ok(v)
         }
+        // A render (or a view's place) that is an `if` or a `for`: a Column
+        // holds what it gives, stretching it across, so it sits as if the
+        // Column weren't there (stretched where its parent stretches it).
         ElyxNode::For { .. } | ElyxNode::If { .. } => Ok(ViewNode {
             name: "Column".into(),
-            args: vec![],
+            args: vec![ViewArg { name: Some("align".into()), value: Expr::Literal(Node::new(Literal::String("stretch".into()), SourceSpan::new(0, 0))), binding: false, span: None }],
             children: to_children(std::slice::from_ref(node))?,
             handlers: vec![],
         }),
