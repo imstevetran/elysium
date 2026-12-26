@@ -186,6 +186,23 @@ fn game_draws_on_the_gpu() {
     assert_eq!(px(20, 300), (0x14, 0x16, 0x1f), "the background");
 }
 
+/// game.font: the title in a font of its own, centred by game.textWidth
+/// (where this computer has Georgia, narrower than monospace would be).
+#[test]
+fn game_text_takes_a_font_and_measures_in_it() {
+    let Some(px) = capture("game/fonts", 5, 480, 200) else { return };
+    let xs: Vec<usize> = (40..95).flat_map(|y| (0..480).map(move |x| (x, y))).filter(|&(x, y)| {
+        let (r, _, b) = px(x, y);
+        r > 150 && b < 120
+    }).map(|(x, _)| x).collect();
+    let (lo, hi) = (*xs.iter().min().unwrap(), *xs.iter().max().unwrap());
+    assert!(((lo + hi) as f32 / 2.0 - 240.0).abs() <= 3.0, "centred: {}..{}", lo, hi);
+    if std::path::Path::new("/System/Library/Fonts/Supplemental/Georgia Bold.ttf").exists() {
+        assert!(hi - lo < 9 * 24 - 8, "Georgia is narrower than 9 monospace letters: {}", hi - lo);
+    }
+    assert_eq!(px(14, 167), (0xe8, 0xe6, 0xf0), "the default font, after game.font(\"\")");
+}
+
 /// `theme { ... }` in a game: `game.ui` views take its roles (a Card the
 /// surface, a Button the primary or its `variant`), its radius rounds their
 /// corners, and the game's own drawing names roles.

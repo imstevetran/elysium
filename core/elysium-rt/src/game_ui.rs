@@ -18,8 +18,8 @@
 //! - `padding`, `width` and `height` (the outer size, padding included),
 //!   `background` and `color` work on every view. A `Card` has 12 of
 //!   padding and a background unless it says otherwise.
-//! - `Text` is `size` (16) tall and 0.6 of that wide per letter (the game
-//!   font). A `Button` is its label at 16, with 16 on each side and 10 above
+//! - `Text` is `size` (16) tall and as wide as the game's font draws it
+//!   (`game.font`; the default is 0.6 of the size per letter). A `Button` is its label at 16, with 16 on each side and 10 above
 //!   and below. An `Image` is its picture's size unless it's given one.
 //! - A `Spacer` with a `size` takes that much along its parent; without
 //!   one it takes an equal share of the room that's left.
@@ -190,22 +190,29 @@ fn lines(v: &View) -> Vec<String> {
     let t = v.values.iter().map(text).collect::<String>();
     let Some(w) = num(&key(&v.args, "width")) else { return vec![t] };
     let [_, pr, _, pl] = padding(v);
-    let fit = (((w - pl - pr) / (text_size(v) * 0.6) + 1e-4).floor() as usize).max(1);
+    let size = text_size(v);
+    // As wide as the font draws it (game.font), with a hair to spare.
+    let room = w - pl - pr + size * 0.6e-4;
+    let fits = |s: &str| game::text_width(s, size) <= room;
     let mut out = Vec::new();
     for para in t.split('\n') {
         let mut line = String::new();
         for word in para.split(' ') {
             let mut word: Vec<char> = word.chars().collect();
-            while word.len() > fit {
+            while !fits(&word.iter().collect::<String>()) && word.len() > 1 {
                 if !line.is_empty() {
                     out.push(std::mem::take(&mut line));
                 }
-                out.push(word[..fit].iter().collect());
-                word = word[fit..].to_vec();
+                let mut n = 1;
+                while n < word.len() && fits(&word[..n + 1].iter().collect::<String>()) {
+                    n += 1;
+                }
+                out.push(word[..n].iter().collect());
+                word = word[n..].to_vec();
             }
             let word: String = word.into_iter().collect();
             let next = if line.is_empty() { word.clone() } else { format!("{} {}", line, word) };
-            if next.chars().count() <= fit {
+            if fits(&next) || line.is_empty() {
                 line = next;
             } else {
                 out.push(std::mem::replace(&mut line, word));
@@ -223,15 +230,14 @@ fn line_gap(size: f32) -> f32 {
 
 /// A leaf's own size, inside its padding.
 fn content(v: &View) -> (f32, f32) {
-    let letters = |s: &str| s.chars().count() as f32;
     match v.name.as_str() {
         "Text" => {
             let size = text_size(v);
             let ls = lines(v);
-            let widest = ls.iter().map(|l| letters(l)).fold(0.0, f32::max);
-            (widest * size * 0.6, size + (ls.len() as f32 - 1.0) * line_gap(size))
+            let widest = ls.iter().map(|l| game::text_width(l, size)).fold(0.0, f32::max);
+            (widest, size + (ls.len() as f32 - 1.0) * line_gap(size))
         }
-        "Button" => (letters(&label(v)) * BUTTON_TEXT * 0.6 + 32.0, BUTTON_TEXT + 20.0),
+        "Button" => (game::text_width(&label(v), BUTTON_TEXT) + 32.0, BUTTON_TEXT + 20.0),
         "Slider" => (160.0, 20.0),
         "Switch" => (44.0, 24.0),
         "TextField" => (160.0, 32.0),
@@ -462,10 +468,15 @@ pub fn ui(a: &[V]) -> R {
                 game::fill(bx, by, bw, bh, bg);
                 let line = if focused { themed("primary", "#3b82f6") } else { themed("border", "#4b5563") };
                 game::fill(bx, by + bh - 2.0, bw, 2.0, game::color(&line));
-                // What fits: the end of the text, so the caret's side shows.
-                let fit = (((bw - 16.0) / (16.0 * 0.6)).floor() as usize).max(1);
+                // What fits: the end of the text, so the caret's side shows
+                // (one letter's room is kept for it).
+                let room = bw - 16.0 - game::text_width("M", 16.0) + 16.0 * 0.6e-4;
                 let chars: Vec<char> = value.chars().collect();
-                let shown: String = if chars.len() > fit - 1 { chars[chars.len() - (fit - 1)..].iter().collect() } else { value.clone() };
+                let mut from = chars.len();
+                while from > 0 && game::text_width(&chars[from - 1..].iter().collect::<String>(), 16.0) <= room {
+                    from -= 1;
+                }
+                let shown: String = chars[from..].iter().collect();
                 if !shown.is_empty() {
                     let c = match key(&v.args, "color") {
                         V::Nil => game::color(&themed("text", "#e8e6f0")),
@@ -473,11 +484,16 @@ pub fn ui(a: &[V]) -> R {
                     };
                     game::write(&shown, bx + 8.0, by + 8.0, 16.0, c);
                 } else if !matches!(key(&v.args, "placeholder"), V::Nil) {
-                    let p: String = text(&key(&v.args, "placeholder")).chars().take(fit).collect();
+                    let all: Vec<char> = text(&key(&v.args, "placeholder")).chars().collect();
+                    let mut n = 0;
+                    while n < all.len() && game::text_width(&all[..n + 1].iter().collect::<String>(), 16.0) <= bw - 16.0 + 16.0 * 0.6e-4 {
+                        n += 1;
+                    }
+                    let p: String = all[..n].iter().collect();
                     game::write(&p, bx + 8.0, by + 8.0, 16.0, game::color(&s("#6b7280")));
                 }
                 if focused {
-                    game::fill(bx + 8.0 + shown.chars().count() as f32 * 16.0 * 0.6, by + 7.0, 2.0, 18.0, game::color(&s("#e8e6f0")));
+                    game::fill(bx + 8.0 + game::text_width(&shown, 16.0), by + 7.0, 2.0, 18.0, game::color(&s("#e8e6f0")));
                 }
             }
             _ => draw_view(v, *b, answers && inside(b), held),
@@ -583,7 +599,7 @@ fn draw_view(v: &View, (x, y, w, h): (f32, f32, f32, f32), hover: bool, held: bo
                 c => game::color(&c),
             };
             let t = label(v);
-            let tw = t.chars().count() as f32 * BUTTON_TEXT * 0.6;
+            let tw = game::text_width(&t, BUTTON_TEXT);
             game::write(&t, x + (w - tw) / 2.0, y + (h - BUTTON_TEXT) / 2.0, BUTTON_TEXT, c);
         }
         "Image" => game::draw_image(&image_name(v), x + pl, y + pt, w - pl - pr, h - pt - pb),

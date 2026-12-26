@@ -2258,6 +2258,10 @@ const __ely = (() => {
     // `theme { ... }`: a game draws with its roles (`"primary"`), in the mode the system shows.
     let themeLight = null, themeDark = null;
     const darkMode = () => typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
+    // The font game.text draws with (game.font): null is bold monospace.
+    let gameFont = null, measurer = null;
+    const gameFontFiles = new Set();
+    const fontCss = (size) => (gameFont ? `${gameFont.weight} ${size}px ${gameFont.family}, system-ui, sans-serif` : `bold ${size}px ui-monospace, Menlo, Consolas, monospace`);
     const themeValue = (k) => {
       const d = darkMode() && themeDark && themeDark[k] !== undefined && themeDark[k] !== null ? themeDark[k] : undefined;
       const v = d !== undefined ? d : themeLight ? themeLight[k] : undefined;
@@ -3735,10 +3739,42 @@ const __ely = (() => {
         if (ctx) { ctx.strokeStyle = col(c); ctx.lineWidth = w ?? 2; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
         return null;
       },
-      // `size` is the line height; letters are monospace, 0.6 of it wide.
+      // `size` is the line height; letters are monospace, 0.6 of it wide,
+      // unless game.font chose a font.
       text: (t, x, y, size, c) => {
-        if (ctx) { ctx.fillStyle = col(c); ctx.textBaseline = "top"; ctx.font = `bold ${size}px ui-monospace, Menlo, Consolas, monospace`; ctx.fillText(show(t), x, y + size * 0.1); }
+        if (ctx) { ctx.fillStyle = col(c); ctx.textBaseline = "top"; ctx.font = fontCss(size); ctx.fillText(show(t), x, y + size * 0.1); }
         return null;
+      },
+      // game.font("Georgia"), a font file of the assets ("fonts/Geist.ttf"),
+      // or the theme's "heading" or "body" font, at a weight; "" is the default.
+      font: (name, weight) => {
+        let n = String(name ?? "").trim();
+        if (n === "heading") n = String(themeValue("headingFont") ?? themeValue("font") ?? "");
+        else if (n === "body") n = String(themeValue("font") ?? "");
+        if (!n) { gameFont = null; return null; }
+        const w = Math.round(Math.min(1000, Math.max(1, Number(weight ?? 400) || 400)));
+        let family = n;
+        if (/\.(ttf|otf|woff2?)$/i.test(n)) {
+          const path = n.startsWith("assets/") ? n : "assets/" + n;
+          family = n.split("/").pop().replace(/\.[^.]+$/, "");
+          if (!gameFontFiles.has(path) && typeof FontFace === "function" && typeof document !== "undefined") {
+            gameFontFiles.add(path);
+            const face = new FontFace(family, `url("${assetUrl(path)}")`, { weight: "1 1000" });
+            face.load().then((f) => document.fonts.add(f), (e) => console.warn("the font " + path + " could not load: " + e));
+          }
+        }
+        const generic = ["serif", "sans-serif", "monospace", "system-ui", "cursive"].includes(family);
+        gameFont = { family: generic ? family : JSON.stringify(family), weight: w };
+        return null;
+      },
+      // How wide text is at a size, in the font game.text draws with.
+      textWidth: (t, size) => {
+        const s = show(t), n = Number(size) || 0;
+        // (Before the game's canvas, a canvas of its own measures.)
+        const m = ctx ?? (typeof document !== "undefined" && document.createElement ? (measurer ??= document.createElement("canvas").getContext("2d")) : null);
+        if (!gameFont || !m) return [...s].length * n * 0.6;
+        m.font = fontCss(n);
+        return m.measureText(s).width;
       },
       image: (name, x, y, w, h) => {
         if (!ctx) return null;
@@ -3931,17 +3967,21 @@ const __ely = (() => {
     function lines(v) {
       const t = v.values.map(txt).join(""), s = textSize(v), w = num(v.a.width);
       if (w === null) return [t];
-      const fit = Math.max(1, Math.floor((w - 2 * pad(v)) / (s * 0.6) + 1e-6)), out = [];
+      // As wide as the font draws it (game.font), with a hair to spare.
+      const room = w - 2 * pad(v) + s * 0.6e-6, fits = (x) => game.textWidth(x, s) <= room, out = [];
       for (const para of t.split("\n")) {
         let line = "";
         for (let word of para.split(" ")) {
-          while (letters(word) > fit) {
+          while (!fits(word) && letters(word) > 1) {
             if (line) { out.push(line); line = ""; }
-            out.push([...word].slice(0, fit).join(""));
-            word = [...word].slice(fit).join("");
+            const cs = [...word];
+            let n = 1;
+            while (n < cs.length && fits(cs.slice(0, n + 1).join(""))) n++;
+            out.push(cs.slice(0, n).join(""));
+            word = cs.slice(n).join("");
           }
           const next = line ? line + " " + word : word;
-          if (letters(next) <= fit) line = next;
+          if (fits(next) || !line) line = next;
           else { out.push(line); line = word; }
         }
         out.push(line);
@@ -3952,9 +3992,9 @@ const __ely = (() => {
     function content(v) {
       if (v.name === "Text") {
         const s = textSize(v), ls = lines(v);
-        return [Math.max(...ls.map(letters)) * s * 0.6, s + (ls.length - 1) * lineGap(s)];
+        return [Math.max(...ls.map((l) => game.textWidth(l, s))), s + (ls.length - 1) * lineGap(s)];
       }
-      if (v.name === "Button") return [letters(label(v)) * 16 * 0.6 + 32, 36];
+      if (v.name === "Button") return [game.textWidth(label(v), 16) + 32, 36];
       if (v.name === "Slider") return [160, 20];
       if (v.name === "Switch") return [44, 24];
       if (v.name === "TextField") return [160, 32];
@@ -4083,11 +4123,19 @@ const __ely = (() => {
           game.rect(bx, by, bw, bh, colour(v.a.background) ?? themed("surface", "#1f2230"));
           game.rect(bx, by + bh - 2, bw, 2, focused === id ? themed("primary", "#3b82f6") : themed("border", "#4b5563"));
           // What fits: the end of the text, so the caret's side shows.
-          const fit = Math.max(1, Math.floor((bw - 16) / (16 * 0.6))), chars = [...value];
-          const shown = chars.length > fit - 1 ? chars.slice(chars.length - fit + 1).join("") : value;
+          // (One letter's room is kept for the caret.)
+          const room = bw - 16 - game.textWidth("M", 16) + 16 * 0.6e-6, chars = [...value];
+          let from = chars.length;
+          while (from > 0 && game.textWidth(chars.slice(from - 1).join(""), 16) <= room) from--;
+          const shown = chars.slice(from).join("");
           if (shown) game.text(shown, bx + 8, by + 8, 16, colour(v.a.color) ?? themed("text", "#e8e6f0"));
-          else if (v.a.placeholder !== undefined && v.a.placeholder !== null) game.text([...txt(v.a.placeholder)].slice(0, fit).join(""), bx + 8, by + 8, 16, "#6b7280");
-          if (focused === id) game.rect(bx + 8 + letters(shown) * 16 * 0.6, by + 7, 2, 18, "#e8e6f0");
+          else if (v.a.placeholder !== undefined && v.a.placeholder !== null) {
+            const all = [...txt(v.a.placeholder)];
+            let n = 0;
+            while (n < all.length && game.textWidth(all.slice(0, n + 1).join(""), 16) <= bw - 16 + 16 * 0.6e-6) n++;
+            game.text(all.slice(0, n).join(""), bx + 8, by + 8, 16, "#6b7280");
+          }
+          if (focused === id) game.rect(bx + 8 + game.textWidth(shown, 16), by + 7, 2, 18, "#e8e6f0");
           return;
         }
         let bg = colour(v.a.background) ??
@@ -4110,7 +4158,7 @@ const __ely = (() => {
         if (v.name === "Text") lines(v).forEach((l, k) => game.text(l, bx + p, by + p + k * lineGap(textSize(v)), textSize(v), colour(v.a.color) ?? themed("text", "#e8e6f0")));
         if (v.name === "Button") {
           const t = label(v);
-          game.text(t, bx + (bw - letters(t) * 16 * 0.6) / 2, by + (bh - 16) / 2, 16, colour(v.a.color) ?? themed(onRole(variantOf(v)), "#ffffff"));
+          game.text(t, bx + (bw - game.textWidth(t, 16)) / 2, by + (bh - 16) / 2, 16, colour(v.a.color) ?? themed(onRole(variantOf(v)), "#ffffff"));
         }
         if (v.name === "Image") game.image(imageName(v), bx + p, by + p, bw - 2 * p, bh - 2 * p);
       });

@@ -421,13 +421,27 @@ class _Game {
       final s = ely.show(a[0]);
       final (x, y, size, c) = (_n(a[1]), _n(a[2]), _n(a[3]), _c(a[4]));
       _draw('text "$s" ${_t(x)} ${_t(y)}', (cv) {
-        final p = TextPainter(
-          text: TextSpan(text: s, style: TextStyle(color: c, fontSize: size, fontWeight: FontWeight.bold, fontFamily: 'monospace', fontFamilyFallback: const ['Menlo', 'Courier', 'Roboto Mono', 'Courier New'], height: 1)),
-          textDirection: TextDirection.ltr,
-        )..layout();
+        final p = TextPainter(text: TextSpan(text: s, style: _gameTextStyle(size, c)), textDirection: TextDirection.ltr)..layout();
         p.paint(cv, Offset(x, y + size * 0.1));
       });
       return null;
+    },
+    // game.font("Georgia"), a font file of the assets ("fonts/Geist.ttf"), or
+    // the theme's "heading" or "body" font, at a weight; "" is the default.
+    'font': (a) {
+      var name = a.isEmpty || a[0] == null ? '' : '${a[0]}'.trim();
+      final lower = name.toLowerCase();
+      if ((lower.endsWith('.ttf') || lower.endsWith('.otf')) && !name.startsWith('assets/')) name = 'assets/$name';
+      final family = _fontFamily(name);
+      final w = a.length > 1 && a[1] != null ? _n(a[1]).clamp(1, 1000).toDouble() : 400.0;
+      _gameFont = family == null ? null : (family, w);
+      return null;
+    },
+    'textWidth': (a) {
+      final s = ely.show(a[0]), size = _n(a[1]);
+      if (_gameFont == null) return s.runes.length * size * 0.6;
+      final p = TextPainter(text: TextSpan(text: s, style: _gameTextStyle(size, const Color(0xFF000000))), textDirection: TextDirection.ltr)..layout();
+      return p.width;
     },
     'image': (a) {
       final name = '${a[0]}';
@@ -1420,6 +1434,18 @@ String? _fontFamily(dynamic f) {
   if (f == 'heading') return _family(theme('headingFont') ?? theme('font'));
   if (f == 'body') return _family(theme('font'));
   return _family(f);
+}
+
+/// The font game.text draws with (game.font): a family and a weight; null
+/// is bold monospace.
+(String, double)? _gameFont;
+
+TextStyle _gameTextStyle(double size, Color c) {
+  final f = _gameFont;
+  if (f == null) {
+    return TextStyle(color: c, fontSize: size, fontWeight: FontWeight.bold, fontFamily: 'monospace', fontFamilyFallback: const ['Menlo', 'Courier', 'Roboto Mono', 'Courier New'], height: 1);
+  }
+  return TextStyle(color: c, fontSize: size, fontFamily: f.$1, fontWeight: _weight(f.$2), fontVariations: [FontVariation.weight(f.$2)], height: 1);
 }
 
 /// A family as it is, or a font file the app carries ("assets/fonts/Geist.ttf"),

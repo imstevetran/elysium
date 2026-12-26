@@ -691,7 +691,9 @@ func main() {
 | `game.cursor(name)`, `game.cursor(picture, hotX, hotY)`, `game.cursor([pictures], hotX, hotY, fps?)` | The mouse pointer: a CSS name (`"default"`, `"pointer"`, `"grab"`, `"grabbing"`, `"text"`, `"crosshair"`, `"move"`, `"wait"`, `"not-allowed"`, `"none"`), a picture from `assets/` whose pixel at `hotX`, `hotY` points, or pictures that take turns, `fps` a second (10 if left out). It stays until changed |
 | `game.clear(color)` | Fills the screen |
 | `game.rect(x, y, w, h, color)`, `game.circle(x, y, r, color)`, `game.line(x1, y1, x2, y2, color, width?)` | Shapes, in game pixels from the top left |
-| `game.text(value, x, y, size, color)` | Text, `size` pixels tall, monospace |
+| `game.text(value, x, y, size, color)` | Text, `size` pixels tall: bold monospace, or the font `game.font` chose |
+| `game.font(name, weight)` | The font later text draws in: a family (`"Georgia"`), a font file of the assets (`"fonts/Geist.ttf"`), or the theme's `"heading"` or `"body"`, at a weight (400 if left out); `game.font("")` goes back to monospace. `game.ui` views take it too |
+| `game.textWidth(value, size)` | How wide `game.text` would draw it, in that font (to centre or wrap a line) |
 | `game.keyDown(key)`, `game.keyPressed(key)` | A key held down, or pressed since the last frame. Keys use the web's names: `"ArrowLeft"`, `"Space"`, `"KeyA"`, `"Digit1"`, `"Enter"` |
 | `game.mouseX()`, `game.mouseY()`, `game.mouseDown()`, `game.mousePressed()` | The mouse; on phones, the finger |
 | `game.wheel()` | How far the mouse wheel (or a touchpad) turned this frame, in lines; down is positive. For zooming a camera |

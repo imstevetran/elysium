@@ -349,6 +349,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "cursor", "(Any, Num=, Num=, Num=) -> Nil"),
     ("game", "viewport", "(Num=, Num=, Num=, Num=) -> Nil"),
     ("game", "minSize", "(Num, Num) -> Nil"),
+    ("game", "font", "(String, Num=) -> Nil"),
+    ("game", "textWidth", "(Any, Num) -> Float"),
     ("game", "scale", "() -> Float"),
     ("game", "width", "() -> Float"),
     ("game", "gpu", "() -> Bool"),

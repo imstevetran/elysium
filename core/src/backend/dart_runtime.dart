@@ -1888,6 +1888,9 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
   'gpu': (a) => false,
   'cursor': (a) => null,
   'minSize': (a) => null,
+  'font': (a) => null,
+  // Without a screen: 0.6 of the size a letter (Flutter measures the font).
+  'textWidth': (a) => show(a[0]).runes.length * (a[1] as num).toDouble() * 0.6,
   'scale': (a) => 1.0,
   for (final n in scene3dNames) n: (a) => null,
   ...gameUi,
@@ -3233,7 +3236,6 @@ String _uiLabel(_UiView v) => v.a['label'] != null ? _uiText(v.a['label']) : (v.
 String _uiSrc(_UiView v) => v.a['src'] != null ? _uiText(v.a['src']) : (v.values.isNotEmpty ? _uiText(v.values[0]) : '');
 double _uiSize(_UiView v) => _uiNum(v.a['size']) ?? 16;
 double _uiPad(_UiView v) => _uiNum(v.a['padding']) ?? (v.name == 'Card' ? 12 : 0);
-int _uiLetters(String s) => s.runes.length;
 bool _uiGrows(_UiView v) => v.name == 'Spacer' && _uiNum(v.a['size']) == null;
 
 /// The size of a picture in the game's assets, where it's loaded (a Flutter app sets this).
@@ -3250,28 +3252,37 @@ Map<String, dynamic> Function() screenShape = () => const {};
 
 /// A Text's lines: with a `width` it wraps at spaces to fit inside it (a
 /// word longer than a line is cut).
+/// How wide text is at a size, in the font the game draws with (game.font).
+double _uiWidth(String s, double size) => (modules['game']!['textWidth']!([s, size]) as num).toDouble();
+
 List<String> _uiLines(_UiView v) {
   final t = v.values.map(_uiText).join();
   final w = _uiNum(v.a['width']);
   if (w == null) return [t];
-  final f = ((w - 2 * _uiPad(v)) / (_uiSize(v) * 0.6) + 1e-6).floor();
-  final fit = f < 1 ? 1 : f;
+  final s = _uiSize(v);
+  // As wide as the font draws it, with a hair to spare.
+  final room = w - 2 * _uiPad(v) + s * 0.6e-6;
+  bool fits(String x) => _uiWidth(x, s) <= room;
   final out = <String>[];
   for (final para in t.split('\n')) {
     var line = '';
     for (final w0 in para.split(' ')) {
       var word = w0.runes.toList();
-      while (word.length > fit) {
+      while (!fits(String.fromCharCodes(word)) && word.length > 1) {
         if (line.isNotEmpty) {
           out.add(line);
           line = '';
         }
-        out.add(String.fromCharCodes(word.sublist(0, fit)));
-        word = word.sublist(fit);
+        var n = 1;
+        while (n < word.length && fits(String.fromCharCodes(word.sublist(0, n + 1)))) {
+          n++;
+        }
+        out.add(String.fromCharCodes(word.sublist(0, n)));
+        word = word.sublist(n);
       }
       final ws = String.fromCharCodes(word);
       final next = line.isEmpty ? ws : '$line $ws';
-      if (_uiLetters(next) <= fit) {
+      if (fits(next) || line.isEmpty) {
         line = next;
       } else {
         out.add(line);
@@ -3289,10 +3300,10 @@ double _uiLineGap(double s) => s * 1.25;
   switch (v.name) {
     case 'Text':
       final s = _uiSize(v), ls = _uiLines(v);
-      final widest = ls.map(_uiLetters).fold(0, (a, b) => a > b ? a : b);
-      return (widest * s * 0.6, s + (ls.length - 1) * _uiLineGap(s));
+      final widest = ls.map((l) => _uiWidth(l, s)).fold(0.0, (a, b) => a > b ? a : b);
+      return (widest, s + (ls.length - 1) * _uiLineGap(s));
     case 'Button':
-      return (_uiLetters(_uiLabel(v)) * 16 * 0.6 + 32, 36);
+      return (_uiWidth(_uiLabel(v), 16) + 32, 36);
     case 'Slider':
       return (160, 20);
     case 'Switch':
@@ -3502,16 +3513,25 @@ final Map<String, dynamic Function(List<dynamic>)> gameUi = {
         g['rect']!([bx, by, bw, bh, v.a['background'] ?? _uiThemed('surface', '#1f2230')]);
         g['rect']!([bx, by + bh - 2, bw, 2.0, focused ? _uiThemed('primary', '#3b82f6') : _uiThemed('border', '#4b5563')]);
         // What fits: the end of the text, so the caret's side shows.
-        final f = ((bw - 16) / (16 * 0.6)).floor(), fit = f < 1 ? 1 : f;
+        // (One letter's room is kept for the caret.)
+        final room = bw - 16 - _uiWidth('M', 16) + 16 * 0.6e-6;
         final chars = value.runes.toList();
-        final shown = chars.length > fit - 1 ? String.fromCharCodes(chars.sublist(chars.length - (fit - 1))) : value;
+        var from = chars.length;
+        while (from > 0 && _uiWidth(String.fromCharCodes(chars.sublist(from - 1)), 16) <= room) {
+          from--;
+        }
+        final shown = String.fromCharCodes(chars.sublist(from));
         if (shown.isNotEmpty) {
           g['text']!([shown, bx + 8, by + 8, 16.0, v.a['color'] ?? _uiThemed('text', '#e8e6f0')]);
         } else if (v.a['placeholder'] != null) {
-          final ph = _uiText(v.a['placeholder']).runes.take(fit).toList();
-          g['text']!([String.fromCharCodes(ph), bx + 8, by + 8, 16.0, '#6b7280']);
+          final all = _uiText(v.a['placeholder']).runes.toList();
+          var n = 0;
+          while (n < all.length && _uiWidth(String.fromCharCodes(all.sublist(0, n + 1)), 16) <= bw - 16 + 16 * 0.6e-6) {
+            n++;
+          }
+          g['text']!([String.fromCharCodes(all.sublist(0, n)), bx + 8, by + 8, 16.0, '#6b7280']);
         }
-        if (focused) g['rect']!([bx + 8 + _uiLetters(shown) * 16 * 0.6, by + 7, 2.0, 18.0, '#e8e6f0']);
+        if (focused) g['rect']!([bx + 8 + _uiWidth(shown, 16), by + 7, 2.0, 18.0, '#e8e6f0']);
         continue;
       }
       var bg = v.a['background'] ??
@@ -3540,7 +3560,7 @@ final Map<String, dynamic Function(List<dynamic>)> gameUi = {
       }
       if (v.name == 'Button') {
         final t = _uiLabel(v);
-        g['text']!([t, bx + (bw - _uiLetters(t) * 16 * 0.6) / 2, by + (bh - 16) / 2, 16, v.a['color'] ?? _uiThemed(_uiOn(_uiVariant(v)), '#ffffff')]);
+        g['text']!([t, bx + (bw - _uiWidth(t, 16)) / 2, by + (bh - 16) / 2, 16, v.a['color'] ?? _uiThemed(_uiOn(_uiVariant(v)), '#ffffff')]);
       }
       if (v.name == 'Image') g['image']!([_uiSrc(v), bx + p, by + p, bw - 2 * p, bh - 2 * p]);
     }

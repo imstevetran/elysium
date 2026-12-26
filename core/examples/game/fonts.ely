@@ -1,0 +1,15 @@
+// Game text in a font of its own: game.font picks a family (or a font file
+// of the assets, or the theme's "heading"), game.textWidth measures in it,
+// and game.font("") goes back to the default, bold monospace.
+
+func main() {
+    game.run("Fonts", 480, 200, (dt) -> {
+        game.clear("#14161f")
+        game.font("Georgia", 700)
+        let title = "Acme"
+        let w = game.textWidth(title, 40.0)
+        game.text(title, (480.0 - w) / 2.0, 40.0, 40.0, "#f5b041")
+        game.font("")
+        game.text("SCORE 0", 12.0, 160.0, 20.0, "#e8e6f0")
+    })
+}
