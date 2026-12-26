@@ -1119,10 +1119,11 @@ impl<'a> DartEmitter<'a> {
                 }
             }
             Stmt::Wait(w) => {
+                let ms = self.expr(&w.value.millis.value);
                 if self.in_async {
-                    self.line(&format!("await $ely.sleepAsync({});", w.value.millis));
+                    self.line(&format!("await $ely.sleepAsync({});", ms));
                 } else {
-                    self.line(&format!("$ely.sleep({});", w.value.millis));
+                    self.line(&format!("$ely.sleep({});", ms));
                 }
             }
             Stmt::Seal(s) => {

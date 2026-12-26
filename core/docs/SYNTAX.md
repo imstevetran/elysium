@@ -692,6 +692,9 @@ async func main() {
 }
 ```
 
+`wait` pauses for a whole number of milliseconds: a number (`wait 100`) or
+any Int (`wait seconds * 1000`, `wait delay(tries)`).
+
 ### 9.0 What an `async func` does
 
 An `async func` may wait without stopping everything else: inside one, a

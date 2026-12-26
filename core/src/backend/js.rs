@@ -1394,10 +1394,11 @@ impl<'a> JsEmitter<'a> {
                 }
             }
             Stmt::Wait(w) => {
+                let ms = self.expr(&w.value.millis.value);
                 if self.in_async {
-                    self.line(&format!("await __ely.sleepAsync({});", w.value.millis));
+                    self.line(&format!("await __ely.sleepAsync({});", ms));
                 } else {
-                    self.line(&format!("__ely.sleep({});", w.value.millis));
+                    self.line(&format!("__ely.sleep({});", ms));
                 }
             }
             Stmt::Seal(s) => {

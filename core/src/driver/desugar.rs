@@ -209,7 +209,10 @@ fn desugar_destruct_in_stmt(stmt: &mut ast::Stmt) {
             desugar_destruct_in_expr(&mut boxed.value.value.value);
         }
         ast::Stmt::Break(_) | ast::Stmt::Continue(_) => {}
-        ast::Stmt::Todo(_) | ast::Stmt::Question(_) | ast::Stmt::Wait(_) => {}
+        ast::Stmt::Wait(boxed) => {
+            desugar_destruct_in_expr(&mut boxed.value.millis.value);
+        }
+        ast::Stmt::Todo(_) | ast::Stmt::Question(_) => {}
         ast::Stmt::LetDestruct(_) => unreachable!("LetDestruct should be desugared before this pass"),
     }
 }
@@ -419,7 +422,9 @@ fn desugar_module_calls_in_stmt(stmt: &mut ast::Node<ast::Stmt>, aliases: &std::
             desugar_module_calls_in_expr(&mut boxed.value.expr.value, aliases);
         }
         ast::Stmt::Todo(_) | ast::Stmt::Question(_) => {},
-        ast::Stmt::Wait(_) => {},
+        ast::Stmt::Wait(boxed) => {
+            desugar_module_calls_in_expr(&mut boxed.value.millis.value, aliases);
+        }
         ast::Stmt::Seal(_) => {},
         ast::Stmt::Throw(boxed) => {
             desugar_module_calls_in_expr(&mut boxed.value.value.value, aliases);

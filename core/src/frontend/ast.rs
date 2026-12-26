@@ -466,7 +466,8 @@ pub struct Question {
 /// A wait statement: `wait <milliseconds>`
 #[derive(Debug, Clone)]
 pub struct Wait {
-    pub millis: u64,
+    /// How long, in milliseconds: a number, or any Int (`wait doseSeconds * 1000`).
+    pub millis: Box<Node<Expr>>,
 }
 
 /// A seal statement: `seal <expr>` — marks an object as sealed (prevents new properties).
@@ -736,7 +737,8 @@ pub fn walk_stmt_exprs_mut(stmt: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
         }
         Stmt::Seal(s) => walk_expr_mut(&mut s.value.value.value, f),
         Stmt::Throw(t) => walk_expr_mut(&mut t.value.value.value, f),
-        Stmt::Todo(_) | Stmt::Question(_) | Stmt::Wait(_) | Stmt::Break(_) | Stmt::Continue(_) => {}
+        Stmt::Wait(w) => walk_expr_mut(&mut w.value.millis.value, f),
+        Stmt::Todo(_) | Stmt::Question(_) | Stmt::Break(_) | Stmt::Continue(_) => {}
     }
 }
 

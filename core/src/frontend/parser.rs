@@ -2169,11 +2169,13 @@ impl Parser {
 
     fn parse_wait_stmt(&mut self) -> Result<Node<Stmt>> {
         let start = self.advance_span_start(); // "wait"
-        let (_, millis) = self.expect_int()?;
+        let at = self.tokens.get(self.pos).map(|t| t.0).unwrap_or(start);
+        let millis = self.parse_expr()?;
         let (_, end) = self.last_span();
+        let millis = Node::new(millis, crate::error::SourceSpan::new(at, end.saturating_sub(at)));
         Ok(Node::new(
             Stmt::Wait(Box::new(Node::new(
-                Wait { millis: millis as u64 },
+                Wait { millis: Box::new(millis) },
                 crate::error::SourceSpan::new(start, end - start),
             ))),
             crate::error::SourceSpan::new(start, end - start),

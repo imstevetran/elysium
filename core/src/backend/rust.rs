@@ -1215,7 +1215,8 @@ impl<'a> RustEmitter<'a> {
             }
             Stmt::Wait(w) => {
                 let f = if self.in_async { "elysium_rt::fiber::sleep_async_ms" } else { "sleep_ms" };
-                self.line(&format!("{}(V::Int({}))?;", f, w.value.millis))
+                let ms = self.expr(&w.value.millis.value);
+                self.line(&format!("{}({})?;", f, ms))
             }
             Stmt::Seal(s) => {
                 let v = self.expr(&s.value.value.value);

@@ -1,0 +1,19 @@
+// `wait` takes any whole number of milliseconds: a number, or an expression.
+let doseSeconds = 0
+
+/// Summary: How long a pause is, from a number of steps.
+func pause(steps: Int) -> Int {
+    steps * 2
+}
+
+func main() {
+    wait 1
+    wait doseSeconds * 1000
+    wait pause(3)
+    let later = () -> {
+        wait pause(1) + doseSeconds
+        print("after a pause in a function")
+    }
+    later()
+    print("done waiting")
+}

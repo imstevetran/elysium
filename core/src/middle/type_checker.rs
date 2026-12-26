@@ -2672,7 +2672,14 @@ impl TypeChecker {
                 self.parallel_base = prev;
                 Type::Nil
             }
-            Stmt::Wait(_) => Type::Nil,
+            Stmt::Wait(w) => {
+                let t = self.check_expr(&w.value.millis.value);
+                if matches!(self.resolve(&t), Type::Float | Type::String | Type::Bool) {
+                    let msg = format!("`wait` takes a whole number of milliseconds, not a {}: `.toInt()` makes one", self.type_display(&t));
+                    self.errors.push(CompileError::with_span(msg, w.value.millis.span.clone()));
+                }
+                Type::Nil
+            }
             Stmt::Seal(boxed) => {
                 let _ = self.check_expr(&boxed.value.value.value);
                 Type::Nil

@@ -608,7 +608,8 @@ impl Emitter {
             Stmt::Break(_) => self.line("break;"),
             Stmt::Continue(_) => self.line("continue;"),
             Stmt::Wait(w) => {
-                self.line(&format!("wait({});", w.value.millis));
+                let ms = self.expr(&w.value.millis.value)?;
+                self.line(&format!("wait(({}).i);", ms));
                 if tail {
                     self.line("return nil();");
                 }

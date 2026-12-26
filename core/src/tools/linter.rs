@@ -428,7 +428,9 @@ impl<'a> Linter<'a> {
                 self.check_expr(&boxed.value.expr.value, stmt.span.offset);
             }
             Stmt::Todo(_) | Stmt::Question(_) => {},
-            Stmt::Wait(_) => {},
+            Stmt::Wait(boxed) => {
+                self.check_expr(&boxed.value.millis.value, stmt.span.offset);
+            }
             Stmt::Seal(_) => {},
             Stmt::Throw(_) => {},
             Stmt::Break(_) => {},

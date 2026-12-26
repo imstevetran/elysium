@@ -630,6 +630,7 @@ impl Scan {
             }
             Stmt::Seal(s) => self.node(&s.value.value),
             Stmt::Throw(t) => self.node(&t.value.value),
+            Stmt::Wait(w) => self.node(&w.value.millis),
             _ => {}
         }
     }
