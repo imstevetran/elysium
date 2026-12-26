@@ -717,6 +717,8 @@ impl Parser {
         self.expect(&Token::LBrace)?;
         let mut fields = Vec::new();
         let mut methods = Vec::new();
+        // Fields written with a value: `var on: Bool = false`.
+        let mut defaults: Vec<(String, Node<Expr>)> = Vec::new();
         while !self.peek_is(&Token::RBrace) && self.pos < self.tokens.len() {
             // Check if this looks like a method (private/lazy/init/func/getter/setter) or a field (let/var/private-field)
             let is_method_start = self.peek_is(&Token::Func)
@@ -733,10 +735,21 @@ impl Parser {
                     methods.push(f);
                 }
             } else {
-                fields.push(self.parse_class_field()?);
+                let field = self.parse_class_field()?;
+                if self.peek_is(&Token::Assign) {
+                    self.advance(); // "="
+                    let at = self.tokens.get(self.pos).map(|t| t.0).unwrap_or(0);
+                    let value = self.parse_expr()?;
+                    let (_, to) = self.last_span();
+                    defaults.push((field.name.clone(), Node::new(value, crate::error::SourceSpan::new(at, to.saturating_sub(at)))));
+                }
+                fields.push(field);
             }
         }
         self.expect(&Token::RBrace)?;
+        if !defaults.is_empty() {
+            self.give_fields_defaults(&fields, &defaults, &mut methods)?;
+        }
         let (_, end) = self.last_span();
         Ok(Node::new(
             Item::Class(Class {
@@ -799,6 +812,54 @@ impl Parser {
         self.expect(&Token::RBrace)?;
         let (_, end) = self.last_span();
         Ok(Node::new(Item::Interface(Interface { name, methods, doc_comment: None }), crate::error::SourceSpan::new(start, end - start)))
+    }
+
+    /// Fields with a value start with it: the class's `init` sets them
+    /// first. A class without an `init` gets one that takes the other
+    /// fields, in order, so `Dev("lamp")` makes a `Dev` whose `on` is false.
+    fn give_fields_defaults(&self, fields: &[ClassField], defaults: &[(String, Node<Expr>)], methods: &mut Vec<Function>) -> Result<()> {
+        let this_field = |name: &str, span: &crate::error::SourceSpan| -> Result<Node<Expr>> {
+            Ok(Node::new(Parser::new(&format!("this.{}", name)).parse_expr()?, span.clone()))
+        };
+        let assign = |target: Node<Expr>, value: Node<Expr>| -> Node<Stmt> {
+            let span = value.span.clone();
+            Node::new(Stmt::Assign(Box::new(Node::new(Assign { target: Box::new(target), value: Box::new(value) }, span.clone()))), span)
+        };
+        let mut start: Vec<Node<Stmt>> = Vec::new();
+        for (name, value) in defaults {
+            start.push(assign(this_field(name, &value.span)?, value.clone()));
+        }
+        if let Some(init) = methods.iter_mut().find(|m| m.name == "init") {
+            start.extend(init.body.statements.drain(..));
+            init.body.statements = start;
+            return Ok(());
+        }
+        let mut params = Vec::new();
+        for f in fields.iter().filter(|f| !defaults.iter().any(|(n, _)| n == &f.name)) {
+            let span = crate::error::SourceSpan::new(0, 0);
+            start.push(assign(this_field(&f.name, &span)?, Node::new(Parser::new(&f.name).parse_expr()?, span)));
+            params.push(Param { name: f.name.clone(), type_ann: f.type_ann.clone(), is_rest: false, refinement: None, default: None });
+        }
+        methods.push(Function {
+            name: "init".to_string(),
+            params,
+            return_type: None,
+            body: Block { statements: start },
+            is_async: false,
+            is_private: false,
+            is_lazy: false,
+            is_getter: false,
+            is_setter: false,
+            schedule_expr: None,
+            doc_comment: None,
+            bc_reason: None,
+            stub_envs: None,
+            type_params: Vec::new(),
+            is_throws: false,
+            platform: Platform::Common,
+            needs: Vec::new(),
+        });
+        Ok(())
     }
 
     fn parse_class_field(&mut self) -> Result<ClassField> {

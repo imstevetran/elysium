@@ -667,7 +667,11 @@ struct NodeView: View {
             // A Stack with a Sheet takes the width it's offered, for the sheet.
             Pinned(fill: fillsWidth || node.children.contains { $0.type == "Sheet" }) { kids }
         case "ScrollView":
-            Seeking(screen) { ScrollView { VStack(alignment: .leading, spacing: spacing) { kids }.environment(\.scrolling, true) } }
+            if node.bool("horizontal") == true {
+                ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: spacing) { kids } }
+            } else {
+                Seeking(screen) { ScrollView { VStack(alignment: .leading, spacing: spacing) { kids }.environment(\.scrolling, true) } }
+            }
         case "ListView":
             // Only the rows on screen are drawn; inside the screen (which
             // scrolls) the list scrolls with it.

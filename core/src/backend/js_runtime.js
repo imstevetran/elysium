@@ -4329,7 +4329,7 @@ const __ely = (() => {
       const p = pad(v);
       let w, h;
       if (containers.has(v.name)) {
-        const row = v.name === "Row";
+        const row = v.name === "Row" || (v.name === "ScrollView" && v.a.horizontal === true);
         const gap = num(v.a.spacing) ?? 0;
         let main = 0, cross = 0;
         v.children.forEach((c, i) => {
@@ -4350,7 +4350,7 @@ const __ely = (() => {
     function place(v, x, y, w, h, out) {
       out.push([v, x, y, w, h]);
       if (!containers.has(v.name)) return;
-      const p = pad(v), row = v.name === "Row", gap = num(v.a.spacing) ?? 0;
+      const p = pad(v), row = v.name === "Row" || (v.name === "ScrollView" && v.a.horizontal === true), gap = num(v.a.spacing) ?? 0;
       const [ix, iy, iw, ih] = [x + p, y + p, w - 2 * p, h - 2 * p];
       const sizes = v.children.map((c) => measure(c, !row));
       const used = sizes.reduce((t, s, i) => t + (grows(v.children[i]) ? 0 : row ? s[0] : s[1]), 0) + gap * Math.max(0, v.children.length - 1);

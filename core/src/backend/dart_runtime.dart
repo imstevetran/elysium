@@ -3475,7 +3475,7 @@ double _uiLineGap(double s) => s * 1.25;
   final p = _uiPad(v);
   double w, h;
   if (_uiContainers.contains(v.name)) {
-    final row = v.name == 'Row';
+    final row = v.name == 'Row' || (v.name == 'ScrollView' && v.a['horizontal'] == true);
     final gap = _uiNum(v.a['spacing']) ?? 0;
     double main = 0, cross = 0;
     for (var i = 0; i < v.children.length; i++) {
@@ -3498,7 +3498,7 @@ double _uiLineGap(double s) => s * 1.25;
 void _uiPlace(_UiView v, double x, double y, double w, double h, List<(_UiView, double, double, double, double)> out) {
   out.add((v, x, y, w, h));
   if (!_uiContainers.contains(v.name)) return;
-  final p = _uiPad(v), row = v.name == 'Row', gap = _uiNum(v.a['spacing']) ?? 0;
+  final p = _uiPad(v), row = v.name == 'Row' || (v.name == 'ScrollView' && v.a['horizontal'] == true), gap = _uiNum(v.a['spacing']) ?? 0;
   final (ix, iy, iw, ih) = (x + p, y + p, w - 2 * p, h - 2 * p);
   final sizes = [for (final c in v.children) _uiMeasure(c, !row)];
   var used = gap * (v.children.isEmpty ? 0 : v.children.length - 1);

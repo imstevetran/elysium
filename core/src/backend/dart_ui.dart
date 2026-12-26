@@ -2618,7 +2618,9 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
         w = LayoutBuilder(builder: (_, box) => box.hasBoundedWidth ? SizedBox(width: box.maxWidth, child: stack) : stack);
       }
     case 'ScrollView':
-      w = SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children));
+      w = a['horizontal'] == true
+          ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: children))
+          : SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children));
     case 'ListView':
       final rows = _Rows(_spaced(children, spacing, true));
       // A plain list right in a screen gives the screen its rows (below).

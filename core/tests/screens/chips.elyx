@@ -1,0 +1,25 @@
+// A strip of chips wider than the window scrolls sideways, and a button
+// whose handler is written as a function of nothing runs it.
+component Chips {
+    state picked = 0
+
+    render {
+        <Column spacing={12}>
+            <ScrollView horizontal={true} spacing={8}>
+                <Button label="Kitchen" onClick={() -> { picked = picked + 1 }} />
+                <Text>"Living room"</Text>
+                <Text>"Main bedroom"</Text>
+                <Text>"Second bedroom"</Text>
+                <Text>"Bathroom"</Text>
+                <Text>"Laundry"</Text>
+                <Text>"Garage"</Text>
+                <Text>"Attic"</Text>
+                <Text>"Basement"</Text>
+                <Text>"Porch"</Text>
+                <Text>"Hall"</Text>
+                <Text>"Office"</Text>
+            </ScrollView>
+            <Text>"Picked " + picked</Text>
+        </Column>
+    }
+}

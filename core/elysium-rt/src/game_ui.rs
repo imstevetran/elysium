@@ -301,7 +301,8 @@ fn build(tree: &mut TaffyTree<(f32, f32)>, v: &View, in_column: bool) -> NodeId 
         }
     }
     if is_container(&v.name) {
-        let row = v.name == "Row";
+        // A ScrollView that scrolls sideways lays its views out in a row.
+        let row = v.name == "Row" || (v.name == "ScrollView" && matches!(key(&v.args, "horizontal"), V::Bool(true)));
         let gap = num(&key(&v.args, "spacing")).unwrap_or(0.0);
         style.display = Display::Flex;
         style.flex_direction = if row { FlexDirection::Row } else { FlexDirection::Column };

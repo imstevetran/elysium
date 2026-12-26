@@ -368,7 +368,7 @@ See `examples/styles.elyx` and `examples/styles/app.scss`.
 | `Grid`       | Children in equal columns, row after row | `columns`, `spacing` |
 | `Stack`      | Children on top of each other, at its top left | children views; a child takes `top`, `left`, `right`, `bottom` |
 | `Sheet`      | A panel at the bottom of its Stack, opened by its handle | children views; `peek`, `height`, `open`, `onChange` |
-| `ScrollView` | Scrollable container        | `axis` (vertical/horizontal)  |
+| `ScrollView` | Scrollable container        | `horizontal={true}` (scrolls sideways, its views in a row), `spacing` |
 | `ListView`   | Scrollable list that draws only the rows on screen | rows as children (`for r in rows { ... }`), `spacing` |
 | `Game`       | A game in a box of the page | `onFrame={(dt) -> ...}`, `width`, `height` |
 

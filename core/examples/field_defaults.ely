@@ -1,0 +1,37 @@
+// Class fields that start with a value, and an optional set back to nil
+// inside the `if` that checked it.
+
+class Device {
+    let name: String
+    var on: Bool = false
+    var level: Int = 3
+}
+
+class Lamp {
+    let room: String
+    var watts: Int = 60
+
+    init(room: String) {
+        this.room = room.toUpper()
+    }
+}
+
+class Pending {
+    let id: Int
+}
+
+var pending: Pending? = Pending(7)
+
+func main() {
+    let d = Device("fan")
+    print(d.name + " " + d.on + " " + d.level)
+    d.on = true
+    print(d.on)
+    let l = Lamp("hall")
+    print(l.room + " " + l.watts)
+    if pending != nil {
+        print("pending " + pending.id)
+        pending = nil
+    }
+    print(pending == nil)
+}

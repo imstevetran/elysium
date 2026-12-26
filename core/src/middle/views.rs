@@ -230,7 +230,7 @@ pub const VIEWS: &[ViewSpec] = &[
     // Children in `columns` equal columns, row after row, each row as tall as its tallest.
     ViewSpec { name: "Grid", positional: None, named: &[("columns", ArgType::Num, false), ("spacing", ArgType::Num, false), ("align", ArgType::String, false)], events: &[], children: true },
     ViewSpec { name: "Stack", positional: None, named: &[], events: &[], children: true },
-    ViewSpec { name: "ScrollView", positional: None, named: &[], events: &[], children: true },
+    ViewSpec { name: "ScrollView", positional: None, named: &[("horizontal", ArgType::Bool, false), ("spacing", ArgType::Num, false)], events: &[], children: true },
     ViewSpec { name: "ListView", positional: None, named: &[("spacing", ArgType::Num, false)], events: &[], children: true },
     // heading={2} on a Button or a clickable Card: a heading that holds the
     // button (<h2><button>), so a screen reader can jump between them.

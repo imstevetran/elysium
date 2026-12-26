@@ -103,6 +103,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -955,7 +956,9 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
                     }
                 }
             }
-            "ScrollView" -> {
+            "ScrollView" -> if (node.bool("horizontal") == true) {
+                Row(m.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(gap.dp), verticalAlignment = Alignment.CenterVertically) { Kids(node, screen) }
+            } else {
                 val scroll = if (Scrolling.current) m else m.verticalScroll(rememberScrollState())
                 CompositionLocalProvider(Scrolling provides true) { Column(scroll, verticalArrangement = spacing) { Kids(node, screen) } }
             }

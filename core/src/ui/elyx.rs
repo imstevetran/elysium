@@ -392,6 +392,11 @@ fn handler_param(src: &str) -> (Option<String>, &str) {
     if let Some(arrow) = t.find("->") {
         let head = t[..arrow].trim();
         let name = head.strip_prefix('(').and_then(|h| h.strip_suffix(')')).unwrap_or(head).trim();
+        // `onClick={() -> { n = n + 1 }}`: a function of nothing runs its body.
+        if head.replace(' ', "") == "()" {
+            let body = t[arrow + 2..].trim();
+            return (None, body.strip_prefix('{').and_then(|b| b.strip_suffix('}')).unwrap_or(body));
+        }
         if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') && !name.chars().next().unwrap().is_numeric() {
             let body = t[arrow + 2..].trim();
             let body = body.strip_prefix('{').and_then(|b| b.strip_suffix('}')).unwrap_or(body);
@@ -893,6 +898,15 @@ fn desugar_node(node: &ElyxNode) -> Result<Expr> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_handler_written_as_a_function_of_nothing_runs_its_body() {
+        assert_eq!(handler_param("() -> { n = n + 1 }"), (None, " n = n + 1 "));
+        assert_eq!(handler_param("( ) -> n = 0"), (None, "n = 0"));
+        assert_eq!(handler_param("(v) -> { x = v }"), (Some("v".to_string()), " x = v "));
+        assert_eq!(handler_param("n = n + 1"), (None, "n = n + 1"));
+    }
+
     use super::*;
 
     #[test]

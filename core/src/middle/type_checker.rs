@@ -168,6 +168,10 @@ pub struct TypeChecker {
     /// The types a lambda about to be checked gets for its parameters
     /// written without one: a list's element for `xs.map((x) -> ...)`.
     lambda_params: Option<Vec<Type>>,
+    /// Names narrowed in a scope (`if x != nil`), with the scope's depth
+    /// and the type they were declared with: an assignment may still give
+    /// them any value of that type (`x = nil`).
+    widened: Vec<(usize, String, Type)>,
     /// The scope holding the current function's parameters, and their names.
     param_scope: Option<usize>,
     fn_params: Vec<String>,
@@ -295,6 +299,7 @@ impl TypeChecker {
             try_depth: 0,
             lambda_throws: None,
             lambda_params: None,
+            widened: Vec::new(),
             param_scope: None,
             fn_params: Vec::new(),
             escapes: HashMap::new(),
@@ -2182,6 +2187,8 @@ impl TypeChecker {
     fn pop_scope(&mut self) {
         self.scopes.pop();
         self.kinds.pop();
+        let depth = self.scopes.len();
+        self.widened.retain(|(d, _, _)| *d <= depth);
     }
 
     fn declare(&mut self, name: &str, ty: Type, kind: BindKind) {
@@ -2448,7 +2455,24 @@ impl TypeChecker {
                     .map(|n| format!("moved into `{}`", n))
                     .unwrap_or_else(|| "moved by an assignment".to_string());
                 self.note_move(&a.value.value, &into);
-                let target_ty = self.check_expr(&a.target.value);
+                // A name narrowed by `if x != nil` takes any value of its
+                // declared type; after `x = nil` it isn't narrowed any more.
+                let declared = match &a.target.value {
+                    Expr::Identifier(name) => self.declared_type(name).map(|t| (name.clone(), t)),
+                    _ => None,
+                };
+                let target_ty = match &declared {
+                    Some((_, t)) => t.clone(),
+                    None => self.check_expr(&a.target.value),
+                };
+                if let Some((name, t)) = &declared {
+                    let still = !matches!(self.shallow(&val_ty), Type::Option(_) | Type::Nil);
+                    if !still {
+                        if let Some(scope) = self.scopes.iter_mut().rev().find(|s| s.contains_key(name)) {
+                            scope.insert(name.clone(), t.clone());
+                        }
+                    }
+                }
                 if let Err(msg) = self.check_type_equality(&val_ty, &target_ty) {
                     let name = self
                         .identifier_name(&a.target.value)
@@ -2972,9 +2996,18 @@ impl TypeChecker {
     fn narrow(&mut self, names: &[(String, Type)]) {
         for (name, ty) in names {
             let kind = self.lookup_kind(name).map(|(k, _)| k).unwrap_or(BindKind::Let);
+            let declared = self.declared_type(name).or_else(|| self.lookup(name));
+            if let Some(declared) = declared {
+                self.widened.push((self.scopes.len(), name.clone(), declared));
+            }
             self.scopes.last_mut().unwrap().insert(name.clone(), ty.clone());
             self.kinds.last_mut().unwrap().insert(name.clone(), kind);
         }
+    }
+
+    /// The type a narrowed name was declared with (nil for one not narrowed).
+    fn declared_type(&self, name: &str) -> Option<Type> {
+        self.widened.iter().rev().find(|(_, n, _)| n == name).map(|(_, _, t)| t.clone())
     }
 
     fn lookup(&self, name: &str) -> Option<Type> {
@@ -4777,6 +4810,9 @@ mod tests {
     #[test]
     fn test_assignment_type_checked() {
         assert_err("func f() { var x = 1  x = \"a\" }", "can't assign String to `x`");
+        // Inside `if p != nil`, p may still be set back to nil; then it's optional again.
+        assert_ok("class P { let n: Int }\nfunc f(start: P?) {\n    var p = start\n    if p != nil {\n        print(p.n)\n        p = nil\n    }\n}\n");
+        assert_err("class P { let n: Int }\nfunc f(start: P?) {\n    var p = start\n    if p != nil {\n        p = nil\n        print(p.n)\n    }\n}\n", "");
         assert_ok("func f() { var x = 1  x = 2 }");
     }
 

@@ -549,6 +549,8 @@ const __ui = (() => {
         s.alignItems = ALIGN[a.align] || "";
         s.justifyContent = JUSTIFY[a.justify] || "";
         s.flexWrap = a.wrap === true ? "wrap" : "";
+        // A ScrollView that scrolls sideways: its views in a row.
+        if (v.name === "ScrollView") d.classList.toggle("ely-sideways", a.horizontal === true);
         break;
       case "Grid":
         s.gap = gap;
@@ -1105,6 +1107,7 @@ const __ui = (() => {
     .ely-sheet-body { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 0 16px 16px; }
     .ely-listview > * { content-visibility: auto; contain-intrinsic-size: auto 48px; }
     .ely-scrollview { overflow: auto; }
+    .ely-scrollview.ely-sideways { flex-direction: row; align-items: center; max-width: 100%; align-self: stretch; }
     /* What scrolls keeps its size: a Sheet's and a ScrollView's views aren't squeezed. */
     .ely-sheet-body > *, .ely-scrollview > * { flex-shrink: 0; }
     .ely-row { display: flex; align-items: center; width: 100%; box-sizing: border-box; }

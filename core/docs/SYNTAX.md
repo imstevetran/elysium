@@ -277,6 +277,17 @@ class Point {
 let p = Point(1, 2)        // or Point.new(1, 2)
 ```
 
+A field can start with a value. Making one then skips it (and an `init`
+sets it first, before its own body):
+
+```elysium
+class Device {
+    let name: String
+    var on: Bool = false
+}
+let fan = Device("fan")    // fan.on is false
+```
+
 The compiler checks classes like everything else: the values given when
 making one, field and method names (`a Car has no method fly. It has:
 describe, drive`), argument types, `private` members used from outside, and a
