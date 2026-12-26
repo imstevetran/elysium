@@ -200,6 +200,16 @@
         "laser",
         "i2c"
       ]
+    },
+    "@elysium/crsf": {
+      "icon": "📡",
+      "category": "iot",
+      "tags": [
+        "rc",
+        "radio",
+        "expresslrs",
+        "uart"
+      ]
     }
   }
 }

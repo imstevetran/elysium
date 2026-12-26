@@ -298,6 +298,7 @@ A package runs where everything it uses does: its calls and the packages it impo
 | `@elysium/bh1750` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `@elysium/ble` | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | — |
 | `@elysium/bme280` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
+| `@elysium/crsf` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `@elysium/ina219` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `@elysium/langchain` | 🟡 | 🟡 | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | — |
 | `@elysium/langgraph` | 🟡 | 🟡 | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | ✅ |

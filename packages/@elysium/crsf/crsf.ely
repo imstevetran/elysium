@@ -1,0 +1,147 @@
+/// Summary: CRSF, the serial protocol of ExpressLRS and TBS Crossfire
+/// receivers: frames of a radio's channels and its link's quality, read
+/// from the receiver's UART at 420000 baud. This is the parser; it turns
+/// bytes into channels from -1 to 1.
+///
+///     import "#/@elysium/crsf" as crsf
+///     let frame = crsf.parse(bytes)
+///     if frame != nil && frame.kind == "channels" { print(frame.channels[2]) }
+
+/// Summary: A frame read from the bytes: its kind ("channels", "link" or "other"), its 16 channels (-1 to 1) and the link's quality (0 to 100).
+typealias Frame = {kind: String, channels: [Float], quality: Int}
+
+/// Summary: The frame type of RC channels (16 of 11 bits).
+let channelsType = 0x16
+
+/// Summary: The frame type of link statistics.
+let linkType = 0x14
+
+/// Summary: CRSF's CRC-8 (DVB-S2: polynomial 0xD5, starting at 0) of some bytes.
+func checksum(data: [Int]) -> Int {
+    var crc = 0
+    for b in data {
+        crc = bits.xor(crc, b)
+        for k in 0..8 {
+            if bits.and(crc, 0x80) != 0 {
+                crc = bits.and(bits.xor(bits.shiftLeft(crc, 1), 0xD5), 0xFF)
+            } else {
+                crc = bits.and(bits.shiftLeft(crc, 1), 0xFF)
+            }
+        }
+    }
+    crc
+}
+
+/// Summary: The 16 channels' raw values (172 to 1811, 992 the middle) from a channels frame's 22 bytes: 11 bits each, the lowest bits first.
+func unpack(payload: [Int]) -> [Int] {
+    var out: [Int] = []
+    for i in 0..16 {
+        let at = i * 11
+        let byte = at / 8
+        let three = payload[byte] + payload[byte + 1] * 256 + (if byte + 2 < payload.length { payload[byte + 2] * 65536 } else { 0 })
+        out.push(bits.and(bits.shiftRight(three, at % 8), 0x7FF))
+    }
+    out
+}
+
+/// Summary: 16 raw channel values packed into the 22 bytes of a channels frame (to make test frames, or to send).
+func pack(raw: [Int]) -> [Int] {
+    var out: [Int] = []
+    for i in 0..22 {
+        out.push(0)
+    }
+    for i in 0..16 {
+        var v = bits.and(raw[i], 0x7FF)
+        var at = i * 11
+        for k in 0..11 {
+            if bits.and(v, 1) == 1 {
+                out[at / 8] = bits.or(out[at / 8], bits.shiftLeft(1, at % 8))
+            }
+            v = bits.shiftRight(v, 1)
+            at = at + 1
+        }
+    }
+    out
+}
+
+/// Summary: A raw channel value (172 to 1811) as -1 to 1, 992 being 0.
+func toAxis(raw: Int) -> Float {
+    let v = (raw - 992).toFloat() / 820.0
+    if v > 1.0 { 1.0 } else if v < -1.0 { -1.0 } else { v }
+}
+
+/// Summary: A whole frame from its bytes (address, length, type, payload, checksum), or nil when it's cut short or its checksum is wrong.
+func parse(bytes: [Int]) -> Frame? {
+    if bytes.length < 4 {
+        return nil
+    }
+    // The length counts the type, the payload and the checksum.
+    let length = bytes[1]
+    if length < 2 || bytes.length < length + 2 {
+        return nil
+    }
+    let body = bytes.slice(2, length + 1)
+    if checksum(body) != bytes[length + 1] {
+        return nil
+    }
+    let kind = body[0]
+    let payload = body.slice(1)
+    if kind == channelsType && payload.length == 22 {
+        return {"kind": "channels", "channels": unpack(payload).map((r) -> toAxis(r)), "quality": -1}
+    }
+    if kind == linkType && payload.length >= 3 {
+        // Uplink RSSI 1 and 2, then the uplink's link quality (%).
+        return {"kind": "link", "channels": [], "quality": payload[2]}
+    }
+    {"kind": "other", "channels": [], "quality": -1}
+}
+
+/// Summary: A frame's bytes for a kind and payload, with the receiver's address (0xC8) and its checksum.
+func frame(kind: Int, payload: [Int]) -> [Int] {
+    let body = [kind].concat(payload)
+    [0xC8, body.length + 1].concat(body).concat([checksum(body)])
+}
+
+spec "CRSF" {
+    it "has the CRC-8/DVB-S2 checksum" {
+        // The standard check value: "123456789" gives 0xBC.
+        expect checksum([0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39]) == 0xBC
+    }
+    it "packs channels 11 bits each, lowest first" {
+        var mids: [Int] = []
+        for i in 0..16 {
+            mids.push(992)
+        }
+        let p = pack(mids)
+        expect p.length == 22
+        // 992 is 0x3E0: its low 8 bits, then its top 3 below the next channel's low 5.
+        expect p[0] == 0xE0
+        expect p[1] == 0x03
+        expect unpack(p) == mids
+    }
+    it "reads a channels frame" {
+        var raw: [Int] = []
+        for i in 0..16 {
+            raw.push(992)
+        }
+        raw[0] = 1811
+        raw[2] = 172
+        let f = parse(frame(0x16, pack(raw)))
+        expect f != nil
+        let c = (f ?? {"kind": "", "channels": [], "quality": 0}).channels
+        expect (c[0] - 0.99878).abs() < 0.0001
+        expect c[1] == 0.0
+        expect c[2] == -1.0
+    }
+    it "refuses a frame whose checksum is wrong or that's cut short" {
+        let good = frame(0x16, pack([992, 992, 992, 992, 992, 992, 992, 992, 992, 992, 992, 992, 992, 992, 992, 992]))
+        var bad = good.slice(0)
+        bad[5] = bits.xor(bad[5], 1)
+        expect parse(bad) == nil
+        expect parse(good.slice(0, 10)) == nil
+    }
+    it "reads the link's quality" {
+        let f = parse(frame(0x14, [50, 52, 97, 10, 0, 4, 3, 0, 0, 0]))
+        expect (f ?? {"kind": "", "channels": [], "quality": 0}).quality == 97
+    }
+}
