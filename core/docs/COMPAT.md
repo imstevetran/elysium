@@ -305,6 +305,7 @@ A package runs where everything it uses does: its calls and the packages it impo
 | `@elysium/mpu6050` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `@elysium/sht31` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `@elysium/ssd1306` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
+| `@elysium/vl53l0x` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `@elysium/zigbee` | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | — |
 
 What stops them:
@@ -348,4 +349,8 @@ What stops them:
 - `@elysium/ssd1306` on WebGPU page: i2c (no bus)
 - `@elysium/ssd1306` on iOS app: i2c (no bus)
 - `@elysium/ssd1306` on Android app: i2c (no bus)
+- `@elysium/vl53l0x` on Web page: i2c (no bus)
+- `@elysium/vl53l0x` on WebGPU page: i2c (no bus)
+- `@elysium/vl53l0x` on iOS app: i2c (no bus)
+- `@elysium/vl53l0x` on Android app: i2c (no bus)
 - `@elysium/zigbee` on ESP32: transport (not on a board yet)

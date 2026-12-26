@@ -1,0 +1,10 @@
+{
+  "name": "@elysium/vl53l0x",
+  "version": "0.1.0",
+  "description": "VL53L0X laser distance sensor (I2C): millimetres from about 30 mm to 1.2 m, on a Raspberry Pi or an ESP32",
+  "entry": "vl53l0x.ely",
+  "license": "MIT",
+  "author": "Elysium Team",
+  "repository": "https://github.com/imstevetran/elysium",
+  "dependencies": {}
+}

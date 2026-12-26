@@ -190,6 +190,16 @@
         "analog",
         "i2c"
       ]
+    },
+    "@elysium/vl53l0x": {
+      "icon": "📏",
+      "category": "iot",
+      "tags": [
+        "sensor",
+        "distance",
+        "laser",
+        "i2c"
+      ]
     }
   }
 }
