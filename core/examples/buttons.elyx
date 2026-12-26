@@ -23,6 +23,12 @@ component Buttons {
             <Card background="#f6f1e7" hoverBackground="#e9dfc9" radius={12} onClick={opened = opened + 1}>
                 <Text>"Its own colour under the mouse"</Text>
             </Card>
+            <Button width={200} onClick={saved = saved + 1}>
+                <Text align="start">"A title long enough to wrap onto a second line"</Text>
+            </Button>
+            <Card shadow={0} background="#1f3a5f" padding={24}>
+                <Text color="#ffffff">"A flat card"</Text>
+            </Card>
             <TextField value={name} placeholder="Your name" size={20} weight={500} onChange={(t) -> { name = t }} />
         </Column>
     }

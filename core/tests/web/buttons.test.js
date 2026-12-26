@@ -1,6 +1,7 @@
 // examples/buttons.elyx in the browser: a Button that holds views, a card
 // that's a button for the keyboard, and type on a button and a text field.
 const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+const byLabel = (s) => [...document.querySelectorAll("p")].find((p) => p.textContent === s);
 export default async (t) => {
   await frames();
   const buttons = [...document.querySelectorAll("button.ely-button")];
@@ -24,6 +25,11 @@ export default async (t) => {
   const lighter = [...document.styleSheets].flatMap((s) => [...s.cssRules]).filter((r) => /brightness\(1\.1\)/.test(r.cssText)).map((r) => r.selectorText).join(", ");
   t.eq(own.matches(lighter), false, "no brightness filter over its own hover colour");
   t.eq(card.matches(lighter.replace(/:hover/g, "")), true, "a card without one still lightens");
+  const wrapped = byLabel("A title long enough to wrap onto a second line");
+  t.eq(getComputedStyle(wrapped).textAlign, "start", "a button's views keep their text at the start");
+  t.eq(getComputedStyle(wrapped.closest("button")).textAlign, "start", "and so does the button holding them");
+  const flat = byLabel("A flat card").closest(".ely-card");
+  t.eq(getComputedStyle(flat).boxShadow, "none", "shadow={0} turns a card's shadow off");
   const field = document.querySelector("input.ely-textfield, input[type=text]");
   t.eq(field.style.fontSize + " " + field.style.fontWeight, "20px 500", "a text field's size and weight");
 };

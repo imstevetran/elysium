@@ -201,6 +201,8 @@ const __ui = (() => {
   // shadow={n}: how high it floats, 0 to 4; or shadow="0 8 24 #1c191722":
   // its offset across and down, its blur, then its colour.
   function shadowCss(n) {
+    // shadow={0} or "none": no shadow, a Card's default one too.
+    if (n === 0 || n === "none") return "none";
     if (typeof n === "string") {
       const sh = shadowParts(n);
       return sh ? `${sh.x}px ${sh.y}px ${sh.blur}px ${color(sh.color)}` : "";
@@ -383,12 +385,14 @@ const __ui = (() => {
         s.fontFamily = fontCss(a.font);
         s.letterSpacing = px(a.letterSpacing) || "";
         s.lineHeight = typeof a.lineHeight === "number" ? String(a.lineHeight) : "";
-        s.textAlign = a.align === "center" || a.align === "end" ? a.align : "";
+        s.textAlign = a.align === "center" || a.align === "end" || a.align === "start" ? a.align : "";
         s.fontVariantNumeric = a.tabular === true ? "tabular-nums" : "";
         break;
       case "Button":
         // Its label, or the views it holds (an icon and a label).
         if (!v.children.length) set(d, "textContent", text(a.label ?? first(v) ?? ""));
+        // The views it holds are laid out as in a Row: text from the start.
+        d.classList.toggle("ely-button-views", v.children.length > 0);
         typeCss(s, a);
         // variant="danger": the theme's role for its colour (white text on it,
         // or the theme's `onDanger`).
@@ -1010,6 +1014,7 @@ const __ui = (() => {
     .ely-link { color: var(--ely-primary, #4f5b92); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
     .ely-link.ely-link-views { display: inline-flex; flex-direction: column; color: inherit; text-decoration: none; }
     .ely-button { font: inherit; border: 0; border-radius: var(--ely-radius, 20px); padding: 10px 24px; background: var(--ely-primary, #4f5b92); color: var(--ely-on-primary, #fff); cursor: pointer; }
+    .ely-button-views { text-align: start; }
     .ely-button:disabled { opacity: .38; cursor: default; }
     .ely-button, .ely-card { transition: filter .12s; }
     /* Lighter under the mouse, darker while pressed: unless the view gives its own colour for that. */

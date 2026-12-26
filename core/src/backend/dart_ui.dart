@@ -1898,7 +1898,8 @@ class _CardViewState extends State<_CardView> {
     if (over && hover != null) c = hover;
     if (down && press != null) c = press;
     final radius = _num(a['radius']);
-    final lift = a['shadow'] is num ? _num(a['shadow'])!.clamp(0, 4).toDouble() : null;
+    // shadow={0} or "none" turns its own shadow off.
+    final lift = a['shadow'] == 'none' ? 0.0 : a['shadow'] is num ? _num(a['shadow'])!.clamp(0, 4).toDouble() : null;
     Widget body = widget.body;
     if (over && hoverFg != null) body = DefaultTextStyle.merge(style: TextStyle(color: hoverFg), child: IconTheme.merge(data: IconThemeData(color: hoverFg), child: body));
     // A card that answers a click is a button for screen readers (and
@@ -2212,7 +2213,7 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       }
       final radius = _num(a['radius']);
       final line = _border(a['border'])?.top;
-      final lift = a['shadow'] is num ? _num(a['shadow']) : (behind ? 0.0 : null);
+      final lift = a['shadow'] == 'none' ? 0.0 : a['shadow'] is num ? _num(a['shadow']) : (behind ? 0.0 : null);
       // Its own colours under the mouse and while pressed, in place of
       // Material's lighter and darker layer.
       final hover = _color(a['hoverBackground']), press = _color(a['pressedBackground']), hoverFg = _color(a['hoverColor']);
@@ -2251,7 +2252,7 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       );
       final rest = {...a}..remove('border')..remove('hoverBackground')..remove('pressedBackground')..remove('hoverColor');
       if (!behind) rest..remove('background')..remove('radius');
-      if (a['shadow'] is num) rest.remove('shadow');
+      if (a['shadow'] is num || a['shadow'] == 'none') rest.remove('shadow');
       w = _ringed(w, a, radius ?? _themeRadius() ?? 999);
       w = _common(w, rest);
       return w;
@@ -2393,7 +2394,7 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       if (click != null) w = _ringed(w, a, _num(a['radius']) ?? 12);
       final rest = {...a}..remove('hoverBackground')..remove('pressedBackground')..remove('hoverColor')..remove('radius');
       if (!behind) rest.remove('background');
-      if (a['shadow'] is num) rest.remove('shadow');
+      if (a['shadow'] is num || a['shadow'] == 'none') rest.remove('shadow');
       w = _common(w, rest, on['onAppear']);
       return w;
     case 'Screen':

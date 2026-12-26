@@ -895,7 +895,7 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
                 // Its own colour (and the one under the mouse or pressed), corners and shadow.
                 shape = node.number("radius")?.let { RoundedCornerShape(it.dp) } ?: CardDefaults.shape,
                 colors = if (ownFill && bg != null) CardDefaults.cardColors(containerColor = bg) else CardDefaults.cardColors(),
-                elevation = node.number("shadow")?.let { CardDefaults.cardElevation(defaultElevation = it.coerceIn(0.0, 4.0).dp) } ?: CardDefaults.cardElevation(),
+                elevation = (if (node.text("shadow") == "none") 0.0 else node.number("shadow"))?.let { CardDefaults.cardElevation(defaultElevation = it.coerceIn(0.0, 4.0).dp) } ?: CardDefaults.cardElevation(),
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = spacing) { Kids(node, screen) }
             }
