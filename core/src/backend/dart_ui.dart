@@ -14,7 +14,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/services.dart' show Clipboard, ClipboardData, KeyDownEvent, KeyRepeatEvent, KeyUpEvent, MethodChannel, MissingPluginException, PhysicalKeyboardKey, rootBundle, FontLoader;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, KeyDownEvent, KeyRepeatEvent, KeyUpEvent, MethodChannel, MissingPluginException, PhysicalKeyboardKey, rootBundle, FontLoader, HardwareKeyboard, TextInput, TextInputConnection, TextInputClient, TextInputConfiguration, TextInputAction, TextEditingValue, TextSelection, AutofillScope, RawFloatingCursorPoint;
 import 'package:material_ui/material_ui.dart';
 
 import 'elysium_rt.dart' as ely;
@@ -687,6 +687,53 @@ class GameView extends StatefulWidget {
   State<GameView> createState() => _GameViewState();
 }
 
+/// Pasted text in a TextField: one line (line breaks and tabs become spaces).
+String _oneLine(String t) => t.replaceAll(RegExp(r'\r\n|[\r\n\t]'), ' ').replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '');
+
+/// What a phone's keyboard sends while a game menu's TextField has the
+/// typing, as the game's typed text. It holds one space, so a Backspace
+/// always has something to take away; a word being composed waits.
+class _Typist with TextInputClient {
+  _Typist(this.sink, this.closed);
+  final void Function(String) sink;
+  final void Function() closed;
+  TextInputConnection? conn;
+  static const blank = TextEditingValue(text: ' ', selection: TextSelection.collapsed(offset: 1));
+  TextEditingValue _value = blank;
+
+  @override
+  TextEditingValue get currentTextEditingValue => _value;
+  @override
+  AutofillScope? get currentAutofillScope => null;
+  @override
+  void updateEditingValue(TextEditingValue v) {
+    _value = v;
+    if (v.composing.isValid && !v.composing.isCollapsed) return;
+    final t = v.text;
+    if (t == ' ') return;
+    if (t.isEmpty) {
+      sink('\b');
+    } else {
+      sink(_oneLine(t.startsWith(' ') ? t.substring(1) : t));
+    }
+    _value = blank;
+    conn?.setEditingState(blank);
+  }
+  @override
+  void performAction(TextInputAction action) => sink('\n');
+  @override
+  void performPrivateCommand(String action, Map<String, dynamic> data) {}
+  @override
+  void updateFloatingCursor(RawFloatingCursorPoint point) {}
+  @override
+  void showAutocorrectionPromptRect(int start, int end) {}
+  @override
+  void connectionClosed() {
+    conn = null;
+    closed();
+  }
+}
+
 class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin {
   late final Ticker _ticker;
   /// The game this view shows and runs.
@@ -695,6 +742,9 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
   Duration _last = Duration.zero;
   final _focus = FocusNode();
   Size _screen = Size.zero;
+  /// On a phone, the keyboard while a game menu's TextField has the typing.
+  TextInputConnection? _typist;
+  late final _Typist _client = _Typist((t) => g.typed += t, () => _typist = null);
 
   @override
   void initState() {
@@ -706,6 +756,7 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
   @override
   void dispose() {
     _viewGames.remove(g);
+    _typist?.close();
     _ticker.dispose();
     _focus.dispose();
     super.dispose();
@@ -739,7 +790,24 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
     g.frames++;
     g.wheel = 0;
     g.typed = '';
+    _keyboard();
     setState(() {});
+  }
+
+  /// A phone shows its keyboard while a TextField has the typing, and hides
+  /// it after. (A computer's keys come as key presses.)
+  void _keyboard() {
+    if (defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS) return;
+    if (ely.uiTyping && _typist == null) {
+      final c = TextInput.attach(_client, const TextInputConfiguration(autocorrect: false, enableSuggestions: false, inputAction: TextInputAction.done));
+      _client.conn = c;
+      c.setEditingState(_Typist.blank);
+      c.show();
+      _typist = c;
+    } else if (!ely.uiTyping && _typist != null) {
+      _typist!.close();
+      _typist = null;
+    }
   }
 
   /// Screen position → game position (the game is scaled to fit, centred).
@@ -819,6 +887,11 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
             g.typed += '\b';
           } else if (e.physicalKey == PhysicalKeyboardKey.enter || e.physicalKey == PhysicalKeyboardKey.numpadEnter) {
             g.typed += '\n';
+          } else if ((HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed) && !HardwareKeyboard.instance.isAltPressed) {
+            // A shortcut, not a letter: Ctrl+V (Cmd+V) pastes into a TextField.
+            if (e is KeyDownEvent && e.physicalKey == PhysicalKeyboardKey.keyV && ely.uiTyping) {
+              Clipboard.getData('text/plain').then((d) => g.typed += _oneLine(d?.text ?? ''));
+            }
           } else if (e.character != null && e.character!.runes.every((r) => r >= 32 && r != 127)) {
             g.typed += e.character!;
           }

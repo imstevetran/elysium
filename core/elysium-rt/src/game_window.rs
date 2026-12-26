@@ -2361,6 +2361,12 @@ impl App {
             return;
         }
         crate::game3d::finish_frame();
+        crate::game_ui::frame_done();
+        // On a page: no TextField has the typing, so the keyboard goes away.
+        #[cfg(target_arch = "wasm32")]
+        if !crate::game_ui::typing() {
+            typist_blur();
+        }
         let (verts, verts3, runs, runs3, clear) = STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.pressed.clear();
@@ -2624,6 +2630,23 @@ impl ApplicationHandler for App {
         if matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::Touch(_)) {
             wake_audio();
         }
+        // A tap on a TextField: the keyboard comes up (a phone shows it only
+        // for a focus made during the tap); elsewhere it goes away.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let tap = match &event {
+                WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => Some(STATE.with(|s| s.borrow().mouse)),
+                WindowEvent::Touch(t) if t.phase == TouchPhase::Ended => self.gpu.as_ref().map(|gpu| self.game_point(gpu, t.location.x, t.location.y)),
+                _ => None,
+            };
+            if let Some((x, y)) = tap {
+                if crate::game_ui::field_at(x, y) {
+                    typist_focus();
+                } else {
+                    typist_blur();
+                }
+            }
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -2639,9 +2662,16 @@ impl ApplicationHandler for App {
             // web: "ArrowLeft", "Space", "KeyA", "Digit1", "Enter".
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed {
+                    // Ctrl (or Cmd) held, not as AltGr: a shortcut, not a letter.
+                    let held = |a: &str, b: &str| STATE.with(|s| s.borrow().down.contains(a) || s.borrow().down.contains(b));
+                    let command = (held("ControlLeft", "ControlRight") || held("SuperLeft", "SuperRight")) && !held("AltLeft", "AltRight");
                     let typed = match event.physical_key {
                         PhysicalKey::Code(winit::keyboard::KeyCode::Backspace) => Some("\u{8}".to_string()),
                         PhysicalKey::Code(winit::keyboard::KeyCode::Enter | winit::keyboard::KeyCode::NumpadEnter) => Some("\n".to_string()),
+                        // A paste (on a page the hidden text box takes it).
+                        #[cfg(not(target_arch = "wasm32"))]
+                        PhysicalKey::Code(winit::keyboard::KeyCode::KeyV) if command && crate::game_ui::typing() => crate::share::paste_text().map(|t| crate::share::one_line(&t)),
+                        _ if command => None,
                         _ => event.text.as_ref().map(|t| t.chars().filter(|c| !c.is_control()).collect()),
                     };
                     if let Some(t) = typed {
@@ -3159,6 +3189,71 @@ fn open_audio() -> Option<(cpal::Stream, Voices, f32)> {
         .ok()?;
     stream.play().ok()?;
     Some((stream, voices, rate))
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    /// The hidden text box that has the keyboard while a TextField has the
+    /// typing (made the first time one does).
+    static TYPIST: std::cell::RefCell<Option<wasm_bindgen::JsValue>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The hidden text box's code: what's typed in it (phone keyboards, IMEs,
+/// a paste) goes to `sink`, as the game's typed text. It holds one space,
+/// so a Backspace always has something to take away. Enter comes as a key.
+#[cfg(target_arch = "wasm32")]
+const TYPIST_JS: &str = r#"
+const oneLine = (t) => String(t ?? "").replace(/\r\n|[\r\n\t]/g, " ").replace(/[\u0000-\u001f\u007f]/g, "");
+const el = document.createElement("input");
+el.type = "text"; el.autocomplete = "off"; el.spellcheck = false; el.tabIndex = -1;
+el.setAttribute("autocapitalize", "off"); el.setAttribute("autocorrect", "off"); el.setAttribute("aria-hidden", "true");
+el.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;margin:0;font-size:16px;pointer-events:none;";
+el.value = " ";
+let composing = false;
+const take = () => {
+  const v = el.value;
+  if (v === "") sink("\b"); else if (v !== " ") sink(oneLine(v[0] === " " ? v.slice(1) : v));
+  el.value = " "; el.setSelectionRange(1, 1);
+};
+el.addEventListener("compositionstart", () => { composing = true; });
+el.addEventListener("compositionend", () => { composing = false; take(); });
+el.addEventListener("input", () => { if (!composing) take(); });
+el.addEventListener("paste", (e) => { e.preventDefault(); sink(oneLine(e.clipboardData && e.clipboardData.getData("text"))); });
+el.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) sink("\n"); });
+document.body.appendChild(el);
+return el;
+"#;
+
+/// The hidden text box takes the keyboard.
+#[cfg(target_arch = "wasm32")]
+fn typist_focus() {
+    use wasm_bindgen::JsCast;
+    TYPIST.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.is_none() {
+            let sink = wasm_bindgen::closure::Closure::<dyn FnMut(String)>::new(|text: String| STATE.with(|s| s.borrow_mut().typed.push_str(&text)));
+            let make = js_sys::Function::new_with_args("sink", TYPIST_JS);
+            *t = make.call1(&wasm_bindgen::JsValue::NULL, sink.as_ref()).ok();
+            sink.forget();
+        }
+        if let Some(el) = t.as_ref().and_then(|e| e.dyn_ref::<web_sys::HtmlElement>()) {
+            let _ = el.focus();
+        }
+    });
+}
+
+/// The hidden text box lets the keyboard go (a phone hides it).
+#[cfg(target_arch = "wasm32")]
+fn typist_blur() {
+    use wasm_bindgen::JsCast;
+    TYPIST.with(|t| {
+        if let Some(el) = t.borrow().as_ref().and_then(|e| e.dyn_ref::<web_sys::HtmlElement>()) {
+            let active = web_sys::window().and_then(|w| w.document()).and_then(|d| d.active_element());
+            if active.as_ref().map(|a| a.is_same_node(Some(el))) == Some(true) {
+                let _ = el.blur();
+            }
+        }
+    });
 }
 
 /// In a browser the sound starts paused until the player presses something:

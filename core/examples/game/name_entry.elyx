@@ -1,0 +1,24 @@
+// A name typed into a game's menu (`game.ui`): a tap on the field gives it
+// the typing. A phone shows its keyboard for it, and a paste (Ctrl+V, Cmd+V
+// or a phone keyboard's) goes in as one line.
+
+var name = ""
+
+/// The card: what's been typed, and the field to type it in.
+component NameCard {
+    render {
+        <Card>
+            <Column spacing={8}>
+                <Text>"Hello, " + name</Text>
+                <TextField value={name} onChange={(v) -> { name = v }} />
+            </Column>
+        </Card>
+    }
+}
+
+func main() {
+    game.run("Name", 320, 160, (dt) -> {
+        game.clear("#14161f")
+        game.ui("NameCard", 20.0, 20.0, 280.0)
+    })
+}

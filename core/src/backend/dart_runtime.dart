@@ -3381,6 +3381,9 @@ _UiView? _uiTree(String cls, dynamic props) {
 /// place in the walk (`Menu#3`).
 String? _uiGrabbed, _uiFocused;
 
+/// Whether a game menu's TextField has the typing (the keyboard is wanted).
+bool get uiTyping => _uiFocused != null;
+
 const _uiContainers = {'Column', 'Row', 'Card', 'ListView', 'Screen', 'ScrollView', 'Stack'};
 String _uiText(dynamic v) => v is String ? v : show(v);
 double? _uiNum(dynamic v) => v is num ? v.toDouble() : null;

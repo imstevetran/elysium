@@ -48,6 +48,10 @@ thread_local! {
     /// place in the walk (`Menu#3`).
     static GRABBED: RefCell<Option<String>> = const { RefCell::new(None) };
     static FOCUSED: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The TextFields drawn this frame (where a tap starts typing), in game pixels.
+    static FIELDS: RefCell<Vec<[f64; 4]>> = const { RefCell::new(Vec::new()) };
+    /// Those of the frame before, while this one is drawn.
+    static FIELDS_SHOWN: RefCell<Vec<[f64; 4]>> = const { RefCell::new(Vec::new()) };
 }
 
 fn key(v: &V, k: &str) -> V {
@@ -70,6 +74,22 @@ fn num(v: &V) -> Option<f32> {
         V::Float(f) => Some(*f as f32),
         _ => None,
     }
+}
+
+
+/// Whether a game menu's TextField has the typing (the keyboard is wanted).
+pub fn typing() -> bool {
+    FOCUSED.with(|f| f.borrow().is_some())
+}
+
+/// Whether (x, y), in game pixels, is on a TextField drawn last frame.
+pub fn field_at(x: f64, y: f64) -> bool {
+    FIELDS_SHOWN.with(|f| f.borrow().iter().any(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]))
+}
+
+/// The frame is drawn: its TextFields are the ones a tap can find.
+pub fn frame_done() {
+    FIELDS.with(|f| FIELDS_SHOWN.with(|s| *s.borrow_mut() = std::mem::take(&mut *f.borrow_mut())));
 }
 
 /// The component `cls` at `place`: the same instance as last frame if it
@@ -441,6 +461,9 @@ pub fn ui(a: &[V]) -> R {
                     x => text(&x),
                 };
                 let focused = FOCUSED.with(|f| f.borrow().as_deref() == Some(id.as_str()));
+                if on {
+                    FIELDS.with(|f| f.borrow_mut().push([bx as f64, by as f64, bw as f64, bh as f64]));
+                }
                 let mut value = old.clone();
                 if focused && on && !typed.is_empty() {
                     for ch in typed.chars() {

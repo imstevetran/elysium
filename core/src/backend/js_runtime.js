@@ -2360,6 +2360,59 @@ const __ely = (() => {
     };
     // What was typed this frame, for a TextField ("\b" for a Backspace, "\n" for Enter).
     let typed = "";
+    // The game menu's TextFields drawn last frame (where a tap starts typing),
+    // whether one has the typing, and the hidden text box that takes it.
+    let fields = [], typing = false, typist = null;
+    // Pasted text in a TextField: one line (line breaks and tabs become spaces).
+    const oneLine = (t) => String(t ?? "").replace(/\r\n|[\r\n\t]/g, " ").replace(/[\u0000-\u001f\u007f]/g, "");
+    // A hidden text box that has the keyboard while a game menu's TextField
+    // has the typing: a phone shows its keyboard for it, and what phone
+    // keyboards and IMEs send without key presses arrives through it. It
+    // holds one space, so a Backspace always has something to take away.
+    function makeTypist(sink, keys) {
+      if (typeof document === "undefined") return null;
+      let el = null, composing = false;
+      const take = () => {
+        const v = el.value;
+        if (v === "") sink("\b");
+        else if (v !== " ") sink(oneLine(v[0] === " " ? v.slice(1) : v));
+        el.value = " ";
+        el.setSelectionRange(1, 1);
+      };
+      const make = () => {
+        el = document.createElement("input");
+        el.type = "text";
+        el.autocomplete = "off";
+        el.spellcheck = false;
+        el.setAttribute("autocapitalize", "off");
+        el.setAttribute("autocorrect", "off");
+        el.setAttribute("aria-hidden", "true");
+        el.tabIndex = -1;
+        // (16px, so a phone doesn't zoom in on it.)
+        el.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;margin:0;font-size:16px;pointer-events:none;";
+        el.value = " ";
+        el.addEventListener("compositionstart", () => { composing = true; });
+        el.addEventListener("compositionend", () => { composing = false; take(); });
+        el.addEventListener("input", () => { if (!composing) take(); });
+        el.addEventListener("paste", (e) => { e.preventDefault(); sink(oneLine(e.clipboardData?.getData("text"))); });
+        if (keys) { el.addEventListener("keydown", keys[0]); el.addEventListener("keyup", keys[1]); }
+        document.body.appendChild(el);
+      };
+      return {
+        // Key presses it has: their letters come through it, not the key.
+        has: (e) => el !== null && e.target === el,
+        focus(x, y) {
+          if (!el) make();
+          el.style.left = Math.round(x) + "px";
+          el.style.top = Math.round(y) + "px";
+          if (document.activeElement !== el) el.focus({ preventScroll: true });
+          el.setSelectionRange(1, 1);
+        },
+        blur() { if (el && document.activeElement === el) el.blur(); },
+      };
+    }
+    // The TextField drawn last frame at (x, y), if any.
+    const fieldAt = (list, x, y) => list.some(([fx, fy, fw, fh]) => x >= fx && x < fx + fw && y >= fy && y < fy + fh);
     // Fingers and pens on the screen, by pointer id, in the order they touched.
     const touches = new Map();
     // The same names and hex forms as the native and Flutter games.
@@ -2452,7 +2505,9 @@ const __ely = (() => {
         : `width:${W}px;height:${H}px;max-width:100vw;max-height:100vh;object-fit:contain;display:block;margin:auto;touch-action:none`;
       canvas.tabIndex = 0;
       document.body.style.cssText = "margin:0;background:#000;display:grid;place-items:center;min-height:100vh;overflow:hidden";
-      (document.getElementById("app") || document.body).appendChild(canvas);
+      // (The build's first draw, there until now, makes way for the game.)
+      const host = document.getElementById("app");
+      if (host) host.replaceChildren(canvas); else document.body.appendChild(canvas);
       canvas.focus();
       ctx = canvas.getContext("2d");
       // The canvas holds the screen's pixels (sharp on a phone); drawing is
@@ -2491,15 +2546,22 @@ const __ely = (() => {
       };
       addEventListener("keydown", wake);
       addEventListener("pointerdown", wake);
+      typist = makeTypist((t) => { typed += t; });
       addEventListener("keydown", (e) => {
-        if (e.key === "Backspace") typed += "\b";
+        // (In the hidden text box, letters and Backspace come as its input.)
+        const inField = typist && typist.has(e);
+        if (e.isComposing || e.keyCode === 229) {}
         else if (e.key === "Enter") typed += "\n";
+        else if (inField) {}
+        else if (e.key === "Backspace") typed += "\b";
         else if ([...e.key].length === 1 && !e.ctrlKey && !e.metaKey) typed += e.key;
         syncMods(e);
         if (!down.has(key(e))) pressed.add(key(e));
         down.add(key(e));
-        if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
+        if (!inField && (e.code.startsWith("Arrow") || e.code === "Space")) e.preventDefault();
       });
+      // Pasted while a TextField has the typing but not the hidden box.
+      addEventListener("paste", (e) => { if (typing && !(typist && typist.has(e))) typed += oneLine(e.clipboardData?.getData("text")); });
       addEventListener("keyup", (e) => { down.delete(key(e)); syncMods(e); });
       // The event says which modifiers are held: a Ctrl let go while the
       // page wasn't looking (or never seen going down) is put right.
@@ -2535,7 +2597,12 @@ const __ely = (() => {
       };
       canvas.addEventListener("pointerdown", (e) => { if (at(e)) { mdown = true; mpressed = true; } if (e.pointerType === "mouse") { if (!mbuttons.has(e.button)) mbpressed.add(e.button); mbuttons.add(e.button); } try { canvas.setPointerCapture(e.pointerId); } catch {} });
       // Each mouse button (0 left, 1 middle, 2 right, 3 back, 4 forward); the page's menu stays away.
-      canvas.addEventListener("pointerup", (e) => { if (e.pointerType === "mouse") mbuttons.delete(e.button); });
+      canvas.addEventListener("pointerup", (e) => {
+        if (e.pointerType === "mouse") mbuttons.delete(e.button);
+        // A tap on a TextField: the keyboard comes up (a phone shows it only
+        // for a focus made during the tap).
+        if (typist) { if (fieldAt(fields, mx, my)) typist.focus(e.clientX, e.clientY); else typist.blur(); }
+      });
       canvas.addEventListener("contextmenu", (e) => e.preventDefault());
       // In lines (a page's pixels at about 20 a line), down positive; the page doesn't scroll.
       canvas.addEventListener("wheel", (e) => { e.preventDefault(); wheel += e.deltaMode === 1 ? e.deltaY : e.deltaMode === 2 ? e.deltaY * 20 : e.deltaY / 20; }, { passive: false });
@@ -2568,6 +2635,8 @@ const __ely = (() => {
         fit();
         readPads();
         cursorUi = "";
+        fields = [];
+        typing = false;
         try {
           frame(dt);
           flush3();
@@ -2585,6 +2654,8 @@ const __ely = (() => {
         wheel = 0;
         drops = [];
         typed = "";
+        // No TextField has the typing: the keyboard goes away.
+        if (!typing && typist) typist.blur();
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
@@ -2602,7 +2673,7 @@ const __ely = (() => {
         canvas, ctx: canvas.getContext("2d"), frame, W: 1, H: 1, last: performance.now(), cursor: "",
         choice: { name: "default", pictures: [], hot: [0, 0], fps: 0 },
         mx: 0, my: 0, mdown: false, mpressed: false, wheel: 0, mbuttons: new Set(), mbpressed: new Set(),
-        down: new Set(), pressed: new Set(), typed: "",
+        down: new Set(), pressed: new Set(), typed: "", fields: [], typing: false, typist: null,
       };
       canvas.tabIndex = 0;
       const at = (e) => { const r = canvas.getBoundingClientRect(); st.mx = e.clientX - r.left; st.my = e.clientY - r.top; };
@@ -2620,15 +2691,24 @@ const __ely = (() => {
       canvas.addEventListener("wheel", (e) => { e.preventDefault(); st.wheel += e.deltaMode === 1 ? e.deltaY : e.deltaMode === 2 ? e.deltaY * 20 : e.deltaY / 20; }, { passive: false });
       // Keys while it has the focus (a click gives it).
       const key = (e) => e.code || e.key;
-      canvas.addEventListener("keydown", (e) => {
-        if (e.key === "Backspace") st.typed += "\b";
+      const keyDown = (e) => {
+        const inField = st.typist && st.typist.has(e);
+        if (e.isComposing || e.keyCode === 229) {}
         else if (e.key === "Enter") st.typed += "\n";
+        else if (inField) {}
+        else if (e.key === "Backspace") st.typed += "\b";
         else if ([...e.key].length === 1 && !e.ctrlKey && !e.metaKey) st.typed += e.key;
         if (!st.down.has(key(e))) st.pressed.add(key(e));
         st.down.add(key(e));
-        if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
-      });
-      canvas.addEventListener("keyup", (e) => st.down.delete(key(e)));
+        if (!inField && (e.code.startsWith("Arrow") || e.code === "Space")) e.preventDefault();
+      };
+      const keyUp = (e) => st.down.delete(key(e));
+      canvas.addEventListener("keydown", keyDown);
+      canvas.addEventListener("keyup", keyUp);
+      // While its TextField has the typing, the keys go to the hidden box.
+      st.typist = makeTypist((t) => { st.typed += t; }, [keyDown, keyUp]);
+      canvas.addEventListener("paste", (e) => { if (st.typing) st.typed += oneLine(e.clipboardData?.getData("text")); });
+      canvas.addEventListener("pointerup", (e) => { if (st.typist) { if (fieldAt(st.fields, st.mx, st.my)) st.typist.focus(e.clientX, e.clientY); else st.typist.blur(); } });
       canvas.addEventListener("blur", () => st.down.clear());
       embeds.add(st);
       if (!start) start = performance.now();
@@ -2651,9 +2731,11 @@ const __ely = (() => {
         const dt = Math.min((now - st.last) / 1000, 0.1);
         st.last = now;
         // The game's state becomes this view's while its frame runs.
-        const saved = [ctx, W, H, scale, fill, cursor, mx, my, mdown, mpressed, wheel, mbuttons, mbpressed, down, pressed, typed];
+        const saved = [ctx, W, H, scale, fill, cursor, mx, my, mdown, mpressed, wheel, mbuttons, mbpressed, down, pressed, typed, fields, typing, typist];
+        st.fields = [];
         [ctx, W, H, scale, fill, cursor] = [st.ctx, st.W, st.H, 1, false, st.choice];
         [mx, my, mdown, mpressed, wheel, mbuttons, mbpressed, down, pressed, typed] = [st.mx, st.my, st.mdown, st.mpressed, st.wheel, st.mbuttons, st.mbpressed, st.down, st.pressed, st.typed];
+        [fields, typing, typist] = [st.fields, false, st.typist];
         cursorUi = "";
         try {
           readPads();
@@ -2666,9 +2748,10 @@ const __ely = (() => {
           const want = cursorAt((now - start) / 1000);
           if (want !== st.cursor) { st.canvas.style.cursor = want; st.cursor = want; }
           // What the frame changed: its cursor, and a click a menu used up.
-          st.choice = cursor; st.mpressed = mpressed;
-          [ctx, W, H, scale, fill, cursor, mx, my, mdown, mpressed, wheel, mbuttons, mbpressed, down, pressed, typed] = saved;
+          st.choice = cursor; st.mpressed = mpressed; st.typing = typing;
+          [ctx, W, H, scale, fill, cursor, mx, my, mdown, mpressed, wheel, mbuttons, mbpressed, down, pressed, typed, fields, typing, typist] = saved;
         }
+        if (!st.typing && st.typist) st.typist.blur();
         st.pressed.clear(); st.mpressed = false; st.mbpressed.clear(); st.wheel = 0; st.typed = "";
       }
       frames++;
@@ -4124,7 +4207,7 @@ const __ely = (() => {
         return null;
       },
       theme: (light, dark) => { themeLight = light ?? null; themeDark = dark ?? null; return null; },
-      _draw: () => ({ ctx, picture, shade, col, role, themeValue, wantCursor: (c) => { cursorUi = c; }, mouse: () => [mx, my, mpressed, mdown], used: () => { mpressed = false; }, typed: () => { const t = typed; typed = ""; return t; } }),
+      _draw: () => ({ ctx, picture, shade, col, role, themeValue, wantCursor: (c) => { cursorUi = c; }, mouse: () => [mx, my, mpressed, mdown], used: () => { mpressed = false; }, typed: () => { const t = typed; typed = ""; return t; }, field: (x, y, w, h) => { fields.push([x, y, w, h]); }, typing: (on) => { typing = on; } }),
       ...three,
     };
     // 3D goes under 2D: the triangles so far are drawn before any 2D drawing.
@@ -4347,6 +4430,7 @@ const __ely = (() => {
           return;
         }
         if (v.name === "TextField") {
+          if (on) d.field(bx, by, bw, bh);
           let value = v.a.value === null || v.a.value === undefined ? "" : txt(v.a.value);
           if (focused === id && typed && on) {
             for (const ch of typed) {
@@ -4400,6 +4484,7 @@ const __ely = (() => {
       });
       // A press outside this component's TextField takes the typing away from it.
       if (pressed && !focusHere && focused && focused.startsWith(name + "#")) focused = null;
+      if (focused !== null) d.typing(true);
       for (const [f, value] of calls) f(value);
       if (pressed && clicked && !used) {
         clicked(null);

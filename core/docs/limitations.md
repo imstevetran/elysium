@@ -37,8 +37,9 @@ on [Discord](https://discord.gg/b2jmJ65ep5) or in an issue.
   and on a canvas page, sticks and buttons both work.
 - Radio controllers (an RC transmitter's receiver: CRSF, SBUS, iBus, PPM)
   aren't read yet; they're the next step of the `input` module.
-- A text field in a game's menus (`game.ui`) takes typing from a keyboard,
-  but not pasting, and a phone's on-screen keyboard doesn't open for it.
+- A text field in a game's menus (`game.ui`) takes typing, a paste and a
+  phone's keyboard, but it has no caret to move, no selection and no
+  right-click menu: it adds at the end and Backspace takes from the end.
   An app's own screens (`.elyx`) have full text fields everywhere.
 
 ## Boards

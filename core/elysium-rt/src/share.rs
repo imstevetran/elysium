@@ -146,6 +146,27 @@ fn page(params: &str, body: &str, args: &[&str]) {
     let _ = f.apply(&wasm_bindgen::JsValue::NULL, &a);
 }
 
+/// The clipboard's text (for a paste into a game menu's TextField), from
+/// the system's own tool; nil when there's none or no tool.
+#[cfg(not(all(target_arch = "wasm32", feature = "webgpu")))]
+pub(crate) fn paste_text() -> Option<String> {
+    use std::process::{Command, Stdio};
+    let run = |cmd: &str, args: &[&str]| Command::new(cmd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string());
+    if cfg!(target_os = "macos") {
+        run("pbpaste", &[])
+    } else if cfg!(windows) {
+        // (Get-Clipboard ends what it prints with a line break of its own.)
+        run("powershell", &["-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw"]).map(|t| t.strip_suffix("\r\n").map(str::to_string).unwrap_or(t))
+    } else {
+        run("wl-paste", &["-n"]).or_else(|| run("xclip", &["-selection", "clipboard", "-o"])).or_else(|| run("xsel", &["--clipboard", "--output"]))
+    }
+}
+
+/// Pasted text in a TextField: one line (line breaks and tabs become spaces).
+pub(crate) fn one_line(t: &str) -> String {
+    t.replace("\r\n", " ").chars().map(|c| if matches!(c, '\r' | '\n' | '\t') { ' ' } else { c }).filter(|c| !c.is_control()).collect()
+}
+
 /// Run a command with `input` on its standard input; whether it worked.
 #[cfg(not(all(target_arch = "wasm32", feature = "webgpu")))]
 fn pipe(cmd: &str, args: &[&str], input: &[u8]) -> bool {
@@ -207,5 +228,12 @@ mod tests {
         assert_eq!(super::base64(b"P"), "UA==");
         assert_eq!(super::plain_name("../x/house.png"), "house.png");
         assert_eq!(super::plain_name(""), "file");
+    }
+
+    #[test]
+    fn a_paste_is_one_line() {
+        assert_eq!(super::one_line("Lee\r\nSmith\tJr\n"), "Lee Smith Jr ");
+        assert_eq!(super::one_line("a\u{7}b\u{1b}"), "ab");
+        assert_eq!(super::one_line("日本"), "日本");
     }
 }
