@@ -338,8 +338,22 @@ func step(dt: Float) {
     }
 }
 
+/// The controls: Esc or a controller's Start button pauses (players can remap it).
+func setUp() {
+    input.bind("pause", ["Esc", "pad:Start"])
+}
+
+/// What the controls did this frame.
+func controls() {
+    if input.pressed("pause") {
+        paused = !paused
+    }
+}
+
 func main() {
+    setUp()
     game.run("{Title}", 480, 320, (dt) -> {
+        controls()
         if !paused {
             step(dt)
         }
@@ -357,6 +371,22 @@ spec "the ball" {
         step(0.1)
         expect x == 440.0
         expect speed < 0.0
+    }
+}
+
+spec "the controls" {
+    it "pause with Esc, and play again" {
+        setUp()
+        paused = false
+        input.simulate("Esc", 1.0)
+        controls()
+        expect paused
+        input.tick(0.016)
+        input.simulate("Esc", 0.0)
+        input.tick(0.016)
+        input.simulate("pad:Start", 1.0)
+        controls()
+        expect !paused
     }
 }
 "##;
@@ -440,6 +470,7 @@ elysium build --target windows {entry}                # a Windows .exe, from any
 elysium test {entry}                                  # the spec blocks
 ```
 
+Esc or a controller's Start button pauses it (the `pause` action, bound in `setUp`).
 Pictures, sounds and videos go in `assets/`.
 "##;
 
