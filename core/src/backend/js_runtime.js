@@ -3779,6 +3779,12 @@ const __ely = (() => {
       return img.complete && img.naturalWidth ? img : null;
     }
     // Start loading a model from the assets (once); models.get(name) has it when it's in.
+    function ready(name) {
+      // (Off the page, on Node, nothing loads: there's nowhere to draw it.)
+      if (typeof document === "undefined") return false;
+      if (/\.(obj|gltf|glb)$/i.test(name)) { loadModel(name); return !!models.get(name); }
+      return picture(name) != null;
+    }
     function loadModel(name) {
       if (!models.has(name)) {
         models.set(name, null);
@@ -3913,7 +3919,9 @@ const __ely = (() => {
         for (let k = 0; k + 2 < ix.length; k += 3) {
           const p = [corner(num(ix[k], 0)), corner(num(ix[k + 1], 0)), corner(num(ix[k + 2], 0))];
           if (p.some((q) => !q)) continue;
-          t.push({ p, uv: p.map((q) => [times(q[0], rep), times(q[2], rep)]), n: null });
+          // Lit from the side it faces (its winding), as a box's faces are.
+          const n = norm3(cross3(sub3(p[1], p[0]), sub3(p[2], p[0])));
+          t.push({ p, uv: p.map((q) => [times(q[0], rep), times(q[2], rep)]), n: [n, n, n] });
         }
         const moved = placed3(t); cast(moved, null); emit(moved, c, null); return null;
       },
@@ -4091,6 +4099,10 @@ const __ely = (() => {
       padAxis: (i, a) => pads[i]?.axes[a] ?? 0,
       padPressed: (i, b) => (pads[i]?.buttons[b]?.value ?? 0) > 0.5 && !((padsBefore[i]?.[b] ?? 0) > 0.5),
       mouseX: () => mx, mouseY: () => my, mouseDown: () => mdown, mousePressed: () => mpressed, wheel: () => wheel, drops: () => drops, filesOver: () => filesOver,
+      // A model or picture of the assets: whether it has loaded (asking
+      // starts fetching it), and fetching several before they're drawn.
+      loaded: (name) => ready(String(name)),
+      preload: (names) => { for (const n of Array.isArray(names) ? names : []) ready(String(n)); return null; },
       width: () => W, height: () => H,
       // The canvas draws the 3D a triangle at a time: no per-pixel effects.
       gpu: () => false,

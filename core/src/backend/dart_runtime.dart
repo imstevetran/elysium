@@ -1896,6 +1896,8 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
   for (final n in ['keyDown', 'keyPressed', 'mouseDown', 'mousePressed', 'mouseButton', 'mouseButtonPressed', 'padPressed']) n: (a) => false,
   for (final n in ['keysDown', 'keysPressed', 'drops']) n: (a) => <dynamic>[],
   'filesOver': (a) => 0,
+  'loaded': (a) => false,
+  'preload': (a) => null,
   for (final n in ['frame', 'pads']) n: (a) => 0,
   'padName': (a) => '',
   for (final n in ['padButton', 'padAxis']) n: (a) => 0.0,
@@ -3100,7 +3102,9 @@ class Scene3D {
           final p = [corner(ix[k]), corner(ix[k + 1]), corner(ix[k + 2])];
           if (p.contains(null)) continue;
           final q = p.cast<P3>();
-          t.add(Face3(q, [for (final c in q) [_times(c[0], rep(2)), _times(c[2], rep(2))]]));
+          // Lit from the side it faces (its winding), as a box's faces are.
+          final n = _norm(_cross(_sub(q[1], q[0]), _sub(q[2], q[0])));
+          t.add(Face3(q, [for (final c in q) [_times(c[0], rep(2)), _times(c[2], rep(2))]], [n, n, n]));
         }
         // (Cut in pieces, as a closed shape's faces are, to sort among them.)
         final moved = _pieces(_placed3(t));
@@ -3286,6 +3290,9 @@ class Scene3D {
     }
     return loaded;
   }
+
+  /// Whether the model `file` has loaded (asking starts loading it).
+  bool loadedModel(String file, Object? Function(String) model) => _load(file: file, model: model) != null;
 
   List<Part3> _posed(String file, (List<Part3>, GltfModel?) loaded) {
     final p = _poses[file];

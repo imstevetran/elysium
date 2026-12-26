@@ -382,6 +382,24 @@ fn shapes_turn_and_meshes_draw() {
     assert!(px(290, 240).0 > px(380, 240).0 + 30, "{:?} {:?}", px(290, 240), px(380, 240));
 }
 
+/// game.preload and game.loaded (examples/game3d/loaded.ely): a model and a
+/// picture of the assets are ready, a missing model isn't.
+#[test]
+fn models_and_pictures_say_when_they_have_loaded() {
+    if !have_cargo() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-loaded-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let exe = work.join(if cfg!(windows) { "loaded.exe" } else { "loaded" });
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium")).arg("build").arg(root.join("examples/game3d/loaded.ely")).arg("-o").arg(&exe).output().unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let run = Command::new(&exe).current_dir(&work).output().unwrap();
+    let _ = std::fs::remove_dir_all(&work);
+    assert_eq!(String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n").trim(), "true\ntrue\nfalse", "{}", String::from_utf8_lossy(&run.stderr));
+}
+
 /// game.addLight: more lights besides game.light's, in colours. The
 /// sphere's right side faces away from the main light (from the upper
 /// left), so only the added warm light from the right can light it; its underside faces

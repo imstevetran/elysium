@@ -279,6 +279,12 @@ class _Game {
   /// (it isn't drawn until it has loaded).
   final Map<String, ui.Image?> images = {};
 
+  bool _ready(String name) {
+    if (RegExp(r'\.(obj|gltf|glb)$', caseSensitive: false).hasMatch(name)) return three.loadedModel(name, _model);
+    if (!images.containsKey(name)) _load(name);
+    return images[name] != null;
+  }
+
   Future<void> _load(String name) async {
     images[name] = null;
     try {
@@ -545,6 +551,15 @@ class _Game {
     // Files dropped from the computer: none on Flutter (it needs a plugin for them).
     'drops': (a) => <dynamic>[],
     'filesOver': (a) => 0,
+    // A model or picture of the assets: whether it has loaded (asking starts
+    // loading it), and loading several before they're drawn.
+    'loaded': (a) => _ready('${a[0]}'),
+    'preload': (a) {
+      for (final n in a.isNotEmpty && a[0] is List ? a[0] as List : const []) {
+        _ready('$n');
+      }
+      return null;
+    },
     '_typed': (a) {
       final t = typed;
       typed = '';

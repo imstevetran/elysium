@@ -397,6 +397,10 @@ const TABLE: &[(&str, &str, &str)] = &[
     // Where the 3D shapes drawn next go: moved, turned (radians about x, then
     // y, then z) and sized; game.push keeps where they go now, game.pop
     // goes back to it.
+    // Whether a model or picture of the assets has loaded (asking starts
+    // loading it); preload starts loading several (the web fetches them).
+    ("game", "loaded", "(String) -> Bool"),
+    ("game", "preload", "([String]) -> Nil"),
     ("game", "push", "() -> Nil"),
     ("game", "pop", "() -> Nil"),
     ("game", "translate", "(Num, Num, Num) -> Nil"),

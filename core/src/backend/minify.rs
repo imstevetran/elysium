@@ -34,7 +34,10 @@ pub fn minify(code: &str) -> Result<Minified, String> {
         let mut program = Program::Module(module);
         program.visit_mut_with(&mut resolver(unresolved_mark, top_level_mark, false));
         let options = MinifyOptions {
-            compress: Some(CompressOptions { module: true, ..Default::default() }),
+            // collapse_vars and inline are off: each moved `let b = g()` into
+            // an `a && b` that reads it (inline after inlining the function
+            // it's in), so g() wasn't called when a was false (gap 114).
+            compress: Some(CompressOptions { module: true, collapse_vars: false, inline: 0, ..Default::default() }),
             mangle: Some(MangleOptions { top_level: Some(true), ..Default::default() }),
             ..Default::default()
         };
@@ -120,6 +123,17 @@ fn starts_badly(e: &Expr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A value given a name before another call keeps its place: the second
+    /// call runs even when the first value is false (gap 114: `let a = f()`,
+    /// `let b = g()`, `a && b` was folded into `f() && g()`).
+    #[test]
+    fn calls_named_before_an_and_all_run() {
+        let code = "const __ely = globalThis.__elyTest = { iadd: (a, b) => a + b };\nlet calls;\nfunction probe(n) {\n  calls = __ely.iadd(calls, 1);\n  return (n > 5);\n}\nfunction both() {\n  let a = probe(1);\n  let b = probe(2);\n  return (a && b);\n}\nclass App {\n  render() { return ((\"\" + both()) + \" \") + calls; }\n}\ncalls = 0;\nconsole.log(new App().render());\n";
+        let m = minify(code).unwrap();
+        let Ok(out) = std::process::Command::new("node").args(["--input-type=module", "-e", &m.code]).output() else { return };
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "false 2", "{}", m.code);
+    }
 
     #[test]
     fn it_gets_shorter_and_still_says_where_code_came_from() {

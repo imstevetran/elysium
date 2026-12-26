@@ -941,6 +941,20 @@ pub fn desugar_forms(program: &mut ast::Program) {
     fn is_true(e: &ast::Expr) -> bool {
         matches!(e, ast::Expr::Literal(n) if matches!(n.value, ast::Literal::Bool(true)))
     }
+    // The components that take a `submit` prop.
+    thread_local! {
+        static SUBMITS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    }
+    SUBMITS.with(|s| {
+        *s.borrow_mut() = program
+            .items
+            .iter()
+            .filter_map(|i| match &i.value {
+                ast::Item::Component(c) if c.params.iter().any(|p| p.name == "submit") => Some(c.name.clone()),
+                _ => None,
+            })
+            .collect()
+    });
     // Send the form from the fields and buttons under it (not into another Form).
     fn wire(c: &mut ast::ViewChild, send: &ast::ViewHandler) {
         match c {
@@ -963,7 +977,12 @@ pub fn desugar_forms(program: &mut ast::Program) {
                             let body = ast::Expr::Block(send.body.clone());
                             v.args.push(arg("onClick", ast::Expr::Lambda { params: Vec::new(), body: Box::new(ast::Node::new(body, at())) }));
                         }
-                        v.args.remove(i);
+                        // One that takes a submit prop of its own keeps it, to
+                        // give its Button (on the web, a real submit button:
+                        // the form's submit event sends it).
+                        if !SUBMITS.with(|s| s.borrow().contains(&v.name)) {
+                            v.args.remove(i);
+                        }
                     }
                 }
                 for k in &mut v.children {
@@ -999,7 +1018,9 @@ pub fn desugar_forms(program: &mut ast::Program) {
                 }
             }
         }
-        if v.name == "TextField" && v.args.iter().any(|a| matches!(a.name.as_deref(), Some("label") | Some("error"))) {
+        if v.name == "TextField" && (!v.children.is_empty() || v.args.iter().any(|a| matches!(a.name.as_deref(), Some("label") | Some("error")))) {
+            // Views inside it (Spans) are its label, in their own type.
+            let runs = std::mem::take(&mut v.children);
             let label = take(v, "label");
             let error = take(v, "error");
             // How the label and the error look: labelSize, labelWeight,
@@ -1009,13 +1030,16 @@ pub fn desugar_forms(program: &mut ast::Program) {
             let label_color = take(v, "labelColor");
             let error_size = take(v, "errorSize").unwrap_or_else(|| lit(ast::Literal::Int(13)));
             let error_color = take(v, "errorColor").unwrap_or_else(|| lit(ast::Literal::String(if danger { "danger" } else { "#b3261e" }.into())));
+            let error_weight = take(v, "errorWeight");
+            // The room between the label, the field and the error.
+            let spacing = take(v, "fieldSpacing").unwrap_or_else(|| lit(ast::Literal::Int(4)));
             let mut field = std::mem::replace(v, ast::ViewNode { name: "Column".into(), args: Vec::new(), children: Vec::new(), handlers: Vec::new() });
             // Its place in a Row or a Stack goes to the Column round it.
             const PLACE: &[&str] = &["top", "left", "right", "bottom", "grow", "width", "minWidth", "maxWidth", "key"];
             let (placed, own): (Vec<_>, Vec<_>) = field.args.drain(..).partition(|a| a.name.as_deref().map_or(false, |n| PLACE.contains(&n)));
             field.args = own;
             v.args = placed;
-            v.args.push(arg("spacing", lit(ast::Literal::Int(4))));
+            v.args.push(arg("spacing", spacing));
             v.args.push(arg("align", lit(ast::Literal::String("stretch".into()))));
             if let Some(l) = label {
                 if !field.args.iter().any(|a| a.name.as_deref() == Some("description")) {
@@ -1027,6 +1051,31 @@ pub fn desugar_forms(program: &mut ast::Program) {
                     args.push(arg("color", c));
                 }
                 v.children.push(ast::ViewChild::View(ast::ViewNode { name: "Text".into(), args, children: Vec::new(), handlers: Vec::new() }));
+            } else if !runs.is_empty() {
+                // What a screen reader says for it: the runs' words, where they're written out.
+                let words: Option<String> = runs
+                    .iter()
+                    .map(|r| match r {
+                        ast::ViewChild::View(s) if s.name == "Span" => s.args.iter().find(|a| a.name.is_none()).and_then(|a| match &a.value {
+                            ast::Expr::Literal(n) => match &n.value {
+                                ast::Literal::String(t) => Some(t.clone()),
+                                _ => None,
+                            },
+                            _ => None,
+                        }),
+                        _ => None,
+                    })
+                    .collect();
+                if let Some(w) = words {
+                    if !field.args.iter().any(|a| a.name.as_deref() == Some("description")) {
+                        field.args.push(arg("description", lit(ast::Literal::String(w.trim().to_string()))));
+                    }
+                }
+                let mut args = vec![arg("size", label_size), arg("weight", label_weight), arg("labels", lit(ast::Literal::Bool(true)))];
+                if let Some(c) = label_color {
+                    args.push(arg("color", c));
+                }
+                v.children.push(ast::ViewChild::View(ast::ViewNode { name: "Text".into(), args, children: runs, handlers: Vec::new() }));
             }
             // The field says it's wrong, and what's wrong, to screen readers.
             if let Some(e) = &error {
@@ -1036,7 +1085,11 @@ pub fn desugar_forms(program: &mut ast::Program) {
             if let Some(e) = error {
                 let cond = ast::Expr::BinaryOp { op: ast::BinaryOpKind::Ne, left: Box::new(ast::Node::new(e.clone(), at())), right: Box::new(ast::Node::new(lit(ast::Literal::Nil), at())) };
                 let text = ast::Expr::BinaryOp { op: ast::BinaryOpKind::Coalesce, left: Box::new(ast::Node::new(e, at())), right: Box::new(ast::Node::new(lit(ast::Literal::String(String::new())), at())) };
-                let shown = ast::ViewNode { name: "Text".into(), args: vec![ast::ViewArg { name: None, value: text, binding: false, span: None }, arg("size", error_size), arg("color", error_color)], children: Vec::new(), handlers: Vec::new() };
+                let mut args = vec![ast::ViewArg { name: None, value: text, binding: false, span: None }, arg("size", error_size), arg("color", error_color)];
+                if let Some(w) = error_weight {
+                    args.push(arg("weight", w));
+                }
+                let shown = ast::ViewNode { name: "Text".into(), args, children: Vec::new(), handlers: Vec::new() };
                 v.children.push(ast::ViewChild::If { cond, then: vec![ast::ViewChild::View(shown)], els: Vec::new(), at: None });
             }
         }

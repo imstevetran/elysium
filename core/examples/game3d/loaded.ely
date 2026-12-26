@@ -1,0 +1,9 @@
+// game.preload starts loading models and pictures of the assets, and
+// game.loaded says whether one is ready (a missing one never is).
+
+func main() {
+    game.preload(["pyramid.obj", "crate.png"])
+    print(game.loaded("pyramid.obj"))
+    print(game.loaded("crate.png"))
+    print(game.loaded("missing.obj"))
+}

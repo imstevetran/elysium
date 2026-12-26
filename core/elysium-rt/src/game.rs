@@ -962,6 +962,18 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
         }
         "wheel" => Ok(V::Float(STATE.with(|s| s.borrow().wheel))),
         // Files dropped on the window this frame: name, path, size in bytes, where.
+        // game.loaded(name): whether a model or picture of the assets is
+        // ready (asking starts loading it); game.preload(names) starts them.
+        // Here the files are read at once, so they're ready when they exist.
+        "loaded" => Ok(V::Bool(crate::game3d::ready(&a.first().map(show).unwrap_or_default()))),
+        "preload" => {
+            if let Some(V::List(l)) = a.first() {
+                for name in l.borrow().iter() {
+                    crate::game3d::ready(&show(name));
+                }
+            }
+            Ok(V::Nil)
+        }
         "drops" => Ok(crate::value::list(
             STATE
                 .with(|s| s.borrow().drops.clone())

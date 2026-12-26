@@ -1,7 +1,18 @@
 // examples/sheet.elyx in the browser: a sheet peeks at the bottom of its
 // Stack; a tap on its handle, a drag, Enter or the app's button opens it.
 const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-const settle = () => new Promise((r) => setTimeout(r, 350));
+// Until the sheet stops moving (a slow machine takes longer than its
+// animation's 250 ms), up to 3 seconds.
+const settle = async () => {
+  const sheet = document.querySelector(".ely-sheet");
+  let last = -1;
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, i === 0 ? 300 : 100));
+    const now = sheet.getBoundingClientRect().height;
+    if (now === last) return;
+    last = now;
+  }
+};
 export default async (t) => {
   await frames();
   const sheet = document.querySelector(".ely-sheet");

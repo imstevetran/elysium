@@ -1,0 +1,28 @@
+// Two calls named before an `and`: both run, on every target and in a
+// release build (whose optimizer once folded the second into the `and`).
+
+var calls = 0
+
+/// Summary: Counts a call and says whether n is big.
+func probe(n: Int) -> Bool {
+    calls = calls + 1
+    n > 5
+}
+
+/// Summary: Asks both, then joins them.
+func both() -> Bool {
+    let a = probe(1)
+    let b = probe(2)
+    a && b
+}
+
+/// Summary: What a page shows: the answer and how many calls there were.
+class Report {
+    func text() -> String {
+        "" + both() + " " + calls
+    }
+}
+
+func main() {
+    print(Report().text())
+}

@@ -39,24 +39,40 @@ fn examples_run_on_node_with_expected_output() {
             .current_dir(&work)
             .output()
             .expect("run elysium");
-        let stdout = String::from_utf8_lossy(&run.stdout);
-        let code = run.status.code().unwrap_or(-1);
-        // Git on Windows may check the expected files out with CRLF.
-        let same = stdout.replace("\r\n", "\n").trim_end() == expected.replace("\r\n", "\n").trim_end();
-        if !same || code != expected_code {
-            failures.push(format!(
-                "{}: exit {} (expected {})\n--- got\n{}\n--- expected\n{}\n--- stderr\n{}",
-                name,
-                code,
-                expected_code,
-                stdout,
-                expected,
-                String::from_utf8_lossy(&run.stderr)
-            ));
+        check(&name, "", &run, &expected, expected_code, &mut failures);
+        // The release build (minified) does the same: its optimizer may
+        // not change what a program does (gap 114).
+        let small = work.join(format!("{}.release.js", name));
+        let built = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["build", "--target", "js", "--release"]).arg(&example).arg("-o").arg(&small).current_dir(&work).output().expect("build elysium");
+        if !built.status.success() {
+            failures.push(format!("{} (--release): the build failed\n{}", name, String::from_utf8_lossy(&built.stderr)));
+            continue;
         }
+        let run = Command::new("node").arg(&small).current_dir(&work).output().expect("run node");
+        check(&name, " (--release)", &run, &expected, expected_code, &mut failures);
     }
     let _ = std::fs::remove_dir_all(&work);
     assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}
+
+/// Whether a run printed `expected` and ended with `expected_code`.
+fn check(name: &str, how: &str, run: &std::process::Output, expected: &str, expected_code: i32, failures: &mut Vec<String>) {
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let code = run.status.code().unwrap_or(-1);
+    // Git on Windows may check the expected files out with CRLF.
+    let same = stdout.replace("\r\n", "\n").trim_end() == expected.replace("\r\n", "\n").trim_end();
+    if !same || code != expected_code {
+        failures.push(format!(
+            "{}{}: exit {} (expected {})\n--- got\n{}\n--- expected\n{}\n--- stderr\n{}",
+            name,
+            how,
+            code,
+            expected_code,
+            stdout,
+            expected,
+            String::from_utf8_lossy(&run.stderr)
+        ));
+    }
 }
 
 /// Plan item 11: a crash names the Elysium lines it went through, in the

@@ -2,9 +2,11 @@
 // submit button, a label and error styled by their props, and a Span kept
 // on one line (gaps 108, 109, 110).
 
-component Pill(label: String, onClick: () -> Nil) {
+// A button of your own: given submit, it's the form's submit button (its
+// own Button takes the prop on).
+component Pill(label: String, onClick: () -> Nil, submit: Bool = false) {
     render {
-        <Button label={label} radius={20} onClick={onClick()} />
+        <Button label={label} radius={20} submit={submit} onClick={onClick()} />
     }
 }
 
@@ -12,6 +14,9 @@ component App {
     state code = ""
     state sent = 0
     state problem: String? = nil
+    state email = ""
+    state note = ""
+    state notes = 0
 
     render {
         <Column padding={0} spacing={12}>
@@ -20,9 +25,17 @@ component App {
                 problem = if code.length == 5 { nil } else { "Five digits" }
             }>
                 <TextField label="ZIP" value=code labelSize={12} labelWeight={700} labelColor="#1f3a5f" errorColor="#9a3412" errorSize={12} error={problem} />
+                <TextField value=email fieldSpacing={10} errorWeight={700} error={if email == "x" { "Not an email" } else { nil }}>
+                    <Span>"Email "</Span>
+                    <Span color="#6b7280" weight={400}>"(optional)"</Span>
+                </TextField>
                 <Pill label="Go" submit={true} />
             </Form>
+            <Form onSubmit={notes = notes + 1}>
+                <TextField value=note />
+            </Form>
             <Text>"Sent " + sent</Text>
+            <Text>"Notes " + notes</Text>
             <Text>"Plans from "<Span wrap={false}>"$1,200 - $3,400 a month"</Span></Text>
         </Column>
     }

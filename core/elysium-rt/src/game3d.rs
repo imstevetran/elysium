@@ -1840,6 +1840,16 @@ struct Loaded {
 }
 
 /// A model from the assets; None when it can't be read (said once).
+/// Whether the model (OBJ, glTF) or picture `name` of the assets has loaded,
+/// loading it now if it hasn't.
+pub fn ready(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".obj") || crate::gltf::is_gltf(name) {
+        return model_named(name).is_some();
+    }
+    matches!(crate::game::load(name), Ok(Some(_)))
+}
+
 fn load_model(name: &str) -> Option<Loaded> {
     if crate::gltf::is_gltf(name) {
         let bytes = crate::game::asset_bytes(name)?;
@@ -2244,7 +2254,9 @@ fn shape(name: &str, a: &[V]) -> Option<R> {
                     if let (Some(a), Some(b), Some(c)) = (corner(*a), corner(*b), corner(*c)) {
                         // A picture is laid on it from above, a metre at a time.
                         let uv = |q: V3| [times(q[0], p.repeat), times(q[2], p.repeat)];
-                        tris.push(Tri { p: [a, b, c], uv: [uv(a), uv(b), uv(c)], n: None });
+                        // Lit from the side it faces (its winding), as a box's faces are.
+                        let n = norm(cross(sub(b, a), sub(c, a)));
+                        tris.push(Tri { p: [a, b, c], uv: [uv(a), uv(b), uv(c)], n: Some([n, n, n]) });
                     }
                 }
             }

@@ -3,7 +3,8 @@
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export default async (t) => {
   await wait(600);
-  const c = document.querySelector("canvas");
+  // (The game's canvas: the widest one on the page.)
+  const c = [...document.querySelectorAll("canvas")].sort((a, b) => b.width - a.width)[0];
   const ctx = c.getContext("2d");
   const k = c.width / 640;
   const px = (x, y) => [...ctx.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data].slice(0, 3);
