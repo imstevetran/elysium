@@ -209,7 +209,9 @@ pub const VIEWS: &[ViewSpec] = &[
     // inspector): `peek` tall, with a handle that opens it (a tap or a drag)
     // to `height`, or 85% of the Stack. Its views scroll inside it. With
     // `open` and `onChange` the app holds whether it's open; else it does.
-    ViewSpec { name: "Sheet", positional: None, named: &[("open", ArgType::Bool, false), ("peek", ArgType::Num, false), ("height", ArgType::Num, false)], events: &[("onChange", Some(ArgType::Bool))], children: true },
+    // Its `description` names its handle for screen readers, `radius` rounds
+    // its top corners, and `handleColor` colours its handle.
+    ViewSpec { name: "Sheet", positional: None, named: &[("open", ArgType::Bool, false), ("peek", ArgType::Num, false), ("height", ArgType::Num, false), ("handleColor", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: true },
     // A game in a box of the page: `onFrame` runs each frame with the seconds
     // since the last, and game.* draws in the box (game.width() is its width).
     ViewSpec { name: "Game", positional: None, named: &[], events: &[("onFrame", Some(ArgType::Float))], children: false },

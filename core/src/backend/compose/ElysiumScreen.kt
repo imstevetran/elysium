@@ -659,7 +659,8 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
     node.number("opacity")?.let { m = m.alpha(it.toFloat().coerceIn(0f, 1f)) }
     borderOf(node.text("border"))?.let { (w, c) -> m = m.border(w.dp, c, shape) }
     // Rounded corners clip what's inside (a picture, a game).
-    if ((node.number("radius") ?: 0.0) > 0) m = m.clip(shape)
+    // (A Sheet's radius rounds only its top corners, in SheetView.)
+    if ((node.number("radius") ?: 0.0) > 0 && node.type != "Sheet") m = m.clip(shape)
     // The ring the keyboard's focus draws: focusRing ("3 #2e7d32", or
     // "none"), else the theme's focus colour (or primary) and focusWidth.
     // Drawn inside the view, so a rounded parent doesn't cut it.
@@ -682,7 +683,7 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
     pointerIcon(node.text("cursor"))?.let { m = m.pointerHoverIcon(it) }
     // What a screen reader says: description (an icon-only button), a toggle's
     // pressed, an opening thing's expanded, and heading={1..6}.
-    val description = node.text("description")
+    val description = if (node.type == "Sheet") null else node.text("description")
     val pressed = node.bool("pressed")
     val expanded = node.bool("expanded")
     val heading = node.type == "Text" && node.number("heading") != null
@@ -894,7 +895,10 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
                 }
             }
             // A card that answers a click is a button for TalkBack and the keyboard.
-            "Sheet" -> SheetView(node, screen) { Kids(node, screen) }
+            // Its views stretch across it, as on the web and Flutter.
+            "Sheet" -> SheetView(node, screen) {
+                node.children.forEach { child -> key(child.key) { Box(Modifier.fillMaxWidth()) { NodeView(child, screen) } } }
+            }
             "Card" -> Card(
                 m.fillMaxWidth().clickable(enabled = "onClick" in node.events, role = androidx.compose.ui.semantics.Role.Button) { screen.send(node, "onClick") },
                 // Its own colour (and the one under the mouse or pressed), corners and shadow.
@@ -1205,7 +1209,8 @@ fun SheetView(node: Node, screen: Screen, content: @Composable () -> Unit) {
         val target = (dragged ?: if (open) full else peek).coerceIn(peek, full)
         val h by androidx.compose.animation.core.animateFloatAsState(target, if (dragged == null) androidx.compose.animation.core.tween(250) else androidx.compose.animation.core.snap(), label = "sheet")
         val density = androidx.compose.ui.platform.LocalDensity.current
-        val shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+        val corner = (node.number("radius") ?: 16.0).dp
+        val shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = corner, topEnd = corner)
         Column(
             Modifier.fillMaxWidth().height(h.dp)
                 .shadow(8.dp, shape)
@@ -1215,7 +1220,7 @@ fun SheetView(node: Node, screen: Screen, content: @Composable () -> Unit) {
                 Modifier.fillMaxWidth().height(24.dp)
                     .semantics {
                         this.role = androidx.compose.ui.semantics.Role.Button
-                        contentDescription = "Sheet"
+                        contentDescription = node.text("description") ?: "Sheet"
                         this.stateDescription = if (open) "expanded" else "collapsed"
                     }
                     .clickable { set(!open) }
@@ -1227,7 +1232,7 @@ fun SheetView(node: Node, screen: Screen, content: @Composable () -> Unit) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(36.dp, 4.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f), androidx.compose.foundation.shape.RoundedCornerShape(2.dp)))
+                Box(Modifier.size(36.dp, 4.dp).background(color(node.text("handleColor")) ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f), androidx.compose.foundation.shape.RoundedCornerShape(2.dp)))
             }
             Column(
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),

@@ -423,6 +423,13 @@ const __ui = (() => {
         d._peek = typeof a.peek === "number" ? a.peek : 96;
         d._height = typeof a.height === "number" ? a.height : null;
         if (!d._dragging) sheetAt(d, d._open);
+        // description names its handle; radius rounds its top corners only;
+        // handleColor colours the handle.
+        d.firstChild.setAttribute("aria-label", typeof a.description === "string" ? a.description : "Sheet");
+        d.removeAttribute("aria-label");
+        s.borderRadius = typeof a.radius === "number" ? a.radius + "px " + a.radius + "px 0 0" : "";
+        if (typeof a.handleColor === "string") { d.firstChild.style.setProperty("--ely-handle", color(a.handleColor)); d.firstChild.style.setProperty("--ely-handle-opacity", "1"); }
+        else { d.firstChild.style.removeProperty("--ely-handle"); d.firstChild.style.removeProperty("--ely-handle-opacity"); }
         break;
       case "Card":
         // A card that answers a click shows the pointer and lightens under it.
@@ -1013,10 +1020,12 @@ const __ui = (() => {
     .ely-stack:has(> .ely-sheet) { align-self: stretch; }
     .ely-sheet { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; background: var(--ely-surface, #fff); color: var(--ely-text, inherit); border-radius: 16px 16px 0 0; box-shadow: 0 -4px 24px rgba(0,0,0,.12); transition: height .25s cubic-bezier(.2,.8,.2,1); overflow: hidden; z-index: 1; }
     .ely-sheet-handle { flex: none; height: 24px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; }
-    .ely-sheet-handle::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: currentColor; opacity: .25; }
+    .ely-sheet-handle::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--ely-handle, currentColor); opacity: var(--ely-handle-opacity, .25); }
     .ely-sheet-body { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 0 16px 16px; }
     .ely-listview > * { content-visibility: auto; contain-intrinsic-size: auto 48px; }
     .ely-scrollview { overflow: auto; }
+    /* What scrolls keeps its size: a Sheet's and a ScrollView's views aren't squeezed. */
+    .ely-sheet-body > *, .ely-scrollview > * { flex-shrink: 0; }
     .ely-row { display: flex; align-items: center; width: 100%; box-sizing: border-box; }
     .ely-row > .ely-wide { flex: 1; }
     /* A Row in a Row is as wide as what it holds, so a group can sit at one end. */

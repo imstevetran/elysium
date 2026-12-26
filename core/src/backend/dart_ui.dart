@@ -2388,7 +2388,10 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
         peek: _num(a['peek']) ?? 96,
         height: _num(a['height']),
         onChange: change == null ? null : (bool v) => change(v),
-        child: _common(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _spaced(children, 8, true)), {...a, 'height': null, 'padding': a['padding'] ?? '0 16 16'}),
+        label: a['description'] is String ? a['description'] as String : 'Sheet',
+        radius: _num(a['radius']) ?? 16,
+        handleColor: _color(a['handleColor']),
+        child: _common(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _spaced(children, 8, true)), {...a, 'height': null, 'radius': null, 'description': null, 'padding': a['padding'] ?? '0 16 16'}),
       ));
     case 'Card':
       final click = on['onClick'];
@@ -2438,7 +2441,10 @@ class _Sheet extends StatefulWidget {
   final double? height;
   final void Function(bool)? onChange;
   final Widget child;
-  const _Sheet({this.open, required this.peek, this.height, this.onChange, required this.child});
+  final String label;
+  final double radius;
+  final Color? handleColor;
+  const _Sheet({this.open, required this.peek, this.height, this.onChange, required this.child, this.label = 'Sheet', this.radius = 16, this.handleColor});
   @override
   State<_Sheet> createState() => _SheetState();
 }
@@ -2470,7 +2476,7 @@ class _SheetState extends State<_Sheet> {
         final handle = Semantics(
           button: true,
           expanded: _open,
-          label: 'Sheet',
+          label: widget.label,
           onTap: () => _set(!_open),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -2483,7 +2489,7 @@ class _SheetState extends State<_Sheet> {
             child: SizedBox(
               height: 24,
               child: Center(
-                child: Container(width: 36, height: 4, decoration: BoxDecoration(color: (_role('text') ?? const Color(0xFF1C1B1F)).withValues(alpha: 0.25), borderRadius: BorderRadius.circular(2))),
+                child: Container(width: 36, height: 4, decoration: BoxDecoration(color: widget.handleColor ?? (_role('text') ?? const Color(0xFF1C1B1F)).withValues(alpha: 0.25), borderRadius: BorderRadius.circular(2))),
               ),
             ),
           ),
@@ -2497,7 +2503,7 @@ class _SheetState extends State<_Sheet> {
             width: double.infinity,
             decoration: BoxDecoration(
               color: surface,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(widget.radius)),
               boxShadow: const [BoxShadow(color: Color(0x1F000000), blurRadius: 24, offset: Offset(0, -4))],
             ),
             clipBehavior: Clip.antiAlias,

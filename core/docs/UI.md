@@ -470,7 +470,7 @@ component Plan {
 }
 ```
 
-See `examples/sheet.elyx`.
+Its views scroll inside it at their own size when they don't fit. Its `description` names its handle for screen readers ("Inspector"), `radius={28}` rounds its top corners, and `handleColor` colours the handle. See `examples/sheet.elyx`.
 
 The full example is `examples/responsive.elyx`.
 

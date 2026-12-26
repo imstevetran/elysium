@@ -473,7 +473,8 @@ struct NodeView: View {
 
     private var kids: some View {
         ForEach(node.children, id: \.key) { NodeView(node: $0, screen: screen) }
-            .environment(\.parent, Parent(row: node.type == "Row", stretch: node.text("align") == "stretch", cell: node.type == "Grid"))
+            // A Sheet stretches its views across it, as on the web and Flutter.
+            .environment(\.parent, Parent(row: node.type == "Row", stretch: node.text("align") == "stretch" || node.type == "Sheet", cell: node.type == "Grid"))
     }
 
     /// Fill the room: across from a stretching parent or a Grid, along with `grow`.
@@ -703,7 +704,8 @@ struct NodeView: View {
     }
 
     private var access: Access {
-        Access(description: node.text("description"), pressed: node.bool("pressed"), expanded: node.bool("expanded"), heading: node.type == "Text" ? node.number("heading") : nil)
+        // A Sheet's description names its handle instead.
+        Access(description: node.type == "Sheet" ? nil : node.text("description"), pressed: node.bool("pressed"), expanded: node.bool("expanded"), heading: node.type == "Text" ? node.number("heading") : nil)
     }
 
     /// A Button that paints its own colour: a plain background, or colours
@@ -747,7 +749,7 @@ struct NodeView: View {
                 pressedBackground: ownFill ? nil : node.text("pressedBackground"),
                 tint: ownFill ? nil : color(node.text("color")),
                 hoverTint: ownFill ? nil : color(node.text("hoverColor")),
-                radius: ownFill ? 0 : node.number("radius") ?? 0,
+                radius: ownFill || node.type == "Sheet" ? 0 : node.number("radius") ?? 0,
                 line: line(node.text("border")),
                 shadow: shadowOf(node.text("shadow"))
             ))
@@ -1068,7 +1070,7 @@ struct SheetView<Content: View>: View {
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 VStack(spacing: 0) {
-                    Capsule().fill(Color.primary.opacity(0.25)).frame(width: 36, height: 4)
+                    Capsule().fill(color(node.text("handleColor")) ?? Color.primary.opacity(0.25)).frame(width: 36, height: 4)
                         .frame(maxWidth: .infinity).frame(height: 24)
                         .contentShape(Rectangle())
                         .onTapGesture { set(!open) }
@@ -1081,7 +1083,7 @@ struct SheetView<Content: View>: View {
                                 set(abs(speed) > 120 ? speed > 0 : at > (peek + full) / 2)
                             })
                         .accessibilityElement()
-                        .accessibilityLabel("Sheet")
+                        .accessibilityLabel(node.text("description") ?? "Sheet")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityValue(open ? "expanded" : "collapsed")
                         .accessibilityAction { set(!open) }
@@ -1089,7 +1091,7 @@ struct SheetView<Content: View>: View {
                 }
                 .frame(height: h)
                 .frame(maxWidth: .infinity)
-                .background(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16).fill(role("surface") ?? Color(white: 1)).shadow(color: .black.opacity(0.12), radius: 12, y: -4))
+                .background(UnevenRoundedRectangle(topLeadingRadius: CGFloat(node.number("radius") ?? 16), topTrailingRadius: CGFloat(node.number("radius") ?? 16)).fill(role("surface") ?? Color(white: 1)).shadow(color: .black.opacity(0.12), radius: 12, y: -4))
                 .animation(dragged == nil ? .easeOut(duration: 0.25) : nil, value: h)
             }
         }

@@ -12,6 +12,12 @@ export default async (t) => {
   t.eq(Math.round(sheet.getBoundingClientRect().bottom), Math.round(stack.getBoundingClientRect().bottom), "at the bottom of its Stack");
   t.eq(Math.round(sheet.getBoundingClientRect().width), Math.round(stack.parentElement.getBoundingClientRect().width), "as wide as the room the Stack is in");
   t.eq(handle.getAttribute("role") + " " + handle.getAttribute("aria-expanded"), "button false", "its handle is a button");
+  t.eq(handle.getAttribute("aria-label") + " " + sheet.hasAttribute("aria-label"), "Inspector false", "named by the sheet's description");
+  const cs = getComputedStyle(sheet);
+  t.eq([cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomLeftRadius, cs.borderBottomRightRadius].join(" "), "28px 28px 0px 0px", "radius rounds its top corners");
+  t.eq(getComputedStyle(handle, "::before").backgroundColor, "rgb(214, 218, 213)", "handleColor");
+  const kept = [...sheet.querySelectorAll(".ely-sheet-body > *")].slice(-7).map((e) => Math.round(e.getBoundingClientRect().height));
+  t.eq(kept, [60, 80, 80, 80, 80, 80, 80], "views that don't fit keep their size (and scroll)");
   const tap = (y) => {
     handle.dispatchEvent(new PointerEvent("pointerdown", { clientY: y, pointerId: 1, bubbles: true }));
     handle.dispatchEvent(new PointerEvent("pointerup", { clientY: y, pointerId: 1, bubbles: true }));

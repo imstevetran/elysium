@@ -1,6 +1,8 @@
 // A bottom sheet, as a phone shows an inspector: the plan fills the screen
 // and the sheet sits over it, peeking, until a tap on its handle or a drag
 // opens it. The app holds whether it's open, so a button can open it too.
+// Its description names its handle, radius rounds its top corners, and
+// handleColor colours the handle.
 
 component Plan {
     state open = false
@@ -12,10 +14,15 @@ component Plan {
                 <Text size={20} weight={600}>"Oak Lane, 1,840 sq ft"</Text>
                 <Button label={if open { "Close the inspector" } else { "Open the inspector" }} onClick={open = !open} />
             </Column>
-            <Sheet peek={120} height={360} open={open} onChange={(o) -> { open = o }}>
+            <Sheet peek={120} height={360} open={open} onChange={(o) -> { open = o }} description="Inspector" radius={28} handleColor="#d6dad5">
                 <Text weight={600}>"Inspector"</Text>
                 <Text>"Bedrooms: " + rooms</Text>
                 <Button label="Add a bedroom" onClick={rooms = rooms + 1} />
+                // More than fits: the views keep their size and scroll.
+                <Row height={60} radius={14} background="#eeeeee" padding={12}><Text>"Rooms"</Text></Row>
+                for i in [1, 2, 3, 4, 5, 6] {
+                    <Column height={80} radius={16} background="#f4f4f4" />
+                }
             </Sheet>
         </Stack>
     }
