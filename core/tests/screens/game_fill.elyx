@@ -1,0 +1,16 @@
+// A Game that grows in a Row stretched down a growing Column: as big as
+// the room it is given, not its default 300 high.
+
+component App {
+    render {
+        <Column grow={1} align="stretch">
+            <Row grow={1} align="stretch">
+                <Game grow={1} onFrame={(dt) -> {
+                    game.clear("#14161f")
+                    game.text("" + game.width() + " x " + game.height(), 12.0, 12.0, 20.0, "white")
+                }} />
+                <Column width={300}><Text>"side"</Text></Column>
+            </Row>
+        </Column>
+    }
+}

@@ -1067,6 +1067,8 @@ const __ui = (() => {
     .ely-textfield { font: inherit; padding: 14px 16px; border: 1px solid var(--ely-border, #77767a); border-radius: var(--ely-radius, 4px); min-width: 0; }
     .ely-checkbox, .ely-switch { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
     .ely-game { display: block; width: 100%; height: 300px; min-width: 0; touch-action: none; outline: none; }
+    /* Stretched across a Row, or growing in a Column: as tall as the room it's given. */
+    .ely-row[style*="align-items: stretch"] > .ely-game:not([style*="height:"]), .ely-column > .ely-game[style*="flex: "]:not([style*="height:"]) { height: auto; min-height: 0; align-self: stretch; }
     .ely-card { overflow: hidden; border-radius: var(--ely-radius, 12px); padding: 12px; background: var(--ely-surface, #f3f0f7); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
     .ely-stack { display: grid; position: relative; justify-items: start; align-items: start; }
     .ely-stack > * { grid-area: 1 / 1; }
