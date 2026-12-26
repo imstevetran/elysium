@@ -38,4 +38,10 @@ export default async (t) => {
   t.eq(field.style.fontSize + " " + field.style.fontWeight, "20px 500", "a text field's size and weight");
   const price = document.querySelector("input[placeholder=Price]");
   t.eq(price.inputMode + " " + price.style.letterSpacing + " " + price.style.fontVariantNumeric, "decimal 1.5px tabular-nums", "a text field's keyboard, letter spacing and figures");
+  const stage = document.querySelector("h3.ely-heading-holds > .ely-card");
+  t.eq(stage && stage.getAttribute("role"), "button", "a heading that holds a button");
+  stage.click();
+  await new Promise((r) => setTimeout(r, 50));
+  const again = document.querySelector("h3.ely-heading-holds > .ely-card");
+  t.eq(again && again.getAttribute("aria-expanded") + " " + again.textContent.includes("roof"), "true true", "it opens, still in its heading");
 };

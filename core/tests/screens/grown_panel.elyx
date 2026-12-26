@@ -1,0 +1,17 @@
+// A component given grow fills the room it's given, both ways (gap 98).
+
+component Panel(label: String) {
+    render {
+        <Column background="#dde5ef" padding={8}><Text>label</Text></Column>
+    }
+}
+
+component App {
+    render {
+        <Column height={400} align="stretch">
+            <Row grow={1} align="stretch">
+                <Panel grow={1} label="one" />
+            </Row>
+        </Column>
+    }
+}

@@ -241,7 +241,7 @@ pub fn to_view(node: &ElyxNode) -> Result<ViewNode> {
                     ElyxAttrValue::Expr(e) => v.args.push(ViewArg { name: Some(name.clone()), value: e.value.clone(), binding: false, span: Some(e.span.clone()) }),
                     ElyxAttrValue::Binding(b) => v.args.push(ViewArg { name: Some(name.clone()), value: Expr::Identifier(b.clone()), binding: true, span: None }),
                     // Your own component takes a callback as a value.
-                    ElyxAttrValue::Handler(src, at) if crate::type_checker::views::view_spec(tag).is_none() => {
+                    ElyxAttrValue::Handler(src, at) if crate::type_checker::views::view_spec(tag).is_none() && tag != "Form" => {
                         let value = shifted(*at, || Parser::new(src).parse_expr())
                             .map_err(|e| CompileError::new(&format!("In `{}={{...}}`: {}", name, e.message)))?;
                         v.args.push(ViewArg { name: Some(name.clone()), value, binding: false, span: None });
@@ -273,8 +273,28 @@ pub fn to_view(node: &ElyxNode) -> Result<ViewNode> {
             }
             // A Button or a Link holds views when it's given some (an icon and
             // a label, a picture); text alone, or a `{value}`, is its label.
+            // A Text that holds a `<Span>`: each piece of it is a Span, in
+            // order (`<Text><Span weight={600}>"Why. "</Span>"Because."</Text>`).
+            let spans = tag == "Text" && children.iter().any(|c| matches!(c, ElyxNode::Element { tag, .. } if tag == "Span"));
+            if spans {
+                for c in children {
+                    match c {
+                        ElyxNode::Element { tag: t, .. } if t == "Span" => v.children.push(ViewChild::View(to_view(c)?)),
+                        ElyxNode::Element { tag: t, .. } => {
+                            return Err(CompileError::new(&format!("A `Text` holds text and `<Span>`s, not a `<{}>`: put the views in a Row or a Column", t)))
+                        }
+                        ElyxNode::Text(t) => v.children.push(ViewChild::View(span_of(text_value(t)?, None))),
+                        ElyxNode::Expr(e) => v.children.push(ViewChild::View(span_of(e.value.clone(), Some(e.span.clone())))),
+                        _ => v.children.extend(to_children(std::slice::from_ref(c))?),
+                    }
+                }
+                return Ok(v);
+            }
             let holds_views = if tag == "Button" || tag == "Link" {
                 children.iter().any(|c| matches!(c, ElyxNode::Element { .. } | ElyxNode::For { .. } | ElyxNode::If { .. } | ElyxNode::Fragment(_)))
+            } else if tag == "Text" {
+                // (Its Spans were handled above: anything else is its text.)
+                false
             } else {
                 crate::type_checker::views::view_spec(tag).map_or(true, |s| s.children)
             };
@@ -339,6 +359,11 @@ pub fn to_view(node: &ElyxNode) -> Result<ViewNode> {
             handlers: vec![],
         }),
     }
+}
+
+/// A piece of a Text's text as a Span of its own (plain).
+fn span_of(value: Expr, span: Option<crate::error::SourceSpan>) -> ViewNode {
+    ViewNode { name: "Span".into(), args: vec![ViewArg { name: None, value, binding: false, span }], children: vec![], handlers: vec![] }
 }
 
 /// Markup inside a container (or a `for` / `if`) as the container's children.

@@ -181,7 +181,8 @@ fn scan(line: &str, number: usize, markup: bool, stack: &mut Vec<Frame>, inside:
                     i += 1;
                 }
             }
-            '<' if markup && next.is_ascii_alphabetic() && !(before.is_alphanumeric() || matches!(before, '_' | ')' | ']' | '"')) => push(stack, Kind::TagOpen),
+            // (Right after text, a capital starts a tag: `"Why. "<Span>`.)
+            '<' if markup && next.is_ascii_alphabetic() && !(before.is_alphanumeric() || matches!(before, '_' | ')' | ']') || (before == '"' && !next.is_ascii_uppercase())) => push(stack, Kind::TagOpen),
             '/' if next == '>' && top(stack) == Some(Kind::TagOpen) => {
                 stack.pop();
                 i += 2;
@@ -231,6 +232,8 @@ mod tests {
     fn two_brackets_on_one_line_are_one_level() {
         let src = "func main() {\ngame.run(\"x\", 1, 2, (dt) -> {\ndraw()\n})\n}\n";
         assert_eq!(format(src, false).unwrap(), "func main() {\n    game.run(\"x\", 1, 2, (dt) -> {\n        draw()\n    })\n}\n");
+        let spans = "<Column>\n<Text>\"Why \"<Span bold={true}>\"this\"</Span></Text>\n<Text>\"b\"</Text>\n</Column>\n";
+        assert_eq!(format(spans, true).unwrap(), "<Column>\n    <Text>\"Why \"<Span bold={true}>\"this\"</Span></Text>\n    <Text>\"b\"</Text>\n</Column>\n");
         let tag = "<Column>\n<Button label=\"a\" onClick={\nn = 0\n} />\n</Column>\n";
         assert_eq!(format(tag, true).unwrap(), "<Column>\n    <Button label=\"a\" onClick={\n        n = 0\n    } />\n</Column>\n");
     }

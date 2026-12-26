@@ -14,7 +14,7 @@ component Plan {
                 <Text size={20} weight={600}>"Oak Lane, 1,840 sq ft"</Text>
                 <Button label={if open { "Close the inspector" } else { "Open the inspector" }} onClick={open = !open} />
             </Column>
-            <Sheet peek={120} height={360} open={open} onChange={(o) -> { open = o }} description="Inspector" radius={28} handleColor="#d6dad5">
+            <Sheet peek={120} height={360} open={open} onChange={(o) -> { open = o }} description="Inspector" radius={28} handleColor="#d6dad5" handleSize="40 5" spacing={14}>
                 <Text weight={600}>"Inspector"</Text>
                 <Text>"Bedrooms: " + rooms</Text>
                 <Button label="Add a bedroom" onClick={rooms = rooms + 1} />

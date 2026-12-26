@@ -49,4 +49,8 @@ export default async (t) => {
   add.click();
   await frames();
   t.eq([...sheet.querySelectorAll("p")].map((p) => p.textContent).includes("Bedrooms: 4"), true, "its views work inside it");
+  // handleSize and spacing.
+  const grip = getComputedStyle(sheet.firstChild, "::before");
+  t.eq(grip.width + " " + grip.height, "40px 5px", "the handle's size");
+  t.eq(getComputedStyle(sheet.lastChild).rowGap, "14px", "its views 14 apart");
 };

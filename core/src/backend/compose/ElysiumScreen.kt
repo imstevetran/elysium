@@ -403,6 +403,31 @@ fun typeFamily(node: Node): FontFamily? {
 fun isFontFile(n: String): Boolean = n.lowercase().let { it.endsWith(".ttf") || it.endsWith(".otf") }
 val fontFiles = mutableMapOf<String, FontFamily?>()
 var appAssets: android.content.res.AssetManager? = null
+/**
+ * A Text's text, or the Spans it holds: runs of one paragraph, each in its
+ * own style (bolder, coloured, on a tint).
+ */
+fun spansOf(node: Node): androidx.compose.ui.text.AnnotatedString {
+    val runs = node.children.filter { it.type == "Span" }
+    if (runs.isEmpty()) return androidx.compose.ui.text.AnnotatedString(node.shown)
+    return androidx.compose.ui.text.buildAnnotatedString {
+        for (r in runs) {
+            val style = androidx.compose.ui.text.SpanStyle(
+                color = color(r.text("color")) ?: Color.Unspecified,
+                fontSize = r.number("size")?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified,
+                fontWeight = r.number("weight")?.let { FontWeight(it.toInt().coerceIn(1, 1000)) } ?: if (r.bool("bold") == true) FontWeight.Bold else null,
+                fontStyle = if (r.bool("italic") == true) androidx.compose.ui.text.font.FontStyle.Italic else null,
+                fontFamily = r.text("font")?.let { fontFamilyOf(it) },
+                background = color(r.text("background")) ?: Color.Unspecified,
+                textDecoration = if (r.bool("underline") == true) TextDecoration.Underline else null,
+            )
+            val at = pushStyle(style)
+            append(r.shown)
+            pop(at)
+        }
+    }
+}
+
 /** font="heading" or "body": the theme's fonts; any other name is a family. */
 fun fontFamilyOf(asked: String?): FontFamily? = when (asked) {
     null, "", "body" -> themeFont()
@@ -716,7 +741,7 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
     val description = if (node.type == "Sheet") null else node.text("description")
     val pressed = node.bool("pressed")
     val expanded = node.bool("expanded")
-    val heading = node.type == "Text" && node.number("heading") != null
+    val heading = node.type in setOf("Text", "Button", "Card") && node.number("heading") != null
     if (description != null || pressed != null || expanded != null || heading) {
         m = m.semantics {
             description?.let { contentDescription = it }
@@ -733,7 +758,7 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
             "Text" -> {
                 val size = node.number("size") ?: 16.0
                 Text(
-                    node.shown,
+                    spansOf(node),
                     modifier = m,
                     fontSize = size.sp,
                     // weight 100..900 (bold is 700).
@@ -807,10 +832,13 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
             } }
             "TextField" -> OutlinedTextField(
                 value = node.text("value") ?: "",
-                onValueChange = { screen.sendText(node, "onChange", it) },
+                // maxLength: what's typed past it is left out.
+                onValueChange = { t -> screen.sendText(node, "onChange", node.number("maxLength")?.let { t.take(it.toInt().coerceAtLeast(0)) } ?: t) },
                 modifier = m.fillMaxWidth(),
                 placeholder = { Text(node.text("placeholder") ?: "") },
                 singleLine = true,
+                // secure: what's typed is hidden (a password).
+                visualTransformation = if (node.bool("secure") == true) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                 // size, weight and font.
                 textStyle = LocalTextStyle.current.merge(
                     androidx.compose.ui.text.TextStyle(
@@ -1000,7 +1028,8 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
                 ) {
                     node.children.forEach { child ->
                         key(child.key) {
-                            val g = child.number("grow") ?: 0.0
+                            // fill: its views share its height (a component given grow).
+                            val g = child.number("grow") ?: (if (node.bool("fill") == true) 1.0 else 0.0)
                             val cm = (if (g > 0) Modifier.weight(g.toFloat()) else Modifier).then(if (stretch) Modifier.fillMaxWidth() else Modifier)
                             if (cm == Modifier) NodeView(child, screen) else Box(cm) { CompositionLocalProvider(Growing provides (if (g > 0) "column" else null)) { NodeView(child, screen) } }
                         }
@@ -1273,11 +1302,13 @@ fun SheetView(node: Node, screen: Screen, content: @Composable () -> Unit) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(36.dp, 4.dp).background(color(node.text("handleColor")) ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f), androidx.compose.foundation.shape.RoundedCornerShape(2.dp)))
+                // handleSize="40 5": its width and height.
+                val hs = (node.text("handleSize") ?: "").trim().split(Regex("\\s+")).mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 2 } ?: listOf(36f, 4f)
+                Box(Modifier.size(hs[0].dp, hs[1].dp).background(color(node.text("handleColor")) ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f), androidx.compose.foundation.shape.RoundedCornerShape(50)))
             }
             Column(
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy((node.number("spacing") ?: 8.0).dp),
             ) { content() }
         }
     }

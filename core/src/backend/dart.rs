@@ -1683,7 +1683,9 @@ impl<'a> DartEmitter<'a> {
     /// built again with the new state.
     fn handler(&mut self, label: &str, param: Option<&str>, body: &Block) -> String {
         self.push_scope();
-        let p = param.map(|p| format!("dynamic {}", self.declare_let(p))).unwrap_or_default();
+        // A handler that doesn't name the event's value still takes it (a
+        // TextField's onSubmit gives its text): an optional parameter.
+        let p = param.map(|p| format!("dynamic {}", self.declare_let(p))).unwrap_or_else(|| "[dynamic _]".into());
         let saved = std::mem::take(&mut self.out);
         let saved_indent = self.indent;
         self.indent = 2;

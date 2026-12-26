@@ -168,7 +168,9 @@ component Route {
 
 See `examples/vector.elyx`.
 
-**For screen readers.** `<Text heading={1}>` is a heading, 1 (the page's title) to 6: an `<h1>` on the web, a header with its level in Flutter, SwiftUI and Compose. It doesn't change how the text looks. Any view takes `description="Close"`, which is what a screen reader says for it (give one to a button that shows only an icon), `pressed={starred}` for a toggle that's on, and `expanded={open}` for something that opens, such as a menu or a section. See `examples/access.elyx`. `radius={8}` rounds the corners, `border="1 #e4e4e7"` draws a line around the view (its width, then its colour; a colour alone is 1 wide), and `shadow={2}` floats it over what's under it (0 for none, up to 4). These three work on every view and every target, game menus included.
+**A line in several styles.** A `Text` that holds `<Span>`s is one paragraph, wrapping as one, each run in its own style: `<Text><Span weight={600}>"Why this house. "</Span>"One level fits."</Text>`. A Span takes `weight`, `bold`, `italic`, `underline`, `size`, `font`, `color` and `background` (a chip in a sentence: `<Span background="primary/10" radius={4} padding="0 4">`; on phones its background has no corners or padding), and the text and `{values}` between them are runs too (`examples/spans.elyx`).
+
+**For screen readers.** `<Text heading={1}>` is a heading, 1 (the page's title) to 6: an `<h1>` on the web, a header with its level in Flutter, SwiftUI and Compose. A `Button` or a clickable `Card` takes `heading={3}` too: a heading that holds the button (`<h3><button>` on the web), as a list of sections that open and close has, so a screen reader can jump between them. It doesn't change how the text looks. Any view takes `description="Close"`, which is what a screen reader says for it (give one to a button that shows only an icon), `pressed={starred}` for a toggle that's on, and `expanded={open}` for something that opens, such as a menu or a section. See `examples/access.elyx`. `radius={8}` rounds the corners, `border="1 #e4e4e7"` draws a line around the view (its width, then its colour; a colour alone is 1 wide), and `shadow={2}` floats it over what's under it (0 for none, up to 4). These three work on every view and every target, game menus included.
 
 **Buttons that hold views.** `<Button>"Save"</Button>` shows its label; given views, it shows them instead, so a button can have an icon beside its label and the type of a design, and keeps its own hover, press and focus ring on every target:
 
@@ -187,7 +189,7 @@ component Toolbar {
 }
 ```
 
-A Button with a label takes `size`, `weight`, `font`, `letterSpacing` and `tabular` itself, and so does a `TextField`, which also takes `keyboard="number"` (or `"decimal"`, `"email"`, `"phone"`, `"url"`): the phone's keyboard for it, an `inputmode` on the web. A `Card` with `onClick` is a button for the keyboard and screen readers too: Tab reaches it, Enter or Space clicks it, and a screen reader calls it a button. See `examples/buttons.elyx`.
+A Button with a label takes `size`, `weight`, `font`, `letterSpacing` and `tabular` itself, and so does a `TextField`, which also takes `keyboard="number"` (or `"decimal"`, `"email"`, `"phone"`, `"url"`): the phone's keyboard for it, an `inputmode` on the web. It takes `maxLength={5}` (no more characters can be typed), `autocomplete="postal-code"` (what the system may fill in: `"postal-code"`, `"email"`, `"name"`, `"tel"`, `"one-time-code"`, `"street-address"`, `"username"`, `"new-password"`, `"current-password"`) and `secure={true}` (a password: what's typed is hidden). A `Card` with `onClick` is a button for the keyboard and screen readers too: Tab reaches it, Enter or Space clicks it, and a screen reader calls it a button. See `examples/buttons.elyx`.
 
 **How a view looks.** `shadow="0 8 24 #1c191722"` is a soft shadow as a design gives it: its offset across and down, its blur, then its colour (`#rrggbbaa` and `"text/13"` are see-through), blurred the same on every target. Several go one after another, separated by commas (`shadow="0 1 2 #0F1E33/6, 0 8 24 #0F1E33/8"`: a contact shadow under a wide soft one); a fourth number is the spread (`"0 0 0 1 #0F1E33/8"`, a hairline ring), and `inset` puts one inside the edge (`"inset 0 0 0 2 primary"`; on Flutter and SwiftUI an inset shadow is a ring as wide as its spread); `shadow={0}` or `"none"` turns off a view's shadow, a `Card`'s own one too. `background` takes a gradient, `"gradient(135, #1f3a5f, #3d6a9e)"` (its angle as in CSS, 180 going down, then two or more colours), or a grid of dots, `"dots(#d6cfc0, 16, 1.5)"` (their colour, how far apart, how big, and a colour under them last if they need one). `opacity={0.5}` lets what's under a view show through. `hoverBackground` and `hoverColor` are its colours under the mouse, and `pressedBackground` its background while it's pressed, on any view (a `Card` that opens something, a row of a list), on the web, Flutter, SwiftUI (a mouse or trackpad on an iPad or a Mac) and Compose. A `Button` or a `Card` that opens something lightens a little under the mouse and darkens while pressed; given its own `hoverBackground` or `pressedBackground`, it shows exactly that colour instead. See `examples/look.elyx`.
 
@@ -382,6 +384,37 @@ for p in people {
 
 Without a key, a view is matched by its position, so removing the first row would hand its state to the next one. Keys work the same on every target: Flutter gets a `ValueKey`, the web runtime and the native hosts match children by key.
 
+### Forms and checking what was typed
+
+A `<Form onSubmit={...}>` holds fields and a button: Enter in any of its `TextField`s sends it, and so does a `<Button submit={true}>`, on every target. A `TextField` takes a `label` (shown above it and read by screen readers) and an `error` (a `String?`, shown under it in red while it isn't nil). The `form` module (no import) checks the values with rules written once:
+
+```elysium
+let rules = {
+    "email": ["required", "email"],
+    "zip": ["required", "digits", "length:5|A ZIP code has 5 digits."]
+}
+
+component Signup {
+    state email = ""
+    state zip = ""
+    state errors: Any = {}
+    state done = false
+
+    render {
+        <Form spacing={12} onSubmit={
+            errors = form.check({"email": email, "zip": zip}, rules)
+            done = form.valid(errors)
+        }>
+            <TextField label="Email" value=email keyboard="email" autocomplete="email" error={form.error(errors, "email")} />
+            <TextField label="ZIP code" value=zip keyboard="number" maxLength={5} error={form.error(errors, "zip")} />
+            <Button label="Send" submit={true} />
+        </Form>
+    }
+}
+```
+
+`form.check(values, rules)` gives a record with a message for each field that breaks a rule (the first it breaks), and `{}` when all is right; `form.valid(errors)` asks whether it's empty and `form.error(errors, "zip")` gives one field's message or nil. The rules are `"required"`, `"email"`, `"number"`, `"digits"`, `"url"`, `"phone"`, `"min:18"`, `"max:99"`, `"minLength:8"`, `"maxLength:40"`, `"length:5"`, `"pattern:[A-Z]{2}[0-9]+"` and `"same:password"` (it matches another field); only `"required"` minds an empty field. `"rule|message"` gives a rule its own words. `form.rule(value, rule, values)` checks one value. The same rules run on a server (`form.check(req.body, rules)`), so a form is checked the same way on both sides. See `examples/signup.elyx`.
+
 ### Laying views out
 
 A `Row` or `Column` places its children `spacing` apart. `justify` says where they go along it: `"start"` (the default), `"center"`, `"end"`, or with the room left over shared out, `"between"`, `"around"` and `"evenly"`. `align` says where they go across it: `"start"`, `"center"`, `"end"` or `"stretch"` (as wide as the Column, or as tall as the Row's tallest). A Row's children are centred across it unless it says otherwise; a Column's start at its left. A child with `grow={1}` takes the room its Row or Column leaves over (two children with `grow={1}` and `grow={2}` share it one to two). In a Column that comes from its `height`; a Row is as wide as the room it's given. The app's outermost view with `grow={1}` fills the window (or the phone's screen), so `<Column grow={1} justify="center" align="center">` centres a splash without reading `screen.height()`, and a growing view fills its share, so what it centres is centred in all of it. `<Row wrap={true}>` puts children that don't fit on the next line.
@@ -470,7 +503,7 @@ component Plan {
 }
 ```
 
-Its views scroll inside it at their own size when they don't fit. Its `description` names its handle for screen readers ("Inspector"), `radius={28}` rounds its top corners, and `handleColor` colours the handle. See `examples/sheet.elyx`.
+Its views scroll inside it at their own size when they don't fit. Its `description` names its handle for screen readers ("Inspector"), `radius={28}` rounds its top corners, `handleColor` colours the handle and `handleSize="40 5"` sizes it, and `spacing={14}` puts its views that far apart (8 at first). See `examples/sheet.elyx`.
 
 The full example is `examples/responsive.elyx`.
 
@@ -733,7 +766,7 @@ func main() {
 | `game.minSize(w, h)` | Before `run`: the least a filling game needs. On a smaller screen it's drawn smaller to fit |
 | `game.scale()` | Points (CSS pixels) per game pixel, as the game is shown |
 | `game.cursor(name)`, `game.cursor(picture, hotX, hotY)`, `game.cursor([pictures], hotX, hotY, fps?)` | The mouse pointer: a CSS name (`"default"`, `"pointer"`, `"grab"`, `"grabbing"`, `"text"`, `"crosshair"`, `"move"`, `"wait"`, `"not-allowed"`, `"none"`), a picture from `assets/` whose pixel at `hotX`, `hotY` points, or pictures that take turns, `fps` a second (10 if left out). It stays until changed |
-| `game.clear(color)` | Fills the screen |
+| `game.clear(color)` | Fills the screen; a see-through colour (`"#FFFFFF/0"`, `"transparent"`) clears it, so in a `<Game>` view what's under its box (a Card's dots) shows through |
 | `game.rect(x, y, w, h, color)`, `game.circle(x, y, r, color)`, `game.line(x1, y1, x2, y2, color, width?)` | Shapes, in game pixels from the top left |
 | `game.text(value, x, y, size, color)` | Text, `size` pixels tall: bold monospace, or the font `game.font` chose |
 | `game.font(name, weight)` | The font later text draws in: a family (`"Georgia"`), a font file of the assets (`"fonts/Geist.ttf"`), or the theme's `"heading"` or `"body"`, at a weight (400 if left out); `game.font("")` goes back to monospace. `game.ui` views take it too |

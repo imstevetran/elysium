@@ -1,0 +1,16 @@
+// A see-through Game: clearing with a see-through colour shows the box's
+// dots under it, and each frame starts afresh.
+
+component App {
+    state x = 40.0
+
+    render {
+        <Card background="dots(#1F3A5F/10, 24, 1, #ECEEEA)" padding={0}>
+            <Game width={400} height={300} onFrame={(dt) -> {
+                x = x + 2.0
+                game.clear("#FFFFFF/0")
+                game.circle(x, 150.0, 20.0, "#1f3a5f")
+            }} />
+        </Card>
+    }
+}

@@ -6,6 +6,7 @@ component Buttons {
     state opened = 0
     state name = ""
     state price = ""
+    state framing = false
 
     render {
         <Column spacing={12} padding={24}>
@@ -36,6 +37,12 @@ component Buttons {
             </Card>
             <TextField value={name} placeholder="Your name" size={20} weight={500} onChange={(t) -> { name = t }} />
             <TextField value={price} placeholder="Price" keyboard="decimal" letterSpacing={1.5} tabular={true} onChange={(t) -> { price = t }} />
+            <Card heading={3} expanded={framing} onClick={framing = !framing}>
+                <Text weight={600}>"Framing"</Text>
+                if framing {
+                    <Text>"Walls, floors and the roof's frame."</Text>
+                }
+            </Card>
         </Column>
     }
 }

@@ -1,0 +1,42 @@
+// A form, checked as it's sent: each field's rules are written once, and
+// the form module gives a message for each field that breaks them. Enter
+// in a field sends the form, and so does the button with submit.
+
+let rules = {
+    "name": ["required"],
+    "email": ["required", "email"],
+    "zip": ["required", "digits", "length:5|A ZIP code has 5 digits."],
+    "password": ["required", "minLength:8"],
+    "again": ["required", "same:password|The passwords don't match."]
+}
+
+component App {
+    state name = ""
+    state email = ""
+    state zip = ""
+    state password = ""
+    state again = ""
+    state errors: Any = {}
+    state sent = ""
+
+    render {
+        <Column padding={24} spacing={16} maxWidth={420}>
+            <Text heading={1} size={24} weight={700}>"Create an account"</Text>
+            <Form spacing={12} onSubmit={
+                let values = {"name": name, "email": email, "zip": zip, "password": password, "again": again}
+                errors = form.check(values, rules)
+                sent = if form.valid(errors) { "Welcome, " + name + "!" } else { "" }
+            }>
+                <TextField label="Name" value=name autocomplete="name" error={form.error(errors, "name")} />
+                <TextField label="Email" value=email keyboard="email" autocomplete="email" error={form.error(errors, "email")} />
+                <TextField label="ZIP code" value=zip keyboard="number" maxLength={5} autocomplete="postal-code" error={form.error(errors, "zip")} />
+                <TextField label="Password" value=password secure={true} autocomplete="new-password" error={form.error(errors, "password")} />
+                <TextField label="Password again" value=again secure={true} autocomplete="new-password" error={form.error(errors, "again")} />
+                <Button label="Sign up" submit={true} />
+            </Form>
+            if sent != "" {
+                <Text weight={600}>{sent}</Text>
+            }
+        </Column>
+    }
+}

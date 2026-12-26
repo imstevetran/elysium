@@ -2027,6 +2027,22 @@ class _OnAppearState extends State<_OnAppear> {
   Widget build(BuildContext context) => widget.child;
 }
 
+/// "40 5": two numbers (a width and a height), or nil.
+(double, double)? _pair(dynamic v) {
+  if (v is! String) return null;
+  final xs = v.trim().split(RegExp(r'\s+')).map(double.tryParse).toList();
+  return xs.length == 2 && xs[0] != null && xs[1] != null ? (xs[0]!, xs[1]!) : null;
+}
+
+/// A Span of a Text: its text and style (its Text draws it).
+class _Span extends StatelessWidget {
+  final String text;
+  final TextStyle style;
+  const _Span(this.text, this.style);
+  @override
+  Widget build(BuildContext context) => Text(text, style: style);
+}
+
 /// onLayout: its size after layout, `{width, height}`, each time it changes.
 class _OnLayout extends SingleChildRenderObjectWidget {
   final Function report;
@@ -2236,6 +2252,24 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
     };
   }
 
+  // A Span: a run of its Text, in a style of its own.
+  if (name == 'Span') {
+    final weight = _num(a['weight']);
+    final bg = _color(a['background']);
+    return _Span(
+      values.map((v) => ely.show(v)).join(),
+      TextStyle(
+        fontSize: _num(a['size']),
+        fontWeight: weight != null ? _weight(weight) : a['bold'] == true ? FontWeight.bold : null,
+        fontVariations: weight != null ? [FontVariation.weight(weight.clamp(1, 1000).toDouble())] : null,
+        fontFamily: _fontFamily(a['font']),
+        fontStyle: a['italic'] == true ? FontStyle.italic : null,
+        decoration: a['underline'] == true ? TextDecoration.underline : null,
+        color: color,
+        backgroundColor: bg,
+      ),
+    );
+  }
   Widget w;
   switch (name) {
     case 'Text':
@@ -2243,8 +2277,10 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       final spacing = _num(a['letterSpacing']);
       final line = _num(a['lineHeight']);
       final weight = _num(a['weight']);
-      w = Text(
-        values.map((v) => ely.show(v)).join(),
+      // The Spans it holds: one paragraph of runs, each in its own style.
+      final runs = children.whereType<_Span>().map((s) => TextSpan(text: s.text, style: s.style)).toList();
+      w = Text.rich(
+        runs.isEmpty ? TextSpan(text: values.map((v) => ely.show(v)).join()) : TextSpan(children: runs),
         textAlign: a['align'] == 'center' ? TextAlign.center : a['align'] == 'end' ? TextAlign.end : a['align'] == 'start' ? TextAlign.start : null,
         // lines: the most lines it takes; the rest ends in "…".
         maxLines: _lines(a),
@@ -2353,6 +2389,21 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
         onChanged: changed('onChange'),
         onSubmitted: on['onSubmit'] == null ? null : (v) => on['onSubmit']!(v),
         style: _typeStyle(a),
+        maxLength: _num(a['maxLength'])?.round(),
+        secure: a['secure'] == true,
+        // autocomplete: what the system may fill in.
+        autofill: switch (a['autocomplete']) {
+          'postal-code' => const [AutofillHints.postalCode],
+          'email' => const [AutofillHints.email],
+          'name' => const [AutofillHints.name],
+          'tel' => const [AutofillHints.telephoneNumber],
+          'one-time-code' => const [AutofillHints.oneTimeCode],
+          'street-address' => const [AutofillHints.fullStreetAddress],
+          'username' => const [AutofillHints.username],
+          'new-password' => const [AutofillHints.newPassword],
+          'current-password' => const [AutofillHints.password],
+          _ => null,
+        },
         // keyboard="number": the phone's keyboard for it.
         keyboard: switch (a['keyboard']) {
           'number' => TextInputType.number,
@@ -2405,12 +2456,14 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       w = size == null ? const Spacer() : SizedBox(width: size, height: size);
     case 'Column':
       final align = a['align'], justify = a['justify'];
-      final growing = children.any((c) => c is _Grow);
+      // fill: its views share its height (a component given grow).
+      final fill = a['fill'] == true;
+      final growing = fill || children.any((c) => c is _Grow);
       Widget column(bool bounded, bool wideEnough) => Column(
             crossAxisAlignment: _cross(align == 'stretch' && !wideEnough ? null : align, CrossAxisAlignment.start),
             mainAxisAlignment: _along(justify),
             mainAxisSize: bounded && (growing || justify != null) ? MainAxisSize.max : MainAxisSize.min,
-            children: _spaced([for (final c in children) c is _Grow ? (bounded ? Expanded(flex: c.flex, child: c.child) : c.child) : c], spacing, true),
+            children: _spaced([for (final c in children) c is _Grow ? (bounded ? Expanded(flex: c.flex, child: c.child) : c.child) : (fill && bounded ? Expanded(child: c) : c)], spacing, true),
           );
       // Growing children and stretching need a Column with edges; in a
       // scroller or a row (no edges) they keep their own size.
@@ -2480,7 +2533,8 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
         label: a['description'] is String ? a['description'] as String : 'Sheet',
         radius: _num(a['radius']) ?? 16,
         handleColor: _color(a['handleColor']),
-        child: _common(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _spaced(children, 8, true)), {...a, 'height': null, 'radius': null, 'description': null, 'padding': a['padding'] ?? '0 16 16'}),
+        handleSize: _pair(a['handleSize']) ?? const (36.0, 4.0),
+        child: _common(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _spaced(children, _num(a['spacing']) ?? 8, true)), {...a, 'height': null, 'radius': null, 'description': null, 'spacing': null, 'padding': a['padding'] ?? '0 16 16'}),
       ));
     case 'Card':
       final click = on['onClick'];
@@ -2533,7 +2587,8 @@ class _Sheet extends StatefulWidget {
   final String label;
   final double radius;
   final Color? handleColor;
-  const _Sheet({this.open, required this.peek, this.height, this.onChange, required this.child, this.label = 'Sheet', this.radius = 16, this.handleColor});
+  final (double, double) handleSize;
+  const _Sheet({this.open, required this.peek, this.height, this.onChange, required this.child, this.label = 'Sheet', this.radius = 16, this.handleColor, this.handleSize = (36, 4)});
   @override
   State<_Sheet> createState() => _SheetState();
 }
@@ -2578,7 +2633,7 @@ class _SheetState extends State<_Sheet> {
             child: SizedBox(
               height: 24,
               child: Center(
-                child: Container(width: 36, height: 4, decoration: BoxDecoration(color: widget.handleColor ?? (_role('text') ?? const Color(0xFF1C1B1F)).withValues(alpha: 0.25), borderRadius: BorderRadius.circular(2))),
+                child: Container(width: widget.handleSize.$1, height: widget.handleSize.$2, decoration: BoxDecoration(color: widget.handleColor ?? (_role('text') ?? const Color(0xFF1C1B1F)).withValues(alpha: 0.25), borderRadius: BorderRadius.circular(widget.handleSize.$2 / 2))),
               ),
             ),
           ),
@@ -2655,7 +2710,10 @@ class _TextFieldView extends StatefulWidget {
   final void Function(String)? onSubmitted;
   final TextStyle? style;
   final TextInputType? keyboard;
-  const _TextFieldView({required this.value, this.placeholder, this.onChanged, this.onSubmitted, this.style, this.keyboard});
+  final int? maxLength;
+  final List<String>? autofill;
+  final bool secure;
+  const _TextFieldView({this.secure = false, required this.value, this.placeholder, this.onChanged, this.onSubmitted, this.style, this.keyboard, this.maxLength, this.autofill});
 
   @override
   State<_TextFieldView> createState() => _TextFieldViewState();
@@ -2682,7 +2740,11 @@ class _TextFieldViewState extends State<_TextFieldView> {
       style: widget.style,
       keyboardType: widget.keyboard,
       controller: _c,
-      decoration: InputDecoration(hintText: widget.placeholder, border: const OutlineInputBorder()),
+      maxLength: widget.maxLength,
+      autofillHints: widget.autofill,
+      obscureText: widget.secure,
+      // (A maximum without the counter under the field, as on the web.)
+      decoration: InputDecoration(hintText: widget.placeholder, border: const OutlineInputBorder(), counterText: ''),
       onChanged: widget.onChanged,
       onSubmitted: widget.onSubmitted,
     );

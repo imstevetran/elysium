@@ -1,0 +1,125 @@
+/// Summary: Checking what was typed into a form, the same on every target: rules for each field, and a message for each one that breaks them (`form.check(values, rules)`, then `form.valid(errors)`).
+
+/// Summary: The message for a value that breaks one rule, or "" when it keeps it. A rule is "required", "email", "number", "digits", "url", "phone", "min:N", "max:N", "minLength:N", "maxLength:N", "length:N", "pattern:REGEX" or "same:FIELD"; "rule|message" gives its own message.
+func rule(value: String, rule: String, values: Any) -> String {
+    var name = rule
+    var own = ""
+    let bar = rule.indexOf("|")
+    if bar >= 0 {
+        name = rule.substring(0, bar)
+        own = rule.substring(bar + 1, rule.length)
+    }
+    var arg = ""
+    let colon = name.indexOf(":")
+    if colon >= 0 {
+        arg = name.substring(colon + 1, name.length)
+        name = name.substring(0, colon)
+    }
+    let v = value.trim()
+    // Only "required" minds an empty field: the others check what's there.
+    if name != "required" && v == "" {
+        return ""
+    }
+    var broken = ""
+    if name == "required" {
+        if v == "" { broken = "Fill this in." }
+    } else if name == "email" {
+        if !matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+", v) { broken = "Enter an email address, like name@example.com." }
+    } else if name == "number" {
+        if !matches("-?[0-9]+(\\.[0-9]+)?", v) { broken = "Enter a number." }
+    } else if name == "digits" {
+        if !matches("[0-9]+", v) { broken = "Use digits only." }
+    } else if name == "url" {
+        if !matches("https?://[^\\s]+\\.[^\\s]+", v) { broken = "Enter a web address, like https://example.com." }
+    } else if name == "phone" {
+        if !matches("\\+?[0-9 ()\\-.]{7,}", v) { broken = "Enter a phone number." }
+    } else if name == "min" {
+        if !matches("-?[0-9]+(\\.[0-9]+)?", v) || (string.toFloat(v) ?? 0.0) < (string.toFloat(arg) ?? 0.0) { broken = "Enter " + arg + " or more." }
+    } else if name == "max" {
+        if !matches("-?[0-9]+(\\.[0-9]+)?", v) || (string.toFloat(v) ?? 0.0) > (string.toFloat(arg) ?? 0.0) { broken = "Enter " + arg + " or less." }
+    } else if name == "minLength" {
+        if v.length < (string.toInt(arg) ?? 0) { broken = "Use at least " + arg + " characters." }
+    } else if name == "maxLength" {
+        if v.length > (string.toInt(arg) ?? 0) { broken = "Use at most " + arg + " characters." }
+    } else if name == "length" {
+        if v.length != (string.toInt(arg) ?? 0) { broken = "Use exactly " + arg + " characters." }
+    } else if name == "pattern" {
+        if !matches(arg, v) { broken = "This isn't in the right form." }
+    } else if name == "same" {
+        if v != text(values, arg) { broken = "This doesn't match." }
+    }
+    if broken != "" && own != "" { own } else { broken }
+}
+
+/// Summary: Each field that breaks its rules, with the message of the first rule it breaks: `form.check({"zip": zip}, {"zip": ["required", "digits", "length:5"]})` gives `{"zip": "Use digits only."}` for "12a45", and `{}` when everything is right.
+func check(values: Any, rules: Any) -> Any {
+    var errors = {}
+    for k in js.keys(rules) {
+        let field: String = k
+        let list: [String] = js.get(rules, k)
+        let value = text(values, field)
+        var said = ""
+        for r in list {
+            if said == "" {
+                said = rule(value, r, values)
+            }
+        }
+        if said != "" {
+            errors[field] = said
+        }
+    }
+    errors
+}
+
+/// Summary: Whether check found nothing wrong.
+func valid(errors: Any) -> Bool {
+    let names: [String] = js.keys(errors)
+    names.length == 0
+}
+
+/// Summary: The message for one field (to show under it), or nil when it's right.
+func error(errors: Any, field: String) -> String? {
+    let said: Any = js.get(errors, field)
+    if said == nil {
+        nil
+    } else {
+        let text: String = said
+        text
+    }
+}
+
+// A field's value as text ("" when it isn't there).
+private func text(values: Any, field: String) -> String {
+    let v: Any = js.get(values, field)
+    if v == nil { "" } else { "" + v }
+}
+
+// The whole text is the pattern (not only a piece of it).
+private func matches(pattern: String, text: String) -> Bool {
+    regex.test("^(?:" + pattern + ")$", text)
+}
+
+spec "form" {
+    it "finds nothing wrong" {
+        expect valid(check({"zip": "78704", "email": "ann@example.com"}, {"zip": ["required", "digits", "length:5"], "email": ["email"]}))
+    }
+    it "names the first broken rule" {
+        let e = check({"zip": "12a45"}, {"zip": ["required", "digits", "length:5"]})
+        expect error(e, "zip") == "Use digits only."
+    }
+    it "asks for a required field" {
+        expect error(check({"name": "  "}, {"name": ["required"]}), "name") == "Fill this in."
+    }
+    it "leaves an empty optional field alone" {
+        expect valid(check({"email": ""}, {"email": ["email"]}))
+    }
+    it "takes its own message" {
+        expect error(check({"zip": "123"}, {"zip": ["length:5|A ZIP code has 5 digits."]}), "zip") == "A ZIP code has 5 digits."
+    }
+    it "compares two fields" {
+        expect error(check({"password": "abc12345", "again": "abc"}, {"again": ["same:password"]}), "again") == "This doesn't match."
+    }
+    it "checks numbers" {
+        expect error(check({"age": "12"}, {"age": ["number", "min:18"]}), "age") == "Enter 18 or more."
+    }
+}

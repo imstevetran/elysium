@@ -6,7 +6,9 @@ use crate::ast;
 /// Also handles array destructuring `let [a, b] = list`.
 /// Must run before type checking and other desugar passes.
 pub fn desugar_destructuring(program: &mut ast::Program) {
-    // (Also: components given layout props, placed in a Column.)
+    // (Also: forms and labelled fields, and components given layout props,
+    // placed in a Column.)
+    desugar_forms(program);
     desugar_placed_components(program);
     for item in &mut program.items {
         match &mut item.value {
@@ -885,6 +887,9 @@ pub fn desugar_placed_components(program: &mut ast::Program) {
         v.args.retain(|a| !a.name.as_deref().map_or(false, |n| (PLACE.contains(&n) && !own.iter().any(|p| p == n)) || n == "key"));
         let mut args = moved;
         args.push(ast::ViewArg { name: Some("align".into()), value: ast::Expr::Literal(ast::Node::new(ast::Literal::String("stretch".into()), crate::error::SourceSpan::new(0, 0))), binding: false, span: None });
+        // ...and its view takes the Column's height too (`grow`, `height`).
+        let sized = args.iter().any(|a| matches!(a.name.as_deref(), Some("grow") | Some("height") | Some("minHeight") | Some("top") | Some("bottom")));
+        if sized { args.push(ast::ViewArg { name: Some("fill".into()), value: ast::Expr::Literal(ast::Node::new(ast::Literal::Bool(true), crate::error::SourceSpan::new(0, 0))), binding: false, span: None }); }
         let inner = std::mem::replace(v, ast::ViewNode { name: "Column".into(), args, children: Vec::new(), handlers: Vec::new() });
         v.children.push(ast::ViewChild::View(inner));
     }
@@ -908,6 +913,135 @@ pub fn desugar_placed_components(program: &mut ast::Program) {
         if let ast::Item::Component(c) = &mut item.value {
             if let Some(v) = &mut c.view {
                 place_node(v, &props);
+            }
+        }
+    }
+}
+
+/// `<Form onSubmit={...}>` is a Column whose fields send the form: Enter in
+/// any `TextField` in it without its own `onSubmit` runs the form's, and so
+/// does a `<Button submit={true}>` without its own `onClick`. A TextField's
+/// `label` goes above it (and names it for screen readers) and its `error`
+/// (a `String?`) below it while it isn't nil. All of it is views every
+/// target already has, so a form works the same everywhere.
+pub fn desugar_forms(program: &mut ast::Program) {
+    fn at() -> crate::error::SourceSpan {
+        crate::error::SourceSpan::new(0, 0)
+    }
+    fn lit(l: ast::Literal) -> ast::Expr {
+        ast::Expr::Literal(ast::Node::new(l, at()))
+    }
+    fn arg(name: &str, value: ast::Expr) -> ast::ViewArg {
+        ast::ViewArg { name: Some(name.into()), value, binding: false, span: None }
+    }
+    fn take(v: &mut ast::ViewNode, name: &str) -> Option<ast::Expr> {
+        let i = v.args.iter().position(|a| a.name.as_deref() == Some(name))?;
+        Some(v.args.remove(i).value)
+    }
+    fn is_true(e: &ast::Expr) -> bool {
+        matches!(e, ast::Expr::Literal(n) if matches!(n.value, ast::Literal::Bool(true)))
+    }
+    // Send the form from the fields and buttons under it (not into another Form).
+    fn wire(c: &mut ast::ViewChild, send: &ast::ViewHandler) {
+        match c {
+            ast::ViewChild::View(v) => {
+                if v.name == "Form" {
+                    return;
+                }
+                if v.name == "TextField" && !v.handlers.iter().any(|h| h.event == "onSubmit") {
+                    v.handlers.push(ast::ViewHandler { event: "onSubmit".into(), param: None, body: send.body.clone() });
+                }
+                if v.name == "Button" {
+                    if let Some(i) = v.args.iter().position(|a| a.name.as_deref() == Some("submit")) {
+                        if is_true(&v.args[i].value) && !v.handlers.iter().any(|h| h.event == "onClick") {
+                            v.handlers.push(ast::ViewHandler { event: "onClick".into(), param: None, body: send.body.clone() });
+                        }
+                        v.args.remove(i);
+                    }
+                }
+                for k in &mut v.children {
+                    wire(k, send);
+                }
+            }
+            ast::ViewChild::If { then, els, .. } => {
+                for x in then.iter_mut().chain(els.iter_mut()) {
+                    wire(x, send);
+                }
+            }
+            ast::ViewChild::For { body, .. } => {
+                for x in body {
+                    wire(x, send);
+                }
+            }
+            ast::ViewChild::Splice { .. } => {}
+        }
+    }
+    fn node(v: &mut ast::ViewNode) {
+        for c in &mut v.children {
+            child(c);
+        }
+        if v.name == "Form" {
+            v.name = "Column".into();
+            if let Some(i) = v.handlers.iter().position(|h| h.event == "onSubmit") {
+                let send = v.handlers.remove(i);
+                for c in &mut v.children {
+                    wire(c, &send);
+                }
+            }
+            // A Button given submit outside any onSubmit just loses the prop.
+            fn strip(c: &mut ast::ViewChild) {
+                match c {
+                    ast::ViewChild::View(v) => {
+                        if v.name == "Button" {
+                            v.args.retain(|a| a.name.as_deref() != Some("submit"));
+                        }
+                        v.children.iter_mut().for_each(strip);
+                    }
+                    ast::ViewChild::If { then, els, .. } => then.iter_mut().chain(els.iter_mut()).for_each(strip),
+                    ast::ViewChild::For { body, .. } => body.iter_mut().for_each(strip),
+                    ast::ViewChild::Splice { .. } => {}
+                }
+            }
+            v.children.iter_mut().for_each(strip);
+        }
+        if v.name == "TextField" && v.args.iter().any(|a| matches!(a.name.as_deref(), Some("label") | Some("error"))) {
+            let label = take(v, "label");
+            let error = take(v, "error");
+            let mut field = std::mem::replace(v, ast::ViewNode { name: "Column".into(), args: Vec::new(), children: Vec::new(), handlers: Vec::new() });
+            // Its place in a Row or a Stack goes to the Column round it.
+            const PLACE: &[&str] = &["top", "left", "right", "bottom", "grow", "width", "minWidth", "maxWidth", "key"];
+            let (placed, own): (Vec<_>, Vec<_>) = field.args.drain(..).partition(|a| a.name.as_deref().map_or(false, |n| PLACE.contains(&n)));
+            field.args = own;
+            v.args = placed;
+            v.args.push(arg("spacing", lit(ast::Literal::Int(4))));
+            v.args.push(arg("align", lit(ast::Literal::String("stretch".into()))));
+            if let Some(l) = label {
+                if !field.args.iter().any(|a| a.name.as_deref() == Some("description")) {
+                    field.args.push(arg("description", l.clone()));
+                }
+                v.children.push(ast::ViewChild::View(ast::ViewNode { name: "Text".into(), args: vec![ast::ViewArg { name: None, value: l, binding: false, span: None }, arg("size", lit(ast::Literal::Int(14))), arg("weight", lit(ast::Literal::Int(600)))], children: Vec::new(), handlers: Vec::new() }));
+            }
+            v.children.push(ast::ViewChild::View(field));
+            if let Some(e) = error {
+                let cond = ast::Expr::BinaryOp { op: ast::BinaryOpKind::Ne, left: Box::new(ast::Node::new(e.clone(), at())), right: Box::new(ast::Node::new(lit(ast::Literal::Nil), at())) };
+                let text = ast::Expr::BinaryOp { op: ast::BinaryOpKind::Coalesce, left: Box::new(ast::Node::new(e, at())), right: Box::new(ast::Node::new(lit(ast::Literal::String(String::new())), at())) };
+                let shown = ast::ViewNode { name: "Text".into(), args: vec![ast::ViewArg { name: None, value: text, binding: false, span: None }, arg("size", lit(ast::Literal::Int(13))), arg("color", lit(ast::Literal::String("#b3261e".into())))], children: Vec::new(), handlers: Vec::new() };
+                v.children.push(ast::ViewChild::If { cond, then: vec![ast::ViewChild::View(shown)], els: Vec::new(), at: None });
+            }
+        }
+    }
+    fn child(c: &mut ast::ViewChild) {
+        match c {
+            ast::ViewChild::View(v) => node(v),
+            ast::ViewChild::If { then, els, .. } => then.iter_mut().chain(els.iter_mut()).for_each(child),
+            ast::ViewChild::For { body, .. } => body.iter_mut().for_each(child),
+            ast::ViewChild::Splice { .. } => {}
+        }
+    }
+    for item in &mut program.items {
+        if let ast::Item::Component(c) = &mut item.value {
+            if let Some(v) = &mut c.view {
+                node(v);
             }
         }
     }

@@ -1,0 +1,10 @@
+// A Game pinned to all four edges of a Stack fills it (gap 99).
+
+component App {
+    render {
+        <Stack height={500}>
+            <Column grow={1} minHeight={500} background="#eeeeee" />
+            <Game top={0} left={0} right={0} bottom={0} onFrame={(dt) -> { game.clear("#1f3a5f") }} />
+        </Stack>
+    }
+}

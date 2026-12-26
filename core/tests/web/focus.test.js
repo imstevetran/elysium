@@ -10,7 +10,7 @@ export default async (t) => {
   const rules = [...document.styleSheets].flatMap((sh) => [...sh.cssRules]).filter((r) => r.selectorText && r.selectorText.includes(":focus-visible"));
   const ring = (el) => {
     let offset = null;
-    for (const r of rules) if (el.matches(r.selectorText.replace(/:focus-visible/g, "")) && r.style.outlineOffset) offset = r.style.outlineOffset;
+    for (const r of rules) if (r.style.outlineOffset && el.matches(r.selectorText.replace(/:focus-visible/g, ""))) offset = r.style.outlineOffset;
     const s = getComputedStyle(el);
     const width = s.getPropertyValue("--ely-focus-width").trim() || "2px";
     const probe = document.createElement("i");

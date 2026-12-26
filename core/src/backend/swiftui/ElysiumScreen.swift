@@ -420,6 +420,8 @@ struct Parent: Equatable {
     var row = false
     var stretch = false
     var cell = false
+    /// fill: its views share its height (a component given grow).
+    var fill = false
 }
 private struct ParentKey: EnvironmentKey { static let defaultValue = Parent() }
 extension EnvironmentValues {
@@ -488,15 +490,40 @@ struct NodeView: View {
     private var kids: some View {
         ForEach(node.children, id: \.key) { NodeView(node: $0, screen: screen) }
             // A Sheet stretches its views across it, as on the web and Flutter.
-            .environment(\.parent, Parent(row: node.type == "Row", stretch: node.text("align") == "stretch" || node.type == "Sheet", cell: node.type == "Grid"))
+            .environment(\.parent, Parent(row: node.type == "Row", stretch: node.text("align") == "stretch" || node.type == "Sheet", cell: node.type == "Grid", fill: node.bool("fill") == true))
     }
 
     /// Fill the room: across from a stretching parent or a Grid, along with `grow`.
     private var fillsWidth: Bool { parent.cell || (parent.stretch && !parent.row) || (node.number("grow") != nil && parent.row) }
-    private var fillsHeight: Bool { (parent.stretch && parent.row) || (node.number("grow") != nil && !parent.row) }
+    private var fillsHeight: Bool { (parent.stretch && parent.row) || ((node.number("grow") != nil || parent.fill) && !parent.row) }
 
     /// A Text's font: its family (or the theme's heading or body font), size,
     /// weight and figures.
+    /// A Text's text, or the Spans it holds: runs of one paragraph, each in
+    /// its own style (bolder, coloured, on a tint).
+    private var spans: AttributedString {
+        let runs = node.children.filter { $0.type == "Span" }
+        if runs.isEmpty { return AttributedString(node.shown) }
+        var out = AttributedString()
+        let all: [Font.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
+        for r in runs {
+            var piece = AttributedString(r.shown)
+            let w: Font.Weight? = r.number("weight").map { all[max(0, min(8, Int(($0 / 100).rounded()) - 1))] } ?? (r.bool("bold") == true ? Font.Weight.bold : nil)
+            if w != nil || r.number("size") != nil || r.bool("italic") == true || r.text("font") != nil {
+                let size = CGFloat(r.number("size") ?? node.number("size") ?? 17)
+                var f: Font = r.text("font").map { Font.custom(fontName($0), size: size) } ?? .system(size: size)
+                if let w { f = f.weight(w) }
+                if r.bool("italic") == true { f = f.italic() }
+                piece.font = f
+            }
+            if r.bool("underline") == true { piece.underlineStyle = .single }
+            if let c = color(r.text("color")) { piece.foregroundColor = c }
+            if let b = color(r.text("background")) { piece.backgroundColor = b }
+            out += piece
+        }
+        return out
+    }
+
     private var textFont: Font {
         let size = CGFloat(node.number("size") ?? 17)
         let weight: Font.Weight = {
@@ -525,7 +552,7 @@ struct NodeView: View {
         let spacing = node.number("spacing") ?? 8
         switch node.type {
         case "Text":
-            Text(node.shown)
+            Text(spans)
                 .font(textFont)
                 .kerning(CGFloat(node.number("letterSpacing") ?? 0))
                 .lineSpacing(lineGap)
@@ -568,11 +595,16 @@ struct NodeView: View {
                 .buttonBorderShape(appTheme.radius.map { .roundedRectangle(radius: $0) } ?? .automatic)
                 .disabled(node.bool("enabled") == false || !node.events.contains("onClick"))
         case "TextField":
-            TextField(
-                node.text("placeholder") ?? "",
-                text: Binding(get: { node.text("value") ?? "" }, set: { screen.send(node, "onChange", text: $0) })
-            )
+            Group {
+                // secure: what's typed is hidden (a password).
+                if node.bool("secure") == true {
+                    SecureField(node.text("placeholder") ?? "", text: fieldText(node, screen))
+                } else {
+                    TextField(node.text("placeholder") ?? "", text: fieldText(node, screen))
+                }
+            }
             .textFieldStyle(.roundedBorder)
+            .modifier(Autofill(kind: node.text("autocomplete")))
             .font(typeFont)
             .kerning(CGFloat(node.number("letterSpacing") ?? 0))
             .modifier(KeyboardKind(kind: node.text("keyboard")))
@@ -642,7 +674,7 @@ struct NodeView: View {
             }
         case "Sheet":
             SheetView(node: node, screen: screen) {
-                VStack(alignment: .leading, spacing: 8) { kids }
+                VStack(alignment: .leading, spacing: CGFloat(node.number("spacing") ?? 8)) { kids }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(EdgeInsets(top: 0, leading: 16, bottom: 16, trailing: 16))
             }
@@ -721,7 +753,7 @@ struct NodeView: View {
 
     private var access: Access {
         // A Sheet's description names its handle instead.
-        Access(description: node.type == "Sheet" ? nil : node.text("description"), pressed: node.bool("pressed"), expanded: node.bool("expanded"), heading: node.type == "Text" ? node.number("heading") : nil)
+        Access(description: node.type == "Sheet" ? nil : node.text("description"), pressed: node.bool("pressed"), expanded: node.bool("expanded"), heading: ["Text", "Button", "Card"].contains(node.type) ? node.number("heading") : nil)
     }
 
     /// A Button that paints its own colour: a plain background, or colours
@@ -777,7 +809,7 @@ struct NodeView: View {
             .modifier(Appear(how: node.text("transition") ?? ""))
             .modifier(LayoutReport(node: node, screen: screen))
             // What its Row, Column or Stack reads: its share of the room, its pins.
-            .layoutValue(key: GrowKey.self, value: node.number("grow") ?? 0)
+            .layoutValue(key: GrowKey.self, value: node.number("grow") ?? (parent.fill ? 1 : 0))
             // A Sheet covers its whole Stack (and draws its panel at the bottom).
             .layoutValue(key: PinKey.self, value: node.type == "Sheet" ? [0, 0, 0, 0] : [node.number("top"), node.number("left"), node.number("right"), node.number("bottom")])
     }
@@ -821,6 +853,39 @@ struct LayoutReport: ViewModifier {
 }
 
 /// keyboard="number": the phone's keyboard for a text field.
+/// A TextField's text, with what's typed past its maxLength left out.
+@MainActor func fieldText(_ node: Node, _ screen: Screen) -> Binding<String> {
+    Binding(get: { node.text("value") ?? "" }, set: { t in
+        let most = node.number("maxLength").map { Int($0) }
+        screen.send(node, "onChange", text: most.map { String(t.prefix(max(0, $0))) } ?? t)
+    })
+}
+
+/// autocomplete="postal-code": what the system may fill in.
+struct Autofill: ViewModifier {
+    let kind: String?
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.textContentType({
+            switch kind {
+            case "postal-code": return .postalCode
+            case "email": return .emailAddress
+            case "name": return .name
+            case "tel": return .telephoneNumber
+            case "one-time-code": return .oneTimeCode
+            case "street-address": return .fullStreetAddress
+            case "username": return .username
+            case "new-password": return .newPassword
+            case "current-password": return .password
+            default: return nil
+            }
+        }())
+        #else
+        content
+        #endif
+    }
+}
+
 struct KeyboardKind: ViewModifier {
     let kind: String?
     func body(content: Content) -> some View {
@@ -1152,6 +1217,12 @@ struct SheetView<Content: View>: View {
         screen.send(node, "onChange", value ? "true" : "false")
     }
 
+    /// handleSize="40 5": the handle's width and height.
+    private var handleSize: (CGFloat, CGFloat) {
+        let xs = (node.text("handleSize") ?? "").split(separator: " ").compactMap { Double($0) }
+        return xs.count == 2 ? (CGFloat(xs[0]), CGFloat(xs[1])) : (36, 4)
+    }
+
     var body: some View {
         GeometryReader { geo in
             let full: CGFloat = max(peek, node.number("height") ?? geo.size.height * 0.85)
@@ -1159,7 +1230,7 @@ struct SheetView<Content: View>: View {
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 VStack(spacing: 0) {
-                    Capsule().fill(color(node.text("handleColor")) ?? Color.primary.opacity(0.25)).frame(width: 36, height: 4)
+                    Capsule().fill(color(node.text("handleColor")) ?? Color.primary.opacity(0.25)).frame(width: handleSize.0, height: handleSize.1)
                         .frame(maxWidth: .infinity).frame(height: 24)
                         .contentShape(Rectangle())
                         .onTapGesture { set(!open) }

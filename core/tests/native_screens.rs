@@ -454,3 +454,13 @@ fn typing_is_one_change() {
     s.travel("$back", "null");
     assert_eq!(s.find("TextField", "")["args"]["value"], "");
 }
+
+/// A Form natively: the submit button checks the fields with the form
+/// module and shows a message under each one that breaks its rules.
+#[test]
+fn a_form_checks_its_fields() {
+    let mut s = Screen::start("signup.elyx");
+    s.event("Button", "Sign up", "onClick", "null");
+    let words = s.words();
+    assert_eq!(words.iter().filter(|w| *w == "Fill this in.").count(), 5, "{:?}", words);
+}

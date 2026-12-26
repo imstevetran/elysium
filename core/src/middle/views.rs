@@ -150,13 +150,30 @@ pub const VIEWS: &[ViewSpec] = &[
             ("lines", ArgType::Num, false),
         ],
         events: &[],
-        children: false,
+        // Only `<Span>`s (the elyx compiler makes each piece of text one).
+        children: true,
     },
     // A Button shows its label, or the views it holds (an icon and a label: `<Button><Row>...</Row></Button>`).
-    ViewSpec { name: "Button", positional: Some((ArgType::String, false)), named: &[("label", ArgType::String, false), ("enabled", ArgType::Bool, false), ("variant", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false), ("lines", ArgType::Num, false), ("letterSpacing", ArgType::Num, false), ("tabular", ArgType::Bool, false)], events: &[("onClick", None)], children: true },
+    // A run of a Text in a style of its own: bolder, coloured, on a tint
+    // (a chip in a sentence). Only inside a Text.
+    ViewSpec {
+        name: "Span",
+        positional: Some((ArgType::Shown, true)),
+        named: &[
+            ("bold", ArgType::Bool, false),
+            ("weight", ArgType::Num, false),
+            ("italic", ArgType::Bool, false),
+            ("underline", ArgType::Bool, false),
+            ("size", ArgType::Num, false),
+            ("font", ArgType::String, false),
+        ],
+        events: &[],
+        children: false,
+    },
+    ViewSpec { name: "Button", positional: Some((ArgType::String, false)), named: &[("label", ArgType::String, false), ("enabled", ArgType::Bool, false), ("variant", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false), ("lines", ArgType::Num, false), ("letterSpacing", ArgType::Num, false), ("tabular", ArgType::Bool, false), ("heading", ArgType::Num, false)], events: &[("onClick", None)], children: true },
     // keyboard: the phone's keyboard for it ("number", "decimal", "email",
     // "phone", "url"; "text" by default).
-    ViewSpec { name: "TextField", positional: None, named: &[("value", ArgType::String, true), ("placeholder", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false), ("letterSpacing", ArgType::Num, false), ("tabular", ArgType::Bool, false), ("keyboard", ArgType::String, false)], events: &[("onChange", Some(ArgType::String)), ("onSubmit", Some(ArgType::String))], children: false },
+    ViewSpec { name: "TextField", positional: None, named: &[("value", ArgType::String, true), ("placeholder", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false), ("letterSpacing", ArgType::Num, false), ("tabular", ArgType::Bool, false), ("keyboard", ArgType::String, false), ("maxLength", ArgType::Num, false), ("autocomplete", ArgType::String, false), ("secure", ArgType::Bool, false)], events: &[("onChange", Some(ArgType::String)), ("onSubmit", Some(ArgType::String))], children: false },
     ViewSpec { name: "Checkbox", positional: None, named: &[("checked", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
     ViewSpec { name: "Switch", positional: None, named: &[("on", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
     ViewSpec { name: "Slider", positional: None, named: &[("value", ArgType::Float, true), ("min", ArgType::Num, false), ("max", ArgType::Num, false)], events: &[("onChange", Some(ArgType::Float))], children: false },
@@ -204,7 +221,7 @@ pub const VIEWS: &[ViewSpec] = &[
         children: false,
     },
     ViewSpec { name: "Spacer", positional: None, named: &[("size", ArgType::Num, false)], events: &[], children: false },
-    ViewSpec { name: "Column", positional: None, named: &[("spacing", ArgType::Num, false), ("align", ArgType::String, false), ("justify", ArgType::String, false)], events: &[], children: true },
+    ViewSpec { name: "Column", positional: None, named: &[("spacing", ArgType::Num, false), ("align", ArgType::String, false), ("justify", ArgType::String, false), ("fill", ArgType::Bool, false)], events: &[], children: true },
     // wrap={true}: children that don't fit go on to the next line.
     ViewSpec { name: "Row", positional: None, named: &[("spacing", ArgType::Num, false), ("align", ArgType::String, false), ("justify", ArgType::String, false), ("wrap", ArgType::Bool, false)], events: &[], children: true },
     // Children in `columns` equal columns, row after row, each row as tall as its tallest.
@@ -212,14 +229,16 @@ pub const VIEWS: &[ViewSpec] = &[
     ViewSpec { name: "Stack", positional: None, named: &[], events: &[], children: true },
     ViewSpec { name: "ScrollView", positional: None, named: &[], events: &[], children: true },
     ViewSpec { name: "ListView", positional: None, named: &[("spacing", ArgType::Num, false)], events: &[], children: true },
-    ViewSpec { name: "Card", positional: None, named: &[], events: &[("onClick", None)], children: true },
+    // heading={2} on a Button or a clickable Card: a heading that holds the
+    // button (<h2><button>), so a screen reader can jump between them.
+    ViewSpec { name: "Card", positional: None, named: &[("heading", ArgType::Num, false)], events: &[("onClick", None)], children: true },
     // A panel at the bottom of its Stack, over the views before it (a phone's
     // inspector): `peek` tall, with a handle that opens it (a tap or a drag)
     // to `height`, or 85% of the Stack. Its views scroll inside it. With
     // `open` and `onChange` the app holds whether it's open; else it does.
     // Its `description` names its handle for screen readers, `radius` rounds
     // its top corners, and `handleColor` colours its handle.
-    ViewSpec { name: "Sheet", positional: None, named: &[("open", ArgType::Bool, false), ("peek", ArgType::Num, false), ("height", ArgType::Num, false), ("handleColor", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: true },
+    ViewSpec { name: "Sheet", positional: None, named: &[("open", ArgType::Bool, false), ("peek", ArgType::Num, false), ("height", ArgType::Num, false), ("handleColor", ArgType::String, false), ("handleSize", ArgType::String, false), ("spacing", ArgType::Num, false)], events: &[("onChange", Some(ArgType::Bool))], children: true },
     // A game in a box of the page: `onFrame` runs each frame with the seconds
     // since the last, and game.* draws in the box (game.width() is its width).
     ViewSpec { name: "Game", positional: None, named: &[], events: &[("onFrame", Some(ArgType::Float))], children: false },

@@ -1,0 +1,16 @@
+// A line of text in several styles: a Text that holds <Span>s is one
+// paragraph, wrapping as one, each run in its own style: bolder, coloured,
+// or on a tint (a chip in a sentence).
+
+component Spans {
+    state name = "Acme Homes"
+
+    render {
+        <Column spacing={16} padding={24} maxWidth={360}>
+            <Text size={15}><Span weight={600}>"Why this house. "</Span>"One level fits your lot, and the porch faces the morning sun."</Text>
+            <Text>"This agreement is between you and "<Span background="#1F3A5F/10" radius={4} padding="0 4" color="#1f3a5f">"[COMPANY LEGAL NAME]"</Span>", who builds the house."</Text>
+            <Text>"ZIP code "<Span color="#78716c">"(optional)"</Span></Text>
+            <Text>"Built by "<Span italic={true}>{name}</Span></Text>
+        </Column>
+    }
+}

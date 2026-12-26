@@ -3851,7 +3851,9 @@ const __ely = (() => {
     const api = {
       run,
       _embed: embed,
-      clear: (c) => { tris3 = []; sky3 = tint(c); if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(0, 0, W, H); } return null; },
+      // A see-through colour ("#FFFFFF/0", "transparent") clears to it: what's
+      // under the game's box (a page's dots) shows through.
+      clear: (c) => { tris3 = []; sky3 = tint(c); if (ctx) { ctx.clearRect(0, 0, W, H); ctx.fillStyle = col(c); ctx.fillRect(0, 0, W, H); } return null; },
       rect: (x, y, w, h, c) => { if (ctx) { ctx.fillStyle = col(c); ctx.fillRect(x, y, w, h); } return null; },
       circle: (x, y, r, c) => {
         if (ctx) { ctx.fillStyle = col(c); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
