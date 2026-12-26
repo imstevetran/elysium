@@ -1987,7 +1987,6 @@ impl<'a> RustEmitter<'a> {
                 _ => format!("nev_r({}, {})", a, b),
             };
         }
-        use BinaryOpKind::*;
         let lt = self.type_of(l);
         let rt = self.type_of(r);
         let a = self.expr(l);

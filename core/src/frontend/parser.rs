@@ -1548,7 +1548,10 @@ impl Parser {
 
         // Check for destructuring: `let {X, Y} = obj` or `let [a, b] = list`
         if self.peek_is(&Token::LBrace) || self.peek_is(&Token::LBracket) {
-            return self.parse_let_destruct(start, is_private, is_lazy);
+            if is_lazy {
+                return Err(self.error("a destructuring `let` can't be `lazy`: write a `lazy let` for each name"));
+            }
+            return self.parse_let_destruct(start);
         }
 
         let name = self.expect_identifier()?;
@@ -1585,7 +1588,7 @@ impl Parser {
     }
 
     /// Parse destructuring let: `let {X, Y, ...} = expr` or `let [a, b, ...] = expr`
-    fn parse_let_destruct(&mut self, start: usize, is_private: bool, is_lazy: bool) -> Result<Node<Stmt>> {
+    fn parse_let_destruct(&mut self, start: usize) -> Result<Node<Stmt>> {
         let mut names = Vec::new();
         let is_array = !self.peek_is(&Token::LBrace);
         let mut has_rest = false;
@@ -1649,7 +1652,7 @@ impl Parser {
 
         // Check for destructuring: `var {X, Y} = obj` or `var [a, b] = list`
         if self.peek_is(&Token::LBrace) || self.peek_is(&Token::LBracket) {
-            return self.parse_let_destruct(start, is_private, false);
+            return self.parse_let_destruct(start);
         }
 
         let name = self.expect_identifier()?;
@@ -3810,6 +3813,15 @@ mod tests {
     fn state_is_a_name_outside_a_components_state() {
         let prog = parse("func f() -> Int {\n    var state = 1\n    state = state + 1\n    state\n}\ncomponent C {\n    state n = 0\n    Text(\"\" + n)\n}\n");
         assert_eq!(prog.items.len(), 2);
+    }
+
+    #[test]
+    fn a_destructuring_let_cant_be_lazy() {
+        let mut p = Parser::new("lazy let {a, b} = pair");
+        let e = p.parse_stmt().err().expect("a lazy destructuring let should be refused");
+        assert!(format!("{:?}", e).contains("be `lazy`"), "{:?}", e);
+        let mut p = Parser::new("let {a, b} = pair");
+        assert!(p.parse_stmt().is_ok());
     }
 
     #[test]

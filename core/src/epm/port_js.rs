@@ -190,7 +190,7 @@ fn strip_flow_decls(source: &str) -> String {
                 // Skip whitespace backward
                 while scan > 0 && bytes[scan - 1] == b' ' { scan -= 1; }
                 // Scan backward past identifier to find start
-                let mut ident_end = scan;
+                let ident_end = scan;
                 while scan > 0 && (bytes[scan - 1].is_ascii_alphanumeric() || bytes[scan - 1] == b'_' || bytes[scan - 1] == b'$') { scan -= 1; }
                 if ident_end - scan > 0 {
                     let preceding = &source[scan..ident_end];
@@ -208,7 +208,6 @@ fn strip_flow_decls(source: &str) -> String {
             let mut depth_paren = 0i32;
             let mut depth_brace = 0i32;
             let mut depth_angle = 0i32;
-            let mut ended = false;
             while i < len {
                 let b = bytes[i];
                 if b == b'(' { depth_paren += 1; }
@@ -218,18 +217,15 @@ fn strip_flow_decls(source: &str) -> String {
                 else if b == b'<' { depth_angle += 1; }
                 else if b == b'>' && depth_angle > 0 { depth_angle -= 1; } // Only count if inside <...>
                 else if b == b';' && depth_paren <= 0 && depth_brace <= 0 && depth_angle <= 0 {
-                    ended = true;
                     i += 1;
                     break;
                 }
                 else if b == b'\n' && depth_paren <= 0 && depth_brace <= 0 && depth_angle <= 0 {
                     // type alias can end at newline without semicolon
-                    ended = true;
                     break;
                 }
                 i += 1;
             }
-            if !ended && i >= len { ended = true; }
             // Replace the declaration with spaces to preserve byte offsets
             for _ in decl_start..i {
                 out.push(' ');
@@ -644,7 +640,6 @@ fn strip_bad_ts_types(source: &str) -> String {
                             // (nested function type like `(() => void) => void`)
                             // OR when params contain `<` (generic params like `(Awaited<S>, P) => S`)
                             let mut k = after + 2;
-                            let mut k = after + 2;
                             let mut pd = 0i32;
                             while k < len {
                                 let b = bytes[k];
@@ -741,7 +736,7 @@ fn is_param_list_context(bytes: &[u8], pos: usize) -> bool {
     }
     
     // Scan backward past the first identifier (could be function name or keyword)
-    let mut id_end = i + 1;
+    let id_end = i + 1;
     while i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_' || bytes[i - 1] == b'$') {
         i -= 1;
     }
@@ -755,7 +750,7 @@ fn is_param_list_context(bytes: &[u8], pos: usize) -> bool {
     // Skip whitespace backward to check for `function` or `async` keyword before the name
     while i > 0 && bytes[i - 1] == b' ' { i -= 1; }
     if i > 0 {
-        let mut kw_end = i;
+        let kw_end = i;
         let mut kw_start = i;
         while kw_start > 0 && (bytes[kw_start - 1].is_ascii_alphanumeric() || bytes[kw_start - 1] == b'_') {
             kw_start -= 1;
@@ -935,21 +930,6 @@ fn skip_type(bytes: &[u8], pos: &mut usize, len: usize) {
             break;
         }
     }
-}
-
-fn find_depth0_colon(inner: &[u8]) -> Option<usize> {
-    let mut depth = 0i32;
-    for (i, &b) in inner.iter().enumerate() {
-        if b == b'(' { depth += 1; }
-        else if b == b')' { depth -= 1; }
-        else if b == b':' && depth == 0 && i > 0 {
-            let prev = inner[i - 1];
-            if prev.is_ascii_alphanumeric() || prev == b'_' || prev == b'?' || prev == b']' {
-                return Some(i);
-            }
-        }
-    }
-    None
 }
 
 /// Pre-process JS source to merge multi-line `function`/`export function` declarations.
@@ -1378,7 +1358,6 @@ fn convert_exports_to_lets(s: &str) -> String {
     while i < n {
         let line = lines[i];
         let trimmed = line.trim_start();
-        let indent = &line[..line.len().saturating_sub(trimmed.len())];
         let stripped = trimmed.trim();
 
         // Detect `module.exports = {` (uncommented or already commented)
@@ -1945,8 +1924,6 @@ fn port_post_process(s: &str) -> String {
         let has_type_body_continuation = (stripped.contains("Iterable<") || stripped.contains("Exclude<") || stripped.contains("SuspenseListRow"))
             && !stripped.starts_with("import") && !in_string(stripped);
 
-        // Check for JS arrow function with block body: `expr => {` — unambiguous JS syntax.
-        let has_arrow_block = false;
 
         // Skip JS-only pattern checks for continuation lines inside multi-line function calls.
         // When paren_depth > 0, argument lines like strings, identifiers with commas, etc.
@@ -2354,7 +2331,6 @@ fn fix_orphaned_vars(s: &str) -> String {
                                     let sc = sj[2..].trim();
                                     if sc.starts_with('}') {
                                         // More names before the closing brace
-                                        let before_close = &sc[1..]; // after }
                                         // Also let's extract from lines between { and }
                                         for k in (i + 1)..j {
                                             let sk = lines[k].trim();
@@ -2940,16 +2916,11 @@ fn fix_broken_functions(s: &str) -> String {
         if end < 0 { continue; }
 
         // Collect active and commented body lines
-        let mut active_count = 0i32;
-        let mut _commented_count = 0i32;
         let mut has_js_constructs = false;
         for j in (block_start + 1)..(end as usize) {
             let sj = lines[j].trim();
             if sj.is_empty() { continue; }
-            if sj.starts_with("//") || sj.starts_with("/*") || sj.starts_with("*") {
-                _commented_count += 1;
-            } else {
-                active_count += 1;
+            if !(sj.starts_with("//") || sj.starts_with("/*") || sj.starts_with("*")) {
                 if sj.contains("function ") && !sj.contains("func ") { has_js_constructs = true; }
                 // jsobject.* is the Elysium JS runtime extension — .prototype access is valid.
                 // Also allow simple .prototype reads (fn.prototype, obj.prototype) — these are
@@ -3838,7 +3809,6 @@ fn fix_js_switch(s: &str) -> String {
                     i = j;
                     continue;
                 } else if ct == "default:" || ct.starts_with("default:") {
-                    let body_indent = &indent[..];
                     let mut body_lines: Vec<&str> = Vec::new();
                     let mut body_depth = if ct.contains(": {") || ct.contains(":{") { 1i32 } else { 0i32 };
                     let mut j = i + 1;
@@ -4340,7 +4310,7 @@ fn convert_object_literals(s: &str) -> String {
             let mut depth = 1i32;
             let mut j = i + 1;
             let mut body_lines: Vec<&str> = Vec::new();
-            let mut can_convert = true;
+            let can_convert = true;
             let mut contains_code = false; // contains if/try/for/while/throw/return — DON'T comment
             while j < n && depth > 0 {
                 let tj = lines[j].trim();

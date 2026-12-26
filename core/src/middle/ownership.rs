@@ -222,10 +222,6 @@ mod tests {
         assert!(check_src(src).is_ok(), "expected Ok, got error");
     }
 
-    fn assert_ownership_err(src: &str) {
-        assert!(check_src(src).is_err(), "expected Err, got Ok");
-    }
-
     #[test]
     fn test_ownership_todo() {
         assert_ownership_ok("func f() { todo }");

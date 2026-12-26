@@ -176,7 +176,7 @@ fn reach(stmts: &[Stmt], roots: HashSet<String>) -> Vec<bool> {
     let mut keep = vec![false; stmts.len()];
     let mut todo: Vec<usize> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let mut want = |name: &str, todo: &mut Vec<usize>, keep: &mut Vec<bool>| {
+    let want = |name: &str, todo: &mut Vec<usize>, keep: &mut Vec<bool>| {
         if let Some(&i) = by_name.get(name) {
             if !keep[i] {
                 keep[i] = true;

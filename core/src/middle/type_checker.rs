@@ -2101,7 +2101,7 @@ impl TypeChecker {
         const BUILT_IN: &[&str] = &["Any", "Dict", "Result", "Option", "Array", "Future", "Task"];
         let known: Vec<String> = self.types.keys().cloned().chain(BUILT_IN.iter().map(|s| s.to_string())).collect();
         let mut errors = Vec::new();
-        let mut look = |t: &TypeExpr, generics: &[String], span: &SourceSpan, errors: &mut Vec<CompileError>| {
+        let look = |t: &TypeExpr, generics: &[String], span: &SourceSpan, errors: &mut Vec<CompileError>| {
             let mut names = Vec::new();
             type_names(t, &mut names);
             for n in names {
@@ -2113,7 +2113,7 @@ impl TypeChecker {
                 errors.push(CompileError::with_span(format!("there's no type `{}`.{}", n, hint), span.clone()));
             }
         };
-        let mut function = |f: &Function, span: &SourceSpan, errors: &mut Vec<CompileError>| {
+        let function = |f: &Function, span: &SourceSpan, errors: &mut Vec<CompileError>| {
             for p in &f.params {
                 if let Some(t) = &p.type_ann {
                     look(t, &f.type_params, span, errors);
