@@ -1,0 +1,10 @@
+// A screen whose title only names the tab (or the window, or the app in the
+// phone's app switcher): the page draws its own heading, from its edge.
+
+component App {
+    render {
+        <Screen title="Pricing · Acme" showTitle={false} padding={0}>
+            <Text heading={1} size={52}>"Free to plan. Pay once to build."</Text>
+        </Screen>
+    }
+}

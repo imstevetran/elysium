@@ -195,7 +195,7 @@ pub const VIEWS: &[ViewSpec] = &[
     // A game in a box of the page: `onFrame` runs each frame with the seconds
     // since the last, and game.* draws in the box (game.width() is its width).
     ViewSpec { name: "Game", positional: None, named: &[], events: &[("onFrame", Some(ArgType::Float))], children: false },
-    ViewSpec { name: "Screen", positional: None, named: &[("title", ArgType::String, false)], events: &[], children: true },
+    ViewSpec { name: "Screen", positional: None, named: &[("title", ArgType::String, false), ("showTitle", ArgType::Bool, false)], events: &[], children: true },
 ];
 
 /// `Views`: views given to a component between its tags.

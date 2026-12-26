@@ -539,7 +539,8 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
     // Rounded corners clip what's inside (a picture, a game).
     if ((node.number("radius") ?: 0.0) > 0) m = m.clip(shape)
     // padding={12}, or by side as in CSS: "12 20", "12 20 8", "12 20 8 4".
-    sidesOf(node.text("padding"))?.let { (t, r, b, l) -> m = m.padding(start = l.dp, top = t.dp, end = r.dp, bottom = b.dp) }
+    // (A Screen's padding is its views', inside its bar.)
+    if (node.type != "Screen") sidesOf(node.text("padding"))?.let { (t, r, b, l) -> m = m.padding(start = l.dp, top = t.dp, end = r.dp, bottom = b.dp) }
     // The mouse pointer over it (a mouse on a tablet or a Chromebook).
     pointerIcon(node.text("cursor"))?.let { m = m.pointerHoverIcon(it) }
     // What a screen reader says: description (an icon-only button), a toggle's
@@ -744,14 +745,16 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
             }
             "Screen" -> Scaffold(
                 modifier = m,
-                topBar = { TopAppBar(title = { Text(node.text("title") ?: "") }) },
+                // showTitle={false}: the title names the app, with no bar.
+                topBar = { if (node.bool("showTitle") != false) TopAppBar(title = { Text(node.text("title") ?: "") }) },
             ) { inner ->
                 CompositionLocalProvider(Scrolling provides true) {
                     // Lazy: a list's rows (a plain ListView right in the
                     // screen) become the screen's own rows, drawn as they show.
                     LazyColumn(
                         Modifier.padding(inner).fillMaxSize(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                        contentPadding = sidesOf(node.text("padding"))?.let { (t, r, b, l) -> androidx.compose.foundation.layout.PaddingValues(start = l.dp, top = t.dp, end = r.dp, bottom = b.dp) }
+                            ?: androidx.compose.foundation.layout.PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         for (child in node.children) {

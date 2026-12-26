@@ -2109,9 +2109,15 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       // The screen's rows, with a list's rows among them, are built as they
       // scroll into view.
       final rows = [for (final c in children) ...(c is _Rows ? c.rows : [c])];
+      // Its padding is its views' (16 by default), not around its bar;
+      // showTitle: false names the app without a bar.
       return _Screen(
-        title: a['title'] as String?,
-        child: _common(ListView.builder(padding: const EdgeInsets.all(16), itemCount: rows.length, itemBuilder: (_, i) => rows[i]), a, on['onAppear']),
+        title: a['showTitle'] == false ? null : a['title'] as String?,
+        child: _common(
+          ListView.builder(padding: _sides(a['padding']) ?? const EdgeInsets.all(16), itemCount: rows.length, itemBuilder: (_, i) => rows[i]),
+          {...a}..remove('padding'),
+          on['onAppear'],
+        ),
       );
     default:
       w = Text('<$name>');

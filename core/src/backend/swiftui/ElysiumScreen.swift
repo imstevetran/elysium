@@ -250,6 +250,17 @@ func fontName(_ name: String) -> String {
     return found
 }
 
+extension View {
+    /// A Screen's bar with its title, or none (showTitle={false}).
+    @ViewBuilder func titleBar(_ shown: Bool) -> some View {
+        #if os(iOS)
+        toolbar(shown ? .automatic : .hidden, for: .navigationBar)
+        #else
+        toolbar(shown ? .automatic : .hidden, for: .windowToolbar)
+        #endif
+    }
+}
+
 /// padding={12}, or by side as in CSS: "12 20" (top and bottom, then the
 /// sides), "12 20 8" (top, sides, bottom), "12 20 8 4" (top, right, bottom, left).
 func sides(_ v: String?) -> EdgeInsets {
@@ -502,12 +513,15 @@ struct NodeView: View {
         case "Screen":
             NavigationStack {
                 ScrollView {
+                    // Its padding is its views' (16 by default), not around its bar.
                     LazyVStack(alignment: .leading, spacing: 12) { kids }
-                        .padding()
+                        .padding(node.text("padding") == nil ? EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16) : sides(node.text("padding")))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .environment(\.scrolling, true)
                 }
                 .navigationTitle(node.text("title") ?? "")
+                // showTitle={false}: the title names the app, with no bar.
+                .titleBar(node.bool("showTitle") != false)
             }
         case "Column":
             if node.text("align") == nil && node.text("justify") == nil && !node.children.contains(where: { $0.number("grow") != nil }) {
@@ -553,7 +567,7 @@ struct NodeView: View {
     }
 
     private func styled<V: View>(_ v: V) -> some View {
-        v.padding(sides(node.text("padding")))
+        v.padding(node.type == "Screen" ? EdgeInsets() : sides(node.text("padding")))
             // A Sheet's height is how tall it opens, not its frame.
             .frame(width: node.number("width"), height: node.type == "Sheet" ? nil : node.number("height"), alignment: frameAlignment)
             .frame(minWidth: node.number("minWidth"), maxWidth: node.number("maxWidth") ?? (fillsWidth && node.number("width") == nil ? .infinity : nil),

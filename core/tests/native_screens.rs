@@ -373,6 +373,15 @@ fn a_sheet_tells_the_app_it_opened() {
 }
 
 #[test]
+fn a_screen_title_can_only_name_the_app() {
+    let s = Screen::start("titled.elyx");
+    let screen = s.find("Screen", "");
+    assert_eq!(screen["args"]["title"], "Pricing · Acme");
+    assert_eq!(screen["args"]["showTitle"], false);
+    assert_eq!(screen["args"]["padding"], 0);
+}
+
+#[test]
 fn time_travel_steps_through_changes() {
     let mut s = Screen::start("../tests/screens/keyed.elyx");
     s.event("Button", "Like Bo", "onClick", "null");
