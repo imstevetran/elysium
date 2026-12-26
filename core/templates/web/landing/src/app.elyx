@@ -1,0 +1,168 @@
+/// Summary: {Title}: a landing page for a product. A header, a headline
+/// with a call to action, features, prices, questions and answers, and a
+/// sign-up form that checks the email. Its content is plain data at the
+/// top (`features`, `plans`, `questions`), so changing the words doesn't
+/// touch the layout. It fits a phone, a tablet and a desktop.
+
+theme {
+    primary: "#4f46e5"
+    background: "#fafaf9"
+    surface: "#ffffff"
+    text: "#1c1917"
+    muted: "#78716c"
+    danger: "#b91c1c"
+    font: "system-ui"
+    headingFont: "Georgia"
+    radius: 14
+}
+
+theme dark {
+    primary: "#a5b4fc"
+    onPrimary: "#111827"
+    background: "#0c0a09"
+    surface: "#1c1917"
+    text: "#f5f5f4"
+    muted: "#a8a29e"
+    danger: "#f87171"
+}
+
+let product = "{Title}"
+let headline = "Plan your week in five minutes"
+let pitch = "One calm list for work and home. It sorts itself by what matters today."
+
+let features = [
+    {"title": "Sorted for you", "text": "Tasks line up by deadline and effort, so the next one is always on top."},
+    {"title": "Works offline", "text": "Write on the train; it all syncs when you're back online."},
+    {"title": "Everywhere you are", "text": "The same list on your phone, your laptop and the web."},
+]
+
+let plans = [
+    {"name": "Free", "price": "0", "points": ["One list", "Phone and web"]},
+    {"name": "Plus", "price": "4", "points": ["Every list", "Every device", "Shared lists"]},
+]
+
+let questions = [
+    {"q": "Is there a free plan?", "a": "Yes: one list, forever, on your phone and the web."},
+    {"q": "Can I bring my tasks with me?", "a": "Paste a list or import a file; each line becomes a task."},
+]
+
+/// Summary: Whether text looks like an email address: something, an @, a name, a dot and an ending.
+func isEmail(text: String) -> Bool {
+    let at = text.indexOf("@")
+    if at < 1 || text.contains(" ") {
+        return false
+    }
+    let domain = text.substring(at + 1)
+    let dot = domain.lastIndexOf(".")
+    dot > 0 && dot < domain.length - 2
+}
+
+/// Summary: How many columns a section has on this screen.
+func columns(size: String) -> Int {
+    if size == "phone" { 1 } else if size == "tablet" { 2 } else { 3 }
+}
+
+component App {
+    state email = ""
+    state joined = false
+    state tried = false
+
+    render {
+        <Screen title={product + " · " + headline} showTitle={false} padding={0}>
+        <Column align="center">
+            <Column maxWidth={1040} padding="0 20" spacing={64} align="stretch">
+                <Row justify="between" align="center" padding="20 0">
+                    <Text size={20} weight={700} font="heading">{product}</Text>
+                    <Link to="#join">"Get early access"</Link>
+                </Row>
+
+                <Column spacing={16} align="center">
+                    <Text size={if screen.size() == "phone" { 34 } else { 52 }} weight={700} font="heading" align="center" heading={1}>{headline}</Text>
+                    <Text size={19} color="muted" align="center" maxWidth={620}>{pitch}</Text>
+                    <Button label="Get early access" size={17} padding="14 28" onClick={nav.scrollTo("join")} />
+                </Column>
+
+                <Grid columns={columns(screen.size())} spacing={16}>
+                    for f in features {
+                        <Card padding={24} shadow={1}>
+                            <Column spacing={8}>
+                                <Text size={18} weight={600} heading={3}>{"" + f.title}</Text>
+                                <Text color="muted" lineHeight={1.5}>{"" + f.text}</Text>
+                            </Column>
+                        </Card>
+                    }
+                </Grid>
+
+                <Column spacing={20} align="stretch">
+                    <Text size={30} weight={700} font="heading" align="center" heading={2}>"Pricing"</Text>
+                    <Grid columns={if screen.size() == "phone" { 1 } else { 2 }} spacing={16}>
+                        for p in plans {
+                            <Card padding={24} border="1 #d6d3d1">
+                                <Column spacing={10}>
+                                    <Text size={18} weight={600}>{"" + p.name}</Text>
+                                    <Text size={36} weight={700} tabular={true}>{"$" + p.price + " / month"}</Text>
+                                    for point in p.points {
+                                        <Text color="muted">{"✓ " + point}</Text>
+                                    }
+                                </Column>
+                            </Card>
+                        }
+                    </Grid>
+                </Column>
+
+                <Column spacing={16} align="stretch">
+                    <Text size={30} weight={700} font="heading" align="center" heading={2}>"Questions"</Text>
+                    for item in questions {
+                        <Column spacing={4}>
+                            <Text weight={600}>{"" + item.q}</Text>
+                            <Text color="muted" lineHeight={1.5}>{"" + item.a}</Text>
+                        </Column>
+                    }
+                </Column>
+
+                <Card padding={28} background="surface" anchor="join">
+                    if joined {
+                        <Text size={18} weight={600} align="center">"Thanks! We'll write when it's ready."</Text>
+                    } else {
+                        <Column spacing={12}>
+                            <Text size={22} weight={700} font="heading" heading={2}>"Get early access"</Text>
+                            <Row spacing={8} wrap={true}>
+                                <TextField value=email placeholder="you@example.com" grow={1} minWidth={220} />
+                                <Button label="Join the list" onClick={
+                                    tried = true
+                                    if isEmail(email) {
+                                        joined = true
+                                    }
+                                } />
+                            </Row>
+                            if tried && !isEmail(email) {
+                                <Text color="danger" size={14}>"That doesn't look like an email address."</Text>
+                            }
+                        </Column>
+                    }
+                </Card>
+
+                <Text color="muted" size={14} align="center" padding="0 0 32 0">{"© " + product}</Text>
+            </Column>
+        </Column>
+        </Screen>
+    }
+}
+
+spec "the page" {
+    it "checks the email" {
+        expect isEmail("ann@example.com")
+        expect !isEmail("ann@example")
+        expect !isEmail("@example.com")
+        expect !isEmail("ann example.com")
+        expect !isEmail("")
+    }
+    it "fits the screen" {
+        expect columns("phone") == 1
+        expect columns("desktop") == 3
+    }
+    it "has its content" {
+        expect features.length == 3
+        expect plans.length == 2
+    }
+}

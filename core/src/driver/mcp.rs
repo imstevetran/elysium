@@ -610,7 +610,7 @@ fn tools() -> Value {
             "title": "Start from a template",
             "description": "The template gallery: projects of common kinds (games of a genre: a platformer, a top-down arena...) that run and pass their specs, to change into what was asked for instead of writing it from nothing. With no arguments, the list; with category, template and name, the project made in the folder `name` here, with its README (where to change what).",
             "inputSchema": {"type": "object", "properties": {
-                "category": {"type": "string", "description": "games"},
+                "category": {"type": "string", "description": "games, apps or web"},
                 "template": {"type": "string", "description": "A template's name from the list (platformer)"},
                 "name": {"type": "string", "description": "The new project's name and folder (letters, digits, - and _)"}
             }},

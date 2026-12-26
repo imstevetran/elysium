@@ -1,0 +1,173 @@
+/// Summary: {Title}: a habit tracker. Add habits, tick them off each day,
+/// and keep your streaks going. Two screens (the list, and one habit's
+/// last weeks), kept between visits in storage. The rules are plain
+/// functions (`streak`, `toggle`, `doneOn`), tested by the specs below.
+
+theme {
+    primary: "#2f6f4f"
+    background: "#f4f1ea"
+    surface: "#ffffff"
+    text: "#1f2421"
+    radius: 12
+}
+
+theme dark {
+    primary: "#7cc49b"
+    onPrimary: "#151a17"
+    background: "#151a17"
+    surface: "#1f2622"
+    text: "#e8ece9"
+}
+
+/// Summary: A habit: its name and the days it was done (days since 1970, a whole number each).
+class Habit {
+    var name: String
+    var days: [Int]
+}
+
+/// Summary: Today, as days since 1970.
+func today() -> Int {
+    datetime.now() / 86400
+}
+
+/// Summary: Whether a habit was done on a day.
+func doneOn(h: Habit, day: Int) -> Bool {
+    h.days.contains(day)
+}
+
+/// Summary: Tick a habit off for a day, or untick it.
+func toggle(h: Habit, day: Int) {
+    if doneOn(h, day) {
+        h.days = h.days.filter((d) -> d != day)
+    } else {
+        h.days.push(day)
+    }
+}
+
+/// Summary: How many days in a row a habit was done, up to today (a streak isn't broken until today is over).
+func streak(h: Habit, day: Int) -> Int {
+    var d = if doneOn(h, day) { day } else { day - 1 }
+    var n = 0
+    while doneOn(h, d) {
+        n = n + 1
+        d = d - 1
+    }
+    n
+}
+
+/// Summary: The habits from storage (or two to start with).
+func load() -> [Habit] {
+    let saved = storage.get("habits")
+    if saved == nil {
+        return [Habit("Walk 20 minutes", []), Habit("Read 10 pages", [])]
+    }
+    let records: [Any] = json.parse(saved ?? "[]")
+    records.map((r) -> Habit(r.name, r.days))
+}
+
+/// Summary: Keep the habits in storage.
+func save(habits: [Habit]) {
+    storage.set("habits", json.stringify(habits.map((h) -> {"name": h.name, "days": h.days})))
+}
+
+/// Summary: The line under the title: how many are done today.
+func summary(habits: [Habit], day: Int) -> String {
+    let done = habits.filter((h) -> doneOn(h, day)).length
+    if habits.length == 0 {
+        "Add a habit to start"
+    } else if done == habits.length {
+        "All done today!"
+    } else {
+        "" + done + " of " + habits.length + " done today"
+    }
+}
+
+component App {
+    state habits: [Habit] = load()
+    state draft = ""
+
+    render {
+        <Screen title="{Title}">
+            if nav.path() == "/" {
+                <Column spacing={12} padding={16} align="stretch" maxWidth={560}>
+                    <Text size={18} weight={600}>{summary(habits, today())}</Text>
+                    for h in habits {
+                        <Card padding="12 16" onClick={nav.go("/habit/" + habits.indexOf(h))}>
+                            <Row justify="between" align="center">
+                                <Column spacing={2}>
+                                    <Text weight={600}>{h.name}</Text>
+                                    <Text size={13} opacity={0.7}>{"" + streak(h, today()) + " days in a row"}</Text>
+                                </Column>
+                                <Checkbox checked={doneOn(h, today())} description={"Done today: " + h.name} onChange={v -> {
+                                    toggle(h, today())
+                                    habits = habits
+                                    save(habits)
+                                }} />
+                            </Row>
+                        </Card>
+                    }
+                    <Row spacing={8}>
+                        <TextField value=draft placeholder="A new habit" grow={1} />
+                        <Button label="Add" onClick={
+                            if draft != "" {
+                                habits = habits + [Habit(draft, [])]
+                                draft = ""
+                                save(habits)
+                            }
+                        } />
+                    </Row>
+                </Column>
+            } else {
+                <HabitPage habit={habits[(nav.match("/habit/:i") ?? {"i": "0"}).i.toInt() ?? 0]} onRemove={(h) -> {
+                    habits = habits.filter((x) -> x != h)
+                    save(habits)
+                    nav.back()
+                }} />
+            }
+        </Screen>
+    }
+}
+
+/// Summary: One habit: its streak, its last four weeks, and a way to remove it.
+component HabitPage(habit: Habit, onRemove: Any) {
+    render {
+        <Column spacing={16} padding={16} align="stretch" maxWidth={560}>
+            <Link to="/">"‹ All habits"</Link>
+            <Text size={22} weight={700} heading={1}>{habit.name}</Text>
+            <Text>{"" + streak(habit, today()) + " days in a row"}</Text>
+            <Grid columns={7} spacing={6}>
+                for back in 0..28 {
+                    <Card padding={10} background={if doneOn(habit, today() - 27 + back) { "primary" } else { "surface" }} description={if doneOn(habit, today() - 27 + back) { "done" } else { "not done" }}>
+                        <Text size={11} align="center">{"" + datetime.day((today() - 27 + back) * 86400)}</Text>
+                    </Card>
+                }
+            </Grid>
+            <Button label="Remove this habit" variant="danger" onClick={onRemove(habit)} />
+        </Column>
+    }
+}
+
+spec "streaks" {
+    it "counts the days in a row, up to today" {
+        let h = Habit("x", [100, 101, 102])
+        expect streak(h, 102) == 3
+        // Today isn't over yet: yesterday's streak still counts.
+        expect streak(h, 103) == 3
+        // A missed day breaks it.
+        expect streak(h, 104) == 0
+    }
+    it "ticks and unticks a day" {
+        let h = Habit("x", [])
+        toggle(h, 5)
+        expect doneOn(h, 5)
+        toggle(h, 5)
+        expect !doneOn(h, 5)
+    }
+    it "sums up today" {
+        let a = Habit("a", [9])
+        let b = Habit("b", [])
+        expect summary([a, b], 9) == "1 of 2 done today"
+        expect summary([a], 9) == "All done today!"
+        expect summary([], 9) == "Add a habit to start"
+    }
+}

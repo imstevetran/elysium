@@ -19,6 +19,8 @@ pub struct Template {
 /// The categories, with a line on each.
 pub const CATEGORIES: &[(&str, &str)] = &[
     ("games", "games of common genres, to change into your own"),
+    ("apps", "apps for iPhone, Android, desktop and the web, with screens, a theme and kept data"),
+    ("web", "web pages and sites"),
 ];
 
 macro_rules! file {
@@ -60,6 +62,30 @@ pub const TEMPLATES: &[Template] = &[
         kind: "game",
         entry: "src/game.ely",
         files: &[file!("games/match", "src/game.ely"), file!("games/match", "README.md")],
+    },
+    Template {
+        category: "apps",
+        name: "habits",
+        about: "a habit tracker: daily ticks, streaks, a page per habit with its last four weeks; kept between visits",
+        kind: "app",
+        entry: "src/app.elyx",
+        files: &[file!("apps/habits", "src/app.elyx"), file!("apps/habits", "README.md")],
+    },
+    Template {
+        category: "apps",
+        name: "expenses",
+        about: "an expense tracker: spending by category against a budget, in exact decimals; kept between visits",
+        kind: "app",
+        entry: "src/app.elyx",
+        files: &[file!("apps/expenses", "src/app.elyx"), file!("apps/expenses", "README.md")],
+    },
+    Template {
+        category: "web",
+        name: "landing",
+        about: "a product's landing page: headline, features, pricing, questions and a sign-up form; phone to desktop, dark mode",
+        kind: "web",
+        entry: "src/app.elyx",
+        files: &[file!("web/landing", "src/app.elyx"), file!("web/landing", "README.md")],
     },
 ];
 

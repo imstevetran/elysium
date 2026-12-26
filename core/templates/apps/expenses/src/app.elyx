@@ -1,0 +1,174 @@
+/// Summary: {Title}: an expense tracker. Note what you spend, by
+/// category, and see where the month's money went against a budget.
+/// Amounts are exact decimals (`big.decimal`, at most two places each), so 0.10 + 0.20 is 0.30. Kept
+/// between visits in storage. The rules are plain functions (`total`,
+/// `byCategory`, `left`), tested by the specs below.
+
+theme {
+    primary: "#3949ab"
+    background: "#f5f6fa"
+    surface: "#ffffff"
+    text: "#1b1d2a"
+    muted: "#6b7085"
+    radius: 10
+}
+
+theme dark {
+    primary: "#9fa8ff"
+    onPrimary: "#12131a"
+    background: "#12131a"
+    surface: "#1c1e29"
+    text: "#e6e7ee"
+    muted: "#9a9db0"
+}
+
+let categories = ["Food", "Home", "Travel", "Fun", "Other"]
+
+/// Summary: One thing bought: what, its category, and how much (as text, an exact decimal like "12.50").
+class Expense {
+    var what: String
+    var category: String
+    var amount: String
+}
+
+/// Summary: Whether text is an amount: a positive number with at most two places after the point.
+func isAmount(text: String) -> Bool {
+    let parts = text.split(".")
+    if parts.length > 2 || parts[0] == "" {
+        return false
+    }
+    if parts[0].toInt() == nil {
+        return false
+    }
+    parts.length == 1 || (parts[1].length <= 2 && parts[1].length > 0 && parts[1].toInt() != nil)
+}
+
+/// Summary: An amount as an exact decimal (0 for text that isn't one: `isAmount` checks before it's kept).
+func dec(text: String) -> big.Decimal {
+    big.decimal(text) ?? big.decimalOf(0)
+}
+
+/// Summary: The sum of some expenses, exactly, to the cent ("42.30").
+func total(xs: [Expense]) -> String {
+    var sum = big.decimalOf(0)
+    for x in xs {
+        sum = sum.plus(dec(x.amount))
+    }
+    sum.withScale(2).toString()
+}
+
+/// Summary: Each category with what was spent in it, biggest first; categories with nothing are left out.
+func byCategory(xs: [Expense]) -> [Any] {
+    var rows: [Any] = []
+    for c in categories {
+        let mine = xs.filter((x) -> x.category == c)
+        if mine.length > 0 {
+            rows.push({"category": c, "total": total(mine)})
+        }
+    }
+    rows.sorted((a, b) -> dec("" + b.total).minus(dec("" + a.total)).toFloat())
+}
+
+/// Summary: What's left of a budget after the expenses ("-5.00" when it's gone over).
+func left(budget: String, xs: [Expense]) -> String {
+    dec(budget).minus(dec(total(xs))).withScale(2).toString()
+}
+
+/// Summary: The expenses from storage (or none).
+func load() -> [Expense] {
+    let records: [Any] = json.parse(storage.get("expenses") ?? "[]")
+    records.map((r) -> Expense(r.what, r.category, r.amount))
+}
+
+/// Summary: Keep the expenses in storage.
+func save(xs: [Expense]) {
+    storage.set("expenses", json.stringify(xs.map((x) -> {"what": x.what, "category": x.category, "amount": x.amount})))
+}
+
+component App {
+    state expenses: [Expense] = load()
+    state what = ""
+    state amount = ""
+    state category = "Food"
+    state budget = "500"
+
+    render {
+        <Screen title="{Title}">
+            <Column spacing={14} padding={16} align="stretch" maxWidth={600}>
+                <Card padding={16}>
+                    <Column spacing={4}>
+                        <Text color="muted">"Spent this month"</Text>
+                        <Text size={30} weight={700} tabular={true}>{total(expenses)}</Text>
+                        <Text color="muted" tabular={true}>{left(budget, expenses) + " left of " + budget}</Text>
+                    </Column>
+                </Card>
+                for row in byCategory(expenses) {
+                    <Row justify="between">
+                        <Text>{"" + row.category}</Text>
+                        <Text tabular={true}>{"" + row.total}</Text>
+                    </Row>
+                }
+                <Text size={18} weight={600} heading={2}>"Add"</Text>
+                <TextField value=what placeholder="What" />
+                <TextField value=amount placeholder="0.00" />
+                <ScrollView horizontal={true} spacing={8}>
+                    for c in categories {
+                        <Button label={c} variant={if c == category { "primary" } else { "surface" }} color={if c == category { nil } else { "text" }} pressed={c == category} onClick={category = c} />
+                    }
+                </ScrollView>
+                <Button label="Add expense" onClick={
+                    if what != "" && isAmount(amount) {
+                        expenses = [Expense(what, category, amount)] + expenses
+                        what = ""
+                        amount = ""
+                        save(expenses)
+                    }
+                } />
+                for x in expenses {
+                    <Card padding="10 14">
+                        <Row justify="between" align="center">
+                            <Column spacing={2}>
+                                <Text weight={600}>{x.what}</Text>
+                                <Text size={13} color="muted">{x.category}</Text>
+                            </Column>
+                            <Row spacing={8} align="center">
+                                <Text tabular={true}>{x.amount}</Text>
+                                <Button label="✕" description={"Remove " + x.what} onClick={
+                                    expenses = expenses.filter((e) -> e != x)
+                                    save(expenses)
+                                } />
+                            </Row>
+                        </Row>
+                    </Card>
+                }
+            </Column>
+        </Screen>
+    }
+}
+
+spec "money" {
+    it "adds exactly" {
+        expect total([Expense("a", "Food", "0.10"), Expense("b", "Food", "0.20")]) == "0.30"
+        expect total([]) == "0.00"
+    }
+    it "sums by category, biggest first" {
+        let xs = [Expense("a", "Food", "5"), Expense("b", "Home", "40"), Expense("c", "Food", "7.50")]
+        let rows = byCategory(xs)
+        expect rows.length == 2
+        expect "" + rows[0].category == "Home"
+        expect "" + rows[1].total == "12.50"
+    }
+    it "shows what's left, or over" {
+        expect left("100", [Expense("a", "Fun", "30.25")]) == "69.75"
+        expect left("10", [Expense("a", "Fun", "15")]) == "-5.00"
+    }
+    it "takes only amounts" {
+        expect isAmount("12")
+        expect isAmount("12.5")
+        expect isAmount("0.99")
+        expect !isAmount("12.345")
+        expect !isAmount("abc")
+        expect !isAmount("")
+        expect !isAmount("1.2.3")
+    }
+}
