@@ -292,19 +292,31 @@ A package runs where everything it uses does: its calls and the packages it impo
 
 | Package | Web page | WebGPU page | Node | Desktop | Raspberry Pi | iOS app | Android app | Flutter | ESP32 |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| `@elysium/ads1115` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
+| `@elysium/aht20` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `@elysium/auth` | 🟡 | 🟡 | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | — |
 | `@elysium/bh1750` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `@elysium/ble` | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | — |
 | `@elysium/bme280` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
+| `@elysium/ina219` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `@elysium/langchain` | 🟡 | 🟡 | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | — |
 | `@elysium/langgraph` | 🟡 | 🟡 | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | ✅ |
 | `@elysium/mcp3008` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
+| `@elysium/mpu6050` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `@elysium/sht31` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `@elysium/ssd1306` | — | — | 🟡 | 🟡 | ✅ | — | — | 🟡 | ✅ |
 | `@elysium/zigbee` | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | — |
 
 What stops them:
 
+- `@elysium/ads1115` on Web page: i2c (no bus)
+- `@elysium/ads1115` on WebGPU page: i2c (no bus)
+- `@elysium/ads1115` on iOS app: i2c (no bus)
+- `@elysium/ads1115` on Android app: i2c (no bus)
+- `@elysium/aht20` on Web page: i2c (no bus)
+- `@elysium/aht20` on WebGPU page: i2c (no bus)
+- `@elysium/aht20` on iOS app: i2c (no bus)
+- `@elysium/aht20` on Android app: i2c (no bus)
 - `@elysium/auth` on ESP32: string.base64urlDecode (not on a board yet); string.base64urlEncode (not on a board yet); string.hmac (not on a board yet); string.pbkdf2 (not on a board yet); string.uuid (not on a board yet)
 - `@elysium/bh1750` on Web page: i2c (no bus)
 - `@elysium/bh1750` on WebGPU page: i2c (no bus)
@@ -315,11 +327,19 @@ What stops them:
 - `@elysium/bme280` on WebGPU page: i2c (no bus)
 - `@elysium/bme280` on iOS app: i2c (no bus)
 - `@elysium/bme280` on Android app: i2c (no bus)
+- `@elysium/ina219` on Web page: i2c (no bus)
+- `@elysium/ina219` on WebGPU page: i2c (no bus)
+- `@elysium/ina219` on iOS app: i2c (no bus)
+- `@elysium/ina219` on Android app: i2c (no bus)
 - `@elysium/langchain` on ESP32: json.buildMessage (not on a board yet); math.cosineSimilarity (not on a board yet)
 - `@elysium/mcp3008` on Web page: spi (no bus)
 - `@elysium/mcp3008` on WebGPU page: spi (no bus)
 - `@elysium/mcp3008` on iOS app: spi (no bus)
 - `@elysium/mcp3008` on Android app: spi (no bus)
+- `@elysium/mpu6050` on Web page: i2c (no bus)
+- `@elysium/mpu6050` on WebGPU page: i2c (no bus)
+- `@elysium/mpu6050` on iOS app: i2c (no bus)
+- `@elysium/mpu6050` on Android app: i2c (no bus)
 - `@elysium/sht31` on Web page: i2c (no bus)
 - `@elysium/sht31` on WebGPU page: i2c (no bus)
 - `@elysium/sht31` on iOS app: i2c (no bus)

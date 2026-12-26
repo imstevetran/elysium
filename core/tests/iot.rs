@@ -212,7 +212,7 @@ fn an_spi_device_is_the_same_everywhere() {
 fn sensor_drivers_are_the_same_everywhere() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let packages = root.parent().unwrap().join("packages/@elysium");
-    for name in ["bh1750", "bme280", "sht31", "mcp3008", "ssd1306"] {
+    for name in ["bh1750", "bme280", "sht31", "mcp3008", "ssd1306", "mpu6050", "ina219", "ads1115", "aht20"] {
         let file = packages.join(name).join(format!("{}.ely", name));
         let mut targets = vec!["js"];
         if have("dart") {

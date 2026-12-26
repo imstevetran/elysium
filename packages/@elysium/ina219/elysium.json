@@ -1,0 +1,10 @@
+{
+  "name": "@elysium/ina219",
+  "version": "0.1.0",
+  "description": "INA219 current and power monitor (I2C): volts, milliamps and milliwatts, on a Raspberry Pi or an ESP32",
+  "entry": "ina219.ely",
+  "license": "MIT",
+  "author": "Elysium Team",
+  "repository": "https://github.com/imstevetran/elysium",
+  "dependencies": {}
+}

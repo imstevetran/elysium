@@ -353,6 +353,10 @@ datasheet's worked example:
 | `@elysium/bme280` | Bosch BME280 (I2C, 0x76 or 0x77) | `start`, `calibration`, `read` → temperature (C), pressure (hPa), humidity (%) |
 | `@elysium/sht31` | Sensirion SHT31 (I2C, 0x44 or 0x45) | `read` → temperature and humidity, or `nil` if a checksum is wrong |
 | `@elysium/bh1750` | BH1750 light sensor (I2C, 0x23 or 0x5c) | `start`, `lux` |
+| `@elysium/aht20` | AHT20 temperature and humidity (I2C, 0x38) | `start`, `read` → temperature and humidity, or `nil` if the checksum is wrong |
+| `@elysium/mpu6050` | MPU6050 accelerometer and gyroscope (I2C, 0x68 or 0x69) | `start`, `found`, `read` → acceleration (g), turning (degrees a second), temperature (C) |
+| `@elysium/ina219` | INA219 current and power monitor (I2C, 0x40 to 0x4F) | `start(address, shuntOhms, maxAmps)`, `busVolts`, `shuntMillivolts`, `milliamps`, `milliwatts` |
+| `@elysium/ads1115` | ADS1115 16-bit converter (I2C, 0x48 to 0x4B) | `volts(address, input, fullScale)` |
 | `@elysium/mcp3008` | MCP3008 converter (SPI) | `read(chip, channel)` → 0 to 1023, `volts` |
 | `@elysium/ssd1306` | SSD1306 OLED display, 128x64 or 128x32 (I2C, 0x3c or 0x3d) | `start(address, height)` → a `Screen`: `text`, `pixel`, `line`, `box`, `clear`, `show`, `brightness`, `invert`, and `picture()` to see it as text |
 

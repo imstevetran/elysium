@@ -150,6 +150,46 @@
         "time",
         "format"
       ]
+    },
+    "@elysium/aht20": {
+      "icon": "💧",
+      "category": "iot",
+      "tags": [
+        "sensor",
+        "humidity",
+        "temperature",
+        "i2c"
+      ]
+    },
+    "@elysium/mpu6050": {
+      "icon": "🧭",
+      "category": "iot",
+      "tags": [
+        "sensor",
+        "accelerometer",
+        "gyroscope",
+        "i2c"
+      ]
+    },
+    "@elysium/ina219": {
+      "icon": "🔋",
+      "category": "iot",
+      "tags": [
+        "sensor",
+        "current",
+        "power",
+        "i2c"
+      ]
+    },
+    "@elysium/ads1115": {
+      "icon": "🎛️",
+      "category": "iot",
+      "tags": [
+        "sensor",
+        "adc",
+        "analog",
+        "i2c"
+      ]
     }
   }
 }

@@ -1,0 +1,74 @@
+/// Summary: An AHT20 temperature and humidity sensor on the I2C bus, at
+/// address 0x38. Each reading carries a checksum, and one that doesn't
+/// match gives nil.
+///
+///     import "#/@elysium/aht20" as aht20
+///     aht20.start(0x38)
+///     let now = aht20.read(0x38)
+///     if now != nil { print(now.temperature + " C, " + now.humidity + " %") }
+
+/// Summary: A reading: temperature (C) and humidity (%).
+typealias Reading = {temperature: Float, humidity: Float}
+
+/// Summary: Calibrate the sensor if it says it isn't (status bit 3), after its 40 ms start.
+func start(address: Int) {
+    wait 40
+    let status = i2c.readRegister(address, 0x71, 1)[0]
+    if bits.and(status, 0x08) == 0 {
+        i2c.write(address, [0xBE, 0x08, 0x00])
+        wait 10
+    }
+}
+
+/// Summary: The sensor's CRC-8 (polynomial 0x31, starting at 0xFF) of some bytes.
+func checksum(data: [Int]) -> Int {
+    var crc = 0xFF
+    for b in data {
+        crc = bits.xor(crc, b)
+        for k in 0..8 {
+            if bits.and(crc, 0x80) != 0 {
+                crc = bits.and(bits.xor(bits.shiftLeft(crc, 1), 0x31), 0xFF)
+            } else {
+                crc = bits.and(bits.shiftLeft(crc, 1), 0xFF)
+            }
+        }
+    }
+    crc
+}
+
+/// Summary: Temperature and humidity from the seven bytes a measurement sends (status, five of data, checksum), or nil.
+func fromBytes(data: [Int]) -> Reading? {
+    if checksum(data.slice(0, 6)) != data[6] {
+        return nil
+    }
+    // 20 bits of humidity, then 20 of temperature.
+    let h = data[1] * 4096 + data[2] * 16 + bits.shiftRight(data[3], 4)
+    let t = bits.and(data[3], 0x0F) * 65536 + data[4] * 256 + data[5]
+    {"temperature": t.toFloat() / 1048576.0 * 200.0 - 50.0, "humidity": h.toFloat() / 1048576.0 * 100.0}
+}
+
+/// Summary: Measure once (about 80 ms): temperature and humidity, or nil.
+func read(address: Int) -> Reading? {
+    i2c.write(address, [0xAC, 0x33, 0x00])
+    wait 80
+    fromBytes(i2c.read(address, 7))
+}
+
+spec "AHT20" {
+    it "turns its bytes into C and %" {
+        // Humidity 0x80000 is half of 2^20: 50 %. Temperature 0x60000: 25 C.
+        let d = [0x1C, 0x80, 0x00, 0x06, 0x00, 0x00]
+        let r = fromBytes(d.concat([checksum(d)]))
+        expect r != nil
+        expect (r ?? {"temperature": 0.0, "humidity": 0.0}).humidity == 50.0
+        expect (r ?? {"temperature": 0.0, "humidity": 0.0}).temperature == 25.0
+    }
+    it "refuses a reading whose checksum is wrong" {
+        let d = [0x1C, 0x80, 0x00, 0x06, 0x00, 0x00]
+        expect fromBytes(d.concat([bits.xor(checksum(d), 1)])) == nil
+    }
+    it "checks as CRC-8 with polynomial 0x31 from 0xFF does" {
+        // CRC-8/NRSC-5's check value for "123456789" is 0xF7.
+        expect checksum([0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39]) == 0xF7
+    }
+}

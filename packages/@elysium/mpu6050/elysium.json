@@ -1,0 +1,10 @@
+{
+  "name": "@elysium/mpu6050",
+  "version": "0.1.0",
+  "description": "MPU6050 accelerometer and gyroscope (I2C): acceleration, turning and temperature, on a Raspberry Pi or an ESP32",
+  "entry": "mpu6050.ely",
+  "license": "MIT",
+  "author": "Elysium Team",
+  "repository": "https://github.com/imstevetran/elysium",
+  "dependencies": {}
+}

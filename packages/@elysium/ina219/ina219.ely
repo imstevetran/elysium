@@ -1,0 +1,79 @@
+/// Summary: An INA219 current and power monitor on the I2C bus, measuring
+/// through a shunt resistor. Its address is 0x40 to 0x4F (A0 and A1).
+///
+///     import "#/@elysium/ina219" as ina219
+///     ina219.start(0x40, 0.1, 2.0)   // a 0.1 ohm shunt, up to 2 A
+///     print(ina219.busVolts(0x40) + " V, " + ina219.milliamps(0x40, 0.1, 2.0) + " mA")
+
+/// Summary: The current one count stands for (amps): the most expected current over 32768, rounded up to a tidy step.
+func currentStep(maxAmps: Float) -> Float {
+    // The datasheet's own choice for 2 A is 100 µA: 2 / 32768 = 61 µA, rounded up.
+    let raw = maxAmps / 32768.0
+    var step = 0.000001
+    for tidy in [0.000001, 0.000002, 0.000005, 0.00001, 0.00002, 0.00005, 0.0001, 0.0002, 0.0005, 0.001, 0.002, 0.005] {
+        step = tidy
+        if tidy >= raw {
+            return step
+        }
+    }
+    step
+}
+
+/// Summary: The calibration register's value for a shunt (ohms) and a current step (amps): trunc(0.04096 / (step × shunt)).
+func calibration(shuntOhms: Float, step: Float) -> Int {
+    (0.04096 / (step * shuntOhms) + 0.000001).toInt()
+}
+
+/// Summary: Set the range (32 V, ±320 mV across the shunt, 12-bit) and the calibration.
+func start(address: Int, shuntOhms: Float, maxAmps: Float) {
+    // Configuration (0x00): 0x399F, the power-on setting, measuring continuously.
+    i2c.write(address, [0x00, 0x39, 0x9F])
+    let cal = calibration(shuntOhms, currentStep(maxAmps))
+    i2c.write(address, [0x05, bits.shiftRight(cal, 8), bits.and(cal, 0xFF)])
+}
+
+/// Summary: The bus voltage (V) from register 0x02's two bytes: bits 15 to 3, 4 mV each.
+func busFromBytes(data: [Int]) -> Float {
+    bits.shiftRight(data[0] * 256 + data[1], 3).toFloat() * 0.004
+}
+
+/// Summary: The voltage across the shunt (mV) from register 0x01's two bytes: signed, 10 µV each.
+func shuntFromBytes(data: [Int]) -> Float {
+    bits.signed(data[0] * 256 + data[1], 16).toFloat() * 0.01
+}
+
+/// Summary: The bus voltage now, in volts.
+func busVolts(address: Int) -> Float {
+    busFromBytes(i2c.readRegister(address, 0x02, 2))
+}
+
+/// Summary: The voltage across the shunt now, in millivolts.
+func shuntMillivolts(address: Int) -> Float {
+    shuntFromBytes(i2c.readRegister(address, 0x01, 2))
+}
+
+/// Summary: The current now, in milliamps (register 0x04 times the current step).
+func milliamps(address: Int, shuntOhms: Float, maxAmps: Float) -> Float {
+    let d = i2c.readRegister(address, 0x04, 2)
+    bits.signed(d[0] * 256 + d[1], 16).toFloat() * currentStep(maxAmps) * 1000.0
+}
+
+/// Summary: The power now, in milliwatts (register 0x03, at 20 current steps a count).
+func milliwatts(address: Int, shuntOhms: Float, maxAmps: Float) -> Float {
+    let d = i2c.readRegister(address, 0x03, 2)
+    (d[0] * 256 + d[1]).toFloat() * 20.0 * currentStep(maxAmps) * 1000.0
+}
+
+spec "INA219" {
+    it "calibrates as the datasheet's example does" {
+        // 32 V, 2 A through 0.1 ohm: a 100 µA step and calibration 4096.
+        expect currentStep(2.0) == 0.0001
+        expect calibration(0.1, 0.0001) == 4096
+    }
+    it "reads the bus and shunt voltages" {
+        // 12 V is 3000 counts of 4 mV, sitting at bit 3: 24000 = 0x5DC0.
+        expect (busFromBytes([0x5D, 0xC0]) - 12.0).abs() < 0.0001
+        expect (shuntFromBytes([0x0F, 0xA0]) - 40.0).abs() < 0.0001
+        expect (shuntFromBytes([0xF0, 0x60]) + 40.0).abs() < 0.0001
+    }
+}

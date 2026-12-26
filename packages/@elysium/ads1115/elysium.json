@@ -1,0 +1,10 @@
+{
+  "name": "@elysium/ads1115",
+  "version": "0.1.0",
+  "description": "ADS1115 16-bit analog-to-digital converter (I2C): four inputs in volts, on a Raspberry Pi or an ESP32",
+  "entry": "ads1115.ely",
+  "license": "MIT",
+  "author": "Elysium Team",
+  "repository": "https://github.com/imstevetran/elysium",
+  "dependencies": {}
+}

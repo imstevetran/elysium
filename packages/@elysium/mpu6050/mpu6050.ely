@@ -1,0 +1,64 @@
+/// Summary: An MPU6050 accelerometer and gyroscope on the I2C bus. Its
+/// address is 0x68 (AD0 low) or 0x69 (high). Readings are at the chip's
+/// power-on ranges: ±2 g and ±250 degrees a second.
+///
+///     import "#/@elysium/mpu6050" as mpu6050
+///     mpu6050.start(0x68)
+///     let m = mpu6050.read(0x68)
+///     print(m.az + " g, " + m.temperature + " C")
+
+/// Summary: A reading: acceleration (g), turning (degrees a second) and temperature (C).
+typealias Motion = {ax: Float, ay: Float, az: Float, gx: Float, gy: Float, gz: Float, temperature: Float}
+
+/// Summary: Wake the chip (it starts asleep), with its gyroscope's clock.
+func start(address: Int) {
+    // PWR_MGMT_1 (0x6B): clear SLEEP, clock from the X gyroscope.
+    i2c.write(address, [0x6B, 0x01])
+    wait 100
+}
+
+/// Summary: True when the chip answers with its own name (WHO_AM_I, 0x75, is 0x68).
+func found(address: Int) -> Bool {
+    i2c.readRegister(address, 0x75, 1)[0] == 0x68
+}
+
+/// Summary: The signed 16-bit value of a high and a low byte.
+func word(high: Int, low: Int) -> Int {
+    bits.signed(high * 256 + low, 16)
+}
+
+/// Summary: A reading from the 14 bytes from ACCEL_XOUT_H (0x3B) on: 16384 counts a g, 131 a degree a second, and temperature as raw / 340 + 36.53.
+func fromBytes(data: [Int]) -> Motion {
+    let a = 16384.0
+    let g = 131.0
+    {
+        "ax": word(data[0], data[1]).toFloat() / a,
+        "ay": word(data[2], data[3]).toFloat() / a,
+        "az": word(data[4], data[5]).toFloat() / a,
+        "temperature": word(data[6], data[7]).toFloat() / 340.0 + 36.53,
+        "gx": word(data[8], data[9]).toFloat() / g,
+        "gy": word(data[10], data[11]).toFloat() / g,
+        "gz": word(data[12], data[13]).toFloat() / g
+    }
+}
+
+/// Summary: Acceleration, turning and temperature now.
+func read(address: Int) -> Motion {
+    fromBytes(i2c.readRegister(address, 0x3B, 14))
+}
+
+spec "MPU6050" {
+    it "turns its 14 bytes into g, degrees a second and C" {
+        // Flat and still: 1 g down (16384 = 0x4000), raw temperature -521 (0xFDF7).
+        let m = fromBytes([0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0xFD, 0xF7, 0x00, 0x83, 0xFF, 0x7D, 0x00, 0x00])
+        expect m.ax == 0.0
+        expect m.az == 1.0
+        expect (m.temperature - 34.9976).abs() < 0.001
+        expect m.gx == 1.0
+        expect m.gy == -1.0
+    }
+    it "reads negative values" {
+        expect word(0xC0, 0x00) == -16384
+        expect word(0x7F, 0xFF) == 32767
+    }
+}
