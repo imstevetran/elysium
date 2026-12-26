@@ -592,7 +592,7 @@ struct NodeView: View {
             Button { screen.send(node, "onClick") } label: { buttonLabel }
                 .buttonStyle(.borderedProminent)
                 // variant="danger": the theme's role for its colour.
-                .tint(node.text("variant").flatMap(role) ?? role("primary"))
+                .tint(node.text("variant").flatMap { role($0) ?? variantColour($0) } ?? role("primary"))
                 .buttonBorderShape(appTheme.radius.map { .roundedRectangle(radius: $0) } ?? .automatic)
                 .disabled(node.bool("enabled") == false || !node.events.contains("onClick"))
         case "TextField":
@@ -1858,5 +1858,15 @@ struct Pinned: Layout {
             let y = top.map { bounds.minY + $0 } ?? bottom.map { bounds.maxY - $0 - s.height } ?? bounds.minY
             v.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: w ?? s.width, height: h ?? s.height))
         }
+    }
+}
+
+/// A Button's variant the theme doesn't name still has its colour.
+func variantColour(_ v: String) -> Color? {
+    switch v {
+    case "danger": return Color(red: 0.706, green: 0.137, blue: 0.094)
+    case "success": return Color(red: 0.082, green: 0.502, blue: 0.239)
+    case "warning": return Color(red: 0.706, green: 0.325, blue: 0.035)
+    default: return nil
     }
 }

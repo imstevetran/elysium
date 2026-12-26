@@ -2469,7 +2469,7 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       // A gradient or dots: drawn behind a see-through button.
       final painted = _Paint.of(a['background']);
       final behind = painted.gradient != null || painted.dots != null;
-      final fill = behind ? Colors.transparent : _color(a['background']) ?? (variant == null ? null : _role(variant));
+      final fill = behind ? Colors.transparent : _color(a['background']) ?? (variant == null ? null : _role(variant) ?? _variantColour(variant));
       if (variant != null && color == null && fill != null) {
         color = _role('on${variant[0].toUpperCase()}${variant.substring(1)}') ?? Colors.white;
       }
@@ -2937,3 +2937,6 @@ class _LazyState extends State<Lazy> {
   Widget build(BuildContext context) =>
       _loaded.contains(widget.load) ? widget.build() : const SizedBox.shrink();
 }
+
+/// A Button's variant the theme doesn't name still has its colour.
+Color? _variantColour(String v) => const {'danger': Color(0xFFB42318), 'success': Color(0xFF15803D), 'warning': Color(0xFFB45309)}[v];

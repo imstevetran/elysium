@@ -821,7 +821,7 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
                 // background (and the colours under the mouse), else
                 // variant="danger": the theme's role for its colour, `onDanger` (or white) on it.
                 colors = (if (ownFill && bg != null) ButtonDefaults.buttonColors(containerColor = bg, contentColor = (if (over) hoverFg else null) ?: color(node.text("color")) ?: ButtonDefaults.buttonColors().contentColor) else null)
-                    ?: node.text("variant")?.let { v -> role(v) }?.let { fill ->
+                    ?: node.text("variant")?.let { v -> role(v) ?: variantColour(v) }?.let { fill ->
                     val v = node.text("variant")!!
                     ButtonDefaults.buttonColors(containerColor = fill, contentColor = role("on" + v.replaceFirstChar { it.uppercase() }) ?: Color.White)
                 } ?: ButtonDefaults.buttonColors(),
@@ -1324,3 +1324,11 @@ fun SheetView(node: Node, screen: Screen, content: @Composable () -> Unit) {
 
 /** One path of an Svg and how it's drawn (dash: on, off, ... as in SVG). */
 class SvgLayer(val path: androidx.compose.ui.graphics.Path, val fill: Color?, val line: Color?, val width: Float, val dash: FloatArray?)
+
+/** A Button's variant the theme doesn't name still has its colour. */
+fun variantColour(v: String): Color? = when (v) {
+    "danger" -> Color(0xFFB42318)
+    "success" -> Color(0xFF15803D)
+    "warning" -> Color(0xFFB45309)
+    else -> null
+}

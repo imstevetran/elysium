@@ -1,0 +1,25 @@
+// A card that answers a click, holding a checkbox: a click on the checkbox
+// ticks it without clicking the card. A danger Button in a theme that
+// names no `danger` is still red.
+
+theme {
+    primary: "#2f6f4f"
+}
+
+component App {
+    state opened = 0
+    state done = false
+
+    render {
+        <Column spacing={12} padding={16}>
+            <Card padding={12} onClick={opened = opened + 1}>
+                <Row justify="between" align="center">
+                    <Text>"Walk"</Text>
+                    <Checkbox checked={done} label="Done" onChange={v -> { done = !done }} />
+                </Row>
+            </Card>
+            <Text>{"Opened " + opened + ", done " + done}</Text>
+            <Button label="Remove" variant="danger" onClick={opened = 0} />
+        </Column>
+    }
+}

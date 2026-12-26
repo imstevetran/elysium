@@ -24,6 +24,8 @@ const __ui = (() => {
   // follows the system.
   const roles = new Set();
   const roleVar = (name) => "--ely-" + name.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+  // A Button's variant the theme doesn't name still has its colour.
+  const variantColours = { danger: "#b42318", success: "#15803d", warning: "#b45309" };
   // `"surface/50"`: a colour or role at 50% opacity.
   const color = (v) => {
     if (typeof v !== "string") return null;
@@ -304,7 +306,11 @@ const __ui = (() => {
       case "Button":
       case "Card":
         // (A form's submit button sends the form through its submit event.)
-        d.addEventListener("click", () => rec.v.on.onClick && !(d.type === "submit" && d.form) && rec.v.on.onClick());
+        d.addEventListener("click", (e) => {
+          // A control in a card (a checkbox, a button, a field, a link) answers its own click, not the card.
+          if (rec.v.name === "Card" && e.target !== d && e.target.closest("button, a, input, select, textarea, label, .ely-clickable") !== d) return;
+          if (rec.v.on.onClick && !(d.type === "submit" && d.form)) rec.v.on.onClick();
+        });
         // A card that answers a click is a button for the keyboard too.
         if (rec.v.name === "Card") {
           d.addEventListener("keydown", (e) => {
@@ -463,7 +469,7 @@ const __ui = (() => {
         // variant="danger": the theme's role for its colour (white text on it,
         // or the theme's `onDanger`).
         if (typeof a.variant === "string" && a.background == null) {
-          s.background = "var(" + roleVar(a.variant) + ")";
+          s.background = "var(" + roleVar(a.variant) + ", " + (variantColours[a.variant] ?? "var(--ely-primary)") + ")";
           if (a.color == null) s.color = "var(" + roleVar("on-" + a.variant) + ", #fff)";
         }
         d.disabled = a.enabled === false || !v.on.onClick;
