@@ -237,3 +237,24 @@ fn a_release_page_always_parses() {
     let _ = std::fs::remove_dir_all(&out);
     assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
 }
+
+/// A test's code is typed like a function's: `1.0 / 60.0` in a spec is a
+/// Float division on Node and Dart, as natively.
+#[test]
+fn specs_pass_on_node_and_dart() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut targets = vec![];
+    if Command::new("node").arg("--version").output().is_ok() {
+        targets.push("js");
+    }
+    if Command::new("dart").arg("--version").output().is_ok() {
+        targets.push("dart");
+    }
+    for target in targets {
+        for name in ["spec_simple", "spec_example"] {
+            let run = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["test", "--target", target]).arg(root.join("examples").join(format!("{}.ely", name))).output().unwrap();
+            let out = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success() && out.contains("ALL TESTS PASSED"), "{} on {}:\n{}\n{}", name, target, out, String::from_utf8_lossy(&run.stderr));
+        }
+    }
+}

@@ -1342,7 +1342,7 @@ impl TypeChecker {
                                 name: format!("test '{}'", feat.name),
                                 params: vec![],
                                 return_type: None,
-                                body: feat.body.clone(),
+                                body: Block { statements: vec![] },
                                 // A test may `await` an async func.
                                 is_async: true,
                                 is_private: false,
@@ -1358,7 +1358,7 @@ impl TypeChecker {
                                 platform: Platform::Common,
                                 needs: Vec::new(),
                             };
-                            self.check_func_body(&f).map_err(placed)?;
+                            self.check_func_body_in(&f, &feat.body).map_err(placed)?;
                         }
                     }
                     _ => {}
@@ -1414,6 +1414,13 @@ impl TypeChecker {
     }
 
     fn check_func_body(&mut self, f: &Function) -> Result<()> {
+        self.check_func_body_in(f, &f.body)
+    }
+
+    /// Check a function whose body is `body` (a spec's test checks its own
+    /// block, so the types found are kept for the very expressions the
+    /// backends write: `1.0 / 60.0` in a test is a Float division).
+    fn check_func_body_in(&mut self, f: &Function, body: &Block) -> Result<()> {
         // Skip stub functions — no body to type-check
         if f.stub_envs.is_some() {
             return Ok(());
@@ -1484,9 +1491,9 @@ impl TypeChecker {
         // A function's last value is what it gives back; nothing takes
         // `main`'s (or a file's top level), so a Result there is lost.
         self.want_block = !crate::frontend::ast::is_module_main(&f.name);
-        let inferred_ret = self.check_block(&f.body).unwrap_or(Type::Nil);
+        let inferred_ret = self.check_block(&body).unwrap_or(Type::Nil);
         // A parameter that's the function's last value is given back.
-        if let Some(Stmt::Expr(e)) = f.body.statements.last().map(|s| &s.value) {
+        if let Some(Stmt::Expr(e)) = body.statements.last().map(|s| &s.value) {
             if let Expr::Identifier(name) = &e.value {
                 let name = name.clone();
                 self.note_escape(&name, "gives it back");
@@ -1495,7 +1502,7 @@ impl TypeChecker {
         self.param_scope = prev_param_scope;
         self.fn_params = prev_fn_params;
         if crate::frontend::ast::is_module_main(&f.name) {
-            self.collect_globals(&f.body);
+            self.collect_globals(&body);
         }
 
         // A function that says it gives back a value can't reach its end
@@ -1504,10 +1511,10 @@ impl TypeChecker {
             let t = self.resolve_type_expr(t);
             !matches!(self.shallow(&t), Type::Nil | Type::Option(_) | Type::Unknown | Type::Never | Type::Error)
         });
-        let falls_off = gives_value && !f.is_async && f.stub_envs.is_none() && f.platform != Platform::Expect && !f.body.statements.is_empty() && !block_ends(&f.body);
+        let falls_off = gives_value && !f.is_async && f.stub_envs.is_none() && f.platform != Platform::Expect && !body.statements.is_empty() && !block_ends(&body);
         if falls_off {
             let annotated_t = self.resolve_type_expr(f.return_type.as_ref().unwrap());
-            let at = f.body.statements.last().map(|s| s.span.clone());
+            let at = body.statements.last().map(|s| s.span.clone());
             let message = format!(
                 "'{}' gives back {}, but it can reach its end without giving one (nil instead): end every way through with a value, or `return`",
                 f.name,
@@ -1517,7 +1524,7 @@ impl TypeChecker {
                 Some(span) => CompileError::with_span(message, span),
                 None => CompileError::new(message),
             });
-        } else if let Some(ret_type_expr) = f.return_type.as_ref().filter(|_| !ends_in_endless_loop(&f.body)) {
+        } else if let Some(ret_type_expr) = f.return_type.as_ref().filter(|_| !ends_in_endless_loop(&body)) {
             // Validate the annotation against the block's final value.
             if let Err(msg) = self.unify(&inferred_ret, ret_type_expr) {
                 let annotated_t = self.resolve_type_expr(ret_type_expr);

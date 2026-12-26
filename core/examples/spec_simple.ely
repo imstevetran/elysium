@@ -16,4 +16,10 @@ spec "Calculator" {
         let result = add(10, 20)
         expect result == 30
     }
+    feat "divides Floats as Floats and Ints as Ints" {
+        let a = 1.0
+        expect a / 4.0 == 0.25
+        expect 1.0 / 60.0 > 0.0
+        expect 7 / 2 == 3
+    }
 }
