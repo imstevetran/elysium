@@ -1,0 +1,21 @@
+// A list of records sorted by a Float, and a list of Floats made by map:
+// the same on every target (a lambda's parameters take the list's type).
+
+class Box {
+    let w: Float
+}
+
+/// Summary: A box's area, for sorting by it.
+func size(b: Box) -> Float {
+    b.w * b.w
+}
+
+func main() {
+    let boxes = [Box(2.0), Box(1.5), Box(3.0)]
+    print(boxes.map((b) -> b.w))
+    print(boxes.sorted((a, b) -> a.w - b.w).map((b) -> b.w))
+    print(boxes.sorted((a, b) -> size(b) - size(a)).map((b) -> size(b)))
+    print(boxes.filter((b) -> b.w > 1.8).map((b) -> b.w))
+    print(boxes.reduce((sum, b) -> sum + b.w, 0.0))
+    print([3, 1, 2].sorted((a, b) -> a - b))
+}

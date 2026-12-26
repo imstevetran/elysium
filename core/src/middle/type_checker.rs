@@ -165,6 +165,9 @@ pub struct TypeChecker {
     /// Inside a lambda: something in it throws and isn't caught there, so
     /// the lambda's type is a throwing function.
     lambda_throws: Option<bool>,
+    /// The types a lambda about to be checked gets for its parameters
+    /// written without one: a list's element for `xs.map((x) -> ...)`.
+    lambda_params: Option<Vec<Type>>,
     /// The scope holding the current function's parameters, and their names.
     param_scope: Option<usize>,
     fn_params: Vec<String>,
@@ -291,6 +294,7 @@ impl TypeChecker {
             can_throw: false,
             try_depth: 0,
             lambda_throws: None,
+            lambda_params: None,
             param_scope: None,
             fn_params: Vec::new(),
             escapes: HashMap::new(),
@@ -3395,7 +3399,27 @@ impl TypeChecker {
 
     fn check_array_method(&mut self, elem: &Type, method: &str, args: &[Node<Expr>]) -> Type {
         let elem = *Box::new(elem.clone());
-        let arg_tys: Vec<Type> = args.iter().map(|a| self.check_expr(&a.value)).collect();
+        // A lambda given to the method knows its parameters' types from the
+        // list (`xs.map((b) -> b.w)`: b is an element), so what it gives back
+        // is known too.
+        let hint: Option<Vec<Type>> = match method {
+            "map" | "filter" | "find" | "any" | "all" | "forEach" => Some(vec![elem.clone()]),
+            "sorted" | "sort" => Some(vec![elem.clone(), elem.clone()]),
+            "reduce" => Some(vec![self.fresh(), elem.clone()]),
+            _ => None,
+        };
+        let arg_tys: Vec<Type> = args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if i == 0 && matches!(a.value, Expr::Lambda { .. }) {
+                    self.lambda_params = hint.clone();
+                }
+                let t = self.check_expr(&a.value);
+                self.lambda_params = None;
+                t
+            })
+            .collect();
         // Like Swift's `rethrows`: `xs.map(f)` throws when `f` does.
         if arg_tys.iter().any(|t| matches!(self.shallow(t), Type::Function(_, _, true))) {
             self.throws_here(|this| format!(
@@ -3470,7 +3494,12 @@ impl TypeChecker {
             "reversed" | "reverse" => { arity(self, 0..=0); arr }
             "sorted" | "sort" => {
                 arity(self, 0..=1);
-                fits(self, 0, &Type::Function(vec![elem.clone(), elem], Box::new(Type::Int), true));
+                // The comparator's answer: below 0, 0 or above; an Int or a Float (`a.w - b.w`).
+                let gives = match arg_tys.first().map(|t| self.shallow(t)) {
+                    Some(Type::Function(_, r, _)) if matches!(self.shallow(&r), Type::Float) => Type::Float,
+                    _ => Type::Int,
+                };
+                fits(self, 0, &Type::Function(vec![elem.clone(), elem], Box::new(gives), true));
                 arr
             }
             "slice" => { arity(self, 1..=2); fits(self, 0, &Type::Int); fits(self, 1, &Type::Int); arr }
@@ -4218,11 +4247,13 @@ impl TypeChecker {
                 if self.try_unify(&else_ty, &then_ty).is_ok() { then_ty } else { Type::Unknown }
             }
             Expr::Lambda { params, body } => {
+                // (Taken now: a lambda inside this one gets its own.)
+                let given = self.lambda_params.take().unwrap_or_default();
                 let mut param_types = Vec::new();
-                for p in params {
+                for (i, p) in params.iter().enumerate() {
                     let t = match &p.type_ann {
                         Some(t) => self.resolve_type_expr(t),
-                        None => self.fresh(),
+                        None => given.get(i).cloned().unwrap_or_else(|| self.fresh()),
                     };
                     param_types.push(t);
                 }
