@@ -1,0 +1,18 @@
+// `key` on any view: a new key is a new view, so its onAppear runs again.
+// Keyed by nav.path(), a view starts over on each path, Back and Forward
+// too, even when the screen it's on stays the same.
+
+component App {
+    state n = 0
+    state appeared = 0
+
+    render {
+        <Column padding={16} spacing={8}>
+            <Button label="Next" onClick={n = n + 1} />
+            <Column key={n} onAppear={appeared = appeared + 1}>
+                <Text>"Number " + n</Text>
+            </Column>
+            <Text>"Appeared " + appeared + " times"</Text>
+        </Column>
+    }
+}

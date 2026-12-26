@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalUriHandler
@@ -422,7 +423,8 @@ fun spansOf(node: Node): androidx.compose.ui.text.AnnotatedString {
                 textDecoration = if (r.bool("underline") == true) TextDecoration.Underline else null,
             )
             val at = pushStyle(style)
-            append(r.shown)
+            // wrap: false keeps it on one line (spaces and hyphens that don't break).
+            append(if (r.bool("wrap") == false) r.shown.replace(' ', '\u00A0').replace('-', '\u2011') else r.shown)
             pop(at)
         }
     }
@@ -834,7 +836,9 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
                 value = node.text("value") ?: "",
                 // maxLength: what's typed past it is left out.
                 onValueChange = { t -> screen.sendText(node, "onChange", node.number("maxLength")?.let { t.take(it.toInt().coerceAtLeast(0)) } ?: t) },
-                modifier = m.fillMaxWidth(),
+                // problem: what's wrong with what was typed, for TalkBack.
+                modifier = m.fillMaxWidth().then(node.text("problem")?.let { p -> Modifier.semantics { error(p) } } ?: Modifier),
+                isError = node.text("problem") != null,
                 placeholder = { Text(node.text("placeholder") ?: "") },
                 singleLine = true,
                 // secure: what's typed is hidden (a password).

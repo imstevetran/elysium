@@ -148,6 +148,8 @@ pub const VIEWS: &[ViewSpec] = &[
             ("heading", ArgType::Num, false),
             // The most lines it takes (1: it never wraps); the rest ends in "…".
             ("lines", ArgType::Num, false),
+            // The label of the field beside it (a TextField's label).
+            ("labels", ArgType::Bool, false),
         ],
         events: &[],
         // Only `<Span>`s (the elyx compiler makes each piece of text one).
@@ -166,14 +168,15 @@ pub const VIEWS: &[ViewSpec] = &[
             ("underline", ArgType::Bool, false),
             ("size", ArgType::Num, false),
             ("font", ArgType::String, false),
+            ("wrap", ArgType::Bool, false),
         ],
         events: &[],
         children: false,
     },
-    ViewSpec { name: "Button", positional: Some((ArgType::String, false)), named: &[("label", ArgType::String, false), ("enabled", ArgType::Bool, false), ("variant", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false), ("lines", ArgType::Num, false), ("letterSpacing", ArgType::Num, false), ("tabular", ArgType::Bool, false), ("heading", ArgType::Num, false)], events: &[("onClick", None)], children: true },
+    ViewSpec { name: "Button", positional: Some((ArgType::String, false)), named: &[("label", ArgType::String, false), ("enabled", ArgType::Bool, false), ("variant", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false), ("lines", ArgType::Num, false), ("letterSpacing", ArgType::Num, false), ("tabular", ArgType::Bool, false), ("heading", ArgType::Num, false), ("submit", ArgType::Bool, false)], events: &[("onClick", None)], children: true },
     // keyboard: the phone's keyboard for it ("number", "decimal", "email",
     // "phone", "url"; "text" by default).
-    ViewSpec { name: "TextField", positional: None, named: &[("value", ArgType::String, true), ("placeholder", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false), ("letterSpacing", ArgType::Num, false), ("tabular", ArgType::Bool, false), ("keyboard", ArgType::String, false), ("maxLength", ArgType::Num, false), ("autocomplete", ArgType::String, false), ("secure", ArgType::Bool, false)], events: &[("onChange", Some(ArgType::String)), ("onSubmit", Some(ArgType::String))], children: false },
+    ViewSpec { name: "TextField", positional: None, named: &[("value", ArgType::String, true), ("placeholder", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false), ("letterSpacing", ArgType::Num, false), ("tabular", ArgType::Bool, false), ("keyboard", ArgType::String, false), ("maxLength", ArgType::Num, false), ("autocomplete", ArgType::String, false), ("secure", ArgType::Bool, false), ("problem", ArgType::String, false)], events: &[("onChange", Some(ArgType::String)), ("onSubmit", Some(ArgType::String))], children: false },
     ViewSpec { name: "Checkbox", positional: None, named: &[("checked", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
     ViewSpec { name: "Switch", positional: None, named: &[("on", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
     ViewSpec { name: "Slider", positional: None, named: &[("value", ArgType::Float, true), ("min", ArgType::Num, false), ("max", ArgType::Num, false)], events: &[("onChange", Some(ArgType::Float))], children: false },
@@ -221,7 +224,7 @@ pub const VIEWS: &[ViewSpec] = &[
         children: false,
     },
     ViewSpec { name: "Spacer", positional: None, named: &[("size", ArgType::Num, false)], events: &[], children: false },
-    ViewSpec { name: "Column", positional: None, named: &[("spacing", ArgType::Num, false), ("align", ArgType::String, false), ("justify", ArgType::String, false), ("fill", ArgType::Bool, false)], events: &[], children: true },
+    ViewSpec { name: "Column", positional: None, named: &[("spacing", ArgType::Num, false), ("align", ArgType::String, false), ("justify", ArgType::String, false), ("fill", ArgType::Bool, false), ("form", ArgType::Bool, false)], events: &[("onSubmit", None)], children: true },
     // wrap={true}: children that don't fit go on to the next line.
     ViewSpec { name: "Row", positional: None, named: &[("spacing", ArgType::Num, false), ("align", ArgType::String, false), ("justify", ArgType::String, false), ("wrap", ArgType::Bool, false)], events: &[], children: true },
     // Children in `columns` equal columns, row after row, each row as tall as its tallest.
@@ -422,6 +425,9 @@ impl TypeChecker {
                         ))),
                     }
                 }
+                // `key`: which one this is, for every view (a new key makes a
+                // new view, which runs its onAppear again).
+                Some(n) if n == "key" => {}
                 Some(n) => {
                     let found = spec.named.iter().chain(COMMON.iter()).find(|x| x.0 == n.as_str());
                     let Some(&(_, want, can_bind)) = found else {

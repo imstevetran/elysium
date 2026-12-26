@@ -1,0 +1,29 @@
+// A Form's other parts: a component of yours given submit, Enter with no
+// submit button, a label and error styled by their props, and a Span kept
+// on one line (gaps 108, 109, 110).
+
+component Pill(label: String, onClick: () -> Nil) {
+    render {
+        <Button label={label} radius={20} onClick={onClick()} />
+    }
+}
+
+component App {
+    state code = ""
+    state sent = 0
+    state problem: String? = nil
+
+    render {
+        <Column padding={0} spacing={12}>
+            <Form spacing={8} onSubmit={
+                sent = sent + 1
+                problem = if code.length == 5 { nil } else { "Five digits" }
+            }>
+                <TextField label="ZIP" value=code labelSize={12} labelWeight={700} labelColor="#1f3a5f" errorColor="#9a3412" errorSize={12} error={problem} />
+                <Pill label="Go" submit={true} />
+            </Form>
+            <Text>"Sent " + sent</Text>
+            <Text>"Plans from "<Span wrap={false}>"$1,200 - $3,400 a month"</Span></Text>
+        </Column>
+    }
+}

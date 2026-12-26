@@ -63,7 +63,7 @@ fn example_apps_work_in_the_browser() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = std::env::temp_dir().join(format!("ely-web-test-{}", std::process::id()));
     let mut failures = Vec::new();
-    let mut apps = vec![("counter", "counter.elyx"), ("todo_app", "todo_app.elyx"), ("keyed", "../tests/screens/keyed.elyx"), ("lazy", "../tests/screens/lazy_panel.elyx"), ("long_list", "../tests/screens/long_list.elyx"), ("responsive", "responsive.elyx"), ("foldable", "foldable.elyx"), ("kept_note", "kept_note.elyx"), ("fill", "game/fill.ely"), ("cursors", "game/cursors.elyx"), ("pointer", "pointer.elyx"), ("motion", "motion.elyx"), ("children", "../tests/screens/children.elyx"), ("cards", "cards.elyx"), ("theme", "theme.elyx"), ("game_view", "game_view.elyx"), ("layout", "layout.elyx"), ("type", "type.elyx"), ("access", "access.elyx"), ("vector", "vector.elyx"), ("screens", "screens.elyx"), ("look", "look.elyx"), ("buttons", "buttons.elyx"), ("props", "props.elyx"), ("sheet", "sheet.elyx"), ("centred", "centred.elyx"), ("titled", "titled.elyx"), ("links", "links.elyx"), ("sections", "sections.elyx"), ("share_notes", "share_notes.elyx"), ("house_picture", "house_picture.elyx"), ("focus", "focus.elyx"), ("game_fill", "../tests/screens/game_fill.elyx"), ("measured", "measured.elyx"), ("section_paths", "section_paths.elyx"), ("game_clear", "../tests/screens/game_clear.elyx"), ("spans", "spans.elyx"), ("signup", "signup.elyx"), ("grown_panel", "../tests/screens/grown_panel.elyx"), ("game_pinned", "../tests/screens/game_pinned.elyx")];
+    let mut apps = vec![("counter", "counter.elyx"), ("todo_app", "todo_app.elyx"), ("keyed", "../tests/screens/keyed.elyx"), ("lazy", "../tests/screens/lazy_panel.elyx"), ("long_list", "../tests/screens/long_list.elyx"), ("responsive", "responsive.elyx"), ("foldable", "foldable.elyx"), ("kept_note", "kept_note.elyx"), ("fill", "game/fill.ely"), ("cursors", "game/cursors.elyx"), ("pointer", "pointer.elyx"), ("motion", "motion.elyx"), ("children", "../tests/screens/children.elyx"), ("cards", "cards.elyx"), ("theme", "theme.elyx"), ("game_view", "game_view.elyx"), ("layout", "layout.elyx"), ("type", "type.elyx"), ("access", "access.elyx"), ("vector", "vector.elyx"), ("screens", "screens.elyx"), ("look", "look.elyx"), ("buttons", "buttons.elyx"), ("props", "props.elyx"), ("sheet", "sheet.elyx"), ("centred", "centred.elyx"), ("titled", "titled.elyx"), ("links", "links.elyx"), ("sections", "sections.elyx"), ("share_notes", "share_notes.elyx"), ("house_picture", "house_picture.elyx"), ("focus", "focus.elyx"), ("game_fill", "../tests/screens/game_fill.elyx"), ("measured", "measured.elyx"), ("section_paths", "section_paths.elyx"), ("game_clear", "../tests/screens/game_clear.elyx"), ("spans", "spans.elyx"), ("signup", "signup.elyx"), ("grown_panel", "../tests/screens/grown_panel.elyx"), ("game_pinned", "../tests/screens/game_pinned.elyx"), ("keyed_again", "keyed_again.elyx"), ("form_parts", "../tests/screens/form_parts.elyx")];
     // The shop's core module is built for wasm32 (decision 24).
     let targets = Command::new("rustup").args(["target", "list", "--installed"]).output();
     if targets.map(|o| String::from_utf8_lossy(&o.stdout).contains("wasm32-unknown-unknown")).unwrap_or(false) {
@@ -250,6 +250,13 @@ fn a_page_shows_its_first_draw_before_its_code() {
     std::fs::write(&sized, "component App {\n    render {\n        <Text>{\"Width \" + screen.width()}</Text>\n    }\n}\n").unwrap();
     let html = build(&sized, &work.join("sized"));
     assert!(html.contains("<div id=\"app\"></div>") && html.contains("<div id=\"ely-launch\""), "{}", html);
+    // A debug build keeps its top-level variables through a reload (from
+    // sessionStorage): that's the runtime's, not a read of the app's, so the
+    // first draw stays (gap 106).
+    let kept = work.join("kept.elyx");
+    std::fs::write(&kept, "var visits = 0\n\ncomponent App {\n    render {\n        <Text>\"Welcome back\"</Text>\n    }\n}\n").unwrap();
+    let html = build(&kept, &work.join("kept"));
+    assert!(html.contains("Welcome back") && !html.contains("<div id=\"ely-launch\""), "{}", html);
     // The splash: in the page, and where the app draws it.
     let dir = work.join("page");
     let html = build(&root.join("examples/splash.elyx"), &dir);
@@ -411,6 +418,39 @@ export default async (t) => {
     .unwrap();
     let port = serve(dir.clone());
     let out = Command::new("node").arg(root.join("tests/web/drive.mjs")).arg(&chrome).arg(format!("http://127.0.0.1:{}/test.html", port)).arg(work.join("profile")).output().unwrap();
-    let _ = std::fs::remove_dir_all(&work);
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "PASS");
+
+    // `--hash` builds the same project with screens in the hash instead.
+    let hashed = work.join("hashed");
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["build", "--target", "web", "--hash"]).arg(work.join("app.elyx")).arg("-o").arg(&hashed).output().unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    assert!(!std::fs::read_to_string(hashed.join("index.html")).unwrap().contains("ely-paths") && !hashed.join("404.html").exists(), "--hash: no real paths");
+
+    // `--base /docs/`: served from a folder, its screens' paths under it.
+    let sub = work.join("sub");
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium")).args(["build", "--target", "web", "--paths", "--base", "/docs/"]).arg(work.join("app.elyx")).arg("-o").arg(&sub).output().unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let index = std::fs::read_to_string(sub.join("index.html")).unwrap();
+    assert!(index.contains("<base href=\"/docs/\">") && index.contains("content=\"/docs/\""), "{}", index);
+    assert_eq!(std::fs::read_to_string(sub.join("_redirects")).unwrap(), "/docs/*  /docs/index.html  200\n");
+    let site = work.join("site2");
+    std::fs::create_dir_all(&site).unwrap();
+    std::fs::rename(&sub, site.join("docs")).unwrap();
+    let harness = std::fs::read_to_string(root.join("tests/web/harness.html")).unwrap();
+    let harness = harness.replacen("<head>", "<head><base href=\"/docs/\"><meta name=\"ely-paths\" content=\"/docs/\">", 1);
+    std::fs::write(site.join("docs/test.html"), harness).unwrap();
+    std::fs::write(
+        site.join("docs/app.test.js"),
+        r##"export const address = "/docs/house/3";
+export default async (t) => {
+  t.eq(t.texts().find((s) => s.startsWith("At ")), "At /house/3 -", "the path under the folder");
+  t.eq([...document.querySelectorAll("a.ely-link")].map((a) => a.getAttribute("href")), ["/docs/house/3", "/docs/#plans"], "hrefs in the folder");
+};
+"##,
+    )
+    .unwrap();
+    let port = serve(site.clone());
+    let out = Command::new("node").arg(root.join("tests/web/drive.mjs")).arg(&chrome).arg(format!("http://127.0.0.1:{}/docs/test.html", port)).arg(work.join("profile2")).output().unwrap();
+    let _ = std::fs::remove_dir_all(&work);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "PASS", "{}", String::from_utf8_lossy(&out.stderr));
 }

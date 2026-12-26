@@ -200,7 +200,7 @@ const history = { state: null, length: 1, pushState() {}, replaceState() {}, bac
 const media = (q) => { reads.screen = true; return { matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }; };
 const noop = () => {};
 const win = {
-  document, location, history, localStorage: storage, sessionStorage: storage,
+  document, location, history, localStorage: storage,
   navigator: { userAgent: "elysium-prerender", language: "en", languages: ["en"], onLine: true },
   get innerWidth() { reads.screen = true; return W; },
   get innerHeight() { reads.screen = true; return H; },

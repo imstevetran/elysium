@@ -951,10 +951,17 @@ pub fn desugar_forms(program: &mut ast::Program) {
                 if v.name == "TextField" && !v.handlers.iter().any(|h| h.event == "onSubmit") {
                     v.handlers.push(ast::ViewHandler { event: "onSubmit".into(), param: None, body: send.body.clone() });
                 }
-                if v.name == "Button" {
-                    if let Some(i) = v.args.iter().position(|a| a.name.as_deref() == Some("submit")) {
+                if let Some(i) = v.args.iter().position(|a| a.name.as_deref() == Some("submit")) {
+                    if v.name == "Button" {
                         if is_true(&v.args[i].value) && !v.handlers.iter().any(|h| h.event == "onClick") {
                             v.handlers.push(ast::ViewHandler { event: "onClick".into(), param: None, body: send.body.clone() });
+                        }
+                    } else if crate::type_checker::views::view_spec(&v.name).is_none() {
+                        // A component of yours given submit: its onClick prop
+                        // (a function it calls when it's pressed) sends the form.
+                        if is_true(&v.args[i].value) && !v.args.iter().any(|a| a.name.as_deref() == Some("onClick")) {
+                            let body = ast::Expr::Block(send.body.clone());
+                            v.args.push(arg("onClick", ast::Expr::Lambda { params: Vec::new(), body: Box::new(ast::Node::new(body, at())) }));
                         }
                         v.args.remove(i);
                     }
@@ -976,37 +983,32 @@ pub fn desugar_forms(program: &mut ast::Program) {
             ast::ViewChild::Splice { .. } => {}
         }
     }
-    fn node(v: &mut ast::ViewNode) {
+    fn node(v: &mut ast::ViewNode, danger: bool) {
         for c in &mut v.children {
-            child(c);
+            child(c, danger);
         }
         if v.name == "Form" {
             v.name = "Column".into();
+            // (On the web, a real <form>: the browser sees it sent.)
+            v.args.push(arg("form", lit(ast::Literal::Bool(true))));
+            // (The Column keeps it too: on the web the <form>'s own submit sends it.)
             if let Some(i) = v.handlers.iter().position(|h| h.event == "onSubmit") {
-                let send = v.handlers.remove(i);
+                let send = v.handlers[i].clone();
                 for c in &mut v.children {
                     wire(c, &send);
                 }
             }
-            // A Button given submit outside any onSubmit just loses the prop.
-            fn strip(c: &mut ast::ViewChild) {
-                match c {
-                    ast::ViewChild::View(v) => {
-                        if v.name == "Button" {
-                            v.args.retain(|a| a.name.as_deref() != Some("submit"));
-                        }
-                        v.children.iter_mut().for_each(strip);
-                    }
-                    ast::ViewChild::If { then, els, .. } => then.iter_mut().chain(els.iter_mut()).for_each(strip),
-                    ast::ViewChild::For { body, .. } => body.iter_mut().for_each(strip),
-                    ast::ViewChild::Splice { .. } => {}
-                }
-            }
-            v.children.iter_mut().for_each(strip);
         }
         if v.name == "TextField" && v.args.iter().any(|a| matches!(a.name.as_deref(), Some("label") | Some("error"))) {
             let label = take(v, "label");
             let error = take(v, "error");
+            // How the label and the error look: labelSize, labelWeight,
+            // labelColor, errorSize, errorColor.
+            let label_size = take(v, "labelSize").unwrap_or_else(|| lit(ast::Literal::Int(14)));
+            let label_weight = take(v, "labelWeight").unwrap_or_else(|| lit(ast::Literal::Int(600)));
+            let label_color = take(v, "labelColor");
+            let error_size = take(v, "errorSize").unwrap_or_else(|| lit(ast::Literal::Int(13)));
+            let error_color = take(v, "errorColor").unwrap_or_else(|| lit(ast::Literal::String(if danger { "danger" } else { "#b3261e" }.into())));
             let mut field = std::mem::replace(v, ast::ViewNode { name: "Column".into(), args: Vec::new(), children: Vec::new(), handlers: Vec::new() });
             // Its place in a Row or a Stack goes to the Column round it.
             const PLACE: &[&str] = &["top", "left", "right", "bottom", "grow", "width", "minWidth", "maxWidth", "key"];
@@ -1019,29 +1021,40 @@ pub fn desugar_forms(program: &mut ast::Program) {
                 if !field.args.iter().any(|a| a.name.as_deref() == Some("description")) {
                     field.args.push(arg("description", l.clone()));
                 }
-                v.children.push(ast::ViewChild::View(ast::ViewNode { name: "Text".into(), args: vec![ast::ViewArg { name: None, value: l, binding: false, span: None }, arg("size", lit(ast::Literal::Int(14))), arg("weight", lit(ast::Literal::Int(600)))], children: Vec::new(), handlers: Vec::new() }));
+                // (On the web a <label>: a click on it goes to the field.)
+                let mut args = vec![ast::ViewArg { name: None, value: l, binding: false, span: None }, arg("size", label_size), arg("weight", label_weight), arg("labels", lit(ast::Literal::Bool(true)))];
+                if let Some(c) = label_color {
+                    args.push(arg("color", c));
+                }
+                v.children.push(ast::ViewChild::View(ast::ViewNode { name: "Text".into(), args, children: Vec::new(), handlers: Vec::new() }));
+            }
+            // The field says it's wrong, and what's wrong, to screen readers.
+            if let Some(e) = &error {
+                field.args.push(arg("problem", e.clone()));
             }
             v.children.push(ast::ViewChild::View(field));
             if let Some(e) = error {
                 let cond = ast::Expr::BinaryOp { op: ast::BinaryOpKind::Ne, left: Box::new(ast::Node::new(e.clone(), at())), right: Box::new(ast::Node::new(lit(ast::Literal::Nil), at())) };
                 let text = ast::Expr::BinaryOp { op: ast::BinaryOpKind::Coalesce, left: Box::new(ast::Node::new(e, at())), right: Box::new(ast::Node::new(lit(ast::Literal::String(String::new())), at())) };
-                let shown = ast::ViewNode { name: "Text".into(), args: vec![ast::ViewArg { name: None, value: text, binding: false, span: None }, arg("size", lit(ast::Literal::Int(13))), arg("color", lit(ast::Literal::String("#b3261e".into())))], children: Vec::new(), handlers: Vec::new() };
+                let shown = ast::ViewNode { name: "Text".into(), args: vec![ast::ViewArg { name: None, value: text, binding: false, span: None }, arg("size", error_size), arg("color", error_color)], children: Vec::new(), handlers: Vec::new() };
                 v.children.push(ast::ViewChild::If { cond, then: vec![ast::ViewChild::View(shown)], els: Vec::new(), at: None });
             }
         }
     }
-    fn child(c: &mut ast::ViewChild) {
+    fn child(c: &mut ast::ViewChild, danger: bool) {
         match c {
-            ast::ViewChild::View(v) => node(v),
-            ast::ViewChild::If { then, els, .. } => then.iter_mut().chain(els.iter_mut()).for_each(child),
-            ast::ViewChild::For { body, .. } => body.iter_mut().for_each(child),
+            ast::ViewChild::View(v) => node(v, danger),
+            ast::ViewChild::If { then, els, .. } => then.iter_mut().chain(els.iter_mut()).for_each(|c| child(c, danger)),
+            ast::ViewChild::For { body, .. } => body.iter_mut().for_each(|c| child(c, danger)),
             ast::ViewChild::Splice { .. } => {}
         }
     }
+    // An error is in the theme's `danger` colour when it has one.
+    let danger = program.items.iter().any(|i| matches!(&i.value, ast::Item::Function(f) if f.name.starts_with("theme_") && format!("{:?}", f.body).contains("\"danger\"")));
     for item in &mut program.items {
         if let ast::Item::Component(c) = &mut item.value {
             if let Some(v) = &mut c.view {
-                node(v);
+                node(v, danger);
             }
         }
     }

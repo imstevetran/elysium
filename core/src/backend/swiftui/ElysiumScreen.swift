@@ -507,7 +507,8 @@ struct NodeView: View {
         var out = AttributedString()
         let all: [Font.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
         for r in runs {
-            var piece = AttributedString(r.shown)
+            // wrap: false keeps it on one line (spaces and hyphens that don't break).
+            var piece = AttributedString(r.bool("wrap") == false ? r.shown.replacingOccurrences(of: " ", with: "\u{00A0}").replacingOccurrences(of: "-", with: "\u{2011}") : r.shown)
             let w: Font.Weight? = r.number("weight").map { all[max(0, min(8, Int(($0 / 100).rounded()) - 1))] } ?? (r.bool("bold") == true ? Font.Weight.bold : nil)
             if w != nil || r.number("size") != nil || r.bool("italic") == true || r.text("font") != nil {
                 let size = CGFloat(r.number("size") ?? node.number("size") ?? 17)
@@ -605,6 +606,8 @@ struct NodeView: View {
             }
             .textFieldStyle(.roundedBorder)
             .modifier(Autofill(kind: node.text("autocomplete")))
+            // problem: what's wrong with what was typed, for VoiceOver.
+            .accessibilityHint(node.text("problem") ?? "")
             .font(typeFont)
             .kerning(CGFloat(node.number("letterSpacing") ?? 0))
             .modifier(KeyboardKind(kind: node.text("keyboard")))

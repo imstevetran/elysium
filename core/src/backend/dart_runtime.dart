@@ -3617,8 +3617,8 @@ dynamic call(String module, String name, List<dynamic> args) {
 /// `math.pi`: module values.
 dynamic modValue(String module, String name) {
   if (module == 'math') {
-    if (name == 'pi') return math_.pi;
-    if (name == 'e') return math_.e;
+    if (name == 'pi' || name == 'PI') return math_.pi;
+    if (name == 'e' || name == 'E') return math_.e;
   }
   final f = modules[module]?[name];
   if (f != null) return (List<dynamic> a) => f(a);

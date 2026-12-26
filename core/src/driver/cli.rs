@@ -32,6 +32,15 @@ pub enum Commands {
         /// --target arduino: the board, as arduino-cli names it (default esp32:esp32:esp32; `arduino-cli board listall` lists them)
         #[arg(long)]
         board: Option<String>,
+        /// --target web: screens at real paths (example.com/house/3), whatever elysium.json says
+        #[arg(long, conflicts_with = "hash")]
+        paths: bool,
+        /// --target web: screens in the address's hash (example.com/#/house/3), whatever elysium.json says
+        #[arg(long)]
+        hash: bool,
+        /// --target web: the folder the site is served from, such as /docs/ (with --paths; elysium.json's ui.browser.base)
+        #[arg(long)]
+        base: Option<String>,
     },
     /// Run an Elysium source file (compile and execute)
     Run {

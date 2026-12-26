@@ -115,6 +115,10 @@ pub struct BrowserTarget {
     /// build writes `404.html` and `_redirects` for the hosts that read them).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paths: bool,
+    /// With `paths`: the folder the site is served from (`"/docs/"`), when
+    /// it isn't the domain's root. Its screens' paths are under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 impl Default for BrowserTarget {
@@ -124,6 +128,7 @@ impl Default for BrowserTarget {
             domains: Vec::new(),
             launch: None,
             paths: false,
+            base: None,
         }
     }
 }

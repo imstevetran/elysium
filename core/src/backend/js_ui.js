@@ -155,11 +155,16 @@ const __ui = (() => {
     const level = headingOf(v);
     // A Button or Card that's a heading is the button, in a heading of its own.
     const held = level && v.name !== "Text";
-    const tag = level && !held ? "h" + level : TAG[v.name] || "div";
+    // A Form is a real <form> (a Column of fields): the browser sees it sent.
+    const tag = level && !held ? "h" + level : v.name === "Column" && v.a && v.a.form === true ? "form" : v.name === "Text" && v.a && v.a.labels === true ? "label" : TAG[v.name] || "div";
     // An Svg is an <svg> holding one <path>.
     const dom = v.name === "Svg" ? document.createElementNS(SVG, "svg") : document.createElement(tag);
     if (v.name === "Svg") dom.appendChild(document.createElementNS(SVG, "path"));
     dom.setAttribute("class", "ely-" + v.name.toLowerCase());
+    // A field's label: a click on it goes to the field beside it.
+    if (tag === "label") dom.addEventListener("click", () => { const f = dom.parentElement && dom.parentElement.querySelector("input"); if (f) f.focus(); });
+    // (The page doesn't check the fields itself: the form module does.)
+    if (tag === "form") dom.noValidate = true;
     let rec = { v, dom, kids: [] };
     if (held) {
       const outer = document.createElement("h" + level);
@@ -292,10 +297,14 @@ const __ui = (() => {
   // DOM listeners are added once and call the newest handlers.
   function listen(rec) {
     const d = rec.el || rec.dom;
+    // A Form (a <form>): sent once, by its submit event, whether by Enter in
+    // a field or by its submit button.
+    if (d.tagName === "FORM") d.addEventListener("submit", (e) => { e.preventDefault(); if (rec.v.on.onSubmit) rec.v.on.onSubmit(); });
     switch (rec.v.name) {
       case "Button":
       case "Card":
-        d.addEventListener("click", () => rec.v.on.onClick && rec.v.on.onClick());
+        // (A form's submit button sends the form through its submit event.)
+        d.addEventListener("click", () => rec.v.on.onClick && !(d.type === "submit" && d.form) && rec.v.on.onClick());
         // A card that answers a click is a button for the keyboard too.
         if (rec.v.name === "Card") {
           d.addEventListener("keydown", (e) => {
@@ -319,7 +328,10 @@ const __ui = (() => {
         d.type = "text";
         d.addEventListener("input", () => fire(rec, "onChange", d.value));
         d.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && rec.v.on.onSubmit) rec.v.on.onSubmit(d.value);
+          // In a Form, Enter sends the form (the browser does, through its
+          // submit button; without one, here).
+          if (e.key === "Enter" && d.form) { if (!d.form.querySelector('button[type="submit"]')) { e.preventDefault(); d.form.requestSubmit(); } }
+          else if (e.key === "Enter" && rec.v.on.onSubmit) rec.v.on.onSubmit(d.value);
         });
         break;
       case "Game":
@@ -426,6 +438,8 @@ const __ui = (() => {
         s.fontFamily = fontCss(a.font);
         s.fontStyle = a.italic === true ? "italic" : "";
         s.textDecoration = a.underline === true ? "underline" : "";
+        // wrap={false}: kept on one line.
+        s.whiteSpace = a.wrap === false ? "nowrap" : "";
         break;
       case "Text":
         // Its text, or the Spans it holds (one paragraph).
@@ -453,6 +467,8 @@ const __ui = (() => {
           if (a.color == null) s.color = "var(" + roleVar("on-" + a.variant) + ", #fff)";
         }
         d.disabled = a.enabled === false || !v.on.onClick;
+        // submit: a form's submit button (Enter in its fields presses it).
+        d.type = a.submit === true ? "submit" : "button";
         break;
       case "Sheet":
         // The app holds whether it's open (open={...}), or it does.
@@ -498,6 +514,9 @@ const __ui = (() => {
         if (typeof a.autocomplete === "string") d.autocomplete = a.autocomplete; else d.removeAttribute("autocomplete");
         // secure: what's typed is hidden (a password).
         d.type = a.secure === true ? "password" : "text";
+        // problem: what's wrong with what was typed (shown under it), said by screen readers.
+        aria(d, "aria-invalid", typeof a.problem === "string" ? "true" : null);
+        aria(d, "aria-description", typeof a.problem === "string" ? a.problem : null);
         break;
       case "Checkbox":
         d.firstChild.checked = a.checked === true;
@@ -1111,6 +1130,7 @@ const __ui = (() => {
        corners, a card, a scrolling view) it's drawn inside, so it isn't cut. */
     :where(.ely-button, .ely-card.ely-clickable, .ely-link, .ely-textfield, .ely-sheet-handle, input, select, textarea, a, [tabindex]):focus-visible { outline: var(--ely-focus-width, 2px) solid var(--ely-focus, var(--ely-primary, #4f5b92)); outline-offset: 2px; }
     :where(.ely-clips, .ely-card, .ely-scrollview, .ely-sheet-body, .ely-sheet) :where(.ely-button, .ely-card.ely-clickable, .ely-link, .ely-textfield, .ely-sheet-handle, input, select, textarea, a, [tabindex]):focus-visible { outline-offset: calc(-1 * var(--ely-focus-width, 2px)); }
+    .ely-ring-inside:focus-visible { outline-offset: calc(-1 * var(--ely-focus-width, 2px)) !important; }
     .ely-button:not(:disabled):not(.ely-press-bg):active, .ely-card.ely-clickable:not(.ely-press-bg):active { filter: brightness(.9); }
     .ely-card.ely-clickable { cursor: pointer; }
     .ely-in-fade { animation: ely-fade .25s ease-out; }
@@ -1163,6 +1183,15 @@ const __ui = (() => {
     const style = document.createElement("style");
     style.textContent = STYLE;
     document.head.appendChild(style);
+    // A view at the window's edge draws its focus ring inside itself, where
+    // it can be seen (outside, it would be off the screen).
+    document.addEventListener("focusin", (e) => {
+      const el = e.target;
+      if (!el || !el.classList || !el.getBoundingClientRect) return;
+      const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      const room = (parseFloat(cs.getPropertyValue("--ely-focus-width")) || 2) + 2;
+      el.classList.toggle("ely-ring-inside", r.left < room || r.top < room || innerWidth - r.right < room || innerHeight - r.bottom < room);
+    });
     host = where;
     // The first draw the build put in the page, while the code loaded: this
     // draw takes its place.

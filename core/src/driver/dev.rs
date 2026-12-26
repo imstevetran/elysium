@@ -267,6 +267,17 @@ fn lock_build(shared: &Shared) -> u64 {
     shared.0.lock().unwrap().build
 }
 
+/// The folder the built page says it's served from (its `ely-paths` meta), or "/".
+fn page_base(root: &Path) -> String {
+    let page = std::fs::read_to_string(root.join("index.html")).unwrap_or_default();
+    page.split("<meta name=\"ely-paths\" content=\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .filter(|b| b.starts_with('/'))
+        .unwrap_or("/")
+        .to_string()
+}
+
 /// Answers one request: a file of the page, or the stream of build events.
 fn answer(mut stream: std::net::TcpStream, dir: &Path, shared: &Shared) {
     let mut line = String::new();
@@ -277,11 +288,15 @@ fn answer(mut stream: std::net::TcpStream, dir: &Path, shared: &Shared) {
     if path == "/__elysium/events" {
         return events(stream, shared);
     }
-    let rel = if path.ends_with('/') { format!("{}index.html", path) } else { path };
     let root = match dir.canonicalize() {
         Ok(r) => r,
         Err(_) => return,
     };
+    // A page served from a folder (ui.browser.base "/docs/"): its files are
+    // asked for under it.
+    let base = page_base(&root);
+    let path = if base != "/" && (path.starts_with(&base) || path == base.trim_end_matches('/')) { format!("/{}", &path[(base.len() - 1).min(path.len())..].trim_start_matches('/')) } else { path };
+    let rel = if path.ends_with('/') { format!("{}index.html", path) } else { path };
     let mut file = root.join(rel.trim_start_matches('/'));
     // A screen's path (ui.browser.paths: /house/3) has no file: the page.
     if !file.exists() && !rel.rsplit('/').next().unwrap_or("").contains('.') {

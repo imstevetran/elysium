@@ -9,8 +9,9 @@ fn main() {
     let cli = cli::Cli::parse();
 
     let result = match &cli.command {
-        cli::Commands::Build { file, output, env, target, release, source_maps, board } => {
-            driver::options::set(driver::options::BuildOptions { release: *release, source_maps: *source_maps, board: board.clone(), port: None });
+        cli::Commands::Build { file, output, env, target, release, source_maps, board, paths, hash, base } => {
+            let paths = if *paths { Some(true) } else if *hash { Some(false) } else { None };
+            driver::options::set(driver::options::BuildOptions { release: *release, source_maps: *source_maps, board: board.clone(), port: None, paths, base: base.clone() });
             let env = driver::resolve_env_alias(file, env);
             match driver::build_for(target, file, output.clone(), &env) {
                 Ok(true) => Ok(()),

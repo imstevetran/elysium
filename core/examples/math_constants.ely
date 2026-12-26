@@ -1,0 +1,10 @@
+// math.pi and math.e, also written math.PI and math.E: the same numbers on
+// every target.
+
+func main() {
+    print(math.pi == math.PI)
+    print(math.e == math.E)
+    print(math.round(math.PI * 10000.0))
+    print(math.round(math.E * 10000.0))
+    print(math.round(math.sin(math.PI / 2.0)))
+}

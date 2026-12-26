@@ -2241,6 +2241,12 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
 }
 
 Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widget> children, Map<String, Function> on) {
+  // key={...}: which one it is; a new key is a new view (its state and
+  // onAppear start again).
+  if (a.containsKey('key')) {
+    final k = a['key'];
+    return KeyedSubtree(key: ValueKey('$k'), child: view(name, {...a}..remove('key'), values, children, on));
+  }
   // onLayout travels with its attributes to where the box is drawn.
   if (on['onLayout'] != null) a = {...a, r'$layout': on['onLayout']};
   var color = _color(a['color']);
@@ -2259,8 +2265,10 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
   if (name == 'Span') {
     final weight = _num(a['weight']);
     final bg = _color(a['background']);
+    // wrap: false keeps it on one line (spaces and hyphens that don't break).
+    final said = values.map((v) => ely.show(v)).join();
     return _Span(
-      values.map((v) => ely.show(v)).join(),
+      a['wrap'] == false ? said.replaceAll(' ', '\u00A0').replaceAll('-', '\u2011') : said,
       TextStyle(
         fontSize: _num(a['size']),
         fontWeight: weight != null ? _weight(weight) : a['bold'] == true ? FontWeight.bold : null,
@@ -2386,6 +2394,8 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       w = _common(w, rest);
       return w;
     case 'TextField':
+      // problem: what's wrong with what was typed, for screen readers.
+      final problem = a['problem'] is String ? a['problem'] as String : null;
       w = _TextFieldView(
         value: '${a['value'] ?? ''}',
         placeholder: a['placeholder'] as String?,
@@ -2417,6 +2427,7 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
           _ => null,
         },
       );
+      if (problem != null) w = Semantics(hint: problem, child: w);
     case 'Checkbox':
       final c = changed('onChange');
       w = CheckboxListTile(

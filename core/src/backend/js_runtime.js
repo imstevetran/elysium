@@ -748,7 +748,7 @@ const __ely = (() => {
   // A debug page's top-level values, for its inspector.
   function globals() { return kept ? kept.get() : null; }
   function restoreKept() {
-    if (!kept || kept.restored) return null;
+    if (!kept || kept.restored || typeof sessionStorage === "undefined") return null;
     kept.restored = true;
     try {
       const text = sessionStorage.getItem(keepKey());
@@ -900,7 +900,7 @@ const __ely = (() => {
     sqrt: Math.sqrt, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, round: Math.round,
     pow: Math.pow, min: Math.min, max: Math.max, sin: Math.sin, cos: Math.cos, tan: Math.tan,
     asin: Math.asin, acos: Math.acos, atan: Math.atan, atan2: Math.atan2, hypot: (a, b) => Math.hypot(a, b),
-    log: Math.log, exp: Math.exp, random: Math.random, pi: Math.PI, e: Math.E,
+    log: Math.log, exp: Math.exp, random: Math.random, pi: Math.PI, e: Math.E, PI: Math.PI, E: Math.E,
     square: (x) => x * x, double: (x) => x + x,
     log2: Math.log2, log10: Math.log10,
     mean: (xs) => { const a = asArray(xs); return a.length ? a.reduce((p, b) => p + Number(b), 0) / a.length : 0; },
@@ -1879,8 +1879,13 @@ const __ely = (() => {
   // elysium.json's ui.browser.paths: the path is the address's own
   // (example.com/house/3, through the history API) and a section its hash
   // (example.com/#pricing); otherwise both are in the hash (#/house/3#plans).
-  const navPaths = navPage && typeof document !== "undefined" && typeof document.querySelector === "function" && !!document.querySelector('meta[name="ely-paths"]');
-  const navAddress = (to, section) => (navPaths ? "" : "#") + to + (section ? "#" + section : "");
+  const navPathsMeta = navPage && typeof document !== "undefined" && typeof document.querySelector === "function" ? document.querySelector('meta[name="ely-paths"]') : null;
+  const navPaths = !!navPathsMeta;
+  // ui.browser.base ("/docs/"): the folder the site is served from; its
+  // screens' paths are under it (example.com/docs/house/3 is "/house/3").
+  const navBase = navPathsMeta && navPathsMeta.content && navPathsMeta.content !== "1" ? navPathsMeta.content.replace(/\/+$/, "") : "";
+  const navUnder = (p) => (navBase && (p === navBase || p.startsWith(navBase + "/")) ? p.slice(navBase.length) || "/" : p);
+  const navAddress = (to, section) => (navPaths ? navBase : "#") + to + (section ? "#" + section : "");
   const navHashSection = () => (navPaths ? decodeURI(location.hash || "").slice(1) || null : navSplit(decodeURI(location.hash || "")).section);
   // (The address's own is read when the UI first asks, not as the page
   // loads: a first draw that doesn't read the address is the same for all.)
@@ -1891,7 +1896,7 @@ const __ely = (() => {
   const navDepth = () => (navPage && history.state && typeof history.state.elyDepth === "number" ? history.state.elyDepth : 0);
   if (navPage) window.addEventListener("popstate", () => { const s = navHashSection(); navSeek = s ? { name: s, smooth: true } : null; if (uiRedraw) uiRedraw(); });
   const nav = {
-    path: () => (navPaths ? navTidy(decodeURI(location.pathname || "/")) : navPage ? navTidy(navSplit(decodeURI(location.hash || "#/")).path ?? "/") : navStack[navStack.length - 1]),
+    path: () => (navPaths ? navTidy(navUnder(decodeURI(location.pathname || "/"))) : navPage ? navTidy(navSplit(decodeURI(location.hash || "#/")).path ?? "/") : navStack[navStack.length - 1]),
     // A Link's href: the address that `to` goes to.
     _href: (to) => {
       const { path, section } = navSplit(to);
