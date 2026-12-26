@@ -523,6 +523,12 @@ class _Game {
       typed = '';
       return t;
     },
+    // game.snapshot((png) -> ...): the picture of this frame once it's drawn
+    // (from a button of the page, the next game view to draw), as PNG bytes.
+    'snapshot': (a) {
+      if (a.isNotEmpty && a[0] is Function) _snapshots.add(a[0] as Function);
+      return null;
+    },
     'minSize': (a) {
       minW = _n(a[0]) > 0 ? _n(a[0]) : 0;
       minH = _n(a[1]) > 0 ? _n(a[1]) : 0;
@@ -557,6 +563,37 @@ class _Game {
 }
 
 final _mainGame = _Game();
+
+/// The functions waiting for a frame's picture (game.snapshot).
+final List<Function> _snapshots = [];
+
+/// Hand the picture of g's last frame to the functions waiting for one:
+/// drawn again into a picture, then made into PNG bytes (which Flutter does
+/// in the background), then the app draws again.
+void _giveSnapshot(_Game g) {
+  if (_snapshots.isEmpty) return;
+  final fs = List<Function>.of(_snapshots);
+  _snapshots.clear();
+  final rec = ui.PictureRecorder();
+  final canvas = Canvas(rec);
+  canvas.drawRect(Rect.fromLTWH(0, 0, g.width, g.height), Paint()..color = g.clear);
+  for (final d in g.drawing) {
+    if (d is void Function(Canvas)) d(canvas);
+  }
+  final picture = rec.endRecording();
+  final w = g.width.round() < 1 ? 1 : g.width.round(), h = g.height.round() < 1 ? 1 : g.height.round();
+  picture.toImage(w, h).then((img) => img.toByteData(format: ui.ImageByteFormat.png)).then((data) {
+    final bytes = data == null ? const <int>[] : data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    for (final f in fs) {
+      try {
+        f(List<dynamic>.of(bytes));
+      } catch (e, st) {
+        ely.report(e, st);
+      }
+    }
+    ely.uiRedraw?.call();
+  }, onError: (Object e) => debugPrint("the game's picture could not be made: $e"));
+}
 
 /// The game the drawing calls go to: the app's (`game.run`), or a `<Game>`
 /// view's while its frame function runs.
@@ -645,6 +682,7 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
     try {
       g.frame(dt);
       g.flush3();
+      _giveSnapshot(g);
     } on ely.Panic catch (e) {
       _ticker.stop();
       debugPrint('panic: ${e.message}');

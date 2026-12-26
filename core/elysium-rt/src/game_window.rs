@@ -2194,6 +2194,35 @@ pub fn run(title: String, w: f64, h: f64, frame: V) -> R {
     Ok(V::Nil)
 }
 
+/// Pixels copied from a texture (rows padded to `row` bytes) as tight RGBA
+/// rows; `bgr` swaps blue and red.
+fn rows_rgba(pixels: &[u8], w: u32, h: u32, row: u32, bgr: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        let line = &pixels[(y * row) as usize..(y * row + w * 4) as usize];
+        if bgr {
+            for p in line.chunks_exact(4) {
+                out.extend_from_slice(&[p[2], p[1], p[0], 255]);
+            }
+        } else {
+            for p in line.chunks_exact(4) {
+                out.extend_from_slice(&[p[0], p[1], p[2], 255]);
+            }
+        }
+    }
+    out
+}
+
+/// The picture a page's canvas shows, as PNG bytes.
+#[cfg(target_arch = "wasm32")]
+fn canvas_png(window: &Window) -> Option<Vec<u8>> {
+    use winit::platform::web::WindowExtWebSys;
+    let url = window.canvas()?.to_data_url_with_type("image/png").ok()?;
+    let b64 = url.split_once(',')?.1;
+    let bin = web_sys::window()?.atob(b64).ok()?;
+    Some(bin.chars().map(|c| c as u32 as u8).collect())
+}
+
 fn linear(c: f32) -> f32 {
     if c <= 0.04045 {
         c / 12.92
@@ -2222,6 +2251,12 @@ impl Gpu {
             .ok_or("the GPU can't draw to this window")?;
         // Wait for the display: about 60 frames a second, no tearing.
         config.present_mode = wgpu::PresentMode::AutoVsync;
+        // A frame can be copied, for game.snapshot (natively; a page asks
+        // its canvas).
+        #[cfg(not(target_arch = "wasm32"))]
+        if surface.get_capabilities(&adapter).usages.contains(wgpu::TextureUsages::COPY_SRC) {
+            config.usage |= wgpu::TextureUsages::COPY_SRC;
+        }
         surface.configure(&device, &config);
         let srgb = config.format.remove_srgb_suffix() != config.format;
         let painter = Painter::new(&device, &queue, config.format, srgb);
@@ -2236,15 +2271,16 @@ impl Gpu {
         }
     }
 
-    /// Draw the triangles (in game pixels, `size` across) over `clear`.
-    fn draw(&mut self, verts: &[f32], verts3: &[f32], runs: &[(usize, i32)], runs3: &[(usize, i32, [f32; 4], i32)], clear: [f32; 4], size: (f64, f64)) {
+    /// Draw the triangles (in game pixels, `size` across) over `clear`;
+    /// with `copy`, also the frame's RGBA pixels and size (natively).
+    fn draw(&mut self, verts: &[f32], verts3: &[f32], runs: &[(usize, i32)], runs3: &[(usize, i32, [f32; 4], i32)], clear: [f32; 4], size: (f64, f64), copy: bool) -> Option<(Vec<u8>, u32, u32)> {
         let texture = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
-                return;
+                return None;
             }
-            _ => return,
+            _ => return None,
         };
         let data = vertex_data(verts, verts3, size, self.srgb);
         let bytes = as_bytes(&data);
@@ -2268,9 +2304,32 @@ impl Gpu {
         let clear = wgpu::Color { r: fix(clear[0]) as f64, g: fix(clear[1]) as f64, b: fix(clear[2]) as f64, a: clear[3] as f64 };
         let picture = (self.config.width, self.config.height);
         self.painter.encode(&self.device, &mut encoder, &view, picture, buffer, runs, runs3, verts.len() / STRIDE, verts3.len() / STRIDE3, clear, size, corners);
+        let (pw, ph) = picture;
+        let row = (pw * 4).div_ceil(256) * 256;
+        let read = (copy && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC)).then(|| {
+            let read = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("elysium snapshot"),
+                size: (row * ph) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo { texture: &texture.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyBufferInfo { buffer: &read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(ph) } },
+                wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 },
+            );
+            read
+        });
         self.queue.submit([encoder.finish()]);
         self.window.pre_present_notify();
         self.queue.present(texture);
+        let read = read?;
+        let slice = read.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        self.device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+        let pixels = slice.get_mapped_range().ok()?;
+        let bgr = matches!(self.config.format.remove_srgb_suffix(), wgpu::TextureFormat::Bgra8Unorm);
+        Some((rows_rgba(&pixels, pw, ph, row, bgr), pw, ph))
     }
 }
 
@@ -2312,9 +2371,24 @@ impl App {
             s.typed.clear();
             (std::mem::take(&mut s.verts), std::mem::take(&mut s.verts3), std::mem::take(&mut s.runs), std::mem::take(&mut s.runs3), s.clear)
         });
+        let wanted = crate::game::take_snapshots();
         if let Some(gpu) = self.gpu.as_mut() {
-            gpu.draw(&verts, &verts3, &runs, &runs3, clear, self.size);
+            let shot = gpu.draw(&verts, &verts3, &runs, &runs3, clear, self.size, !wanted.is_empty());
             gpu.window.request_redraw();
+            if !wanted.is_empty() {
+                #[cfg(not(target_arch = "wasm32"))]
+                let png = shot.map(|(px, w, h)| crate::game::png_of(&px, w, h));
+                // A page's canvas keeps the frame it just showed.
+                #[cfg(target_arch = "wasm32")]
+                let png = {
+                    let _ = shot;
+                    canvas_png(&gpu.window)
+                };
+                if let Err(e) = crate::game::give_snapshot(wanted, &png.unwrap_or_default()) {
+                    self.fail(event_loop, e);
+                    return;
+                }
+            }
         }
         self.show_cursor(event_loop, now - self.start);
     }
@@ -2983,6 +3057,10 @@ fn capture(path: &str, frames: u32, w: f64, h: f64, frame: &V) -> R {
     slice.map_async(wgpu::MapMode::Read, |_| {});
     device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| fail("reading it back", e.to_string()))?;
     let pixels = slice.get_mapped_range().map_err(|e| fail("reading it back", format!("{:?}", e)))?;
+    let wanted = crate::game::take_snapshots();
+    if !wanted.is_empty() {
+        crate::game::give_snapshot(wanted, &crate::game::png_of(&rows_rgba(&pixels, pw, ph, row, false), pw, ph))?;
+    }
     // A 32-bit BMP: rows bottom-up, blue-green-red-alpha.
     let mut bmp = Vec::with_capacity(54 + (pw * ph * 4) as usize);
     let size = 54 + pw * ph * 4;

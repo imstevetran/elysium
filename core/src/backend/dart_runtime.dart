@@ -1889,6 +1889,8 @@ final Map<String, dynamic Function(List<dynamic>)> _headlessGame = {
   'cursor': (a) => null,
   'minSize': (a) => null,
   'font': (a) => null,
+  // Without a screen there's no picture to give.
+  'snapshot': (a) => null,
   // Without a screen: 0.6 of the size a letter (Flutter measures the font).
   'textWidth': (a) => show(a[0]).runes.length * (a[1] as num).toDouble() * 0.6,
   'scale': (a) => 1.0,

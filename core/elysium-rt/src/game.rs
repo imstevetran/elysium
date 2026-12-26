@@ -793,6 +793,45 @@ pub(crate) fn load(_: &str) -> Result<Option<usize>, Ctl> {
     Ok(None)
 }
 
+thread_local! {
+    /// The functions waiting for the picture of this frame (game.snapshot).
+    static SNAPSHOTS: RefCell<Vec<V>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The functions that asked for this frame's picture (none left after).
+pub(crate) fn take_snapshots() -> Vec<V> {
+    SNAPSHOTS.with(|s| std::mem::take(&mut *s.borrow_mut()))
+}
+
+/// Whether a function waits for this frame's picture.
+pub(crate) fn snapshot_wanted() -> bool {
+    SNAPSHOTS.with(|s| !s.borrow().is_empty())
+}
+
+/// RGBA pixels, w by h, as the bytes of a PNG file.
+#[cfg(feature = "gpu")]
+pub(crate) fn png_of(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        if let Ok(mut wr) = enc.write_header() {
+            let _ = wr.write_image_data(rgba);
+        }
+    }
+    out
+}
+
+/// Hand PNG bytes to the functions that asked for them.
+pub(crate) fn give_snapshot(fs: Vec<V>, png: &[u8]) -> Result<(), Ctl> {
+    for f in fs {
+        let bytes = list(png.iter().map(|&b| V::Int(b as i64)).collect());
+        crate::value::call(&f, vec![bytes])?;
+    }
+    Ok(())
+}
+
 /// A PNG file as RGBA bytes.
 #[cfg(feature = "gpu")]
 fn decode(bytes: &[u8]) -> Result<Image, String> {
@@ -924,6 +963,14 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             Ok(V::Float(p.map_or(0.0, |(x, y)| if name == "touchX" { x } else { y })))
         }
         "cursor" => set_cursor(a),
+        // `game.snapshot((png) -> ...)`: the picture of this frame, once it's
+        // drawn, as the bytes of a PNG file.
+        "snapshot" => {
+            if let Some(f) = a.first() {
+                SNAPSHOTS.with(|s| s.borrow_mut().push(f.clone()));
+            }
+            Ok(V::Nil)
+        }
         // `game.viewport(x, y, w, h)`: 3D goes in that rectangle, with its
         // shape; no size (or `game.viewport()`) is the whole game again.
         "viewport" => {

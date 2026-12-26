@@ -203,6 +203,32 @@ fn game_text_takes_a_font_and_measures_in_it() {
     assert_eq!(px(14, 167), (0xe8, 0xe6, 0xf0), "the default font, after game.font(\"\")");
 }
 
+/// game.snapshot: the frame, once drawn, as a PNG the game saves (read
+/// back here: the background in a corner, the circle in the middle).
+#[test]
+fn a_game_hands_over_a_picture_of_its_frame() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-snapshot-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let exe = work.join(if cfg!(windows) { "game.exe" } else { "game" });
+    let build = Command::new(env!("CARGO_BIN_EXE_elysium")).arg("build").arg(root.join("examples/game/snapshot.ely")).arg("-o").arg(&exe).output().unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let run = Command::new(&exe).current_dir(&work).env("ELYSIUM_GAME_CAPTURE", work.join("shot.bmp")).env("ELYSIUM_GAME_FRAMES", "3").output().unwrap();
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    if err.contains("no GPU") || err.contains("no device") {
+        eprintln!("no GPU here; skipping the snapshot test");
+        let _ = std::fs::remove_dir_all(&work);
+        return;
+    }
+    assert!(run.status.success(), "{}", err);
+    let png = std::fs::read(work.join("snapshot.png")).unwrap();
+    let _ = std::fs::remove_dir_all(&work);
+    assert!(String::from_utf8_lossy(&run.stdout).starts_with(&format!("a PNG of {} bytes", png.len())));
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    let (w, h) = (u32::from_be_bytes(png[16..20].try_into().unwrap()), u32::from_be_bytes(png[20..24].try_into().unwrap()));
+    assert_eq!((w, h), (240, 160));
+}
+
 /// `theme { ... }` in a game: `game.ui` views take its roles (a Card the
 /// surface, a Button the primary or its `variant`), its radius rounds their
 /// corners, and the game's own drawing names roles.
@@ -491,7 +517,8 @@ fn capture_with(name: &str, frames: u32, w: usize, h: usize, vars: &[(&str, &str
         .unwrap();
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
     let shot = work.join("shot.bmp");
-    let run = Command::new(&exe).env("ELYSIUM_GAME_CAPTURE", &shot).env("ELYSIUM_GAME_FRAMES", frames.to_string()).envs(vars.iter().copied()).output().unwrap();
+    // In its folder: what a game saves (game.snapshot's example) goes there.
+    let run = Command::new(&exe).current_dir(&work).env("ELYSIUM_GAME_CAPTURE", &shot).env("ELYSIUM_GAME_FRAMES", frames.to_string()).envs(vars.iter().copied()).output().unwrap();
     let err = String::from_utf8_lossy(&run.stderr).to_string();
     if err.contains("no GPU") || err.contains("no device") {
         eprintln!("no GPU here; skipping the game drawing test");

@@ -1,0 +1,19 @@
+// A picture of a game: game.snapshot hands the frame, once it's drawn, to a
+// function as the bytes of a PNG file (here saved; in a page, offer them
+// with files.save).
+
+var saved = false
+
+func main() {
+    game.run("Snapshot", 240, 160, (dt) -> {
+        game.clear("#ecefea")
+        game.circle(120.0, 80.0, 40.0, "#1f3a5f")
+        if !saved {
+            saved = true
+            game.snapshot((png) -> {
+                fs.writeBytes("snapshot.png", png)
+                print("a PNG of " + png.length + " bytes")
+            })
+        }
+    })
+}

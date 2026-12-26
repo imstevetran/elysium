@@ -694,6 +694,7 @@ func main() {
 | `game.text(value, x, y, size, color)` | Text, `size` pixels tall: bold monospace, or the font `game.font` chose |
 | `game.font(name, weight)` | The font later text draws in: a family (`"Georgia"`), a font file of the assets (`"fonts/Geist.ttf"`), or the theme's `"heading"` or `"body"`, at a weight (400 if left out); `game.font("")` goes back to monospace. `game.ui` views take it too |
 | `game.textWidth(value, size)` | How wide `game.text` would draw it, in that font (to centre or wrap a line) |
+| `game.snapshot((png) -> ...)` | The picture of this frame, once it's drawn, given to the function as the bytes of a PNG file (from a page's button: the next `<Game>` view to draw). Natively, on WebGPU, on the canvas and on Flutter |
 | `game.keyDown(key)`, `game.keyPressed(key)` | A key held down, or pressed since the last frame. Keys use the web's names: `"ArrowLeft"`, `"Space"`, `"KeyA"`, `"Digit1"`, `"Enter"` |
 | `game.mouseX()`, `game.mouseY()`, `game.mouseDown()`, `game.mousePressed()` | The mouse; on phones, the finger |
 | `game.wheel()` | How far the mouse wheel (or a touchpad) turned this frame, in lines; down is positive. For zooming a camera |

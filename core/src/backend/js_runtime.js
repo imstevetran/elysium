@@ -2260,6 +2260,21 @@ const __ely = (() => {
     const darkMode = () => typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
     // The font game.text draws with (game.font): null is bold monospace.
     let gameFont = null, measurer = null;
+    // The functions waiting for a frame's picture (game.snapshot).
+    let snapshots = [];
+    const giveSnapshot = (canvas) => {
+      if (!snapshots.length) return;
+      const fs = snapshots;
+      snapshots = [];
+      let bytes = [];
+      try {
+        const bin = atob(canvas.toDataURL("image/png").split(",")[1]);
+        bytes = new Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      } catch (e) { console.warn("the game's picture could not be read: " + e); }
+      // After the frame, as a timer runs (the page then shows what they changed).
+      setTimeout(() => { for (const f of fs) timerRun(() => f(bytes.slice())); }, 0);
+    };
     const gameFontFiles = new Set();
     const fontCss = (size) => (gameFont ? `${gameFont.weight} ${size}px ${gameFont.family}, system-ui, sans-serif` : `bold ${size}px ui-monospace, Menlo, Consolas, monospace`);
     const themeValue = (k) => {
@@ -2425,6 +2440,7 @@ const __ely = (() => {
         try {
           frame(dt);
           flush3();
+          giveSnapshot(canvas);
         } catch (e) {
           if (e instanceof Panic) { writeErr("panic: " + e.message + "\n"); return; }
           throw e;
@@ -2511,6 +2527,7 @@ const __ely = (() => {
           readPads();
           st.frame(dt);
           flush3();
+          giveSnapshot(st.canvas);
         } catch (e) {
           if (e instanceof Panic) { writeErr("panic: " + e.message + "\n"); embeds.delete(st); } else { report(e); }
         } finally {
@@ -3874,6 +3891,9 @@ const __ely = (() => {
       // The canvas draws the 3D a triangle at a time: no per-pixel effects.
       gpu: () => false,
       minSize: (w, h) => { minW = Math.max(0, Number(w) || 0); minH = Math.max(0, Number(h) || 0); return null; },
+      // game.snapshot((png) -> ...): the picture of this frame once it's drawn
+      // (in a page, the next game view to draw), as the bytes of a PNG file.
+      snapshot: (f) => { if (typeof f === "function") snapshots.push(f); return null; },
       scale: () => scale,
       time: () => (start ? (performance.now() - start) / 1000 : 0),
       ui: (name, x, y, w, h, props) => gameUi.ui(name, x, y, w, h, props),
