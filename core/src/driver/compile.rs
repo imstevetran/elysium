@@ -1174,7 +1174,27 @@ fn app_name(file: &Path) -> String {
     file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into())
 }
 
+/// Remove what earlier runs left in the temporary folder: a run stopped by
+/// Ctrl-C, a time limit or a closed window never gets to remove its own
+/// build. Only this kind's (`elysium-native-…`), and only those over a day
+/// old, so a program still running keeps its file.
+fn sweep_old_runs(prefix: &str) {
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else { return };
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    for e in entries.flatten() {
+        if !e.file_name().to_string_lossy().starts_with(prefix) {
+            continue;
+        }
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
+        if old {
+            let p = e.path();
+            let _ = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
+        }
+    }
+}
+
 pub fn run_native_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32> {
+    sweep_old_runs("elysium-native-");
     let dest = std::env::temp_dir().join(format!("elysium-native-{}", std::process::id()));
     let exe = build_native_with(file, Some(dest.clone()), env, test, false, None)?;
     let mut cmd = Command::new(&exe);
@@ -1213,6 +1233,7 @@ pub fn build_dart(file: &PathBuf, dir: &std::path::Path, env: &str, test: bool) 
 
 /// Build for Dart and run it with `dart run`, returning its exit code.
 pub fn run_dart_status(file: &PathBuf, env: &str, test: bool) -> error::Result<i32> {
+    sweep_old_runs("elysium-dart-");
     let dir = std::env::temp_dir().join(format!("elysium-dart-{}", std::process::id()));
     let main = build_dart(file, &dir, env, test)?;
     let status = Command::new("dart")

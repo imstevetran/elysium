@@ -107,7 +107,7 @@ fn example_apps_work_in_the_browser() {
             failures.push(format!("{}: {}", app_name, title));
         }
     }
-    let _ = std::fs::remove_dir_all(&work);
+    remove_soon(&work);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
@@ -163,7 +163,7 @@ fn a_font_file_loads_in_the_browser() {
     .unwrap();
     let port = serve(dir.clone());
     let out = Command::new("node").arg(root.join("tests/web/drive.mjs")).arg(&chrome).arg(format!("http://127.0.0.1:{}/test.html", port)).arg(work.join("profile")).output().unwrap();
-    let _ = std::fs::remove_dir_all(&work);
+    remove_soon(&work);
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "PASS");
 }
 
@@ -174,7 +174,7 @@ fn a_font_file_loads_in_the_browser() {
 fn a_rebuilt_page_names_its_files_by_their_content() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = std::env::temp_dir().join(format!("ely-hashed-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
+    remove_soon(&work);
     std::fs::create_dir_all(work.join("assets")).unwrap();
     std::fs::copy(root.join("tests/screens/lazy_panel.elyx"), work.join("app.elyx")).unwrap();
     std::fs::write(work.join("assets/note.txt"), "one").unwrap();
@@ -201,7 +201,7 @@ fn a_rebuilt_page_names_its_files_by_their_content() {
     assert_ne!(note, note2, "a changed asset has a new name");
     assert_ne!(script, script2, "and so does the app that names it");
     assert_eq!(lazy, lazy2, "an unchanged file keeps its name");
-    let _ = std::fs::remove_dir_all(&work);
+    remove_soon(&work);
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn the_first_draw_loads_the_fonts_it_uses() {
         return;
     }
     let work = std::env::temp_dir().join(format!("ely-fonts-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
+    remove_soon(&work);
     std::fs::create_dir_all(work.join("assets/fonts")).unwrap();
     std::fs::copy(font, work.join("assets/fonts/NewYork.ttf")).unwrap();
     std::fs::copy("/System/Library/Fonts/Supplemental/Chalkduster.ttf", work.join("assets/fonts/Chalkduster.ttf")).ok();
@@ -228,7 +228,7 @@ fn the_first_draw_loads_the_fonts_it_uses() {
     assert!(html.contains("font-family:\"NewYork\";src:url(\"assets/fonts/NewYork.ttf?v="), "and declared: {}", html);
     assert!(html.contains("font-weight:1 1000"), "a variable font for every weight: {}", html);
     assert!(!html.contains("Chalkduster.ttf"), "a font the draw doesn't use isn't loaded");
-    let _ = std::fs::remove_dir_all(&work);
+    remove_soon(&work);
 }
 
 #[test]
@@ -289,7 +289,7 @@ export default async (t) => {
     .unwrap();
     let port = serve(dir.clone());
     let out = Command::new("node").arg(root.join("tests/web/drive.mjs")).arg(&chrome).arg(format!("http://127.0.0.1:{}/test.html", port)).arg(work.join("profile")).output().unwrap();
-    let _ = std::fs::remove_dir_all(&work);
+    remove_soon(&work);
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "PASS", "{}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -340,7 +340,7 @@ fn games_draw_with_webgpu_in_the_browser() {
         .arg("[[25,25],[134,26],[106,6],[280,90]]")
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&work);
+    remove_soon(&work);
     let report = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if report.contains("\"adapter\":false") {
         eprintln!("Chrome has no WebGPU adapter here; skipping the WebGPU test ({})", report);
@@ -361,7 +361,7 @@ fn screens_at_real_paths() {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = std::env::temp_dir().join(format!("ely-paths-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
+    remove_soon(&work);
     std::fs::create_dir_all(&work).unwrap();
     std::fs::write(work.join("elysium.json"), "{\"name\": \"paths\", \"version\": \"0.1.0\", \"ui\": {\"browser\": {\"paths\": true}}}\n").unwrap();
     std::fs::write(
@@ -451,6 +451,17 @@ export default async (t) => {
     .unwrap();
     let port = serve(site.clone());
     let out = Command::new("node").arg(root.join("tests/web/drive.mjs")).arg(&chrome).arg(format!("http://127.0.0.1:{}/docs/test.html", port)).arg(work.join("profile2")).output().unwrap();
-    let _ = std::fs::remove_dir_all(&work);
+    remove_soon(&work);
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "PASS", "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Remove a test's folder, trying again for a moment while Chrome, just
+/// stopped, finishes writing its profile there.
+fn remove_soon(dir: &Path) {
+    for _ in 0..20 {
+        if std::fs::remove_dir_all(dir).is_ok() || !dir.exists() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
 }

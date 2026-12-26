@@ -167,6 +167,7 @@ fn a_playground_program_runs() {
         eprintln!("node isn't installed: skipped");
         return;
     };
+    let _ = std::fs::remove_dir_all(&dir);
     let out = String::from_utf8_lossy(&run.stdout);
     assert_eq!(out, "2\n{\"jump\": [\"Space\"]}\n", "{}", String::from_utf8_lossy(&run.stderr));
 }
