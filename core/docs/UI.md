@@ -843,14 +843,14 @@ func main() {
 | `input.nextPress()` | The control or combination just pressed (`"Shift+J"`, `"pad:B"`, `"mouse:right"`), or nil: for "press a key" menus. A modifier alone counts when it's let go |
 | `input.bindings()`, `input.load(saved)` | Every action's controls as a record (to save), and putting saved ones back |
 | `input.devices()`, `input.keyboard()`, `input.mouse()`, `input.pad(n)` | The devices; `pad(n)` is controller `n` from 1, or nil |
-| `input.simulate(control, amount)`, `input.tick(seconds)` | Act as if a control were held (for specs and demos), and move on a frame |
+| `input.simulate(control, amount)`, `input.tick(seconds)` | Act as if a control were held (for specs and demos), and move on a frame. `"pad2:LY"` simulates a second controller, and so on |
 | `input.sequenceGap`, `input.deadzone` | Seconds allowed between a sequence's steps (0.5), and how far a stick must move to count (0.15) |
 
 How controls are written:
 
 - **Keys** by name: `"A"`, `"1"`, `"Space"`, `"Enter"`, `"Esc"`, `"Tab"`, `"Up"`/`"Down"`/`"Left"`/`"Right"`, `"F1"`; the modifiers `"Ctrl"`, `"Shift"`, `"Alt"` and `"Cmd"` (either side); or the web's key codes (`"KeyA"`, `"Numpad5"`, `"Minus"`).
 - **Mouse**: `"mouse:left"`, `"mouse:right"`, `"mouse:middle"`, `"mouse:back"`, `"mouse:forward"`, `"mouse:wheelUp"`, `"mouse:wheelDown"`.
-- **Controllers**: `"pad:A"` is any controller, `"pad2:A"` the second. Buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LT`, `RT`, `Back`, `Start`, `LS`, `RS`, `Up`, `Down`, `Left`, `Right`, `Home` (PlayStation names work too: `Cross`, `Circle`, `Square`, `Triangle`, `L1`, `R2`, `Options`…). Sticks are `LX`, `LY`, `RX`, `RY` (down and right positive); `"pad:LX+"` is the left stick pushed right, as a button. A joystick's other controls are `"pad:button12"` and `"pad:axis5"`.
+- **Controllers**: `"pad:A"` is any controller, `"pad2:A"` the second (`examples/pong.ely` gives each player a controller: `input.axis("left", ["W"], ["S", "pad1:LY"])`). Buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LT`, `RT`, `Back`, `Start`, `LS`, `RS`, `Up`, `Down`, `Left`, `Right`, `Home` (PlayStation names work too: `Cross`, `Circle`, `Square`, `Triangle`, `L1`, `R2`, `Options`…). Sticks are `LX`, `LY`, `RX`, `RY` (down and right positive); `"pad:LX+"` is the left stick pushed right, as a button. A joystick's other controls are `"pad:button12"` and `"pad:axis5"`.
 - **Combinations** join with `+`: `"Ctrl+S"`, `"Ctrl+Shift+Z"`, `"pad:LB+A"`. One with modifiers needs exactly those held, and while it's pressed a plain `"S"` binding doesn't count, so Ctrl+S saves without also walking back.
 - **Sequences** are steps with commas: `"Down, Right, pad:A"`. Each step comes within `input.sequenceGap` seconds of the last, and another press in between starts it again. Ask `input.pressed` every frame for sequences to be followed.
 

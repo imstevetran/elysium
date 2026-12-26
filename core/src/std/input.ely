@@ -587,11 +587,19 @@ func simKeys(onlyNew: Bool) -> [String] {
     out
 }
 
-/// A simulated controller's control for button or axis number k: "pad:A", "pad1:A" or "pad:button0".
-func simPad(k: Int, isAxis: Bool) -> String {
-    let names: [String] = if isAxis { ["LX", "LY", "RX", "RY"] } else { buttons }
+/// Which simulated controller a control is on: 1 for "pad:A" and "pad1:A", 2 for "pad2:A"; 0 for one that isn't a controller's.
+func simPadNumber(c: String) -> Int {
+    if !c.startsWith("pad") || c.indexOf(":") < 3 {
+        return 0
+    }
+    let digits = c.substring(3, c.indexOf(":"))
+    if digits == "" { 1 } else { digits.toInt() ?? 0 }
+}
+
+/// Simulated controller i's (0 the first) control for button or axis number k: "pad:A", "pad2:LY" or "pad:button0".
+func simPad(i: Int, k: Int, isAxis: Bool) -> String {
     for c in dict.keys(simHeld) {
-        if c.startsWith("pad:") || c.startsWith("pad1:") {
+        if simPadNumber(c) == i + 1 {
             let what = c.substring(c.indexOf(":") + 1)
             let n = if isAxis { axisIndex(what) } else { buttonIndex(what) }
             if n == k {
@@ -602,8 +610,13 @@ func simPad(k: Int, isAxis: Bool) -> String {
     ""
 }
 
-func simHasPad() -> Bool {
-    dict.keys(simHeld).any((c) -> c.startsWith("pad:") || c.startsWith("pad1:"))
+/// How many controllers are simulated: as many as the highest numbered one held ("pad2:LY" makes two).
+func simPads() -> Int {
+    var most = 0
+    for c in dict.keys(simHeld) {
+        most = math.max(most, simPadNumber(c))
+    }
+    most
 }
 
 // ---- The devices' readings, with the simulated ones ----
@@ -637,29 +650,22 @@ func mouseName(b: Int) -> String {
 }
 
 func rawPads() -> Int {
-    let n = game.pads()
-    if n == 0 && simHasPad() { 1 } else { n }
+    math.max(game.pads(), simPads())
 }
 
 func rawPadName(i: Int) -> String {
-    if i == 0 && game.pads() == 0 && simHasPad() { "Simulated controller" } else { game.padName(i) }
+    if i >= game.pads() { "Simulated controller" } else { game.padName(i) }
 }
 
 func rawPadButton(i: Int, b: Int) -> Float {
     let real = game.padButton(i, b)
-    if i != 0 {
-        return real
-    }
-    let c = simPad(b, false)
+    let c = simPad(i, b, false)
     if c == "" { real } else if simValue(c) > real { simValue(c) } else { real }
 }
 
 func rawPadAxis(i: Int, a: Int) -> Float {
     let real = game.padAxis(i, a)
-    if i != 0 {
-        return real
-    }
-    let c = simPad(a, true)
+    let c = simPad(i, a, true)
     if c == "" { real } else { simValue(c) }
 }
 
@@ -667,9 +673,6 @@ func rawPadPressed(i: Int, b: Int) -> Bool {
     if game.padPressed(i, b) {
         return true
     }
-    if i != 0 {
-        return false
-    }
-    let c = simPad(b, false)
+    let c = simPad(i, b, false)
     c != "" && simNew(c)
 }

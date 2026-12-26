@@ -1,0 +1,124 @@
+// Pong for two players. Player one moves with W and S or the first
+// controller's left stick, player two with the arrow keys or the second
+// controller's. The game's rules are plain functions, so the specs below
+// play it without a window.
+
+var leftY = 148.0
+var rightY = 148.0
+var ballX = 320.0
+var ballY = 180.0
+var ballVX = 240.0
+var ballVY = 120.0
+var leftScore = 0
+var rightScore = 0
+
+/// Summary: The controls: each paddle is an axis, up negative and down positive, from keys or a stick.
+func setUp() {
+    input.axis("left", ["W"], ["S", "pad1:LY"])
+    input.axis("right", ["Up"], ["Down", "pad2:LY"])
+}
+
+/// Summary: A paddle's top after moving at `amount` (-1 up to 1 down) for `dt` seconds, kept on the court.
+func movePaddle(y: Float, amount: Float, dt: Float) -> Float {
+    math.min(296.0, math.max(0.0, y + amount * 320.0 * dt))
+}
+
+/// Summary: The ball back in the middle, served towards the player who just lost the point.
+func serve(towards: Float) {
+    ballX = 320.0
+    ballY = 180.0
+    ballVX = 240.0 * towards
+    ballVY = 120.0
+}
+
+/// Summary: The ball moved on by `dt` seconds: off the top and bottom, off the paddles, or past one for a point.
+func stepBall(dt: Float) {
+    ballX = ballX + ballVX * dt
+    ballY = ballY + ballVY * dt
+    if ballY < 8.0 || ballY > 352.0 {
+        ballVY = -ballVY
+        ballY = if ballY < 8.0 { 8.0 } else { 352.0 }
+    }
+    // A paddle is 12 wide and 64 tall, 24 from its side; a hit speeds the ball up a little.
+    if ballVX < 0.0 && ballX < 44.0 && ballX > 24.0 && ballY > leftY && ballY < leftY + 64.0 {
+        ballVX = -ballVX * 1.05
+        ballX = 44.0
+    }
+    if ballVX > 0.0 && ballX > 596.0 && ballX < 616.0 && ballY > rightY && ballY < rightY + 64.0 {
+        ballVX = -ballVX * 1.05
+        ballX = 596.0
+    }
+    if ballX < 0.0 {
+        rightScore = rightScore + 1
+        serve(-1.0)
+    }
+    if ballX > 640.0 {
+        leftScore = leftScore + 1
+        serve(1.0)
+    }
+}
+
+/// Summary: One frame of play: the paddles by their controls, then the ball.
+func play(dt: Float) {
+    leftY = movePaddle(leftY, input.value("left"), dt)
+    rightY = movePaddle(rightY, input.value("right"), dt)
+    stepBall(dt)
+}
+
+func main() {
+    setUp()
+    game.run("Pong", 640, 360, (dt) -> {
+        play(dt)
+        game.clear("#101418")
+        for i in 0..12 {
+            game.rect(318.0, i * 30.0 + 8.0, 4.0, 14.0, "#2a3340")
+        }
+        game.rect(24.0, leftY, 12.0, 64.0, "#f1f5f9")
+        game.rect(604.0, rightY, 12.0, 64.0, "#f1f5f9")
+        game.circle(ballX, ballY, 8.0, "#facc15")
+        game.text("" + leftScore, 260.0, 20.0, 32.0, "#f1f5f9")
+        game.text("" + rightScore, 362.0, 20.0, 32.0, "#f1f5f9")
+    })
+}
+
+spec "the paddles" {
+    it "move by their keys and sticks" {
+        setUp()
+        leftY = 148.0
+        rightY = 148.0
+        input.simulate("S", 1.0)
+        input.simulate("pad2:LY", -1.0)
+        play(0.1)
+        expect leftY == 180.0
+        expect rightY == 116.0
+        input.simulate("S", 0.0)
+        input.simulate("pad2:LY", 0.0)
+        input.tick(0.016)
+    }
+    it "stay on the court" {
+        expect movePaddle(290.0, 1.0, 1.0) == 296.0
+        expect movePaddle(4.0, -1.0, 1.0) == 0.0
+    }
+}
+
+spec "the ball" {
+    it "comes back off a paddle" {
+        leftY = 148.0
+        ballX = 46.0
+        ballY = 180.0
+        ballVX = -240.0
+        ballVY = 0.0
+        stepBall(0.05)
+        expect ballVX > 0.0
+    }
+    it "past a paddle is a point" {
+        leftScore = 0
+        rightY = 0.0
+        ballX = 636.0
+        ballY = 300.0
+        ballVX = 240.0
+        stepBall(0.05)
+        expect leftScore == 1
+        expect ballX == 320.0
+    }
+}
