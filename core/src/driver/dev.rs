@@ -282,7 +282,11 @@ fn answer(mut stream: std::net::TcpStream, dir: &Path, shared: &Shared) {
         Ok(r) => r,
         Err(_) => return,
     };
-    let file = root.join(rel.trim_start_matches('/'));
+    let mut file = root.join(rel.trim_start_matches('/'));
+    // A screen's path (ui.browser.paths: /house/3) has no file: the page.
+    if !file.exists() && !rel.rsplit('/').next().unwrap_or("").contains('.') {
+        file = root.join("index.html");
+    }
     let inside = file.canonicalize().map_or(false, |f| f.starts_with(&root));
     let (status, body, kind) = match (inside, std::fs::read(&file)) {
         (true, Ok(body)) => ("200 OK", body, super::compile::content_type(&file)),

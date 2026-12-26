@@ -392,7 +392,7 @@ const __ui = (() => {
         d.classList.toggle("ely-link-views", v.children.length > 0);
         const to = typeof a.to === "string" ? a.to : "";
         // "#plans": a section of this screen.
-        const href = external(to) ? to : to.startsWith("#") && !to.startsWith("#/") ? "#" + __ely.nav.path() + to : "#" + (to.startsWith("/") ? to : "/" + to);
+        const href = external(to) ? to : __ely.nav._href(to);
         if (d.getAttribute("href") !== href) d.setAttribute("href", href);
         if (external(to)) { d.target = "_blank"; d.rel = "noopener"; } else { d.removeAttribute("target"); d.removeAttribute("rel"); }
         s.fontSize = px(a.size) || "";
@@ -744,16 +744,19 @@ const __ui = (() => {
     }
     bar.update();
     inspector.draw();
-    seekSection(true);
+    seekSection();
   }
 
-  // After nav.go("/pricing#plans") (or an address with a section): the view
-  // with anchor="plans" scrolls to the top, once the screen has drawn.
-  function seekSection(smooth, opening) {
-    const s = __ely.nav && __ely.nav._section ? __ely.nav._section(opening === true) : null;
+  // After nav.go("/pricing#plans"), nav.scrollTo("plans") or an address
+  // with a section: the view with anchor="plans" scrolls to the top, once
+  // it's drawn (it waits through a launch screen).
+  function seekSection() {
+    const s = __ely.nav && __ely.nav._seek ? __ely.nav._seek() : null;
     if (s == null || typeof document.querySelector !== "function") return;
-    const at = [...document.querySelectorAll("[data-ely-anchor]")].find((e) => e.getAttribute("data-ely-anchor") === s);
-    if (at && at.scrollIntoView) at.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+    const at = [...document.querySelectorAll("[data-ely-anchor]")].find((e) => e.getAttribute("data-ely-anchor") === s.name);
+    if (!at) return;
+    __ely.nav._seeked();
+    if (at.scrollIntoView) at.scrollIntoView({ block: "start", behavior: s.smooth ? "smooth" : "auto" });
   }
 
   // ---------- time travel ----------
@@ -1125,7 +1128,7 @@ const __ui = (() => {
     root = create(comp(cls, {}));
     host.appendChild(root.dom);
     // An address with a section (index.html#/pricing#plans): it shows there.
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => seekSection(false, true));
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => seekSection());
     // The window resized or the phone turned: draw again, once a frame, so
     // components that read screen.width() or screen.size() follow it.
     // Also when the keyboard comes up or a foldable folds.

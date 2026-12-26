@@ -432,9 +432,16 @@ fn answer(f: impl FnOnce() -> Result<String, Ctl>) -> String {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     clear_writer();
     let printed = json_quote(&out.borrow());
-    // `section`: nav.go("/pricing#plans") asked for this one, for the host
-    // to scroll to once it has drawn the tree.
-    let mut section = crate::nav::take_section().map(|s| format!(",\"section\":{}", json_quote(&s))).unwrap_or_default();
+    // `section`: nav.go("/pricing#plans") or nav.scrollTo asked for this one,
+    // for the host to scroll to once it has drawn the tree; it waits for a
+    // tree that has the anchor (`jump`: at once, not smoothly).
+    let tree_text = match &result {
+        Ok(Ok(tree)) => tree.as_str(),
+        _ => "",
+    };
+    let mut section = crate::nav::take_section(|name| tree_text.contains(&format!("\"anchor\":{}", json_quote(name))))
+        .map(|(s, smooth)| format!(",\"section\":{}{}", json_quote(&s), if smooth { "" } else { ",\"jump\":true" }))
+        .unwrap_or_default();
     // `effects`: a file to offer (share.file) or something to copy, for the
     // host to do (crate::share).
     let effects = crate::share::take_effects();

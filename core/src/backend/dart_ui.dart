@@ -1175,9 +1175,8 @@ class _ElysiumAppState extends State<ElysiumApp> with WidgetsBindingObserver {
       }
       if (mounted) setState(() {});
       _redrawn.value++;
-      // nav.go('/pricing#plans'): once the screen has drawn, its section.
-      final section = ely.call('nav', '_section', const []);
-      if (section is String) WidgetsBinding.instance.addPostFrameCallback((_) => _seekSection(context, section, 0));
+      // nav.go('/pricing#plans') or nav.scrollTo: once the screen has drawn, its section.
+      _seekSoon(context);
     };
   }
 
@@ -2067,6 +2066,8 @@ class _AnchorState extends State<_Anchor> {
   @override
   Widget build(BuildContext context) {
     _anchors[widget.name] = context;
+    // The section asked for before this view was drawn (after a launch screen).
+    if (ely.navSeek?.$1 == widget.name) _seekSoon(context);
     return widget.child;
   }
 
@@ -2077,12 +2078,26 @@ class _AnchorState extends State<_Anchor> {
   }
 }
 
+/// The section waiting to be scrolled to, after this frame.
+bool _seekQueued = false;
+void _seekSoon(BuildContext app) {
+  if (ely.navSeek == null || _seekQueued) return;
+  _seekQueued = true;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    _seekQueued = false;
+    final s = ely.navSeek;
+    if (s != null && app.mounted) _seekSection(app, s.$1, 0);
+  });
+}
+
 /// Scrolls the view with this anchor to the top. One further down a
 /// screen's list isn't built yet: the list moves on a page, and it looks again.
 void _seekSection(BuildContext app, String name, int tries) {
   final at = _anchors[name];
   if (at != null && at.mounted) {
-    Scrollable.ensureVisible(at, duration: const Duration(milliseconds: 300), curve: Curves.easeInOut);
+    final smooth = ely.navSeek?.$2 ?? true;
+    ely.navSeek = null;
+    Scrollable.ensureVisible(at, duration: smooth ? const Duration(milliseconds: 300) : Duration.zero, curve: Curves.easeInOut);
     return;
   }
   if (tries >= 50 || !app.mounted) return;

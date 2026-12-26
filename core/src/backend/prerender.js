@@ -190,7 +190,9 @@ const location = {
   set hash(v) {},
   // Only the hash is a screen's address (nav); the rest is the same for
   // every visitor of a page.
-  pathname: "/", search: "", href: "http://localhost/",
+  // (With ui.browser.paths the path is the address too.)
+  get pathname() { reads.address = true; return "/"; },
+  search: "", href: "http://localhost/",
   origin: "http://localhost", protocol: "http:", host: "localhost", hostname: "localhost",
   reload() {}, assign() {}, replace() {},
 };

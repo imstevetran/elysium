@@ -9,8 +9,11 @@ use std::rc::Rc;
 
 thread_local! {
     static STACK: RefCell<Vec<String>> = RefCell::new(vec!["/".to_string()]);
-    // The section to scroll to once the screen has drawn (the UI takes it).
-    static SECTION: RefCell<Option<String>> = const { RefCell::new(None) };
+    // The section to scroll to (its anchor, and whether smoothly): kept until
+    // a view with that anchor is drawn, or the screen changes.
+    static SECTION: RefCell<Option<(String, bool)>> = const { RefCell::new(None) };
+    // The section the address would hold (nav.section()).
+    static SHOWN: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// "/pricing#plans": a screen and a section of it (a view with
@@ -26,9 +29,17 @@ fn split(p: &str) -> (Option<String>, Option<String>) {
     }
 }
 
-/// The section to scroll to, once: for the UI, after it has drawn.
-pub fn take_section() -> Option<String> {
-    SECTION.with(|s| s.borrow_mut().take())
+/// The section to scroll to, and whether smoothly, once the drawn tree holds
+/// its anchor (`drawn` says whether it does): for the UI, after it has drawn.
+pub fn take_section(drawn: impl Fn(&str) -> bool) -> Option<(String, bool)> {
+    SECTION.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.as_ref().is_some_and(|(name, _)| drawn(name)) { s.take() } else { None }
+    })
+}
+
+fn seek(name: Option<String>, smooth: bool) {
+    SECTION.with(|s| *s.borrow_mut() = name.map(|n| (n, smooth)));
 }
 
 /// "house/3" or "/house/3/" → "/house/3"; a full address stays as it is.
@@ -94,29 +105,48 @@ pub fn call(name: &str, a: &[V]) -> R {
             }
             let (path, section) = split(&to);
             let p = path.map(|p| tidy(&p)).unwrap_or_else(path_now);
+            let moved = p != path_now();
             STACK.with(|s| {
                 let mut s = s.borrow_mut();
-                if s.last() != Some(&p) {
+                if moved {
                     s.push(p);
                 }
             });
-            SECTION.with(|s| *s.borrow_mut() = section);
+            SHOWN.with(|s| *s.borrow_mut() = section.clone());
+            if section.is_some() || moved {
+                seek(section, true);
+            }
             V::Nil
         }
-        "_section" => take_section().map(|t| s(&t)).unwrap_or(V::Nil),
+        "section" => SHOWN.with(|t| t.borrow().as_deref().map(s).unwrap_or(V::Nil)),
+        "scrollTo" => {
+            seek(Some(text(a.first())), true);
+            V::Nil
+        }
+        "jumpTo" => {
+            seek(Some(text(a.first())), false);
+            V::Nil
+        }
         "replace" => {
-            let p = split(&text(a.first())).0.map(|p| tidy(&p)).unwrap_or_else(path_now);
+            let (path, section) = split(&text(a.first()));
+            let p = path.map(|p| tidy(&p)).unwrap_or_else(path_now);
+            if section.is_some() || p != path_now() {
+                seek(section.clone(), true);
+            }
             STACK.with(|s| {
                 let mut s = s.borrow_mut();
                 s.pop();
                 s.push(p);
             });
+            SHOWN.with(|s| *s.borrow_mut() = section);
             V::Nil
         }
         "back" => V::Bool(STACK.with(|s| {
             let mut s = s.borrow_mut();
             if s.len() > 1 {
                 s.pop();
+                SHOWN.with(|t| *t.borrow_mut() = None);
+                seek(None, true);
                 true
             } else {
                 false

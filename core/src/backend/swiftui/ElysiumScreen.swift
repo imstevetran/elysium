@@ -66,6 +66,7 @@ private struct Answer: Decodable {
     let out: String?
     let history: History?
     let section: String?
+    let jump: Bool?
     let effects: [Effect]?
 }
 
@@ -262,7 +263,7 @@ final class Screen: ObservableObject {
         if let e = answer.error { error = e }
         if let s = answer.section {
             seeks += 1
-            seek = Seek(name: s, n: seeks)
+            seek = Seek(name: s, n: seeks, jump: answer.jump ?? false)
         }
         for e in answer.effects ?? [] {
             perform(e)
@@ -273,6 +274,8 @@ final class Screen: ObservableObject {
 struct Seek: Equatable {
     let name: String
     let n: Int
+    /// nav.jumpTo: there at once, not smoothly.
+    var jump = false
 }
 
 /// A scroll area that scrolls to a view with anchor="..." when nav asks for it.
@@ -287,7 +290,11 @@ struct Seeking<Content: View>: View {
         ScrollViewReader { proxy in
             content.onChange(of: screen.seek) { _, s in
                 guard let s else { return }
-                withAnimation { proxy.scrollTo("anchor:" + s.name, anchor: .top) }
+                if s.jump {
+                    proxy.scrollTo("anchor:" + s.name, anchor: .top)
+                } else {
+                    withAnimation { proxy.scrollTo("anchor:" + s.name, anchor: .top) }
+                }
             }
         }
     }

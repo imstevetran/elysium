@@ -109,6 +109,12 @@ pub struct BrowserTarget {
     /// loaded (its colours are the theme's). None: the app's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<String>,
+    /// Screens at real paths (`example.com/house/3`, through the history
+    /// API) instead of in the address's hash (`#/house/3`). The site is at
+    /// its domain's root, and its host serves index.html for any path (the
+    /// build writes `404.html` and `_redirects` for the hosts that read them).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paths: bool,
 }
 
 impl Default for BrowserTarget {
@@ -117,6 +123,7 @@ impl Default for BrowserTarget {
             target: default_browser_target(),
             domains: Vec::new(),
             launch: None,
+            paths: false,
         }
     }
 }

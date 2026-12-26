@@ -1765,6 +1765,9 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
     let picture = project.as_ref().and_then(|(root, m)| m.ui.browser.launch.as_ref().map(|p| root.join(p)));
+    // ui.browser.paths: screens at real paths (example.com/house/3). The
+    // page's files are then found from the site's root at any path.
+    let paths = project.as_ref().is_some_and(|(_, m)| m.ui.browser.paths);
     if let Some(p) = &picture {
         let name = p.file_name().ok_or_else(|| error::CompileError::new("elysium.json: ui.browser.launch names no file"))?;
         fs::copy(p, dir.join(name)).map_err(|e| error::CompileError::new(format!("elysium.json: the launch picture {}: {}", p.display(), e)))?;
@@ -1792,7 +1795,10 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
             let (launch, check) = if d.address {
                 (
                     launch.replacen("<div id=\"ely-launch\"", "<div id=\"ely-launch\" hidden", 1),
-                    "\n<script>{const p=decodeURI(location.hash.slice(1)).replace(/\\/+$/,\"\");if(p&&p!==\"/\"){document.getElementById(\"app\").textContent=\"\";document.getElementById(\"ely-launch\").hidden=false}}</script>".to_string(),
+                    format!(
+                        "\n<script>{{const p=decodeURI({}).replace(/\\/+$/,\"\");if(p&&p!==\"/\"){{document.getElementById(\"app\").textContent=\"\";document.getElementById(\"ely-launch\").hidden=false}}}}</script>",
+                        if paths { "location.pathname" } else { "location.hash.slice(1).replace(/#.*$/,\"\")" }
+                    ),
                 )
             } else {
                 (String::new(), String::new())
@@ -1803,7 +1809,8 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
         None => (String::new(), "<div id=\"app\"></div>".to_string(), launch, title),
     };
     let html = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>{}</style>{}\n</head>\n<body>\n{}\n{}\n<script type=\"module\" src=\"./app.js?v={}\"></script>\n<script type=\"module\">{}</script>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">{}\n<title>{}</title>\n<style>{}</style>{}\n</head>\n<body>\n{}\n{}\n<script type=\"module\" src=\"./app.js?v={}\"></script>\n<script type=\"module\">{}</script>\n</body>\n</html>\n",
+        if paths { "\n<base href=\"/\">\n<meta name=\"ely-paths\" content=\"1\">" } else { "" },
         escape_html(&title),
         launch_style,
         head_extra,
@@ -1815,6 +1822,17 @@ pub fn build_web(file: &PathBuf, dir: &Path, env: &str, time_travel: bool) -> er
     );
     let index = dir.join("index.html");
     write_file(&index, &html)?;
+    // A host serves the page at any path: GitHub Pages and others serve
+    // 404.html for a path with no file, Netlify and Cloudflare Pages read
+    // _redirects. (Other hosts: send every path without a file to index.html.)
+    if paths {
+        write_file(&dir.join("404.html"), &html)?;
+        write_file(&dir.join("_redirects"), "/*  /index.html  200\n")?;
+    } else {
+        for old in ["404.html", "_redirects"] {
+            let _ = fs::remove_file(dir.join(old));
+        }
+    }
     Ok(index)
 }
 

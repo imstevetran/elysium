@@ -1,0 +1,48 @@
+// Sections from code: nav.scrollTo("plans") (smoothly) and nav.jumpTo("plans")
+// (at once) scroll the view with that anchor to the top once it's drawn, so
+// a section can have an address of its own (/plans). A section asked for
+// before its view is drawn, like an address that opens behind a launch
+// screen, waits for it. nav.section() reads the address's section, and
+// nav.replace keeps one.
+
+component Home {
+    render {
+        <Column spacing={24} onAppear={
+            if nav.path() == "/plans" {
+                nav.jumpTo("plans")
+            }
+        }>
+            <Row spacing={16}>
+                <Button label="Plans" onClick={
+                    nav.go("/plans")
+                    nav.scrollTo("plans")
+                } />
+                <Button label="Old help address" onClick={nav.replace("/#help")} />
+            </Row>
+            <Text>{"Section: " + (nav.section() ?? "none")}</Text>
+            <Column anchor="intro" minHeight={900}>
+                <Text heading={2}>"Maple Street"</Text>
+            </Column>
+            <Column anchor="plans" minHeight={900}>
+                <Text heading={2}>"Plans"</Text>
+            </Column>
+            <Column anchor="help" minHeight={900}>
+                <Text heading={2}>"Help"</Text>
+            </Column>
+        </Column>
+    }
+}
+
+component App {
+    state ready = false
+
+    render {
+        <ScrollView>
+            if !ready {
+                <Text onAppear={timer.after(300, () -> { ready = true })}>"Acme"</Text>
+            } else {
+                <Home />
+            }
+        </ScrollView>
+    }
+}

@@ -1873,13 +1873,30 @@ const __ely = (() => {
     if (i < 0) return { path: t, section: null };
     return { path: i === 0 ? null : t.slice(0, i), section: t.slice(i + 1) || null };
   };
-  // The section to scroll to once the screen has drawn (the UI takes it).
-  // (The address's own, as the page opens, is read only when the UI asks.)
-  let navSection = null;
+  // The section to scroll to, {name, smooth}: kept until a view with that
+  // anchor is drawn (a launch screen may come first), or the screen changes.
+  // A page that opens at one jumps straight there.
+  // elysium.json's ui.browser.paths: the path is the address's own
+  // (example.com/house/3, through the history API) and a section its hash
+  // (example.com/#pricing); otherwise both are in the hash (#/house/3#plans).
+  const navPaths = navPage && typeof document !== "undefined" && typeof document.querySelector === "function" && !!document.querySelector('meta[name="ely-paths"]');
+  const navAddress = (to, section) => (navPaths ? "" : "#") + to + (section ? "#" + section : "");
+  const navHashSection = () => (navPaths ? decodeURI(location.hash || "").slice(1) || null : navSplit(decodeURI(location.hash || "")).section);
+  // (The address's own is read when the UI first asks, not as the page
+  // loads: a first draw that doesn't read the address is the same for all.)
+  let navSeek = null;
+  let navOpening = navPage;
+  // Off the web, the section the address would hold (nav.section()).
+  let navShown = null;
   const navDepth = () => (navPage && history.state && typeof history.state.elyDepth === "number" ? history.state.elyDepth : 0);
-  if (navPage) window.addEventListener("popstate", () => { navSection = navSplit(decodeURI(location.hash || "")).section; if (uiRedraw) uiRedraw(); });
+  if (navPage) window.addEventListener("popstate", () => { const s = navHashSection(); navSeek = s ? { name: s, smooth: true } : null; if (uiRedraw) uiRedraw(); });
   const nav = {
-    path: () => (navPage ? navTidy(navSplit(decodeURI(location.hash || "#/")).path ?? "/") : navStack[navStack.length - 1]),
+    path: () => (navPaths ? navTidy(decodeURI(location.pathname || "/")) : navPage ? navTidy(navSplit(decodeURI(location.hash || "#/")).path ?? "/") : navStack[navStack.length - 1]),
+    // A Link's href: the address that `to` goes to.
+    _href: (to) => {
+      const { path, section } = navSplit(to);
+      return navAddress(path == null ? nav.path() : navTidy(path), section);
+    },
     go: (p) => {
       // A web address opens in the browser.
       if (/^[a-z][a-z0-9+.-]*:/i.test(String(p))) {
@@ -1891,27 +1908,43 @@ const __ely = (() => {
       const here = to === nav.path();
       if (here && !section) return null;
       if (navPage) {
-        const address = "#" + to + (section ? "#" + section : "");
+        const address = navAddress(to, section);
         if (here) history.replaceState({ elyDepth: navDepth() }, "", address);
         else history.pushState({ elyDepth: navDepth() + 1 }, "", address);
         // A new screen starts at its top (or at its section).
         if (!here && !section) window.scrollTo(0, 0);
       } else if (!here) navStack.push(to);
-      navSection = section;
+      navShown = section;
+      if (section) navSeek = { name: section, smooth: true };
+      else if (!here) navSeek = null;
       if (uiRedraw) uiRedraw();
       return null;
     },
-    // The section to scroll to, once: for the UI, after it has drawn
-    // (`opening`: the address's own, as the page opens).
-    _section: (opening) => {
-      const s = opening && navPage ? navSplit(decodeURI(location.hash || "")).section : navSection;
-      navSection = null;
-      return s;
+    // The section in the address ("/#plans" → "plans"), or nil.
+    section: () => (navPage ? navHashSection() : navShown),
+    // Scroll to the view with anchor=name once it's drawn, smoothly
+    // (scrollTo) or at once (jumpTo). The address stays as it is.
+    scrollTo: (name) => { navSeek = { name: String(name), smooth: true }; if (uiRedraw) uiRedraw(); return null; },
+    jumpTo: (name) => { navSeek = { name: String(name), smooth: false }; if (uiRedraw) uiRedraw(); return null; },
+    // For the UI: the section waiting to be scrolled to, and that it was.
+    _seek: () => {
+      if (navOpening) {
+        navOpening = false;
+        const s = navHashSection();
+        if (s && !navSeek) navSeek = { name: s, smooth: false };
+      }
+      return navSeek;
     },
+    _seeked: () => { navSeek = null; return null; },
+    // In place of this address (Back skips it), with its section if it has one.
     replace: (p) => {
-      const to = navTidy(navSplit(p).path ?? nav.path());
-      if (navPage) history.replaceState({ elyDepth: navDepth() }, "", "#" + to);
+      const { path, section } = navSplit(p);
+      const to = navTidy(path ?? nav.path());
+      if (to !== nav.path() && !section) navSeek = null;
+      if (navPage) history.replaceState({ elyDepth: navDepth() }, "", navAddress(to, section));
       else navStack[navStack.length - 1] = to;
+      navShown = section;
+      if (section) navSeek = { name: section, smooth: true };
       if (uiRedraw) uiRedraw();
       return null;
     },
@@ -1923,6 +1956,8 @@ const __ely = (() => {
       }
       if (navStack.length < 2) return false;
       navStack.pop();
+      navShown = null;
+      navSeek = null;
       if (uiRedraw) uiRedraw();
       return true;
     },

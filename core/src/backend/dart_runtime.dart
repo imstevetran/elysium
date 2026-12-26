@@ -5333,15 +5333,25 @@ String _navTidy(dynamic p) {
   return (i == 0 ? null : t.substring(0, i), section.isEmpty ? null : section);
 }
 
-/// The section to scroll to once the screen has drawn (the UI takes it).
-String? navSection;
+/// The section to scroll to (its anchor's name, and whether smoothly): kept
+/// until a view with that anchor is drawn, or the screen changes.
+(String, bool)? navSeek;
+
+/// The section the address would hold (nav.section()).
+String? navShown;
 
 final Map<String, dynamic Function(List<dynamic>)> _nav = {
   'path': (a) => navStack.last,
-  '_section': (a) {
-    final s = navSection;
-    navSection = null;
-    return s;
+  'section': (a) => navShown,
+  'scrollTo': (a) {
+    navSeek = ('${a[0]}', true);
+    uiRedraw?.call();
+    return null;
+  },
+  'jumpTo': (a) {
+    navSeek = ('${a[0]}', false);
+    uiRedraw?.call();
+    return null;
   },
   'go': (a) {
     // A web address opens in the browser.
@@ -5352,19 +5362,30 @@ final Map<String, dynamic Function(List<dynamic>)> _nav = {
     final (path, section) = _navSplit(a[0]);
     final to = path == null ? navStack.last : _navTidy(path);
     if (navStack.last == to && section == null) return null;
-    if (navStack.last != to) navStack.add(to);
-    navSection = section;
+    if (navStack.last != to) {
+      navStack.add(to);
+      if (section == null) navSeek = null;
+    }
+    navShown = section;
+    if (section != null) navSeek = (section, true);
     uiRedraw?.call();
     return null;
   },
   'replace': (a) {
-    navStack[navStack.length - 1] = _navTidy(_navSplit(a[0]).$1 ?? navStack.last);
+    final (path, section) = _navSplit(a[0]);
+    final to = _navTidy(path ?? navStack.last);
+    if (to != navStack.last && section == null) navSeek = null;
+    navStack[navStack.length - 1] = to;
+    navShown = section;
+    if (section != null) navSeek = (section, true);
     uiRedraw?.call();
     return null;
   },
   'back': (a) {
     if (navStack.length < 2) return false;
     navStack.removeLast();
+    navShown = null;
+    navSeek = null;
     uiRedraw?.call();
     return true;
   },
