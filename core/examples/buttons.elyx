@@ -20,6 +20,9 @@ component Buttons {
                 <Text weight={600}>"Oak Lane"</Text>
                 <Text>"Opened " + opened + " times"</Text>
             </Card>
+            <Card background="#f6f1e7" hoverBackground="#e9dfc9" radius={12} onClick={opened = opened + 1}>
+                <Text>"Its own colour under the mouse"</Text>
+            </Card>
             <TextField value={name} placeholder="Your name" size={20} weight={500} onChange={(t) -> { name = t }} />
         </Column>
     }

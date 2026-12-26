@@ -33,6 +33,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
@@ -104,8 +105,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -331,6 +334,23 @@ fun role(name: String, dark: Boolean = systemDark): Color? =
     themeOf(dark)?.optString(name, "")?.takeIf { it.isNotEmpty() }?.let { plainColor(it) }
 
 /** The theme's corners, and its font (a system family: "serif", "monospace"). */
+/// focusRing="3 #2e7d32" (width, then colour) or "none"; else the theme's
+/// focus colour (or primary) and focusWidth (2).
+fun focusRingOf(own: String?): Pair<Double, Color>? {
+    val t = own?.trim() ?: ""
+    if (t == "none") return null
+    var width = themeOf(systemDark)?.optDouble("focusWidth")?.takeIf { !it.isNaN() } ?: 2.0
+    var c: Color? = null
+    if (t.isNotEmpty()) {
+        val parts = t.split(Regex("\\s+"))
+        val n = parts[0].toDoubleOrNull()
+        if (n != null) width = n
+        c = color(if (n == null) parts[0] else parts.getOrNull(1))
+    }
+    if (width <= 0) return null
+    return width to (c ?: role("focus") ?: role("primary") ?: Color(0xFF4F5B92))
+}
+
 fun themeRadius(): Double? = themeOf(false)?.optDouble("radius")?.takeIf { !it.isNaN() }
 fun themeFont(): FontFamily? = familyNamed(themeOf(systemDark)?.optString("font", ""))
 fun familyNamed(name: String?): FontFamily? = name?.takeIf { it.isNotEmpty() }?.let { n ->
@@ -609,9 +629,13 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
         m = m.dropShadow(shape, soft)
     } else {
         val lift = (node.number("shadow") ?: 0.0).coerceIn(0.0, 4.0)
-        if (lift > 0) m = m.shadow(lift.dp, shape, clip = false)
+        if (lift > 0 && node.type != "Card") m = m.shadow(lift.dp, shape, clip = false)
     }
-    if (glide) {
+    // A Button's and a Card's colour is their own fill (below), not a box behind it.
+    val ownFill = (node.type == "Button" || node.type == "Card") && paint.brush == null && paint.dots == null
+    if (ownFill) {
+        // nothing behind it
+    } else if (glide) {
         val shown by animateColorAsState(bg ?: Color.Transparent, tween(250))
         m = m.background(shown, shape)
     } else {
@@ -636,6 +660,21 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
     borderOf(node.text("border"))?.let { (w, c) -> m = m.border(w.dp, c, shape) }
     // Rounded corners clip what's inside (a picture, a game).
     if ((node.number("radius") ?: 0.0) > 0) m = m.clip(shape)
+    // The ring the keyboard's focus draws: focusRing ("3 #2e7d32", or
+    // "none"), else the theme's focus colour (or primary) and focusWidth.
+    // Drawn inside the view, so a rounded parent doesn't cut it.
+    val focusable = node.type == "Button" || node.type == "Link" || node.type == "TextField" || (node.type == "Card" && "onClick" in node.events)
+    val ring = if (focusable) focusRingOf(node.text("focusRing")) else null
+    var focused by remember { mutableStateOf(false) }
+    if (ring != null) {
+        val ringShape = when {
+            node.number("radius") != null -> shape
+            node.type == "Button" -> themeRadius()?.let { RoundedCornerShape(it.dp) } ?: RoundedCornerShape(percent = 50)
+            node.type == "Card" -> RoundedCornerShape(12.dp)
+            else -> RoundedCornerShape(4.dp)
+        }
+        m = m.onFocusChanged { focused = it.isFocused || it.hasFocus }.border(ring.first.dp, if (focused) ring.second else Color.Transparent, ringShape)
+    }
     // padding={12}, or by side as in CSS: "12 20", "12 20 8", "12 20 8 4".
     // (A Screen's padding is its views', inside its bar.)
     if (node.type != "Screen") sidesOf(node.text("padding"))?.let { (t, r, b, l) -> m = m.padding(start = l.dp, top = t.dp, end = r.dp, bottom = b.dp) }
@@ -708,13 +747,17 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
                     )
                 }
             }
-            "Button" -> Button(
+            // Its own colours under the mouse and while pressed take the
+            // place of the ripple's lighter and darker layer.
+            "Button" -> CompositionLocalProvider(LocalRippleConfiguration provides (if (hoverBg != null || pressBg != null) null else LocalRippleConfiguration.current)) { Button(
                 onClick = { screen.send(node, "onClick") },
                 modifier = m,
                 enabled = node.bool("enabled") != false && "onClick" in node.events,
-                shape = themeRadius()?.let { RoundedCornerShape(it.dp) } ?: ButtonDefaults.shape,
+                shape = node.number("radius")?.let { RoundedCornerShape(it.dp) } ?: themeRadius()?.let { RoundedCornerShape(it.dp) } ?: ButtonDefaults.shape,
+                // background (and the colours under the mouse), else
                 // variant="danger": the theme's role for its colour, `onDanger` (or white) on it.
-                colors = node.text("variant")?.let { v -> role(v) }?.let { fill ->
+                colors = (if (ownFill && bg != null) ButtonDefaults.buttonColors(containerColor = bg, contentColor = (if (over) hoverFg else null) ?: color(node.text("color")) ?: ButtonDefaults.buttonColors().contentColor) else null)
+                    ?: node.text("variant")?.let { v -> role(v) }?.let { fill ->
                     val v = node.text("variant")!!
                     ButtonDefaults.buttonColors(containerColor = fill, contentColor = role("on" + v.replaceFirstChar { it.uppercase() }) ?: Color.White)
                 } ?: ButtonDefaults.buttonColors(),
@@ -725,7 +768,7 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Kids(node, screen) }
                 }
-            }
+            } }
             "TextField" -> OutlinedTextField(
                 value = node.text("value") ?: "",
                 onValueChange = { screen.sendText(node, "onChange", it) },
@@ -847,7 +890,13 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
             }
             // A card that answers a click is a button for TalkBack and the keyboard.
             "Sheet" -> SheetView(node, screen) { Kids(node, screen) }
-            "Card" -> Card(m.fillMaxWidth().clickable(enabled = "onClick" in node.events, role = androidx.compose.ui.semantics.Role.Button) { screen.send(node, "onClick") }) {
+            "Card" -> Card(
+                m.fillMaxWidth().clickable(enabled = "onClick" in node.events, role = androidx.compose.ui.semantics.Role.Button) { screen.send(node, "onClick") },
+                // Its own colour (and the one under the mouse or pressed), corners and shadow.
+                shape = node.number("radius")?.let { RoundedCornerShape(it.dp) } ?: CardDefaults.shape,
+                colors = if (ownFill && bg != null) CardDefaults.cardColors(containerColor = bg) else CardDefaults.cardColors(),
+                elevation = node.number("shadow")?.let { CardDefaults.cardElevation(defaultElevation = it.coerceIn(0.0, 4.0).dp) } ?: CardDefaults.cardElevation(),
+            ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = spacing) { Kids(node, screen) }
             }
             "Screen" -> Scaffold(

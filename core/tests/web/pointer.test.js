@@ -11,7 +11,7 @@ export default async (t) => {
   t.eq(cur(byText("Aim here")), "crosshair", "cursor=crosshair");
   t.eq(cur(byText("Picked: nothing")), "auto", "plain text keeps the default");
   const css = [...document.styleSheets].flatMap((s) => [...s.cssRules].map((r) => r.cssText)).join("\n");
-  t.eq(/ely-button:not\(:disabled\):hover[^{]*\{[^}]*brightness/.test(css), true, "buttons lighten on hover");
+  t.eq(/ely-button:not\(:disabled\)[^{]*:hover[^{]*\{[^}]*brightness/.test(css), true, "buttons lighten on hover");
   card.click();
   await tick();
   t.eq(t.texts()[0], "Picked: card", "the card answers");

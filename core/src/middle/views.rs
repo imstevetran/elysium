@@ -81,6 +81,10 @@ pub const COMMON: &[(&str, ArgType, bool)] = &[
     ("hoverBackground", ArgType::String, false),
     ("hoverColor", ArgType::String, false),
     ("pressedBackground", ArgType::String, false),
+    // The ring the keyboard's focus draws around it: "3 #2e7d32" (its width,
+    // then its colour), or "none". The theme's focus and focusWidth set it
+    // for the whole app.
+    ("focusRing", ArgType::String, false),
     // How the view comes in when it appears: "fade", "slide" (up from a
     // little below) or "scale" (grows from smaller).
     ("transition", ArgType::String, false),

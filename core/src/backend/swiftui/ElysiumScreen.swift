@@ -528,6 +528,19 @@ struct NodeView: View {
                     .accessibilityRemoveTraits(.isButton)
                     .accessibilityAddTraits(.isLink)
             }
+        case "Button" where ownFill:
+            // Its own colour (and colours under the pointer and while
+            // pressed), drawn by the button rather than a box behind it.
+            Button { screen.send(node, "onClick") } label: { buttonLabel }
+                .buttonStyle(FilledStyle(
+                    fill: color(node.text("background")) ?? role("primary") ?? .accentColor,
+                    hover: color(node.text("hoverBackground")),
+                    press: color(node.text("pressedBackground")),
+                    text: color(node.text("color")) ?? .white,
+                    hoverText: color(node.text("hoverColor")),
+                    radius: node.number("radius").map { CGFloat($0) } ?? appTheme.radius ?? 20
+                ))
+                .disabled(node.bool("enabled") == false || !node.events.contains("onClick"))
         case "Button":
             Button { screen.send(node, "onClick") } label: { buttonLabel }
                 .buttonStyle(.borderedProminent)
@@ -616,8 +629,17 @@ struct NodeView: View {
             VStack(alignment: .leading, spacing: spacing) { kids }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color.gray.opacity(0.12)))
+                // A light grey card, unless it gives its own background.
+                .background(RoundedRectangle(cornerRadius: CGFloat(node.number("radius") ?? 12)).fill(node.text("background") == nil ? Color.gray.opacity(0.12) : .clear))
+                .contentShape(Rectangle())
                 .onTapGesture { screen.send(node, "onClick") }
+                // The keyboard reaches a card that opens; Return or Space opens it.
+                .focusable(node.events.contains("onClick"))
+                .onKeyPress(keys: [.return, .space]) { _ in
+                    guard node.events.contains("onClick") else { return .ignored }
+                    screen.send(node, "onClick")
+                    return .handled
+                }
                 // A card that answers a click is a button for VoiceOver and the keyboard.
                 .accessibilityElement(children: node.events.contains("onClick") ? .combine : .contain)
                 .accessibilityAddTraits(node.events.contains("onClick") ? .isButton : [])
@@ -680,20 +702,48 @@ struct NodeView: View {
         Access(description: node.text("description"), pressed: node.bool("pressed"), expanded: node.bool("expanded"), heading: node.type == "Text" ? node.number("heading") : nil)
     }
 
+    /// A Button that paints its own colour: a plain background, or colours
+    /// under the pointer and while pressed.
+    private var ownFill: Bool {
+        guard node.type == "Button" else { return false }
+        if node.text("hoverBackground") != nil || node.text("pressedBackground") != nil { return true }
+        guard let b = node.text("background") else { return false }
+        let p = paintOf(b)
+        return p.color != nil && p.gradient == nil && p.dots == nil
+    }
+
+    /// The ring the keyboard's focus draws: focusRing ("3 #2e7d32", or
+    /// "none"), else the theme's focus colour (or primary) and focusWidth.
+    private var ring: Ring? {
+        let focusable = ["Button", "Link", "TextField"].contains(node.type) || (node.type == "Card" && node.events.contains("onClick"))
+        guard focusable else { return nil }
+        let own = node.text("focusRing")?.trimmingCharacters(in: .whitespaces) ?? ""
+        if own == "none" { return nil }
+        var width = appTheme.light?["focusWidth"]?.number ?? appTheme.dark?["focusWidth"]?.number ?? 2
+        var paint: Color? = nil
+        if !own.isEmpty {
+            let parts = own.split(whereSeparator: { $0 == " " }).map(String.init)
+            if let n = Double(parts[0]) { width = n; if parts.count > 1 { paint = color(parts[1]) } } else { paint = color(parts[0]) }
+        }
+        guard width > 0 else { return nil }
+        let radius = node.number("radius").map { CGFloat($0) } ?? (node.type == "Button" ? CGFloat(appTheme.radius ?? 20) : node.type == "Card" ? 12 : 4)
+        return Ring(width: CGFloat(width), color: paint ?? role("focus") ?? role("primary") ?? .accentColor, radius: radius)
+    }
+
     private func styled<V: View>(_ v: V) -> some View {
-        v.modifier(AnchorId(name: node.text("anchor"))).padding(node.type == "Screen" ? EdgeInsets() : sides(node.text("padding")))
+        v.modifier(RingIf(ring: ring)).modifier(AnchorId(name: node.text("anchor"))).padding(node.type == "Screen" ? EdgeInsets() : sides(node.text("padding")))
             // A Sheet's height is how tall it opens, not its frame.
             .frame(width: node.number("width"), height: node.type == "Sheet" ? nil : node.number("height"), alignment: frameAlignment)
             .frame(minWidth: node.number("minWidth"), maxWidth: node.number("maxWidth") ?? (fillsWidth && node.number("width") == nil ? .infinity : nil),
                    minHeight: node.number("minHeight"), maxHeight: node.number("maxHeight") ?? (fillsHeight && node.number("height") == nil ? .infinity : nil),
                    alignment: .topLeading)
             .modifier(Decor(
-                background: node.text("background"),
-                hoverBackground: node.text("hoverBackground"),
-                pressedBackground: node.text("pressedBackground"),
-                tint: color(node.text("color")),
-                hoverTint: color(node.text("hoverColor")),
-                radius: node.number("radius") ?? 0,
+                background: ownFill ? nil : node.text("background"),
+                hoverBackground: ownFill ? nil : node.text("hoverBackground"),
+                pressedBackground: ownFill ? nil : node.text("pressedBackground"),
+                tint: ownFill ? nil : color(node.text("color")),
+                hoverTint: ownFill ? nil : color(node.text("hoverColor")),
+                radius: ownFill ? 0 : node.number("radius") ?? 0,
                 line: line(node.text("border")),
                 shadow: shadowOf(node.text("shadow"))
             ))
@@ -721,6 +771,66 @@ struct NodeView: View {
     /// What animate={true} watches: the attributes that glide.
     private var looks: String {
         ["width", "height", "padding", "background", "color"].map { node.args[$0].map { "\($0)" } ?? "" }.joined(separator: "|")
+    }
+}
+
+/// The ring the keyboard's focus draws, inside the view (so a rounded parent
+/// doesn't cut it), in place of the system's own.
+struct Ring {
+    let width: CGFloat
+    let color: Color
+    let radius: CGFloat
+}
+
+struct RingIf: ViewModifier {
+    let ring: Ring?
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        if let ring {
+            content
+                .focused($focused)
+                .focusEffectDisabled()
+                .overlay(RoundedRectangle(cornerRadius: ring.radius).strokeBorder(focused ? ring.color : .clear, lineWidth: ring.width).allowsHitTesting(false))
+        } else {
+            content
+        }
+    }
+}
+
+/// A button in its own colour, with its colours under the pointer and while
+/// pressed (or a little lighter and darker without them).
+struct FilledStyle: ButtonStyle {
+    let fill: Color
+    let hover: Color?
+    let press: Color?
+    let text: Color
+    let hoverText: Color?
+    let radius: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        FilledBody(style: self, configuration: configuration)
+    }
+
+    struct FilledBody: View {
+        let style: FilledStyle
+        let configuration: ButtonStyleConfiguration
+        @State private var over = false
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            let pressed = configuration.isPressed
+            let base = pressed ? (style.press ?? (over ? style.hover : nil) ?? style.fill) : over ? (style.hover ?? style.fill) : style.fill
+            let shade = (pressed && style.press == nil) ? 0.9 : (over && !pressed && style.hover == nil) ? 1.1 : 1.0
+            configuration.label
+                .foregroundStyle(over ? (style.hoverText ?? style.text) : style.text)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: style.radius).fill(base).brightness(shade - 1))
+                .contentShape(RoundedRectangle(cornerRadius: style.radius))
+                .opacity(enabled ? 1 : 0.38)
+                .onHover { over = $0 }
+        }
     }
 }
 

@@ -110,6 +110,7 @@ const __ui = (() => {
         if (k === "font") out += "--ely-font: " + family(v) + ", system-ui, -apple-system, \"Segoe UI\", sans-serif;";
         else if (k === "headingFont") out += "--ely-heading-font: " + family(v) + ", var(--ely-font, system-ui, -apple-system, \"Segoe UI\", sans-serif);";
         else if (k === "radius") out += "--ely-radius: " + (typeof v === "number" ? v + "px" : String(v)) + ";";
+        else if (k === "focusWidth") out += "--ely-focus-width: " + (typeof v === "number" ? v + "px" : String(v)) + ";";
         else if (typeof v === "string") { roles.add(k); out += roleVar(k) + ": " + (named[v.toLowerCase()] || v) + ";"; }
       }
       return out;
@@ -326,7 +327,17 @@ const __ui = (() => {
     aria(d, "aria-expanded", typeof a.expanded === "boolean" ? String(a.expanded) : null);
     s.borderRadius = px(a.radius) || "";
     // Rounded corners clip what's inside (a picture, a <Game>), as a phone's do.
-    s.overflow = a.radius != null && a.radius !== 0 ? "hidden" : "";
+    const clips = a.radius != null && a.radius !== 0;
+    s.overflow = clips ? "hidden" : "";
+    d.classList.toggle("ely-clips", clips);
+    // focusRing="3 #2e7d32": the ring the keyboard's focus draws (width,
+    // then colour); "none" draws none.
+    const ring = typeof a.focusRing === "string" ? a.focusRing.trim() : "";
+    const ringParts = ring.split(/\s+/), ringW = Number(ringParts[0]);
+    s.setProperty("--ely-focus-width", ring && ring !== "none" && Number.isFinite(ringW) ? ringW + "px" : ring === "none" ? "0px" : "");
+    const ringC = Number.isFinite(ringW) ? ringParts[1] : ringParts[0];
+    if (ring && ring !== "none" && ringC) s.setProperty("--ely-focus", color(ringC)); else s.removeProperty("--ely-focus");
+    if (!ring) s.removeProperty("--ely-focus-width");
     s.border = borderCss(a.border);
     s.boxShadow = shadowCss(a.shadow);
     // animate={true}: its size, padding and colours glide when they change.
@@ -1001,9 +1012,14 @@ const __ui = (() => {
     .ely-button { font: inherit; border: 0; border-radius: var(--ely-radius, 20px); padding: 10px 24px; background: var(--ely-primary, #4f5b92); color: var(--ely-on-primary, #fff); cursor: pointer; }
     .ely-button:disabled { opacity: .38; cursor: default; }
     .ely-button, .ely-card { transition: filter .12s; }
-    .ely-button:not(:disabled):hover, .ely-card.ely-clickable:hover { filter: brightness(1.1); }
-    .ely-card.ely-clickable:focus-visible, .ely-button:focus-visible { outline: 2px solid var(--ely-primary, #4f5b92); outline-offset: 2px; }
-    .ely-button:not(:disabled):active, .ely-card.ely-clickable:active { filter: brightness(.9); }
+    /* Lighter under the mouse, darker while pressed: unless the view gives its own colour for that. */
+    .ely-button:not(:disabled):not(.ely-hover-bg):hover, .ely-card.ely-clickable:not(.ely-hover-bg):hover { filter: brightness(1.1); }
+    /* The keyboard's focus: the theme's focus colour (else primary) and
+       focusWidth, or a view's focusRing. Inside a view that clips (rounded
+       corners, a card, a scrolling view) it's drawn inside, so it isn't cut. */
+    :where(.ely-button, .ely-card.ely-clickable, .ely-link, .ely-textfield, .ely-sheet-handle, input, select, textarea, a, [tabindex]):focus-visible { outline: var(--ely-focus-width, 2px) solid var(--ely-focus, var(--ely-primary, #4f5b92)); outline-offset: 2px; }
+    :where(.ely-clips, .ely-card, .ely-scrollview, .ely-sheet-body, .ely-sheet) :where(.ely-button, .ely-card.ely-clickable, .ely-link, .ely-textfield, .ely-sheet-handle, input, select, textarea, a, [tabindex]):focus-visible { outline-offset: calc(-1 * var(--ely-focus-width, 2px)); }
+    .ely-button:not(:disabled):not(.ely-press-bg):active, .ely-card.ely-clickable:not(.ely-press-bg):active { filter: brightness(.9); }
     .ely-card.ely-clickable { cursor: pointer; }
     .ely-in-fade { animation: ely-fade .25s ease-out; }
     .ely-in-slide { animation: ely-slide .3s cubic-bezier(.33, 1, .68, 1); }

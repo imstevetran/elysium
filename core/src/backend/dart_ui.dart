@@ -1525,6 +1525,67 @@ String? _family(String? f) {
   });
 }
 
+/// The theme's radius, where it gives one.
+double? _themeRadius() {
+  final d = _isDark ? _themeDark : null;
+  final v = (d == null ? null : d['radius']) ?? _themeLight?['radius'];
+  return v is num ? v.toDouble() : null;
+}
+
+/// The ring the keyboard's focus draws around a view: its focusRing
+/// ("3 #2e7d32", or "none"), else the theme's focus colour (or primary) and
+/// focusWidth (2). Drawn inside the view, so a rounded parent doesn't cut it.
+Widget _ringed(Widget w, Map<String, dynamic> a, double radius) {
+  final own = a['focusRing'];
+  if (own is String && own.trim() == 'none') return w;
+  double width = 2;
+  Color? colour;
+  final d = _isDark ? _themeDark : null;
+  final tw = (d == null ? null : d['focusWidth']) ?? _themeLight?['focusWidth'];
+  if (tw is num) width = tw.toDouble();
+  if (own is String && own.trim().isNotEmpty) {
+    final parts = own.trim().split(RegExp(r'\s+'));
+    final n = double.tryParse(parts[0]);
+    if (n != null) width = n;
+    colour = _color(n == null ? parts[0] : (parts.length > 1 ? parts[1] : null));
+  }
+  colour ??= _role('focus') ?? _role('primary') ?? const Color(0xFF4F5B92);
+  if (width <= 0) return w;
+  return _FocusRing(width: width, color: colour, radius: radius, child: w);
+}
+
+class _FocusRing extends StatefulWidget {
+  final double width, radius;
+  final Color color;
+  final Widget child;
+  const _FocusRing({required this.width, required this.color, required this.radius, required this.child});
+  @override
+  State<_FocusRing> createState() => _FocusRingState();
+}
+
+class _FocusRingState extends State<_FocusRing> {
+  bool focused = false;
+  @override
+  Widget build(BuildContext context) {
+    // Only for the keyboard: a tap or a click shows no ring.
+    final keys = FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (f) => setState(() => focused = f),
+      // The same box either way, so the view keeps its focus.
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border.all(color: focused && keys ? widget.color : const Color(0x00000000), width: widget.width),
+          borderRadius: BorderRadius.circular(widget.radius),
+        ),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 bool get _isDark => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
 
 /// A role's colour in the theme the system is in (dark falls back to light).
@@ -1814,6 +1875,58 @@ class _Dots extends CustomPainter {
   bool shouldRepaint(_Dots old) => old.color != color || old.gap != gap || old.size != size || old.under != under;
 }
 
+/// A Card: its colour (background), corners (radius) and shadow, and its
+/// colours under the mouse and while pressed, drawn by the card itself.
+class _CardView extends StatefulWidget {
+  final Map<String, dynamic> a;
+  final Function? click;
+  final Widget body;
+  final bool behind;
+  const _CardView({required this.a, required this.click, required this.body, required this.behind});
+  @override
+  State<_CardView> createState() => _CardViewState();
+}
+
+class _CardViewState extends State<_CardView> {
+  bool over = false, down = false;
+  @override
+  Widget build(BuildContext context) {
+    final a = widget.a, click = widget.click;
+    final hover = _color(a['hoverBackground']), press = _color(a['pressedBackground']), hoverFg = _color(a['hoverColor']);
+    final own = hover != null || press != null;
+    var c = widget.behind ? const Color(0x00000000) : _color(a['background']);
+    if (over && hover != null) c = hover;
+    if (down && press != null) c = press;
+    final radius = _num(a['radius']);
+    final lift = a['shadow'] is num ? _num(a['shadow'])!.clamp(0, 4).toDouble() : null;
+    Widget body = widget.body;
+    if (over && hoverFg != null) body = DefaultTextStyle.merge(style: TextStyle(color: hoverFg), child: IconTheme.merge(data: IconThemeData(color: hoverFg), child: body));
+    // A card that answers a click is a button for screen readers (and
+    // the keyboard: Enter or Space, as InkWell has it).
+    final inner = click == null
+        ? body
+        : Semantics(button: true, child: InkWell(onTap: () => click(), overlayColor: own ? const WidgetStatePropertyAll(Color(0x00000000)) : null, child: body));
+    Widget card = Card(
+      color: c,
+      elevation: lift,
+      shape: radius == null ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
+      clipBehavior: Clip.antiAlias,
+      child: inner,
+    );
+    if (!own && hoverFg == null) return card;
+    return MouseRegion(
+      onEnter: (_) => setState(() => over = true),
+      onExit: (_) => setState(() { over = false; down = false; }),
+      child: Listener(
+        onPointerDown: (_) => setState(() => down = true),
+        onPointerUp: (_) => setState(() => down = false),
+        onPointerCancel: (_) => setState(() => down = false),
+        child: card,
+      ),
+    );
+  }
+}
+
 /// A view with colours under the mouse (hoverBackground, hoverColor) and
 /// while pressed (pressedBackground): drawn again with them.
 class _HoverBox extends StatefulWidget {
@@ -2100,26 +2213,46 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       final radius = _num(a['radius']);
       final line = _border(a['border'])?.top;
       final lift = a['shadow'] is num ? _num(a['shadow']) : (behind ? 0.0 : null);
-      final styled = fill != null || color != null || radius != null || line != null || lift != null;
+      // Its own colours under the mouse and while pressed, in place of
+      // Material's lighter and darker layer.
+      final hover = _color(a['hoverBackground']), press = _color(a['pressedBackground']), hoverFg = _color(a['hoverColor']);
+      final own = hover != null || press != null;
+      final styled = fill != null || color != null || radius != null || line != null || lift != null || own || hoverFg != null;
+      var style = FilledButton.styleFrom(
+        backgroundColor: fill,
+        foregroundColor: color,
+        shape: radius == null ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
+        side: line,
+        elevation: lift?.clamp(0, 4).toDouble(),
+      );
+      if (own || hoverFg != null) {
+        final base = fill, text = color;
+        style = style.copyWith(
+          backgroundColor: own
+              ? WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled)
+                  ? null
+                  : s.contains(WidgetState.pressed) && press != null
+                      ? press
+                      : (s.contains(WidgetState.hovered) || s.contains(WidgetState.pressed)) && hover != null
+                          ? hover
+                          : base)
+              : null,
+          foregroundColor: hoverFg != null ? WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.hovered) && !s.contains(WidgetState.disabled) ? hoverFg : text) : null,
+          overlayColor: own ? const WidgetStatePropertyAll(Color(0x00000000)) : null,
+        );
+      }
       w = FilledButton(
         onPressed: a['enabled'] == false || click == null ? null : () => click(),
-        style: styled
-            ? FilledButton.styleFrom(
-                backgroundColor: fill,
-                foregroundColor: color,
-                shape: radius == null ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
-                side: line,
-                elevation: lift?.clamp(0, 4).toDouble(),
-              )
-            : null,
+        style: styled ? style : null,
         // Its label, or the views it holds (an icon and a label).
         child: children.isNotEmpty
             ? (children.length == 1 ? children.first : Row(mainAxisSize: MainAxisSize.min, children: children))
             : Text(ely.show(a['label'] ?? first() ?? ''), style: _typeStyle(a)),
       );
-      final rest = {...a}..remove('border');
+      final rest = {...a}..remove('border')..remove('hoverBackground')..remove('pressedBackground')..remove('hoverColor');
       if (!behind) rest..remove('background')..remove('radius');
       if (a['shadow'] is num) rest.remove('shadow');
+      w = _ringed(w, a, radius ?? _themeRadius() ?? 999);
       w = _common(w, rest);
       return w;
     case 'TextField':
@@ -2251,7 +2384,18 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       final body = Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children));
       // A card that answers a click is a button for screen readers (and
       // the keyboard: Enter or Space, as InkWell has it).
-      w = Card(clipBehavior: Clip.antiAlias, child: click == null ? body : Semantics(button: true, child: InkWell(onTap: () => click(), child: body)));
+      // Its colour, corners, shadow and colours under the mouse are the
+      // card's own (not a box behind it); a gradient or dots go behind a
+      // see-through card.
+      final painted = _Paint.of(a['background']);
+      final behind = painted.gradient != null || painted.dots != null;
+      w = _CardView(a: a, click: click, body: body, behind: behind);
+      if (click != null) w = _ringed(w, a, _num(a['radius']) ?? 12);
+      final rest = {...a}..remove('hoverBackground')..remove('pressedBackground')..remove('hoverColor')..remove('radius');
+      if (!behind) rest.remove('background');
+      if (a['shadow'] is num) rest.remove('shadow');
+      w = _common(w, rest, on['onAppear']);
+      return w;
     case 'Screen':
       // The screen's rows, with a list's rows among them, are built as they
       // scroll into view.
@@ -2269,6 +2413,7 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
     default:
       w = Text('<$name>');
   }
+  if (name == 'Link' || name == 'TextField') w = _ringed(w, a, name == 'TextField' ? (_themeRadius() ?? 4) : 4);
   w = _common(w, a, on['onAppear']);
   final wide = const {'TextField', 'Checkbox', 'Switch', 'Slider'}.contains(name) || (name == 'Stack' && children.any((c) => c is _Pinned && c.child is _Sheet));
   return wide && w is! _Grow && w is! _Pinned ? _Wide(w) : w;

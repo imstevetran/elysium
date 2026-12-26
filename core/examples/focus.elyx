@@ -1,0 +1,24 @@
+// The ring the keyboard's focus draws: the theme's focus colour and width,
+// or a view's own focusRing. Inside a rounded card it's drawn inside, so the
+// card's corners don't cut it off.
+
+theme { primary: "#1f3a5f", focus: "#2e7d32", focusWidth: 3, radius: 10 }
+
+component Focus {
+    state picked = "nothing"
+
+    render {
+        <Column spacing={12} padding={24}>
+            <Button label="Plain" onClick={picked = "plain"} />
+            <Column radius={16} background="#f6f1e7" padding={0}>
+                <Button label="In a rounded box" onClick={picked = "boxed"} />
+            </Column>
+            <Card radius={16} onClick={picked = "card"}>
+                <Text>"A card you can open"</Text>
+            </Card>
+            <Button label="Its own ring" focusRing="2 #b3261e" onClick={picked = "own"} />
+            <Button label="No ring" focusRing="none" onClick={picked = "none"} />
+            <Text>"Picked: " + picked</Text>
+        </Column>
+    }
+}

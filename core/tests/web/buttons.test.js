@@ -17,6 +17,13 @@ export default async (t) => {
   card.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
   await frames();
   t.eq(card.querySelectorAll("p")[1].textContent, "Opened 2 times", "and so does Space");
+  // A card with its own hover colour gets exactly that colour: not the
+  // runtime's lighter filter on top.
+  const own = document.querySelectorAll(".ely-card")[1];
+  t.eq(own.style.getPropertyValue("--ely-hover-bg").trim(), "#e9dfc9", "its hover colour");
+  const lighter = [...document.styleSheets].flatMap((s) => [...s.cssRules]).filter((r) => /brightness\(1\.1\)/.test(r.cssText)).map((r) => r.selectorText).join(", ");
+  t.eq(own.matches(lighter), false, "no brightness filter over its own hover colour");
+  t.eq(card.matches(lighter.replace(/:hover/g, "")), true, "a card without one still lightens");
   const field = document.querySelector("input.ely-textfield, input[type=text]");
   t.eq(field.style.fontSize + " " + field.style.fontWeight, "20px 500", "a text field's size and weight");
 };
