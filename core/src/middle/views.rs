@@ -140,12 +140,14 @@ pub const VIEWS: &[ViewSpec] = &[
             ("tabular", ArgType::Bool, false),
             // A heading, 1 (the page's title) to 6, for screen readers.
             ("heading", ArgType::Num, false),
+            // The most lines it takes (1: it never wraps); the rest ends in "…".
+            ("lines", ArgType::Num, false),
         ],
         events: &[],
         children: false,
     },
     // A Button shows its label, or the views it holds (an icon and a label: `<Button><Row>...</Row></Button>`).
-    ViewSpec { name: "Button", positional: Some((ArgType::String, false)), named: &[("label", ArgType::String, false), ("enabled", ArgType::Bool, false), ("variant", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false)], events: &[("onClick", None)], children: true },
+    ViewSpec { name: "Button", positional: Some((ArgType::String, false)), named: &[("label", ArgType::String, false), ("enabled", ArgType::Bool, false), ("variant", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false), ("lines", ArgType::Num, false)], events: &[("onClick", None)], children: true },
     ViewSpec { name: "TextField", positional: None, named: &[("value", ArgType::String, true), ("placeholder", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false)], events: &[("onChange", Some(ArgType::String)), ("onSubmit", Some(ArgType::String))], children: false },
     ViewSpec { name: "Checkbox", positional: None, named: &[("checked", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
     ViewSpec { name: "Switch", positional: None, named: &[("on", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },

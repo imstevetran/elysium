@@ -28,6 +28,10 @@ export default async (t) => {
   const wrapped = byLabel("A title long enough to wrap onto a second line");
   t.eq(getComputedStyle(wrapped).textAlign, "start", "a button's views keep their text at the start");
   t.eq(getComputedStyle(wrapped.closest("button")).textAlign, "start", "and so does the button holding them");
+  const kept = [...document.querySelectorAll("button.ely-button")].find((b) => b.textContent === "Compare every house");
+  t.eq(getComputedStyle(kept).whiteSpace + " " + (kept.getBoundingClientRect().height < 50), "nowrap true", "lines={1}: a button's label on one line");
+  const note = byLabel("A note too long for the room it has");
+  t.eq(getComputedStyle(note).textOverflow + " " + (note.scrollWidth > note.clientWidth), "ellipsis true", "lines={1}: a text that doesn't fit ends in an ellipsis");
   const flat = byLabel("A flat card").closest(".ely-card");
   t.eq(getComputedStyle(flat).boxShadow, "none", "shadow={0} turns a card's shadow off");
   const field = document.querySelector("input.ely-textfield, input[type=text]");

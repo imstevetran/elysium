@@ -200,6 +200,18 @@ const __ui = (() => {
   }
   // shadow={n}: how high it floats, 0 to 4; or shadow="0 8 24 #1c191722":
   // its offset across and down, its blur, then its colour.
+  // lines={1}: on one line, never wrapped; lines={n}: at most n lines; the
+  // rest ends in "…".
+  function linesCss(s, n) {
+    const k = typeof n === "number" && n >= 1 ? Math.floor(n) : 0;
+    s.whiteSpace = k === 1 ? "nowrap" : "";
+    s.textOverflow = k ? "ellipsis" : "";
+    s.overflow = k ? "hidden" : s.overflow;
+    s.display = k > 1 ? "-webkit-box" : "";
+    s.webkitBoxOrient = k > 1 ? "vertical" : "";
+    s.webkitLineClamp = k > 1 ? String(k) : "";
+    s.minWidth = k ? "0" : s.minWidth;
+  }
   function shadowCss(n) {
     // shadow={0} or "none": no shadow, a Card's default one too.
     if (n === 0 || n === "none") return "none";
@@ -387,12 +399,14 @@ const __ui = (() => {
         s.lineHeight = typeof a.lineHeight === "number" ? String(a.lineHeight) : "";
         s.textAlign = a.align === "center" || a.align === "end" || a.align === "start" ? a.align : "";
         s.fontVariantNumeric = a.tabular === true ? "tabular-nums" : "";
+        linesCss(s, a.lines);
         break;
       case "Button":
         // Its label, or the views it holds (an icon and a label).
         if (!v.children.length) set(d, "textContent", text(a.label ?? first(v) ?? ""));
         // The views it holds are laid out as in a Row: text from the start.
         d.classList.toggle("ely-button-views", v.children.length > 0);
+        if (!v.children.length) linesCss(s, a.lines);
         typeCss(s, a);
         // variant="danger": the theme's role for its colour (white text on it,
         // or the theme's `onDanger`).

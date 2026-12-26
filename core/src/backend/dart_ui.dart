@@ -1525,6 +1525,12 @@ String? _family(String? f) {
   });
 }
 
+/// lines={n}: the most lines a text takes, or null.
+int? _lines(Map<String, dynamic> a) {
+  final n = a['lines'];
+  return n is num && n >= 1 ? n.floor() : null;
+}
+
 /// The theme's radius, where it gives one.
 double? _themeRadius() {
   final d = _isDark ? _themeDark : null;
@@ -2159,7 +2165,11 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
       final weight = _num(a['weight']);
       w = Text(
         values.map((v) => ely.show(v)).join(),
-        textAlign: a['align'] == 'center' ? TextAlign.center : a['align'] == 'end' ? TextAlign.end : null,
+        textAlign: a['align'] == 'center' ? TextAlign.center : a['align'] == 'end' ? TextAlign.end : a['align'] == 'start' ? TextAlign.start : null,
+        // lines: the most lines it takes; the rest ends in "…".
+        maxLines: _lines(a),
+        softWrap: _lines(a) == 1 ? false : null,
+        overflow: _lines(a) == null ? null : TextOverflow.ellipsis,
         style: TextStyle(
           fontSize: size,
           fontWeight: weight != null ? _weight(weight) : a['bold'] == true ? FontWeight.bold : null,
@@ -2248,7 +2258,7 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
         // Its label, or the views it holds (an icon and a label).
         child: children.isNotEmpty
             ? (children.length == 1 ? children.first : Row(mainAxisSize: MainAxisSize.min, children: children))
-            : Text(ely.show(a['label'] ?? first() ?? ''), style: _typeStyle(a)),
+            : Text(ely.show(a['label'] ?? first() ?? ''), style: _typeStyle(a), maxLines: _lines(a), softWrap: _lines(a) == 1 ? false : null, overflow: _lines(a) == null ? null : TextOverflow.ellipsis),
       );
       final rest = {...a}..remove('border')..remove('hoverBackground')..remove('pressedBackground')..remove('hoverColor');
       if (!behind) rest..remove('background')..remove('radius');

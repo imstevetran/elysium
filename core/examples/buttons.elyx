@@ -26,6 +26,10 @@ component Buttons {
             <Button width={200} onClick={saved = saved + 1}>
                 <Text align="start">"A title long enough to wrap onto a second line"</Text>
             </Button>
+            <Row spacing={8} width={240}>
+                <Button lines={1} onClick={saved = saved + 1}>"Compare every house"</Button>
+                <Text lines={1} grow={1}>"A note too long for the room it has"</Text>
+            </Row>
             <Card shadow={0} background="#1f3a5f" padding={24}>
                 <Text color="#ffffff">"A flat card"</Text>
             </Card>

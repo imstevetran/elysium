@@ -450,6 +450,7 @@ struct NodeView: View {
     @ViewBuilder private var buttonLabel: some View {
         if node.children.isEmpty {
             Text(node.text("label") ?? node.values.first ?? "").font(typeFont)
+                .lineLimit(node.number("lines").map { max(1, Int($0)) })
         } else {
             HStack(spacing: 8) { kids }
         }
@@ -514,6 +515,9 @@ struct NodeView: View {
                 .kerning(CGFloat(node.number("letterSpacing") ?? 0))
                 .lineSpacing(lineGap)
                 .multilineTextAlignment(node.text("align") == "center" ? .center : node.text("align") == "end" ? .trailing : .leading)
+                // lines: the most lines it takes; the rest ends in "…".
+                .lineLimit(node.number("lines").map { max(1, Int($0)) })
+                .truncationMode(.tail)
                 // The theme's text colour, where the view gives none of its own.
                 .modifier(Tint(color: node.text("color") == nil ? role("text") : nil))
         // A link: to a screen (its onClick runs nav.go), or a web address,

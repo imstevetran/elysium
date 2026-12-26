@@ -717,8 +717,13 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
                     textAlign = when (node.text("align")) {
                         "center" -> androidx.compose.ui.text.style.TextAlign.Center
                         "end" -> androidx.compose.ui.text.style.TextAlign.End
+                        "start" -> androidx.compose.ui.text.style.TextAlign.Start
                         else -> null
                     },
+                    // lines: the most lines it takes; the rest ends in "…".
+                    maxLines = node.number("lines")?.toInt()?.coerceAtLeast(1) ?: Int.MAX_VALUE,
+                    softWrap = node.number("lines")?.toInt() != 1,
+                    overflow = if (node.number("lines") != null) androidx.compose.ui.text.style.TextOverflow.Ellipsis else androidx.compose.ui.text.style.TextOverflow.Clip,
                     style = if (node.bool("tabular") == true) LocalTextStyle.current.copy(fontFeatureSettings = "tnum") else LocalTextStyle.current,
                 )
             }
@@ -764,7 +769,7 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
             ) {
                 // Its label, or the views it holds (an icon and a label).
                 if (node.children.isEmpty()) {
-                    Text(node.text("label") ?: node.values.firstOrNull() ?: "", fontSize = node.number("size")?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified, fontWeight = node.number("weight")?.let { FontWeight(it.toInt().coerceIn(1, 1000)) }, fontFamily = typeFamily(node))
+                    Text(node.text("label") ?: node.values.firstOrNull() ?: "", maxLines = node.number("lines")?.toInt()?.coerceAtLeast(1) ?: Int.MAX_VALUE, softWrap = node.number("lines")?.toInt() != 1, overflow = if (node.number("lines") != null) androidx.compose.ui.text.style.TextOverflow.Ellipsis else androidx.compose.ui.text.style.TextOverflow.Clip, fontSize = node.number("size")?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified, fontWeight = node.number("weight")?.let { FontWeight(it.toInt().coerceIn(1, 1000)) }, fontFamily = typeFamily(node))
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Kids(node, screen) }
                 }
