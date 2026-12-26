@@ -14,4 +14,9 @@ export default async (t) => {
   document.querySelector("button.ely-button").click();
   await frames();
   t.eq(toggle.getAttribute("aria-pressed"), "true", "and a Bool sets it");
+  const chip = (s) => [...document.querySelectorAll("p")].find((p) => p.textContent === s).parentElement.getBoundingClientRect();
+  const stack = document.querySelector(".ely-stack").getBoundingClientRect();
+  t.eq([Math.round(stack.right - chip("Pinned").right), Math.round(chip("Pinned").top - stack.top)], [8, 8], "a component pinned in a Stack");
+  const row = [...document.querySelectorAll("p")].find((p) => p.textContent === "end").parentElement.getBoundingClientRect();
+  t.eq(chip("Grows").width > 200, true, "a component that grows in a Row");
 };

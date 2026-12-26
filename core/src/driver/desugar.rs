@@ -6,6 +6,8 @@ use crate::ast;
 /// Also handles array destructuring `let [a, b] = list`.
 /// Must run before type checking and other desugar passes.
 pub fn desugar_destructuring(program: &mut ast::Program) {
+    // (Also: components given layout props, placed in a Column.)
+    desugar_placed_components(program);
     for item in &mut program.items {
         match &mut item.value {
             ast::Item::Function(f) => {
@@ -849,6 +851,64 @@ fn fill_in_children(children: &mut [ast::ViewChild], defaults: &std::collections
             }
             ast::ViewChild::For { body, .. } => fill_in_children(body, defaults),
             ast::ViewChild::Splice { .. } => {}
+        }
+    }
+}
+
+/// Layout props given to a component that aren't its own (`<Chip top={8}
+/// right={8} />` in a Stack, `grow={1}` in a Row, a `width`): a Column that
+/// takes them holds the component, stretched across it, on every target.
+pub fn desugar_placed_components(program: &mut ast::Program) {
+    const PLACE: &[&str] = &["top", "left", "right", "bottom", "grow", "width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight"];
+    let props: std::collections::HashMap<String, Vec<String>> = program
+        .items
+        .iter()
+        .filter_map(|i| match &i.value {
+            ast::Item::Component(c) => Some((c.name.clone(), c.params.iter().map(|p| p.name.clone()).collect())),
+            _ => None,
+        })
+        .collect();
+    fn place_node(v: &mut ast::ViewNode, props: &std::collections::HashMap<String, Vec<String>>) {
+        for c in &mut v.children {
+            place_child(c, props);
+        }
+        let Some(own) = props.get(&v.name) else { return };
+        let moved: Vec<ast::ViewArg> = v
+            .args
+            .iter()
+            .filter(|a| a.name.as_deref().map_or(false, |n| (PLACE.contains(&n) && !own.iter().any(|p| p == n)) || n == "key"))
+            .cloned()
+            .collect();
+        if !moved.iter().any(|a| a.name.as_deref() != Some("key")) {
+            return;
+        }
+        v.args.retain(|a| !a.name.as_deref().map_or(false, |n| (PLACE.contains(&n) && !own.iter().any(|p| p == n)) || n == "key"));
+        let mut args = moved;
+        args.push(ast::ViewArg { name: Some("align".into()), value: ast::Expr::Literal(ast::Node::new(ast::Literal::String("stretch".into()), crate::error::SourceSpan::new(0, 0))), binding: false, span: None });
+        let inner = std::mem::replace(v, ast::ViewNode { name: "Column".into(), args, children: Vec::new(), handlers: Vec::new() });
+        v.children.push(ast::ViewChild::View(inner));
+    }
+    fn place_child(c: &mut ast::ViewChild, props: &std::collections::HashMap<String, Vec<String>>) {
+        match c {
+            ast::ViewChild::View(v) => place_node(v, props),
+            ast::ViewChild::If { then, els, .. } => {
+                for x in then.iter_mut().chain(els.iter_mut()) {
+                    place_child(x, props);
+                }
+            }
+            ast::ViewChild::For { body, .. } => {
+                for x in body {
+                    place_child(x, props);
+                }
+            }
+            ast::ViewChild::Splice { .. } => {}
+        }
+    }
+    for item in &mut program.items {
+        if let ast::Item::Component(c) = &mut item.value {
+            if let Some(v) = &mut c.view {
+                place_node(v, &props);
+            }
         }
     }
 }

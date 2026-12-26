@@ -1,5 +1,7 @@
 // Component props that may be left out: a default after `=`, or an
-// optional type, which is nil when not given.
+// optional type, which is nil when not given. A component also takes the
+// layout props (top, left, right, bottom, grow, width, height and their
+// limits) when they aren't its own.
 
 component Chip(label: String, size: Int = 14, tone: String = "#1f3a5f", on: Bool?, note: String?) {
     render {
@@ -21,6 +23,15 @@ component Props {
             <Chip label="Big" size={20} />
             <Chip label="Toggle" on={on} note="tap" />
             <Button label="Toggle" onClick={on = !(on ?? false)} />
+            // Layout props a component doesn't take itself place it: pinned in
+            // a Stack, or growing in a Row.
+            <Stack height={120} background="#f6f1e7">
+                <Chip label="Pinned" top={8} right={8} />
+            </Stack>
+            <Row width={300}>
+                <Chip label="Grows" grow={1} />
+                <Text>"end"</Text>
+            </Row>
         </Column>
     }
 }
