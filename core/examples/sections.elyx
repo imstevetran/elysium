@@ -1,0 +1,23 @@
+// Links to a section of a page: anchor="pricing" names a view as a place,
+// and <Link to="/#pricing"> (or nav.go("#pricing") on this screen) scrolls
+// it to the top.
+
+component App {
+    render {
+        <ScrollView>
+            <Column spacing={24}>
+                <Row spacing={16}>
+                    <Link to="#how">"How it works"</Link>
+                    <Link to="/#pricing">"Pricing"</Link>
+                </Row>
+                <Column anchor="how" minHeight={900}>
+                    <Text heading={2}>"How it works"</Text>
+                </Column>
+                <Column anchor="pricing" minHeight={900}>
+                    <Text heading={2}>"Pricing"</Text>
+                    <Text>{"At " + nav.path()}</Text>
+                </Column>
+            </Column>
+        </ScrollView>
+    }
+}

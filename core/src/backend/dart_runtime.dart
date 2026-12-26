@@ -5221,21 +5221,42 @@ String _navTidy(dynamic p) {
   return t.length > 1 ? t.replaceAll(RegExp(r'/+$'), '') : t;
 }
 
+/// "/pricing#plans": a screen and a section of it (a view with
+/// anchor: "plans"); "#plans": a section of this screen.
+(String?, String?) _navSplit(dynamic p) {
+  final t = '${p ?? ''}'.trim();
+  final i = t.indexOf('#');
+  if (i < 0) return (t, null);
+  final section = t.substring(i + 1);
+  return (i == 0 ? null : t.substring(0, i), section.isEmpty ? null : section);
+}
+
+/// The section to scroll to once the screen has drawn (the UI takes it).
+String? navSection;
+
 final Map<String, dynamic Function(List<dynamic>)> _nav = {
   'path': (a) => navStack.last,
+  '_section': (a) {
+    final s = navSection;
+    navSection = null;
+    return s;
+  },
   'go': (a) {
     // A web address opens in the browser.
     if (RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:').hasMatch('${a[0]}')) {
       openUrl('${a[0]}');
       return null;
     }
-    final to = _navTidy(a[0]);
+    final (path, section) = _navSplit(a[0]);
+    final to = path == null ? navStack.last : _navTidy(path);
+    if (navStack.last == to && section == null) return null;
     if (navStack.last != to) navStack.add(to);
+    navSection = section;
     uiRedraw?.call();
     return null;
   },
   'replace': (a) {
-    navStack[navStack.length - 1] = _navTidy(a[0]);
+    navStack[navStack.length - 1] = _navTidy(_navSplit(a[0]).$1 ?? navStack.last);
     uiRedraw?.call();
     return null;
   },

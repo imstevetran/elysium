@@ -432,12 +432,15 @@ fn answer(f: impl FnOnce() -> Result<String, Ctl>) -> String {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     clear_writer();
     let printed = json_quote(&out.borrow());
+    // `section`: nav.go("/pricing#plans") asked for this one, for the host
+    // to scroll to once it has drawn the tree.
+    let section = crate::nav::take_section().map(|s| format!(",\"section\":{}", json_quote(&s))).unwrap_or_default();
     match result {
         Ok(Ok(tree)) => match tree.split_once('\u{0}') {
             // `back`: whether there's a screen to go back to (`nav`), so the
             // phone's back gesture leaves the app only from the first one.
-            Some((tree, history)) => format!("{{\"tree\":{},\"out\":{},\"history\":{},\"back\":{}}}", tree, printed, history, crate::nav::can_go_back()),
-            None => format!("{{\"tree\":{},\"out\":{},\"back\":{}}}", tree, printed, crate::nav::can_go_back()),
+            Some((tree, history)) => format!("{{\"tree\":{},\"out\":{},\"history\":{},\"back\":{}{}}}", tree, printed, history, crate::nav::can_go_back(), section),
+            None => format!("{{\"tree\":{},\"out\":{},\"back\":{}{}}}", tree, printed, crate::nav::can_go_back(), section),
         },
         Ok(Err(c)) => format!("{{\"error\":{},\"out\":{}}}", json_quote(&message(c)), printed),
         Err(_) => format!("{{\"error\":\"the app crashed (a runtime bug)\",\"out\":{}}}", printed),

@@ -55,6 +55,8 @@ pub struct ViewSpec {
 
 /// Every view takes these.
 pub const COMMON: &[(&str, ArgType, bool)] = &[
+    // A place on its screen that nav.go("/page#name") (or a Link to it) scrolls to.
+    ("anchor", ArgType::String, false),
     // Room inside its edges: one number, or by side as in CSS ("12 20": top
     // and bottom, then the sides; "12 20 8 4": top, right, bottom, left).
     ("padding", ArgType::Shown, false),

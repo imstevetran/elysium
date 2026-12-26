@@ -63,6 +63,7 @@ private struct Answer: Decodable {
     let error: String?
     let out: String?
     let history: History?
+    let section: String?
 }
 
 /// One of a theme's values: a colour or a font's name, or a number (its corners).
@@ -118,6 +119,10 @@ final class Screen: ObservableObject {
     @Published var tree: Node?
     @Published var error: String?
     @Published var history: History?
+    /// nav.go("/pricing#plans"): the section to scroll to, once (counted, so
+    /// the same section asked for again scrolls again).
+    @Published var seek: Seek?
+    private var seeks = 0
 
     init() {
         take(ely_ui_start())
@@ -197,6 +202,41 @@ final class Screen: ObservableObject {
         if let tree = answer.tree { self.tree = tree; error = nil }
         history = answer.history
         if let e = answer.error { error = e }
+        if let s = answer.section {
+            seeks += 1
+            seek = Seek(name: s, n: seeks)
+        }
+    }
+}
+
+struct Seek: Equatable {
+    let name: String
+    let n: Int
+}
+
+/// A scroll area that scrolls to a view with anchor="..." when nav asks for it.
+struct Seeking<Content: View>: View {
+    @ObservedObject var screen: Screen
+    let content: Content
+    init(_ screen: Screen, @ViewBuilder _ content: () -> Content) {
+        self.screen = screen
+        self.content = content()
+    }
+    var body: some View {
+        ScrollViewReader { proxy in
+            content.onChange(of: screen.seek) { _, s in
+                guard let s else { return }
+                withAnimation { proxy.scrollTo("anchor:" + s.name, anchor: .top) }
+            }
+        }
+    }
+}
+
+/// anchor="pricing": the place nav.go("/#pricing") scrolls to.
+private struct AnchorId: ViewModifier {
+    let name: String?
+    @ViewBuilder func body(content: Content) -> some View {
+        if let name { content.id("anchor:" + name) } else { content }
     }
 }
 
@@ -496,14 +536,14 @@ struct NodeView: View {
             // A Stack with a Sheet takes the width it's offered, for the sheet.
             Pinned(fill: fillsWidth || node.children.contains { $0.type == "Sheet" }) { kids }
         case "ScrollView":
-            ScrollView { VStack(alignment: .leading, spacing: spacing) { kids }.environment(\.scrolling, true) }
+            Seeking(screen) { ScrollView { VStack(alignment: .leading, spacing: spacing) { kids }.environment(\.scrolling, true) } }
         case "ListView":
             // Only the rows on screen are drawn; inside the screen (which
             // scrolls) the list scrolls with it.
             if scrolling {
                 LazyVStack(alignment: .leading, spacing: spacing) { kids }
             } else {
-                ScrollView { LazyVStack(alignment: .leading, spacing: spacing) { kids }.environment(\.scrolling, true) }
+                Seeking(screen) { ScrollView { LazyVStack(alignment: .leading, spacing: spacing) { kids }.environment(\.scrolling, true) } }
             }
         case "Sheet":
             SheetView(node: node, screen: screen) {
@@ -523,12 +563,14 @@ struct NodeView: View {
                 .accessibilityAction { screen.send(node, "onClick") }
         case "Screen":
             NavigationStack {
-                ScrollView {
-                    // Its padding is its views' (16 by default), not around its bar.
-                    LazyVStack(alignment: .leading, spacing: 12) { kids }
-                        .padding(node.text("padding") == nil ? EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16) : sides(node.text("padding")))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .environment(\.scrolling, true)
+                Seeking(screen) {
+                    ScrollView {
+                        // Its padding is its views' (16 by default), not around its bar.
+                        LazyVStack(alignment: .leading, spacing: 12) { kids }
+                            .padding(node.text("padding") == nil ? EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16) : sides(node.text("padding")))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .environment(\.scrolling, true)
+                    }
                 }
                 .navigationTitle(node.text("title") ?? "")
                 // showTitle={false}: the title names the app, with no bar.
@@ -578,7 +620,7 @@ struct NodeView: View {
     }
 
     private func styled<V: View>(_ v: V) -> some View {
-        v.padding(node.type == "Screen" ? EdgeInsets() : sides(node.text("padding")))
+        v.modifier(AnchorId(name: node.text("anchor"))).padding(node.type == "Screen" ? EdgeInsets() : sides(node.text("padding")))
             // A Sheet's height is how tall it opens, not its frame.
             .frame(width: node.number("width"), height: node.type == "Sheet" ? nil : node.number("height"), alignment: frameAlignment)
             .frame(minWidth: node.number("minWidth"), maxWidth: node.number("maxWidth") ?? (fillsWidth && node.number("width") == nil ? .infinity : nil),

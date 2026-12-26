@@ -78,6 +78,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
@@ -203,6 +207,11 @@ class Screen {
     /// Whether `nav` has a screen to go back to (the back gesture goes there).
     var canGoBack by mutableStateOf(false)
 
+    /// nav.go("/pricing#plans"): the section to scroll to, until a view with
+    /// that anchor has scrolled there (counted, so asking again scrolls again).
+    var seek by mutableStateOf<Pair<String, Int>?>(null)
+    private var seeks = 0
+
     /// The back gesture, while there's a screen to go back to.
     fun back() = take(Core.event(0, "\$navBack", "null"))
 
@@ -216,6 +225,7 @@ class Screen {
             error = null
         }
         if (answer.has("error")) error = answer.getString("error")
+        answer.optString("section").takeIf { it.isNotEmpty() }?.let { seek = it to ++seeks }
         history = answer.optJSONObject("history")?.let { Triple(it.getInt("at"), it.getInt("of"), it.getString("label")) }
     }
 }
@@ -275,6 +285,9 @@ fun variedFamily(name: String?, weight: Int): FontFamily? {
     }
 }
 val variedFamilies = mutableMapOf<String, FontFamily?>()
+
+/** Whether a view, or one inside it, has this anchor. */
+fun holdsAnchor(node: Node, name: String): Boolean = node.text("anchor") == name || node.children.any { holdsAnchor(it, name) }
 
 /** padding as top, right, bottom, left: one number, or CSS's "12 20", "12 20 8", "12 20 8 4". */
 fun sidesOf(v: String?): List<Float>? {
@@ -457,10 +470,23 @@ private fun Shown(node: Node, screen: Screen, grows: String?) {
     AnimatedVisibility(visibleState = shown, enter = enter) { NodeBody(node, screen, grows) }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun NodeBody(node: Node, screen: Screen, grows: String?) {
     var m: Modifier = Modifier
+    // anchor="pricing": the place nav.go("/#pricing") scrolls to, its top at
+    // the top (a rect taller than the screen lines up by its leading edge).
+    node.text("anchor")?.let { name ->
+        val place = remember { BringIntoViewRequester() }
+        m = m.bringIntoViewRequester(place)
+        LaunchedEffect(screen.seek) {
+            if (screen.seek?.first == name) {
+                place.bringIntoView(androidx.compose.ui.geometry.Rect(0f, 0f, 1f, 1_000_000f))
+                // (Only once it's there: a new key would cancel this effect.)
+                screen.seek = null
+            }
+        }
+    }
     // A growing view fills the share it was given, so what it centres is
     // centred in all of it.
     when (grows) {
@@ -758,10 +784,28 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
                 topBar = { if (node.bool("showTitle") != false) TopAppBar(title = { Text(node.text("title") ?: "") }) },
             ) { inner ->
                 CompositionLocalProvider(Scrolling provides true) {
+                    // A section further down isn't drawn yet: the screen goes to
+                    // the row that holds it, which then scrolls to it.
+                    val rows = rememberLazyListState()
+                    LaunchedEffect(screen.seek) {
+                        val name = screen.seek?.first ?: return@LaunchedEffect
+                        var i = 0
+                        for (child in node.children) {
+                            val flat = child.type == "ListView" && child.args.keys().asSequence().all { it == "spacing" }
+                            for (row in if (flat) child.children else listOf(child)) {
+                                if (holdsAnchor(row, name)) {
+                                    rows.scrollToItem(i)
+                                    return@LaunchedEffect
+                                }
+                                i++
+                            }
+                        }
+                    }
                     // Lazy: a list's rows (a plain ListView right in the
                     // screen) become the screen's own rows, drawn as they show.
                     LazyColumn(
                         Modifier.padding(inner).fillMaxSize(),
+                        state = rows,
                         contentPadding = sidesOf(node.text("padding"))?.let { (t, r, b, l) -> androidx.compose.foundation.layout.PaddingValues(start = l.dp, top = t.dp, end = r.dp, bottom = b.dp) }
                             ?: androidx.compose.foundation.layout.PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),

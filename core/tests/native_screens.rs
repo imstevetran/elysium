@@ -15,6 +15,8 @@ struct Screen {
     tree: Value,
     history: Value,
     theme: Value,
+    // The section the last answer asked the host to scroll to.
+    section: Option<String>,
     exe: std::path::PathBuf,
 }
 
@@ -37,7 +39,7 @@ impl Screen {
         let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
-        let mut s = Screen { child, input, output, tree: Value::Null, history: Value::Null, theme: Value::Null, exe };
+        let mut s = Screen { child, input, output, tree: Value::Null, history: Value::Null, theme: Value::Null, section: None, exe };
         s.send("start");
         s
     }
@@ -50,6 +52,7 @@ impl Screen {
         assert!(v.get("error").is_none(), "`{}` failed: {}", line, v["error"]);
         self.tree = v["tree"].clone();
         self.history = v["history"].clone();
+        self.section = v["section"].as_str().map(String::from);
         if !v["theme"].is_null() {
             self.theme = v["theme"].clone();
         }
@@ -388,6 +391,14 @@ fn a_link_holds_views_and_takes_type() {
     assert_eq!((how["args"]["weight"].clone(), how["args"]["underline"].clone()), (500.into(), false.into()));
     s.event("Link", "/start", "onClick", "null");
     assert_eq!(s.words().last().map(String::as_str), Some("At /start"));
+}
+
+#[test]
+fn a_link_to_a_section_asks_the_screen_to_scroll() {
+    let mut s = Screen::start("sections.elyx");
+    s.event("Link", "Pricing", "onClick", "null");
+    assert_eq!(s.section.as_deref(), Some("pricing"));
+    assert_eq!(s.words().last().map(String::as_str), Some("At /"));
 }
 
 #[test]

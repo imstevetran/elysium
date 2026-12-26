@@ -337,6 +337,8 @@ const __ui = (() => {
     s.minWidth = px(a.minWidth) || (grow ? "0" : "");
     s.maxWidth = px(a.maxWidth) || "";
     s.minHeight = px(a.minHeight) || "";
+    // anchor="pricing": the place nav.go("/#pricing") scrolls to.
+    if (d.setAttribute) aria(d, "data-ely-anchor", a.anchor == null ? null : String(a.anchor));
     s.maxHeight = px(a.maxHeight) || "";
     // top, left, right, bottom: pinned to the edges of its Stack.
     const pinned = ["top", "left", "right", "bottom"].some((k) => typeof a[k] === "number");
@@ -352,7 +354,8 @@ const __ui = (() => {
         if (!v.children.length) set(d, "textContent", v.values.map(text).join(""));
         d.classList.toggle("ely-link-views", v.children.length > 0);
         const to = typeof a.to === "string" ? a.to : "";
-        const href = external(to) ? to : "#" + (to.startsWith("/") ? to : "/" + to);
+        // "#plans": a section of this screen.
+        const href = external(to) ? to : to.startsWith("#") && !to.startsWith("#/") ? "#" + __ely.nav.path() + to : "#" + (to.startsWith("/") ? to : "/" + to);
         if (d.getAttribute("href") !== href) d.setAttribute("href", href);
         if (external(to)) { d.target = "_blank"; d.rel = "noopener"; } else { d.removeAttribute("target"); d.removeAttribute("rel"); }
         s.fontSize = px(a.size) || "";
@@ -685,6 +688,16 @@ const __ui = (() => {
     }
     bar.update();
     inspector.draw();
+    seekSection(true);
+  }
+
+  // After nav.go("/pricing#plans") (or an address with a section): the view
+  // with anchor="plans" scrolls to the top, once the screen has drawn.
+  function seekSection(smooth, opening) {
+    const s = __ely.nav && __ely.nav._section ? __ely.nav._section(opening === true) : null;
+    if (s == null || typeof document.querySelector !== "function") return;
+    const at = [...document.querySelectorAll("[data-ely-anchor]")].find((e) => e.getAttribute("data-ely-anchor") === s);
+    if (at && at.scrollIntoView) at.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
   }
 
   // ---------- time travel ----------
@@ -1045,6 +1058,8 @@ const __ui = (() => {
     __ely.setRedraw(() => render());
     root = create(comp(cls, {}));
     host.appendChild(root.dom);
+    // An address with a section (index.html#/pricing#plans): it shows there.
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => seekSection(false, true));
     // The window resized or the phone turned: draw again, once a frame, so
     // components that read screen.width() or screen.size() follow it.
     // Also when the keyboard comes up or a foldable folds.

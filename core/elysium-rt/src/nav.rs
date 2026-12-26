@@ -9,6 +9,26 @@ use std::rc::Rc;
 
 thread_local! {
     static STACK: RefCell<Vec<String>> = RefCell::new(vec!["/".to_string()]);
+    // The section to scroll to once the screen has drawn (the UI takes it).
+    static SECTION: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// "/pricing#plans": a screen and a section of it (a view with
+/// anchor="plans"); "#plans": a section of this screen.
+fn split(p: &str) -> (Option<String>, Option<String>) {
+    let t = p.trim();
+    match t.find('#') {
+        None => (Some(t.to_string()), None),
+        Some(i) => {
+            let section = &t[i + 1..];
+            ((i > 0).then(|| t[..i].to_string()), (!section.is_empty()).then(|| section.to_string()))
+        }
+    }
+}
+
+/// The section to scroll to, once: for the UI, after it has drawn.
+pub fn take_section() -> Option<String> {
+    SECTION.with(|s| s.borrow_mut().take())
 }
 
 /// "house/3" or "/house/3/" → "/house/3"; a full address stays as it is.
@@ -59,6 +79,10 @@ pub fn path() -> String {
     STACK.with(|s| s.borrow().last().cloned().unwrap_or_else(|| "/".into()))
 }
 
+fn path_now() -> String {
+    path()
+}
+
 pub fn call(name: &str, a: &[V]) -> R {
     Ok(match name {
         "path" => s(&path()),
@@ -68,17 +92,20 @@ pub fn call(name: &str, a: &[V]) -> R {
                 open_url(&to);
                 return Ok(V::Nil);
             }
-            let p = tidy(&to);
+            let (path, section) = split(&to);
+            let p = path.map(|p| tidy(&p)).unwrap_or_else(path_now);
             STACK.with(|s| {
                 let mut s = s.borrow_mut();
                 if s.last() != Some(&p) {
                     s.push(p);
                 }
             });
+            SECTION.with(|s| *s.borrow_mut() = section);
             V::Nil
         }
+        "_section" => take_section().map(|t| s(&t)).unwrap_or(V::Nil),
         "replace" => {
-            let p = tidy(&text(a.first()));
+            let p = split(&text(a.first())).0.map(|p| tidy(&p)).unwrap_or_else(path_now);
             STACK.with(|s| {
                 let mut s = s.borrow_mut();
                 s.pop();

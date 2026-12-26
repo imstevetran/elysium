@@ -1097,6 +1097,9 @@ class _ElysiumAppState extends State<ElysiumApp> with WidgetsBindingObserver {
       }
       if (mounted) setState(() {});
       _redrawn.value++;
+      // nav.go('/pricing#plans'): once the screen has drawn, its section.
+      final section = ely.call('nav', '_section', const []);
+      if (section is String) WidgetsBinding.instance.addPostFrameCallback((_) => _seekSection(context, section, 0));
     };
   }
 
@@ -1594,6 +1597,8 @@ Widget _common(Widget w, Map<String, dynamic> a, [Function? appear]) {
   final how = a['transition'];
   if (how == 'fade' || how == 'slide' || how == 'scale') w = _Appear(how as String, w);
   if (appear != null) w = _OnAppear(appear, w);
+  // anchor: "pricing": the place nav.go('/#pricing') scrolls to.
+  if (a['anchor'] is String) w = _Anchor(a['anchor'] as String, w);
   // What its parent reads: its share of the room left over, or where it's pinned in a Stack.
   final top = _num(a['top']), left = _num(a['left']), right = _num(a['right']), bottom = _num(a['bottom']);
   if (top != null || left != null || right != null || bottom != null) return _Pinned(top, left, right, bottom, w);
@@ -1805,6 +1810,56 @@ class _Pinned extends StatelessWidget {
   const _Pinned(this.top, this.left, this.right, this.bottom, this.child);
   @override
   Widget build(BuildContext context) => child;
+}
+
+/// Where each view with an anchor is, by its name.
+final Map<String, BuildContext> _anchors = {};
+
+class _Anchor extends StatefulWidget {
+  final String name;
+  final Widget child;
+  const _Anchor(this.name, this.child);
+  @override
+  State<_Anchor> createState() => _AnchorState();
+}
+
+class _AnchorState extends State<_Anchor> {
+  @override
+  Widget build(BuildContext context) {
+    _anchors[widget.name] = context;
+    return widget.child;
+  }
+
+  @override
+  void dispose() {
+    if (identical(_anchors[widget.name], context)) _anchors.remove(widget.name);
+    super.dispose();
+  }
+}
+
+/// Scrolls the view with this anchor to the top. One further down a
+/// screen's list isn't built yet: the list moves on a page, and it looks again.
+void _seekSection(BuildContext app, String name, int tries) {
+  final at = _anchors[name];
+  if (at != null && at.mounted) {
+    Scrollable.ensureVisible(at, duration: const Duration(milliseconds: 300), curve: Curves.easeInOut);
+    return;
+  }
+  if (tries >= 50 || !app.mounted) return;
+  ScrollableState? list;
+  void find(Element e) {
+    if (list != null) return;
+    if (e is StatefulElement && e.state is ScrollableState && (e.state as ScrollableState).position.axis == Axis.vertical) {
+      list = e.state as ScrollableState;
+      return;
+    }
+    e.visitChildElements(find);
+  }
+  (app as Element).visitChildElements(find);
+  final p = list?.position;
+  if (p == null || p.pixels >= p.maxScrollExtent) return;
+  p.jumpTo((p.pixels + p.viewportDimension).clamp(0, p.maxScrollExtent));
+  WidgetsBinding.instance.addPostFrameCallback((_) => _seekSection(app, name, tries + 1));
 }
 
 /// Where the app's outermost view goes.
