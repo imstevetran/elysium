@@ -1227,6 +1227,12 @@ frames a second the page draws, each component on screen with its state, the
 program's top-level values, and the errors so far, each at its Elysium file
 and line (`app.elyx:24`). A `--release` page leaves the inspector out.
 
+A game's window has one too, in a debug build: Alt+Shift+D draws it over
+the game, with the game's own drawing, so it's the same natively, on a web
+page (canvas or WebGPU) and on Flutter. It shows frames a second and the
+program's top-level values (`score = 7`), as they change. A `--release`
+game has none.
+
 ### 12.8.3 `build.debug`
 
 `build.debug` is `true` in every build but a `--release` one, on every

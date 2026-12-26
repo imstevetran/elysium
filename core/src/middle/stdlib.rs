@@ -318,6 +318,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("game", "run", "(String, Int, Int, Any) -> Nil"),
     ("game", "clear", "(String) -> Nil"),
     ("game", "rect", "(Num, Num, Num, Num, String) -> Nil"),
+    ("game", "inspect", "(Any) -> Nil"),
     ("game", "circle", "(Num, Num, Num, String) -> Nil"),
     ("game", "line", "(Num, Num, Num, Num, String, Num=) -> Nil"),
     ("game", "text", "(Any, Num, Num, Num, String) -> Nil"),

@@ -2360,6 +2360,10 @@ impl App {
             self.fail(event_loop, e);
             return;
         }
+        if let Err(e) = crate::game::draw_inspector(dt) {
+            self.fail(event_loop, e);
+            return;
+        }
         crate::game3d::finish_frame();
         crate::game_ui::frame_done();
         // On a page: no TextField has the typing, so the keyboard goes away.

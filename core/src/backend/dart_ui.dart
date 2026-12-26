@@ -153,6 +153,38 @@ void start(dynamic Function() setup, Widget Function()? root) {
 
 class _Game {
   dynamic frame;
+  /// A debug build's inspector (Alt+Shift+D): its top-level values, as a
+  /// function of nothing, whether it's showing, and frames a second.
+  dynamic inspectValues;
+  bool inspectShown = false;
+  double inspectFps = 0;
+
+  /// After a frame: frames a second and each top-level value over the game,
+  /// drawn with the game's own drawing.
+  void drawInspector(double dt) {
+    if (inspectValues == null) return;
+    final alt = down.contains('AltLeft') || down.contains('AltRight');
+    final shift = down.contains('ShiftLeft') || down.contains('ShiftRight');
+    if (pressed.contains('KeyD') && alt && shift) inspectShown = !inspectShown;
+    if (dt > 0) inspectFps = inspectFps == 0 ? 1 / dt : inspectFps * 0.9 + (1 / dt) * 0.1;
+    if (!inspectShown) return;
+    String one(dynamic v) {
+      final t = ely.show(v).replaceAll('\n', ' ');
+      return t.runes.length > 40 ? '${String.fromCharCodes(t.runes.take(39))}\u2026' : t;
+    }
+    final lines = ['${inspectFps.round()} frames a second'];
+    final vals = inspectValues();
+    if (vals is Map) {
+      for (final e in vals.entries) {
+        lines.add('${e.key} = ${one(e.value)}');
+      }
+    }
+    final m = module();
+    m['rect']!([8, 8, 300, 14 + 18 * lines.length, '#1c1c21e0']);
+    for (var n = 0; n < lines.length; n++) {
+      m['text']!([lines[n], 16, 15 + 18 * n, 13, n == 0 ? '#d0bcff' : '#eeeef2']);
+    }
+  }
   String title = '';
   double width = 0, height = 0, time = 0;
   /// A game that fills the screen (`game.run(title, 0, 0, frame)`), its
@@ -400,6 +432,10 @@ class _Game {
       fill = !(width > 0) && !(height > 0);
       if (fill) fitTo(960, 640);
       frame = a[3];
+      return null;
+    },
+    'inspect': (a) {
+      inspectValues = a[0];
       return null;
     },
     'clear': (a) {
@@ -774,6 +810,7 @@ class _GameViewState extends State<GameView> with SingleTickerProviderStateMixin
     _game = g;
     try {
       g.frame(dt);
+      g.drawInspector(dt);
       g.flush3();
       _giveSnapshot(g);
     } on ely.Panic catch (e) {

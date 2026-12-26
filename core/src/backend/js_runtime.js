@@ -2493,6 +2493,22 @@ const __ely = (() => {
       const p = ps[cursor.fps > 0 ? Math.floor(t * cursor.fps) % ps.length : 0];
       return `url("assets/${p}") ${Math.round(cursor.hot[0])} ${Math.round(cursor.hot[1])}, auto`;
     };
+    // A debug build's inspector: Alt+Shift+D shows frames a second and the
+    // program's top-level values over the game, drawn with its own drawing.
+    const inspector = { values: null, shown: false, fps: 0 };
+    const drawInspector = (dt) => {
+      if (!inspector.values) return;
+      const alt = down.has("AltLeft") || down.has("AltRight"), shift = down.has("ShiftLeft") || down.has("ShiftRight");
+      if (pressed.has("KeyD") && alt && shift) inspector.shown = !inspector.shown;
+      if (dt > 0) inspector.fps = inspector.fps ? inspector.fps * 0.9 + (1 / dt) * 0.1 : 1 / dt;
+      if (!inspector.shown) return;
+      const one = (v) => { const t = show(v).replace(/\n/g, " "); return [...t].length > 40 ? [...t].slice(0, 39).join("") + "\u2026" : t; };
+      const lines = [Math.round(inspector.fps) + " frames a second"];
+      const vals = inspector.values();
+      if (vals && typeof vals === "object") for (const [k, v] of Object.entries(vals)) lines.push(k + " = " + one(v));
+      api.rect(8, 8, 300, 14 + 18 * lines.length, "#1c1c21e0");
+      lines.forEach((t, n) => api.text(t, 16, 15 + 18 * n, 13, n === 0 ? "#d0bcff" : "#eeeef2"));
+    };
     function run(title, width, height, frame) {
       if (typeof document === "undefined") panic("a game needs a window or a browser: run it with `elysium run` or `--target web`");
       restoreKept();
@@ -2639,6 +2655,7 @@ const __ely = (() => {
         typing = false;
         try {
           frame(dt);
+          drawInspector(dt);
           flush3();
           giveSnapshot(canvas);
         } catch (e) {
@@ -4039,6 +4056,7 @@ const __ely = (() => {
     const api = {
       run,
       _embed: embed,
+      inspect: (f) => { inspector.values = f; return null; },
       // A see-through colour ("#FFFFFF/0", "transparent") clears to it: what's
       // under the game's box (a page's dots) shows through.
       clear: (c) => { tris3 = []; sky3 = tint(c); if (ctx) { ctx.clearRect(0, 0, W, H); ctx.fillStyle = col(c); ctx.fillRect(0, 0, W, H); } return null; },

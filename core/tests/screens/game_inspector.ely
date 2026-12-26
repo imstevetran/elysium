@@ -1,0 +1,13 @@
+// A debug game page: Alt+Shift+D shows the inspector over the game, with
+// frames a second and the program's top-level values.
+
+var score = 7
+var x = 40.0
+
+func main() {
+    game.run("Inspector", 400, 300, (dt) -> {
+        x = x + 1.0
+        game.clear("#14161f")
+        game.circle(x, 150.0, 20.0, "#3a86ff")
+    })
+}

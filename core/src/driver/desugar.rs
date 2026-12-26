@@ -7,7 +7,8 @@ use crate::ast;
 /// Must run before type checking and other desugar passes.
 pub fn desugar_destructuring(program: &mut ast::Program) {
     // (Also: forms and labelled fields, and components given layout props,
-    // placed in a Column.)
+    // placed in a Column; and a debug game's inspector.)
+    inspect_game_values(program);
     desugar_forms(program);
     desugar_placed_components(program);
     for item in &mut program.items {
@@ -33,6 +34,54 @@ pub fn desugar_destructuring(program: &mut ast::Program) {
             }
             _ => {}
         }
+    }
+}
+
+/// A debug build of a game hands its top-level values to the inspector
+/// (Alt+Shift+D in its window): `game.inspect(() -> {"score": score})`,
+/// after the top-level code that declares them. A `--release` build
+/// doesn't, so its game has no inspector.
+pub fn inspect_game_values(program: &mut ast::Program) {
+    if crate::driver::options::get().release {
+        return;
+    }
+    let mut plays = false;
+    for item in &mut program.items {
+        if let ast::Item::Function(f) = &mut item.value {
+            ast::walk_block_exprs_mut(&mut f.body, &mut |e| {
+                if let ast::Expr::MethodCall { object, method, .. } = e {
+                    if method == "run" && matches!(&object.value, ast::Expr::Identifier(m) if m == "game") {
+                        plays = true;
+                    }
+                }
+            });
+        }
+    }
+    if !plays {
+        return;
+    }
+    // The file's top-level code: `__init_main` beside a `func main`, or
+    // `main` itself when the file is only top-level code.
+    let has_init = program.items.iter().any(|i| matches!(&i.value, ast::Item::Function(f) if f.name == "__init_main"));
+    let top = if has_init { "__init_main" } else { "main" };
+    let Some(f) = program.items.iter_mut().find_map(|i| match &mut i.value {
+        ast::Item::Function(f) if f.name == top => Some(f),
+        _ => None,
+    }) else {
+        return;
+    };
+    // Where the values are declared: all of `__init_main`, or the lets
+    // `main` starts with (before it runs the game).
+    let at = if has_init { f.body.statements.len() } else { f.body.statements.iter().take_while(|s| matches!(s.value, ast::Stmt::Let(_) | ast::Stmt::LetDestruct(_))).count() };
+    let block = ast::Block { statements: f.body.statements[..at].to_vec() };
+    let names: Vec<String> = ast::module_var_names(&block).into_iter().filter(|n| !n.starts_with("__")).collect();
+    if names.is_empty() {
+        return;
+    }
+    let fields: Vec<String> = names.iter().map(|n| format!("{}: {}", crate::backend::js::js_string(n), n)).collect();
+    let src = format!("game.inspect(() -> {{{}}})", fields.join(", "));
+    if let Ok(stmts) = crate::error::sources::unplaced(|| crate::frontend::parser::Parser::new(&src).parse_all_statements()) {
+        f.body.statements.splice(at..at, stmts);
     }
 }
 

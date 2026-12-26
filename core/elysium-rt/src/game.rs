@@ -868,6 +868,11 @@ pub fn call(name: &str, a: &[V]) -> Option<R> {
             });
             Ok(V::Nil)
         }
+        // A debug build's top-level values, for the inspector (Alt+Shift+D).
+        "inspect" => {
+            INSPECTOR.with(|i| i.borrow_mut().values = a.first().cloned());
+            Ok(V::Nil)
+        }
         "rect" => {
             let c = color(a.get(4).unwrap_or(&V::Nil));
             draw(|v| quad(v, num_at(a, 0), num_at(a, 1), num_at(a, 2), num_at(a, 3), c))
@@ -1223,6 +1228,68 @@ pub fn text_width(t: &str, size: f32) -> f32 {
 /// fonts (every alphabet, ², ₫, Vietnamese), as on the canvas target, and a
 /// window with the system's monospace font; without one, the 5×7 font below. Each letter is 0.6 of `size`
 /// across, on every target.
+/// The inspector a debug build's game window has: shown with Alt+Shift+D,
+/// as on a debug web page.
+#[derive(Default)]
+struct Inspector {
+    /// `() -> {name: value, ...}`: the program's top-level values.
+    values: Option<V>,
+    shown: bool,
+    fps: f64,
+}
+
+thread_local! {
+    static INSPECTOR: RefCell<Inspector> = RefCell::new(Inspector::default());
+}
+
+/// A value as the inspector shows it: on one line, cut to 40 characters.
+fn inspected(v: &V) -> String {
+    let t: String = show(v).chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
+    if t.chars().count() > 40 { t.chars().take(39).collect::<String>() + "…" } else { t }
+}
+
+/// After a frame: Alt+Shift+D shows or hides the inspector, which is drawn
+/// over the game with its own drawing: frames a second, then each
+/// top-level value. Only a debug build gives it values to show.
+pub fn draw_inspector(dt: f64) -> Result<(), Ctl> {
+    let Some(values) = INSPECTOR.with(|i| i.borrow().values.clone()) else { return Ok(()) };
+    let toggle = STATE.with(|s| {
+        let s = s.borrow();
+        let held = |a: &str, b: &str| s.down.contains(a) || s.down.contains(b);
+        s.pressed.contains("KeyD") && held("AltLeft", "AltRight") && held("ShiftLeft", "ShiftRight")
+    });
+    let shown = INSPECTOR.with(|i| {
+        let mut i = i.borrow_mut();
+        if toggle {
+            i.shown = !i.shown;
+        }
+        if dt > 0.0 {
+            // Smoothed, so the number can be read.
+            let now = 1.0 / dt;
+            i.fps = if i.fps == 0.0 { now } else { i.fps * 0.9 + now * 0.1 };
+        }
+        i.shown
+    });
+    if !shown {
+        return Ok(());
+    }
+    let fps = INSPECTOR.with(|i| i.borrow().fps);
+    let mut lines = vec![format!("{:.0} frames a second", fps)];
+    if let V::Rec(r) = crate::value::call(&values, vec![])? {
+        for (k, v) in r.borrow().iter() {
+            lines.push(format!("{} = {}", k, inspected(v)));
+        }
+    }
+    let (size, line) = (13.0f32, 18.0f32);
+    let h = 14.0 + line * lines.len() as f32;
+    draw(|v| quad(v, 8.0, 8.0, 300.0, h, [0.11, 0.11, 0.13, 0.88]))?;
+    for (n, t) in lines.iter().enumerate() {
+        let c = if n == 0 { [0.82, 0.74, 1.0, 1.0] } else { [0.93, 0.93, 0.95, 1.0] };
+        write_text(t, 16.0, 15.0 + line * n as f32, size, c)?;
+    }
+    Ok(())
+}
+
 fn write_text(t: &str, x: f32, y: f32, size: f32, c: [f32; 4]) -> R {
     #[cfg(feature = "gpu")]
     {
@@ -1736,6 +1803,23 @@ fn glyph(c: char) -> [u8; 7] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_inspector_shows_with_alt_shift_d() {
+        assert!(matches!(call("inspect", &[fun(|_| Ok(rec(vec![("score", V::Int(3))])))]), Some(Ok(V::Nil))));
+        STATE.with(|s| s.borrow_mut().reset());
+        draw_inspector(0.016).ok().unwrap();
+        assert!(STATE.with(|s| s.borrow().verts.is_empty()), "hidden until asked for");
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.pressed.insert("KeyD".into());
+            s.down.extend(["KeyD".to_string(), "AltLeft".to_string(), "ShiftRight".to_string()]);
+        });
+        draw_inspector(0.016).ok().unwrap();
+        assert!(!STATE.with(|s| s.borrow().verts.is_empty()), "Alt+Shift+D shows it");
+        assert_eq!(inspected(&V::Str("a\nb".into())), "a b");
+        assert_eq!(inspected(&V::Str("x".repeat(50).into())).chars().count(), 40);
+    }
 
     #[test]
     fn reads_wav_files() {
