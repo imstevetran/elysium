@@ -2024,7 +2024,10 @@ impl TypeChecker {
         for (i, stmt) in block.statements.iter().enumerate() {
             self.stmt_want = want && i + 1 == n;
             let found = self.errors.len();
-            last_type = Some(self.check_stmt(&stmt.value));
+            let t = self.check_stmt(&stmt.value);
+            // A `let` (or `var`) is a statement: a block that ends with one
+            // has no value, not the value it names.
+            last_type = Some(if matches!(stmt.value, Stmt::Let(_)) { Type::Nil } else { t });
             self.place(found, &stmt.span);
         }
         self.facts.truncate(facts_mark);
@@ -4499,6 +4502,11 @@ mod tests {
     }
 
     // ----- Spec items are ignored -----
+
+    #[test]
+    fn a_block_that_ends_with_a_let_has_no_value() {
+        assert_ok("func flip() -> Bool { true }\nfunc goBack() -> Nil {\n    if flip() {\n        let went = flip()\n    } else {\n        print(\"no\")\n    }\n}\nfunc one() -> Nil {\n    let went = flip()\n}");
+    }
 
     #[test]
     fn test_type_check_spec_is_ok() {
