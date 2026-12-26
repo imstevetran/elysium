@@ -1,0 +1,251 @@
+/// Summary: {Title}: a platformer. Run and jump across a level drawn as
+/// text, collect the coins, reach the flag. The rules are plain functions
+/// (`play`, `moveX`, `moveY`, `collect`), so the specs below play the game
+/// without a window.
+
+/// The level, a character a tile: `#` ground, `o` a coin, `P` where the
+/// player starts, `G` the flag. Change it to make a new level.
+let level = [
+    "..........................................",
+    "..........................................",
+    "..........................................",
+    "...........ooo.................ooo........",
+    "..........#####...............#####.......",
+    "......................ooo..............G..",
+    "..o................#######...........####.",
+    ".###......###.............................",
+    "P...........................#####.........",
+    "##########...#######..####.......#########",
+    "##########...#######..####.......#########",
+]
+
+let tile = 32.0
+let playerW = 22.0
+let playerH = 28.0
+let runSpeed = 220.0
+let jumpSpeed = 520.0
+let gravity = 1400.0
+
+var px = 0.0
+var py = 0.0
+var vx = 0.0
+var vy = 0.0
+var onGround = false
+var coins = 0
+var taken: [String] = []
+var won = false
+
+/// Summary: The controls: arrows or A/D (or a controller's stick) to run; Space, W, Up or a controller's A to jump.
+func setUp() {
+    input.axis("run", ["Left", "A", "pad:LX-"], ["Right", "D", "pad:LX"])
+    input.bind("jump", ["Space", "W", "Up", "pad:A"])
+}
+
+/// Summary: Back to the start of the level, with no coins.
+func restart() {
+    for r in 0..level.length {
+        let c = level[r].indexOf("P")
+        if c >= 0 {
+            px = c.toFloat() * tile + (tile - playerW) / 2.0
+            py = r.toFloat() * tile + tile - playerH
+        }
+    }
+    vx = 0.0
+    vy = 0.0
+    onGround = false
+    coins = 0
+    taken = []
+    won = false
+}
+
+/// Summary: The level's character at a point (outside the level: ground at the sides, air above and below).
+func tileAt(x: Float, y: Float) -> String {
+    if x < 0.0 || x >= level[0].length.toFloat() * tile {
+        return "#"
+    }
+    if y < 0.0 || y >= level.length.toFloat() * tile {
+        return "."
+    }
+    level[(y / tile).toInt()].charAt((x / tile).toInt())
+}
+
+/// Summary: Whether a point is inside ground.
+func solid(x: Float, y: Float) -> Bool {
+    tileAt(x, y) == "#"
+}
+
+/// Summary: Move sideways by vx for dt seconds, stopping at a wall.
+func moveX(dt: Float) {
+    px = px + vx * dt
+    let top = py + 1.0
+    let bottom = py + playerH - 1.0
+    if vx > 0.0 && (solid(px + playerW, top) || solid(px + playerW, bottom)) {
+        px = math.floor((px + playerW) / tile) * tile - playerW - 0.01
+    }
+    if vx < 0.0 && (solid(px, top) || solid(px, bottom)) {
+        px = (math.floor(px / tile) + 1.0) * tile + 0.01
+    }
+}
+
+/// Summary: Fall (or rise) by vy for dt seconds, landing on ground and bumping heads on it.
+func moveY(dt: Float) {
+    vy = vy + gravity * dt
+    py = py + vy * dt
+    let left = px + 1.0
+    let right = px + playerW - 1.0
+    onGround = false
+    if vy > 0.0 && (solid(left, py + playerH) || solid(right, py + playerH)) {
+        py = math.floor((py + playerH) / tile) * tile - playerH
+        vy = 0.0
+        onGround = true
+    }
+    if vy < 0.0 && (solid(left, py) || solid(right, py)) {
+        py = (math.floor(py / tile) + 1.0) * tile
+        vy = 0.0
+    }
+}
+
+/// Summary: Take the coins the player touches, and win at the flag.
+func collect() {
+    for x in [px + 2.0, px + playerW - 2.0] {
+        for y in [py + 2.0, py + playerH - 2.0] {
+            let t = tileAt(x, y)
+            let key = "" + (y / tile).toInt() + "," + (x / tile).toInt()
+            if t == "o" && !taken.contains(key) {
+                taken.push(key)
+                coins = coins + 1
+            }
+            if t == "G" {
+                won = true
+            }
+        }
+    }
+}
+
+/// Summary: One frame of play: run, jump, move, collect; falling off the level starts it again.
+func play(dt: Float) {
+    if won {
+        if input.pressed("jump") {
+            restart()
+        }
+        return
+    }
+    vx = input.value("run") * runSpeed
+    if input.pressed("jump") && onGround {
+        vy = -jumpSpeed
+        onGround = false
+    }
+    moveX(dt)
+    moveY(dt)
+    collect()
+    if py > level.length.toFloat() * tile {
+        restart()
+    }
+}
+
+/// Summary: Draw the level around the player, the coins, the flag, the player and the score.
+func draw() {
+    let w = game.width()
+    let h = game.height()
+    let levelW = level[0].length.toFloat() * tile
+    // The camera follows the player, without showing past the level's ends.
+    let camX = math.max(0.0, math.min(levelW - w, px + playerW / 2.0 - w / 2.0))
+    let camY = math.max(0.0, level.length.toFloat() * tile - h)
+    game.clear("#87b6e6")
+    for r in 0..level.length {
+        for c in 0..level[r].length {
+            let x = c.toFloat() * tile - camX
+            let y = r.toFloat() * tile - camY
+            let t = level[r].charAt(c)
+            if t == "#" {
+                game.rect(x, y, tile, tile, "#5b8c3a")
+                game.rect(x, y, tile, 6.0, "#7fb24f")
+            }
+            if t == "o" && !taken.contains("" + r + "," + c) {
+                game.circle(x + tile / 2.0, y + tile / 2.0, 7.0, "#f5c542")
+            }
+            if t == "G" {
+                game.rect(x + 14.0, y - tile, 4.0, tile * 2.0, "#3b2f2f")
+                game.rect(x + 18.0, y - tile, 18.0, 12.0, "#e2483d")
+            }
+        }
+    }
+    game.rect(px - camX, py - camY, playerW, playerH, "#2b2d42")
+    game.rect(px - camX + 4.0, py - camY + 6.0, playerW - 8.0, 6.0, "#edf2f4")
+    game.text("Coins " + coins, 12.0, 12.0, 20.0, "#1d1d1d")
+    if won {
+        game.text("You made it! Press jump to play again", 12.0, 40.0, 20.0, "#1d1d1d")
+    }
+}
+
+func main() {
+    setUp()
+    restart()
+    game.run("{Title}", 640, 352, (dt) -> {
+        play(dt)
+        draw()
+    })
+}
+
+spec "the player" {
+    it "falls onto the ground and stays there" {
+        setUp()
+        restart()
+        let startY = py
+        for i in 0..60 {
+            play(1.0 / 60.0)
+        }
+        expect onGround
+        expect (py - startY).abs() < 1.0
+    }
+    it "runs right" {
+        setUp()
+        restart()
+        let startX = px
+        input.simulate("Right", 1.0)
+        for i in 0..30 {
+            play(1.0 / 60.0)
+        }
+        input.simulate("Right", 0.0)
+        input.tick(0.016)
+        expect px > startX + 50.0
+    }
+    it "jumps only from the ground" {
+        setUp()
+        restart()
+        play(1.0 / 60.0)
+        // The next frame: Space goes down.
+        input.tick(1.0 / 60.0)
+        input.simulate("Space", 1.0)
+        play(1.0 / 60.0)
+        expect vy < 0.0
+        input.simulate("Space", 0.0)
+        input.tick(0.016)
+    }
+    it "stops at a wall" {
+        setUp()
+        restart()
+        px = 1.0
+        vx = -runSpeed
+        moveX(0.1)
+        expect px >= 0.0
+    }
+}
+
+spec "the level" {
+    it "has coins to collect and a flag to reach" {
+        setUp()
+        restart()
+        // On the coin at row 6, column 2.
+        px = 2.0 * tile + 4.0
+        py = 6.0 * tile + 2.0
+        collect()
+        expect coins == 1
+        collect()
+        expect coins == 1
+        px = 39.0 * tile + 4.0
+        py = 5.0 * tile
+        collect()
+        expect won
+    }
+}

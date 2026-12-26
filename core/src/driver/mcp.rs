@@ -104,6 +104,7 @@ impl Server {
             "elysium_add" => self.add(&args),
             "elysium_docs" => Ok(docs(args.get("query").and_then(Value::as_str).unwrap_or(""))),
             "elysium_diagram" => self.diagram(&args),
+            "elysium_template" => self.template(&args),
             other => Err(format!("there's no tool `{}`", other)),
         };
         match answer {
@@ -260,6 +261,23 @@ impl Server {
             Ok(r.text)
         } else {
             Err(r.text)
+        }
+    }
+
+    /// The template gallery: with no template, the list; with a category, a
+    /// template and a name, that project made in a folder of this project.
+    fn template(&self, args: &Value) -> Result<String, String> {
+        use super::templates;
+        let get = |k: &str| args.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+        match (get("category"), get("template"), get("name")) {
+            (c, None, _) => Ok(templates::listing(c.and_then(templates::category))),
+            (Some(c), Some(t), Some(n)) => {
+                let dir = super::new_project::new_from_template(c, t, n, Some(&self.root.join(n))).map_err(|e| e.message.clone())?;
+                let entry = templates::category(c).and_then(|c| templates::find(c, t)).map(|t| t.entry).unwrap_or("");
+                let readme = std::fs::read_to_string(dir.join("README.md")).unwrap_or_default();
+                Ok(format!("Made {}/ from the {} template. The code starts in {}/{}.\n\n{}", n, t, n, entry, readme))
+            }
+            _ => Err("give `category`, `template` and `name` to make one (or none of them, for the list)".into()),
         }
     }
 
@@ -586,6 +604,17 @@ fn tools() -> Value {
                 "func": {"type": "string", "description": "For flow: the function (grade, or Room.area)"}
             }))},
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
+        },
+        {
+            "name": "elysium_template",
+            "title": "Start from a template",
+            "description": "The template gallery: projects of common kinds (games of a genre: a platformer, a top-down arena...) that run and pass their specs, to change into what was asked for instead of writing it from nothing. With no arguments, the list; with category, template and name, the project made in the folder `name` here, with its README (where to change what).",
+            "inputSchema": {"type": "object", "properties": {
+                "category": {"type": "string", "description": "games"},
+                "template": {"type": "string", "description": "A template's name from the list (platformer)"},
+                "name": {"type": "string", "description": "The new project's name and folder (letters, digits, - and _)"}
+            }},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}
         }
     ])
 }
@@ -606,7 +635,7 @@ mod tests {
         assert!(s.handle(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).is_none());
         let r = s.handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
         let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["elysium_check", "elysium_run", "elysium_test", "elysium_build", "elysium_add", "elysium_docs", "elysium_diagram"]);
+        assert_eq!(names, ["elysium_check", "elysium_run", "elysium_test", "elysium_build", "elysium_add", "elysium_docs", "elysium_diagram", "elysium_template"]);
         let r = s.handle(&json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }

@@ -1,0 +1,218 @@
+/// Summary: {Title}: a top-down arena. Move with one hand, aim and fire
+/// with the other, and last through waves of enemies that close in. The
+/// rules are plain functions (`play`, `spawnWave`, `hits`), so the specs
+/// below play the game without a window.
+
+/// Summary: Something that moves in the arena: where it is, where it's going (per second) and its size.
+class Body {
+    var x: Float
+    var y: Float
+    var vx: Float
+    var vy: Float
+    var r: Float
+}
+
+let arenaW = 640.0
+let arenaH = 480.0
+let playerSpeed = 240.0
+let shotSpeed = 520.0
+let enemySpeed = 70.0
+let fireEvery = 0.18
+
+var player = Body(320.0, 240.0, 0.0, 0.0, 14.0)
+var shots: [Body] = []
+var enemies: [Body] = []
+var wave = 0
+var score = 0
+var cooldown = 0.0
+var over = false
+
+/// Summary: The controls: WASD or a controller's left stick to move; the mouse (hold the button) or the right stick to aim and fire.
+func setUp() {
+    input.axis("moveX", ["A", "Left", "pad:LX-"], ["D", "Right", "pad:LX"])
+    input.axis("moveY", ["W", "Up", "pad:LY-"], ["S", "Down", "pad:LY"])
+    input.axis("aimX", ["pad:RX-"], ["pad:RX"])
+    input.axis("aimY", ["pad:RY-"], ["pad:RY"])
+    input.bind("fire", ["mouse:left", "pad:RT"])
+    input.bind("restart", ["Space", "Enter", "pad:A"])
+}
+
+/// Summary: A new game: the player in the middle, no enemies yet, the score at 0.
+func restart() {
+    player = Body(arenaW / 2.0, arenaH / 2.0, 0.0, 0.0, 14.0)
+    shots = []
+    enemies = []
+    wave = 0
+    score = 0
+    cooldown = 0.0
+    over = false
+}
+
+/// Summary: The next wave: 3 more enemies than the last, coming in from the arena's edges.
+func spawnWave() {
+    wave = wave + 1
+    let count = 2 + wave * 3
+    for i in 0..count {
+        // Spread them around the edges, evenly, starting somewhere new each wave.
+        let t = (i.toFloat() + wave.toFloat() * 0.37) / count.toFloat()
+        let angle = t * 6.2832
+        let x = arenaW / 2.0 + math.cos(angle) * arenaW * 0.55
+        let y = arenaH / 2.0 + math.sin(angle) * arenaH * 0.55
+        enemies.push(Body(x, y, 0.0, 0.0, 12.0))
+    }
+}
+
+/// Summary: Whether two bodies touch.
+func hits(a: Body, b: Body) -> Bool {
+    math.hypot(a.x - b.x, a.y - b.y) < a.r + b.r
+}
+
+/// Summary: Fire a shot from the player toward a point.
+func fireAt(tx: Float, ty: Float) {
+    let dx = tx - player.x
+    let dy = ty - player.y
+    let d = math.hypot(dx, dy)
+    if d < 1.0 {
+        return
+    }
+    shots.push(Body(player.x, player.y, dx / d * shotSpeed, dy / d * shotSpeed, 4.0))
+    cooldown = fireEvery
+}
+
+/// Summary: Where the player aims: the right stick if it's pushed, else the mouse.
+func aim() -> [Float] {
+    let ax = input.value("aimX")
+    let ay = input.value("aimY")
+    if math.hypot(ax, ay) > 0.3 {
+        return [player.x + ax * 100.0, player.y + ay * 100.0]
+    }
+    [game.mouseX(), game.mouseY()]
+}
+
+/// Summary: One frame of play: move, fire, move the shots and enemies, score the hits, start the next wave.
+func play(dt: Float) {
+    if over {
+        if input.pressed("restart") {
+            restart()
+        }
+        return
+    }
+    if enemies.length == 0 {
+        spawnWave()
+    }
+    player.x = math.max(player.r, math.min(arenaW - player.r, player.x + input.value("moveX") * playerSpeed * dt))
+    player.y = math.max(player.r, math.min(arenaH - player.r, player.y + input.value("moveY") * playerSpeed * dt))
+    cooldown = cooldown - dt
+    let stickAim = math.hypot(input.value("aimX"), input.value("aimY")) > 0.3
+    if cooldown <= 0.0 && (input.down("fire") || stickAim) {
+        let at = aim()
+        fireAt(at[0], at[1])
+    }
+    for s in shots {
+        s.x = s.x + s.vx * dt
+        s.y = s.y + s.vy * dt
+    }
+    shots = shots.filter((s) -> s.x > 0.0 && s.x < arenaW && s.y > 0.0 && s.y < arenaH)
+    // Enemies head for the player, a little faster each wave.
+    let speed = enemySpeed + wave.toFloat() * 8.0
+    for e in enemies {
+        let d = math.max(1.0, math.hypot(player.x - e.x, player.y - e.y))
+        e.x = e.x + (player.x - e.x) / d * speed * dt
+        e.y = e.y + (player.y - e.y) / d * speed * dt
+        if hits(e, player) {
+            over = true
+        }
+    }
+    var left: [Body] = []
+    for e in enemies {
+        let shot = shots.find((s) -> hits(s, e))
+        if shot != nil {
+            score = score + 10
+            shots = shots.filter((s) -> !hits(s, e))
+        } else {
+            left.push(e)
+        }
+    }
+    enemies = left
+}
+
+/// Summary: Draw the arena, the shots, the enemies, the player and the score.
+func draw() {
+    game.clear("#101820")
+    for i in 0..17 {
+        game.line(i.toFloat() * 40.0, 0.0, i.toFloat() * 40.0, arenaH, "#18242f")
+    }
+    for i in 0..13 {
+        game.line(0.0, i.toFloat() * 40.0, arenaW, i.toFloat() * 40.0, "#18242f")
+    }
+    for s in shots {
+        game.circle(s.x, s.y, s.r, "#ffd166")
+    }
+    for e in enemies {
+        game.circle(e.x, e.y, e.r, "#ef476f")
+    }
+    game.circle(player.x, player.y, player.r, "#06d6a0")
+    let at = aim()
+    game.line(player.x, player.y, at[0], at[1], "#06d6a055")
+    game.text("Wave " + wave + "   Score " + score, 12.0, 12.0, 20.0, "#e0e6ed")
+    if over {
+        game.text("Caught! Press Space to play again", 150.0, 230.0, 24.0, "#e0e6ed")
+    }
+}
+
+func main() {
+    setUp()
+    restart()
+    game.run("{Title}", 640, 480, (dt) -> {
+        play(dt)
+        draw()
+    })
+}
+
+spec "the arena" {
+    it "starts the first wave" {
+        setUp()
+        restart()
+        play(1.0 / 60.0)
+        expect wave == 1
+        expect enemies.length == 5
+    }
+    it "moves the player and keeps them inside" {
+        setUp()
+        restart()
+        input.simulate("D", 1.0)
+        for i in 0..240 {
+            play(1.0 / 60.0)
+            enemies = [Body(0.0, 0.0, 0.0, 0.0, 1.0)]
+        }
+        input.simulate("D", 0.0)
+        input.tick(0.016)
+        expect player.x == arenaW - player.r
+    }
+    it "scores a hit" {
+        setUp()
+        restart()
+        enemies = [Body(400.0, 240.0, 0.0, 0.0, 12.0)]
+        fireAt(400.0, 240.0)
+        for i in 0..30 {
+            play(1.0 / 60.0)
+        }
+        expect score == 10
+    }
+    it "ends when an enemy reaches the player" {
+        setUp()
+        restart()
+        enemies = [Body(player.x + 20.0, player.y, 0.0, 0.0, 12.0)]
+        play(1.0 / 60.0)
+        expect over
+    }
+    it "makes each wave bigger" {
+        setUp()
+        restart()
+        spawnWave()
+        let first = enemies.length
+        enemies = []
+        spawnWave()
+        expect enemies.length == first + 3
+    }
+}

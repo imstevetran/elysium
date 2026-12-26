@@ -38,6 +38,65 @@ fn every_starter_checks_and_passes_its_specs() {
     std::fs::remove_dir_all(&work).unwrap();
 }
 
+/// The template gallery (`templates/<category>/<name>/`): every template
+/// makes a project that type-checks, passes its specs and builds a page,
+/// and every file in the folder is one the compiler carries.
+#[test]
+fn every_template_checks_passes_its_specs_and_builds() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = std::env::temp_dir().join(format!("ely-templates-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    let (ok, list) = elysium(&["new", "--list"], &work);
+    assert!(ok && list.contains("games:") && list.contains("platformer"), "{}", list);
+    let mut carried = vec![];
+    for t in elysium::driver::templates::TEMPLATES {
+        for (path, _) in t.files {
+            carried.push(format!("{}/{}/{}", t.category, t.name, path));
+        }
+        let name = format!("my-{}", t.name);
+        let (ok, text) = elysium(&["new", t.category, t.name, &name], &work);
+        assert!(ok, "elysium new {} {}: {}", t.category, t.name, text);
+        let dir = work.join(&name);
+        let manifest = std::fs::read_to_string(dir.join("elysium.json")).unwrap();
+        assert!(manifest.contains(&format!("{}/{}", t.category, t.name)), "{}", manifest);
+        let agents = std::fs::read_to_string(dir.join("AGENTS.md")).unwrap();
+        assert!(agents.contains("template"), "{}", agents);
+        let readme = std::fs::read_to_string(dir.join("README.md")).unwrap();
+        assert!(!readme.contains("{Title}") && readme.contains("Make it yours"), "{}", readme);
+        let (ok, text) = elysium(&["check", t.entry], &dir);
+        assert!(ok, "{}: {}", name, text);
+        for target in ["js", "native"] {
+            let (ok, text) = elysium(&["test", "--target", target, t.entry], &dir);
+            assert!(ok && text.contains("ALL TESTS PASSED"), "{} on {}: {}", name, target, text);
+        }
+        let (ok, text) = elysium(&["build", "--target", "web", t.entry, "-o", "build/site"], &dir);
+        assert!(ok && dir.join("build/site/index.html").exists(), "{}: {}", name, text);
+    }
+    // The folder holds only what the compiler carries.
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(&p, base, out);
+            } else {
+                out.push(p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    let mut found = vec![];
+    walk(&root.join("templates"), &root.join("templates"), &mut found);
+    found.sort();
+    carried.sort();
+    assert_eq!(found, carried, "templates/ and the compiler's TEMPLATES list differ");
+    // A template that isn't one, and one without a name.
+    let (ok, text) = elysium(&["new", "games", "kart", "x"], &work);
+    assert!(!ok && text.contains("platformer"), "{}", text);
+    let (ok, text) = elysium(&["new", "games", "platformer"], &work);
+    assert!(!ok && text.contains("needs a name"), "{}", text);
+    std::fs::remove_dir_all(&work).unwrap();
+}
+
 #[test]
 fn the_guides_code_type_checks() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -97,7 +156,7 @@ fn publish_sends_a_package_of_ones_own() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let publish = |dir: &Path| {
         let out = Command::new(env!("CARGO_BIN_EXE_elysium")).arg("publish").arg(dir).env("ELYSIUM_SHARE_DRY_RUN", "1").output().unwrap();
-        (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &*String::from_utf8_lossy(&out.stderr))
     };
     let (ok, text) = publish(&root.join("packages/@elysium/bme280"));
     assert!(ok && text.contains("a pull request to imstevetran/epm-registry would add @elysium/bme280 0.1.0"), "{}", text);
@@ -126,7 +185,7 @@ fn add_ports_a_package_into_the_project() {
         .current_dir(&dir)
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &*String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{}", text);
     assert!(text.contains("import \"#/ms\" as ms"), "{}", text);
     assert!(text.contains("ms.ms(val: Any, options_: Any)   (throws"), "{}", text);

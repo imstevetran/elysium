@@ -72,7 +72,15 @@ fn an_agent_checks_runs_and_tests_elysium() {
     assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(init["result"]["serverInfo"]["name"], "elysium");
     let tools = agent.ask("tools/list", json!({}));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 8);
+
+    // The template gallery: the list, then a project made from one.
+    let (text, bad) = agent.tool("elysium_template", json!({}));
+    assert!(!bad && text.contains("platformer"), "{}", text);
+    let (text, bad) = agent.tool("elysium_template", json!({"category": "games", "template": "arena", "name": "shooter"}));
+    assert!(!bad && text.contains("Make it yours"), "{}", text);
+    let (text, bad) = agent.tool("elysium_check", json!({"file": "shooter/src/game.ely"}));
+    assert!(!bad, "{}", text);
 
     // A diagram of the project's file, as Mermaid.
     let (text, bad) = agent.tool("elysium_diagram", json!({"kind": "flow", "file": "app.ely", "func": "main"}));

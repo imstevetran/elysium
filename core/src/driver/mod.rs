@@ -11,6 +11,7 @@ pub use dev::dev;
 pub use compile::clean_cache;
 mod native_ui;
 pub mod new_project;
+pub mod templates;
 pub mod options;
 pub mod record;
 pub(crate) mod desugar;

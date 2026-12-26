@@ -82,12 +82,17 @@ pub enum Commands {
         /// The package's name in elysium_modules/
         name: String,
     },
-    /// Start a project: app, web, game, cli or server (`elysium new game my-game`)
+    /// Start a project: app, web, game, cli, server or service (`elysium new game my-game`), or one from the template gallery (`elysium new games platformer my-game`; `elysium new --list` shows them)
     New {
-        /// What to make: app (iOS, Android, desktop, web), web, game, or cli
-        kind: String,
-        /// The project's name, which is also its folder
-        name: String,
+        /// What to make: app (iOS, Android, desktop, web), web, game, cli, server or service; or a category of templates (games)
+        kind: Option<String>,
+        /// The project's name, which is also its folder (or, after a category, the template)
+        name: Option<String>,
+        /// After a category and a template: the project's name
+        project: Option<String>,
+        /// Show the template gallery (all of it, or a category's)
+        #[arg(long)]
+        list: bool,
         /// Make it in this folder instead
         #[arg(long)]
         dir: Option<PathBuf>,

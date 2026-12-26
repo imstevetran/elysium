@@ -47,13 +47,7 @@ pub fn new_project(kind_name: &str, name: &str, into: Option<&Path>) -> Result<P
         let kinds: Vec<String> = KINDS.iter().map(|(k, what)| format!("  {:<6} {}", k, what)).collect();
         return Err(CompileError::new(format!("there's no kind of project `{}`. Choose one of:\n{}", kind_name, kinds.join("\n"))));
     };
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || name.starts_with('-') {
-        return Err(CompileError::new(format!("`{}` can't be a project name: use letters, digits, `-` and `_`", name)));
-    }
-    let dir = into.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(name));
-    if dir.exists() && fs::read_dir(&dir).map(|mut d| d.next().is_some()).unwrap_or(true) {
-        return Err(CompileError::new(format!("{} is already there and isn't empty", dir.display())));
-    }
+    let dir = project_dir(name, into)?;
     let title = title_of(name);
     let fill = |t: &str| t.replace("{name}", name).replace("{Title}", &title).replace("{entry}", k.entry);
     write(&dir.join(k.entry), &fill(k.source))?;
@@ -65,6 +59,41 @@ pub fn new_project(kind_name: &str, name: &str, into: Option<&Path>) -> Result<P
     write(&dir.join("elysium.json"), &(serde_json::to_string_pretty(&manifest).unwrap() + "\n"))?;
     write(&dir.join(".gitignore"), "build/\ntarget/\n*_xcode/\n")?;
     write_agent_files(&dir, Some((kind_name, k.entry)))?;
+    Ok(dir)
+}
+
+/// The folder a new project goes in, once its name is one and the folder is empty.
+fn project_dir(name: &str, into: Option<&Path>) -> Result<PathBuf> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || name.starts_with('-') {
+        return Err(CompileError::new(format!("`{}` can't be a project name: use letters, digits, `-` and `_`", name)));
+    }
+    let dir = into.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(name));
+    if dir.exists() && fs::read_dir(&dir).map(|mut d| d.next().is_some()).unwrap_or(true) {
+        return Err(CompileError::new(format!("{} is already there and isn't empty", dir.display())));
+    }
+    Ok(dir)
+}
+
+/// `elysium new <category> <template> <name>`: the folder `name`, made from
+/// a template of the gallery (`elysium new games platformer my-game`).
+pub fn new_from_template(category_word: &str, template: &str, name: &str, into: Option<&Path>) -> Result<PathBuf> {
+    use super::templates;
+    let Some(category) = templates::category(category_word) else {
+        return Err(CompileError::new(format!("there's no category of templates `{}`.\n{}", category_word, templates::listing(None))));
+    };
+    let Some(t) = templates::find(category, template) else {
+        return Err(CompileError::new(format!("there's no template `{}` in {}.\n{}", template, category, templates::listing(Some(category)))));
+    };
+    let dir = project_dir(name, into)?;
+    let title = title_of(name);
+    for (path, text) in t.files {
+        write(&dir.join(path), &text.replace("{name}", name).replace("{Title}", &title))?;
+    }
+    let from = format!("{}/{}", t.category, t.name);
+    let manifest = serde_json::json!({ "name": name, "version": "0.1.0", "entry": t.entry, "template": from });
+    write(&dir.join("elysium.json"), &(serde_json::to_string_pretty(&manifest).unwrap() + "\n"))?;
+    write(&dir.join(".gitignore"), "build/\ntarget/\n*_xcode/\n")?;
+    write_agent_files(&dir, Some((&format!("{}@{}", t.kind, from), t.entry)))?;
     Ok(dir)
 }
 
@@ -91,6 +120,11 @@ fn write(path: &Path, text: &str) -> Result<()> {
 fn project_note(project: Option<(&str, &str)>) -> String {
     match project {
         Some((kind, entry)) => {
+            // A project made from a template says which: its README says where to change what.
+            let (kind, template) = match kind.split_once('@') {
+                Some((k, t)) => (k, Some(t)),
+                None => (kind, None),
+            };
             let run = match kind {
                 "app" => format!("`elysium dev {e}` (in the browser), `elysium run --target swiftui {e}` (the iOS Simulator), `elysium build --target flutter {e} -o build/app` (iOS and Android)", e = entry),
                 "web" => format!("`elysium dev {e}` (serves it and reloads on save), `elysium build --target web --release {e} -o build/site` (to ship)", e = entry),
@@ -99,7 +133,11 @@ fn project_note(project: Option<(&str, &str)>) -> String {
                 "service" | "worker" | "daemon" => format!("`elysium run {e}` (runs the jobs; health at http://localhost:8080/health, `PORT` changes the port), `elysium run --target js {e}` (on Node), `elysium build --release {e}` (to ship)", e = entry),
                 _ => format!("`elysium run {e}`, `elysium build --release {e}` (to ship)", e = entry),
             };
-            format!("## This project\n\nAn Elysium {} project. The code starts in `{}`. Run it with {}. Test it with `elysium test {}` (the `spec` blocks).\n\n", kind, entry, run, entry)
+            let from = match template {
+                Some(t) => format!(" It was made from the `{}` template (`elysium new --list` shows them all): README.md says where to change what, and its specs are the rules to keep passing.", t),
+                None => String::new(),
+            };
+            format!("## This project\n\nAn Elysium {} project. The code starts in `{}`. Run it with {}. Test it with `elysium test {}` (the `spec` blocks).{}\n\n", kind, entry, run, entry, from)
         }
         None => String::new(),
     }
@@ -239,6 +277,12 @@ pub fn project_of(dir: &Path) -> Option<(String, String)> {
     let text = fs::read_to_string(dir.join("elysium.json")).ok()?;
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
     let entry = json.get("entry")?.as_str()?.to_string();
+    // A project made from a template keeps its kind and says which template.
+    if let Some(from) = json.get("template").and_then(|t| t.as_str()) {
+        if let Some(t) = from.split_once('/').and_then(|(c, n)| super::templates::find(c, n)) {
+            return Some((format!("{}@{}", t.kind, from), entry));
+        }
+    }
     let kind = if entry.ends_with(".elyx") { "app" } else { "cli" };
     Some((kind.to_string(), entry))
 }

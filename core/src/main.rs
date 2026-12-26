@@ -107,9 +107,32 @@ fn main() {
                 .map(|link| println!("Shared for review: {}", link))
                 .map_err(|why| elysium::error::CompileError::new(format!("couldn't share `{}`: {}", name, why)))
         }
-        cli::Commands::New { kind, name, dir } => elysium::driver::new_project::new_project(kind, name, dir.as_deref()).map(|d| {
-            println!("Made {} ({}). Next:\n  cd {}\n  cat README.md", d.display(), kind, d.display());
-        }),
+        cli::Commands::New { kind, name, project, list, dir } => {
+            use elysium::driver::{new_project, templates};
+            let category = kind.as_deref().and_then(templates::category);
+            match (kind.as_deref(), name.as_deref(), project.as_deref()) {
+                // `elysium new --list`, `elysium new games --list`, or a category alone.
+                (k, None, None) if *list || category.is_some() || k.is_none() => {
+                    if k.is_some() && category.is_none() {
+                        Err(elysium::error::CompileError::new(format!("there's no category of templates `{}`.\n{}", k.unwrap_or(""), templates::listing(None))))
+                    } else {
+                        print!("{}", templates::listing(category));
+                        Ok(())
+                    }
+                }
+                (Some(c), Some(t), Some(n)) => new_project::new_from_template(c, t, n, dir.as_deref()).map(|d| {
+                    println!("Made {} (from the {}/{} template). Next:\n  cd {}\n  cat README.md", d.display(), category.unwrap_or(c), t, d.display());
+                }),
+                (Some(k), Some(t), None) if category.is_some_and(|c| templates::find(c, t).is_some()) => Err(elysium::error::CompileError::new(format!(
+                    "the project needs a name too: `elysium new {} {} my-{}`",
+                    k, t, t
+                ))),
+                (Some(k), Some(n), None) => new_project::new_project(k, n, dir.as_deref()).map(|d| {
+                    println!("Made {} ({}). Next:\n  cd {}\n  cat README.md", d.display(), k, d.display());
+                }),
+                _ => Err(elysium::error::CompileError::new("write `elysium new <kind> <name>` (app, web, game, cli, server or service), or `elysium new <category> <template> <name>` (`elysium new --list` shows the templates)".to_string())),
+            }
+        }
         cli::Commands::Agents { dir } => {
             let dir = dir.clone().unwrap_or_else(|| PathBuf::from("."));
             let project = elysium::driver::new_project::project_of(&dir);
