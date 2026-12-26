@@ -5,6 +5,7 @@ component Buttons {
     state saved = 0
     state opened = 0
     state name = ""
+    state price = ""
 
     render {
         <Column spacing={12} padding={24}>
@@ -34,6 +35,7 @@ component Buttons {
                 <Text color="#ffffff">"A flat card"</Text>
             </Card>
             <TextField value={name} placeholder="Your name" size={20} weight={500} onChange={(t) -> { name = t }} />
+            <TextField value={price} placeholder="Price" keyboard="decimal" letterSpacing={1.5} tabular={true} onChange={(t) -> { price = t }} />
         </Column>
     }
 }

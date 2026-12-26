@@ -36,4 +36,6 @@ export default async (t) => {
   t.eq(getComputedStyle(flat).boxShadow, "none", "shadow={0} turns a card's shadow off");
   const field = document.querySelector("input.ely-textfield, input[type=text]");
   t.eq(field.style.fontSize + " " + field.style.fontWeight, "20px 500", "a text field's size and weight");
+  const price = document.querySelector("input[placeholder=Price]");
+  t.eq(price.inputMode + " " + price.style.letterSpacing + " " + price.style.fontVariantNumeric, "decimal 1.5px tabular-nums", "a text field's keyboard, letter spacing and figures");
 };

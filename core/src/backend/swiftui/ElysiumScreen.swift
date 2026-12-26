@@ -450,6 +450,7 @@ struct NodeView: View {
     @ViewBuilder private var buttonLabel: some View {
         if node.children.isEmpty {
             Text(node.text("label") ?? node.values.first ?? "").font(typeFont)
+                .kerning(CGFloat(node.number("letterSpacing") ?? 0))
                 .lineLimit(node.number("lines").map { max(1, Int($0)) })
         } else {
             HStack(spacing: 8) { kids }
@@ -458,6 +459,12 @@ struct NodeView: View {
 
     /// size, weight and font on a Button or a TextField (nil: the system's).
     private var typeFont: Font? {
+        // tabular={true}: every digit as wide.
+        guard let f = typeFace else { return node.bool("tabular") == true ? Font.body.monospacedDigit() : nil }
+        return node.bool("tabular") == true ? f.monospacedDigit() : f
+    }
+
+    private var typeFace: Font? {
         let size = node.number("size")
         let w = node.number("weight")
         guard size != nil || w != nil || node.text("font") != nil else { return nil }
@@ -560,6 +567,8 @@ struct NodeView: View {
             )
             .textFieldStyle(.roundedBorder)
             .font(typeFont)
+            .kerning(CGFloat(node.number("letterSpacing") ?? 0))
+            .modifier(Keyboard(kind: node.text("keyboard")))
             .onSubmit { screen.send(node, "onSubmit", text: node.text("value") ?? "") }
         case "Checkbox":
             let on = node.bool("checked") == true
@@ -777,6 +786,25 @@ struct NodeView: View {
     /// What animate={true} watches: the attributes that glide.
     private var looks: String {
         ["width", "height", "padding", "background", "color"].map { node.args[$0].map { "\($0)" } ?? "" }.joined(separator: "|")
+    }
+}
+
+/// keyboard="number": the phone's keyboard for a text field.
+struct Keyboard: ViewModifier {
+    let kind: String?
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        switch kind {
+        case "number": content.keyboardType(.numberPad)
+        case "decimal": content.keyboardType(.decimalPad)
+        case "email": content.keyboardType(.emailAddress).textInputAutocapitalization(.never)
+        case "phone": content.keyboardType(.phonePad)
+        case "url": content.keyboardType(.URL).textInputAutocapitalization(.never)
+        default: content
+        }
+        #else
+        content
+        #endif
     }
 }
 

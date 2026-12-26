@@ -770,7 +770,7 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
             ) {
                 // Its label, or the views it holds (an icon and a label).
                 if (node.children.isEmpty()) {
-                    Text(node.text("label") ?: node.values.firstOrNull() ?: "", maxLines = node.number("lines")?.toInt()?.coerceAtLeast(1) ?: Int.MAX_VALUE, softWrap = node.number("lines")?.toInt() != 1, overflow = if (node.number("lines") != null) androidx.compose.ui.text.style.TextOverflow.Ellipsis else androidx.compose.ui.text.style.TextOverflow.Clip, fontSize = node.number("size")?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified, fontWeight = node.number("weight")?.let { FontWeight(it.toInt().coerceIn(1, 1000)) }, fontFamily = typeFamily(node))
+                    Text(node.text("label") ?: node.values.firstOrNull() ?: "", letterSpacing = node.number("letterSpacing")?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified, style = if (node.bool("tabular") == true) LocalTextStyle.current.copy(fontFeatureSettings = "tnum") else LocalTextStyle.current, maxLines = node.number("lines")?.toInt()?.coerceAtLeast(1) ?: Int.MAX_VALUE, softWrap = node.number("lines")?.toInt() != 1, overflow = if (node.number("lines") != null) androidx.compose.ui.text.style.TextOverflow.Ellipsis else androidx.compose.ui.text.style.TextOverflow.Clip, fontSize = node.number("size")?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified, fontWeight = node.number("weight")?.let { FontWeight(it.toInt().coerceIn(1, 1000)) }, fontFamily = typeFamily(node))
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Kids(node, screen) }
                 }
@@ -787,8 +787,19 @@ private fun NodeBody(node: Node, screen: Screen, grows: String?) {
                         fontSize = node.number("size")?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified,
                         fontWeight = node.number("weight")?.let { FontWeight(it.toInt().coerceIn(1, 1000)) },
                         fontFamily = typeFamily(node),
+                        letterSpacing = node.number("letterSpacing")?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified,
+                        fontFeatureSettings = if (node.bool("tabular") == true) "tnum" else null,
                     )
                 ),
+                // keyboard="number": the phone's keyboard for it.
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = when (node.text("keyboard")) {
+                    "number" -> androidx.compose.ui.text.input.KeyboardType.Number
+                    "decimal" -> androidx.compose.ui.text.input.KeyboardType.Decimal
+                    "email" -> androidx.compose.ui.text.input.KeyboardType.Email
+                    "phone" -> androidx.compose.ui.text.input.KeyboardType.Phone
+                    "url" -> androidx.compose.ui.text.input.KeyboardType.Uri
+                    else -> androidx.compose.ui.text.input.KeyboardType.Text
+                }),
             )
             "Checkbox" -> Row(m.clickable { screen.send(node, "onChange", if (node.bool("checked") == true) "false" else "true") }, verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = node.bool("checked") == true, onCheckedChange = { screen.send(node, "onChange", it.toString()) })

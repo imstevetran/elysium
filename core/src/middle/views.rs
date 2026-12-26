@@ -147,8 +147,10 @@ pub const VIEWS: &[ViewSpec] = &[
         children: false,
     },
     // A Button shows its label, or the views it holds (an icon and a label: `<Button><Row>...</Row></Button>`).
-    ViewSpec { name: "Button", positional: Some((ArgType::String, false)), named: &[("label", ArgType::String, false), ("enabled", ArgType::Bool, false), ("variant", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false), ("lines", ArgType::Num, false)], events: &[("onClick", None)], children: true },
-    ViewSpec { name: "TextField", positional: None, named: &[("value", ArgType::String, true), ("placeholder", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false)], events: &[("onChange", Some(ArgType::String)), ("onSubmit", Some(ArgType::String))], children: false },
+    ViewSpec { name: "Button", positional: Some((ArgType::String, false)), named: &[("label", ArgType::String, false), ("enabled", ArgType::Bool, false), ("variant", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false), ("lines", ArgType::Num, false), ("letterSpacing", ArgType::Num, false), ("tabular", ArgType::Bool, false)], events: &[("onClick", None)], children: true },
+    // keyboard: the phone's keyboard for it ("number", "decimal", "email",
+    // "phone", "url"; "text" by default).
+    ViewSpec { name: "TextField", positional: None, named: &[("value", ArgType::String, true), ("placeholder", ArgType::String, false), ("size", ArgType::Num, false), ("weight", ArgType::Num, false), ("font", ArgType::String, false), ("letterSpacing", ArgType::Num, false), ("tabular", ArgType::Bool, false), ("keyboard", ArgType::String, false)], events: &[("onChange", Some(ArgType::String)), ("onSubmit", Some(ArgType::String))], children: false },
     ViewSpec { name: "Checkbox", positional: None, named: &[("checked", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
     ViewSpec { name: "Switch", positional: None, named: &[("on", ArgType::Bool, true), ("label", ArgType::String, false)], events: &[("onChange", Some(ArgType::Bool))], children: false },
     ViewSpec { name: "Slider", positional: None, named: &[("value", ArgType::Float, true), ("min", ArgType::Num, false), ("max", ArgType::Num, false)], events: &[("onChange", Some(ArgType::Float))], children: false },

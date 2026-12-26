@@ -187,7 +187,7 @@ component Toolbar {
 }
 ```
 
-A Button with a label takes `size`, `weight` and `font` itself, and so does a `TextField`. A `Card` with `onClick` is a button for the keyboard and screen readers too: Tab reaches it, Enter or Space clicks it, and a screen reader calls it a button. See `examples/buttons.elyx`.
+A Button with a label takes `size`, `weight`, `font`, `letterSpacing` and `tabular` itself, and so does a `TextField`, which also takes `keyboard="number"` (or `"decimal"`, `"email"`, `"phone"`, `"url"`): the phone's keyboard for it, an `inputmode` on the web. A `Card` with `onClick` is a button for the keyboard and screen readers too: Tab reaches it, Enter or Space clicks it, and a screen reader calls it a button. See `examples/buttons.elyx`.
 
 **How a view looks.** `shadow="0 8 24 #1c191722"` is a soft shadow as a design gives it: its offset across and down, its blur, then its colour (`#rrggbbaa` and `"text/13"` are see-through), blurred the same on every target; `shadow={0}` or `"none"` turns off a view's shadow, a `Card`'s own one too. `background` takes a gradient, `"gradient(135, #1f3a5f, #3d6a9e)"` (its angle as in CSS, 180 going down, then two or more colours), or a grid of dots, `"dots(#d6cfc0, 16, 1.5)"` (their colour, how far apart, how big, and a colour under them last if they need one). `opacity={0.5}` lets what's under a view show through. `hoverBackground` and `hoverColor` are its colours under the mouse, and `pressedBackground` its background while it's pressed, on any view (a `Card` that opens something, a row of a list), on the web, Flutter, SwiftUI (a mouse or trackpad on an iPad or a Mac) and Compose. A `Button` or a `Card` that opens something lightens a little under the mouse and darkens while pressed; given its own `hoverBackground` or `pressedBackground`, it shows exactly that colour instead. See `examples/look.elyx`.
 
@@ -359,7 +359,7 @@ See `examples/styles.elyx` and `examples/styles/app.scss`.
 | `Text`       | Simple text label           | its text, `size`, `bold`, `weight`, `font`, `letterSpacing`, `lineHeight`, `align`, `tabular`, `heading`, `color` |
 | `Link`       | Text that goes to a screen or a web address | `to` (`"/house/3"` or `"https://..."`), `size`, `bold` |
 | `Button`     | Clickable button            | `label` or the views it holds, `onClick`, `variant` (a theme role), `size`, `weight`, `font` |
-| `TextField`  | Text input                  | `value` (two‑way), `onChange`, `size`, `weight`, `font` |
+| `TextField`  | Text input                  | `value` (two‑way), `onChange`, `size`, `weight`, `font`, `letterSpacing`, `tabular`, `keyboard` |
 | `Image`      | Image display               | `src`, `width`, `height`      |
 | `Column`     | Vertical stack layout       | children views, `align`, `justify` |
 | `Row`        | Horizontal stack layout     | children views, `align`, `justify`, `wrap` |

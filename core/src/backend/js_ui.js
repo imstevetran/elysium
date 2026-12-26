@@ -446,6 +446,7 @@ const __ui = (() => {
         set(d, "value", String(a.value ?? ""));
         d.placeholder = a.placeholder ?? "";
         typeCss(s, a);
+        if (INPUT_MODE[a.keyboard]) d.inputMode = INPUT_MODE[a.keyboard]; else d.removeAttribute("inputmode");
         break;
       case "Checkbox":
         d.firstChild.checked = a.checked === true;
@@ -509,7 +510,11 @@ const __ui = (() => {
     s.fontSize = px(a.size) || "";
     s.fontWeight = typeof a.weight === "number" ? String(a.weight) : "";
     s.fontFamily = fontCss(a.font);
+    s.letterSpacing = px(a.letterSpacing) || "";
+    s.fontVariantNumeric = a.tabular === true ? "tabular-nums" : "";
   }
+  // keyboard="number": the phone's keyboard for a text field.
+  const INPUT_MODE = { number: "numeric", decimal: "decimal", email: "email", phone: "tel", url: "url" };
   // A web address ("https://...", "mailto:..."), not a screen of the app.
   function external(to) { return typeof to === "string" && /^[a-z][a-z0-9+.-]*:/i.test(to); }
   function same(a, b) {

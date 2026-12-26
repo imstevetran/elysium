@@ -1780,14 +1780,17 @@ EdgeInsets? _sides(dynamic v) {
 
 /// size, weight and font on a Button or a TextField.
 TextStyle? _typeStyle(Map<String, dynamic> a) {
-  final size = _num(a['size']), weight = _num(a['weight']);
+  final size = _num(a['size']), weight = _num(a['weight']), spacing = _num(a['letterSpacing']);
   final family = _fontFamily(a['font']);
-  if (size == null && weight == null && family == null) return null;
+  final tabular = a['tabular'] == true;
+  if (size == null && weight == null && family == null && spacing == null && !tabular) return null;
   return TextStyle(
     fontSize: size,
     fontWeight: weight == null ? null : _weight(weight),
     fontVariations: weight == null ? null : [FontVariation.weight(weight.clamp(1, 1000).toDouble())],
     fontFamily: family,
+    letterSpacing: spacing,
+    fontFeatures: tabular ? const [FontFeature.tabularFigures()] : null,
   );
 }
 
@@ -2273,6 +2276,15 @@ Widget view(String name, Map<String, dynamic> a, List<dynamic> values, List<Widg
         onChanged: changed('onChange'),
         onSubmitted: on['onSubmit'] == null ? null : (v) => on['onSubmit']!(v),
         style: _typeStyle(a),
+        // keyboard="number": the phone's keyboard for it.
+        keyboard: switch (a['keyboard']) {
+          'number' => TextInputType.number,
+          'decimal' => const TextInputType.numberWithOptions(decimal: true),
+          'email' => TextInputType.emailAddress,
+          'phone' => TextInputType.phone,
+          'url' => TextInputType.url,
+          _ => null,
+        },
       );
     case 'Checkbox':
       final c = changed('onChange');
@@ -2565,7 +2577,8 @@ class _TextFieldView extends StatefulWidget {
   final void Function(dynamic)? onChanged;
   final void Function(String)? onSubmitted;
   final TextStyle? style;
-  const _TextFieldView({required this.value, this.placeholder, this.onChanged, this.onSubmitted, this.style});
+  final TextInputType? keyboard;
+  const _TextFieldView({required this.value, this.placeholder, this.onChanged, this.onSubmitted, this.style, this.keyboard});
 
   @override
   State<_TextFieldView> createState() => _TextFieldViewState();
@@ -2590,6 +2603,7 @@ class _TextFieldViewState extends State<_TextFieldView> {
   Widget build(BuildContext context) {
     return TextField(
       style: widget.style,
+      keyboardType: widget.keyboard,
       controller: _c,
       decoration: InputDecoration(hintText: widget.placeholder, border: const OutlineInputBorder()),
       onChanged: widget.onChanged,
